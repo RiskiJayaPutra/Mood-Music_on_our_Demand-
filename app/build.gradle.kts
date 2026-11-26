@@ -20,7 +20,7 @@ val jamendoClientId: String = providers.fileContents(localPropertiesFile).asText
 
 android {
     namespace = "com.mood.app"
-    compileSdk = 35
+    compileSdk = 36
 
     defaultConfig {
         applicationId = "com.mood.app"
@@ -95,6 +95,13 @@ dependencies {
     implementation(libs.androidx.hilt.navigation.compose)
 
     implementation(libs.kotlinx.coroutines.android)
+
+    implementation(libs.media3.exoplayer)
+    implementation(libs.media3.session)
+    implementation(libs.media3.datasource.okhttp)
+    implementation(libs.media3.datasource)
+    implementation(libs.media3.database)
+    implementation(libs.media3.common)
 
     implementation(libs.retrofit)
     implementation(libs.retrofit.kotlinx.serialization)

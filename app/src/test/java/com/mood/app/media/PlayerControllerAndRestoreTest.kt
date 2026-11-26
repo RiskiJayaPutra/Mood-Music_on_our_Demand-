@@ -1,0 +1,413 @@
+package com.mood.app.media
+
+import android.content.Context
+import androidx.datastore.core.DataStore
+import androidx.datastore.preferences.core.PreferenceDataStoreFactory
+import androidx.datastore.preferences.core.Preferences
+import androidx.media3.common.C
+import androidx.media3.common.Player
+import androidx.room.Room
+import androidx.test.core.app.ApplicationProvider
+import com.mood.app.data.local.db.DownloadOwnershipDao
+import com.mood.app.data.local.db.HistoryEntity
+import com.mood.app.data.local.db.LibraryDao
+import com.mood.app.data.local.db.MoodDatabase
+import com.mood.app.data.local.db.toSnapshotJson
+import com.mood.app.data.local.prefs.PlaybackPreferencesDataSource
+import com.mood.app.data.repository.PlayerRepositoryImpl
+import com.mood.app.domain.model.PlaybackState
+import com.mood.app.domain.model.RepeatMode
+import com.mood.app.domain.model.Track
+import com.mood.app.domain.model.UserProfile
+import com.mood.app.domain.repository.AuthRepository
+import com.mood.app.domain.repository.LibraryRepository
+import com.mood.app.media.controller.PlaybackStateMapper
+import com.mood.app.media.controller.PlayerControllerManager
+import com.mood.app.media.controller.toMediaItem
+import io.mockk.coEvery
+import io.mockk.coVerify
+import io.mockk.every
+import io.mockk.mockk
+import io.mockk.verify
+import java.io.File
+import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.SupervisorJob
+import kotlinx.coroutines.cancel
+import kotlinx.coroutines.flow.MutableStateFlow
+import kotlinx.coroutines.flow.first
+import kotlinx.coroutines.test.runTest
+import kotlinx.serialization.json.Json
+import org.junit.After
+import org.junit.Assert.assertEquals
+import org.junit.Assert.assertFalse
+import org.junit.Assert.assertNull
+import org.junit.Assert.assertTrue
+import org.junit.Before
+import org.junit.Rule
+import org.junit.Test
+import org.junit.rules.TemporaryFolder
+import org.junit.runner.RunWith
+import org.robolectric.RobolectricTestRunner
+import org.robolectric.annotation.Config
+
+@RunWith(RobolectricTestRunner::class)
+@Config(sdk = [34])
+class PlayerControllerAndRestoreTest {
+
+    @get:Rule
+    val tempFolder = TemporaryFolder()
+
+    private lateinit var database: MoodDatabase
+    private lateinit var libraryDao: LibraryDao
+    private lateinit var downloadOwnershipDao: DownloadOwnershipDao
+    private lateinit var dataStoreScope: CoroutineScope
+    private lateinit var dataStore: DataStore<Preferences>
+    private lateinit var playbackPreferences: PlaybackPreferencesDataSource
+
+    private val json = Json {
+        ignoreUnknownKeys = true
+        coerceInputValues = true
+        isLenient = true
+        explicitNulls = false
+    }
+
+    @Before
+    fun setUp() {
+        val context = ApplicationProvider.getApplicationContext<Context>()
+        database = Room.inMemoryDatabaseBuilder(context, MoodDatabase::class.java)
+            .allowMainThreadQueries()
+            .build()
+        libraryDao = database.libraryDao()
+        downloadOwnershipDao = database.downloadOwnershipDao()
+
+        dataStoreScope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
+        dataStore = PreferenceDataStoreFactory.create(
+            scope = dataStoreScope,
+            produceFile = { File(tempFolder.root, "player_restore_test.preferences_pb") },
+        )
+        playbackPreferences = PlaybackPreferencesDataSource(dataStore)
+    }
+
+    @After
+    fun tearDown() {
+        database.close()
+        dataStoreScope.cancel()
+    }
+
+    @Test
+    fun toMediaItem_setsStableMediaIdCustomCacheKeyUriAndMetadata() {
+        val track = sampleTrack(
+            id = "track-42",
+            title = "Neon Skyline",
+            artistName = "Synth Echo",
+            albumName = "Midnight Drive",
+            durationSec = 215,
+            artworkUrl = "https://cdn.jamendo.com/art/42.jpg",
+            streamUrl = "https://cdn.jamendo.com/stream/42.mp3",
+        )
+
+        val mediaItem = track.toMediaItem()
+
+        assertEquals("track-42", mediaItem.mediaId)
+        assertEquals("https://cdn.jamendo.com/stream/42.mp3", mediaItem.localConfiguration?.uri?.toString())
+        assertEquals("track-42", mediaItem.localConfiguration?.customCacheKey)
+        assertEquals("https://cdn.jamendo.com/stream/42.mp3", mediaItem.requestMetadata.mediaUri?.toString())
+        assertEquals("Neon Skyline", mediaItem.mediaMetadata.title?.toString())
+        assertEquals("Synth Echo", mediaItem.mediaMetadata.artist?.toString())
+        assertEquals("Midnight Drive", mediaItem.mediaMetadata.albumTitle?.toString())
+        assertEquals("https://cdn.jamendo.com/art/42.jpg", mediaItem.mediaMetadata.artworkUri?.toString())
+    }
+
+    @Test
+    fun resolveRestoredIndexAndPosition_whenSavedTrackMissingOrNegativePosition_returnsSafeDefaults() {
+        val queue = listOf(
+            sampleTrack(id = "track-1", durationSec = 180),
+            sampleTrack(id = "track-2", durationSec = 200),
+        )
+
+        val missingResult = PlaybackStateMapper.resolveRestoredIndexAndPosition(
+            queue = queue,
+            savedTrackId = "track-unknown",
+            savedPositionMs = 45_000L,
+            savedTrackDurationMs = 180_000L,
+        )
+        assertEquals(-1 to 0L, missingResult)
+
+        val emptyQueueResult = PlaybackStateMapper.resolveRestoredIndexAndPosition(
+            queue = emptyList(),
+            savedTrackId = "track-1",
+            savedPositionMs = 15_000L,
+            savedTrackDurationMs = 180_000L,
+        )
+        assertEquals(-1 to 0L, emptyQueueResult)
+
+        val nullTrackResult = PlaybackStateMapper.resolveRestoredIndexAndPosition(
+            queue = queue,
+            savedTrackId = null,
+            savedPositionMs = 15_000L,
+        )
+        assertEquals(-1 to 0L, nullTrackResult)
+
+        val negativePositionResult = PlaybackStateMapper.resolveRestoredIndexAndPosition(
+            queue = queue,
+            savedTrackId = "track-2",
+            savedPositionMs = -5_000L,
+            savedTrackDurationMs = 200_000L,
+        )
+        assertEquals(1 to 0L, negativePositionResult)
+    }
+
+    @Test
+    fun resolveRestoredIndexAndPosition_whenValidTrackAndOversizedPosition_clampsToDuration() {
+        val queue = listOf(
+            sampleTrack(id = "track-1", durationSec = 120),
+            sampleTrack(id = "track-2", durationSec = 180),
+        )
+
+        val clampedWithExplicitDuration = PlaybackStateMapper.resolveRestoredIndexAndPosition(
+            queue = queue,
+            savedTrackId = "track-2",
+            savedPositionMs = 999_000L,
+            savedTrackDurationMs = 180_000L,
+        )
+        assertEquals(1 to 180_000L, clampedWithExplicitDuration)
+
+        val clampedWithTrackDurationFallback = PlaybackStateMapper.resolveRestoredIndexAndPosition(
+            queue = queue,
+            savedTrackId = "track-1",
+            savedPositionMs = 250_000L,
+        )
+        assertEquals(0 to 120_000L, clampedWithTrackDurationFallback)
+    }
+
+    @Test
+    fun repeatModeMapping_roundTripsBetweenDomainAndMedia3Constants() {
+        RepeatMode.entries.forEach { mode ->
+            val media3Mode = PlaybackStateMapper.toMedia3RepeatMode(mode)
+            val roundTripped = PlaybackStateMapper.toDomainRepeatMode(media3Mode)
+            assertEquals(mode, roundTripped)
+        }
+
+        assertEquals(Player.REPEAT_MODE_OFF, PlaybackStateMapper.toMedia3RepeatMode(RepeatMode.OFF))
+        assertEquals(Player.REPEAT_MODE_ALL, PlaybackStateMapper.toMedia3RepeatMode(RepeatMode.ALL))
+        assertEquals(Player.REPEAT_MODE_ONE, PlaybackStateMapper.toMedia3RepeatMode(RepeatMode.ONE))
+        assertEquals(RepeatMode.OFF, PlaybackStateMapper.toDomainRepeatMode(-99))
+    }
+
+    @Test
+    fun playbackStateMapper_mapsPlayingBufferingAndCurrentTrackAccurately() {
+        val track1 = sampleTrack(id = "track-1", title = "First", durationSec = 150)
+        val track2 = sampleTrack(id = "track-2", title = "Second", durationSec = 240)
+        val queue = listOf(track1, track2)
+
+        val bufferingState = PlaybackStateMapper.mapToPlaybackState(
+            queue = queue,
+            currentMediaId = "track-2",
+            currentMediaItemIndex = 1,
+            isPlaying = false,
+            playbackState = Player.STATE_BUFFERING,
+            currentPositionMs = 12_500L,
+            durationMs = C.TIME_UNSET,
+            shuffleEnabled = true,
+            repeatMode = Player.REPEAT_MODE_ALL,
+            previousDurationMs = 0L,
+        )
+
+        assertEquals(1, bufferingState.currentIndex)
+        assertEquals(track2, bufferingState.currentTrack)
+        assertFalse(bufferingState.isPlaying)
+        assertTrue(bufferingState.isBuffering)
+        assertEquals(12_500L, bufferingState.positionMs)
+        assertEquals(240_000L, bufferingState.durationMs)
+        assertTrue(bufferingState.shuffleEnabled)
+        assertEquals(RepeatMode.ALL, bufferingState.repeatMode)
+
+        val playingState = PlaybackStateMapper.mapToPlaybackState(
+            queue = queue,
+            currentMediaId = "track-1",
+            currentMediaItemIndex = 0,
+            isPlaying = true,
+            playbackState = Player.STATE_READY,
+            currentPositionMs = 42_000L,
+            durationMs = 150_500L,
+            shuffleEnabled = false,
+            repeatMode = Player.REPEAT_MODE_ONE,
+            previousDurationMs = 150_000L,
+        )
+
+        assertEquals(0, playingState.currentIndex)
+        assertEquals(track1, playingState.currentTrack)
+        assertTrue(playingState.isPlaying)
+        assertFalse(playingState.isBuffering)
+        assertEquals(42_000L, playingState.positionMs)
+        assertEquals(150_500L, playingState.durationMs)
+        assertFalse(playingState.shuffleEnabled)
+        assertEquals(RepeatMode.ONE, playingState.repeatMode)
+    }
+
+    @Test
+    fun restoreForUser_loadsSavedTrackAndClampedPositionWithoutAutoPlay_andLogoutClearsSession() = runTest {
+        val track1 = sampleTrack(id = "track-1", durationSec = 100)
+        val track2 = sampleTrack(id = "track-2", durationSec = 200)
+        libraryDao.upsertHistory(
+            HistoryEntity(
+                userId = "user-a",
+                trackId = track1.id,
+                trackSnapshotJson = track1.toSnapshotJson(json),
+                playedAt = 1_000L,
+            ),
+        )
+        libraryDao.upsertHistory(
+            HistoryEntity(
+                userId = "user-a",
+                trackId = track2.id,
+                trackSnapshotJson = track2.toSnapshotJson(json),
+                playedAt = 2_000L,
+            ),
+        )
+        playbackPreferences.savePlaybackSnapshot(
+            userId = "user-a",
+            trackId = "track-1",
+            positionMs = 150_000L, // > 100_000ms duration, should clamp to 100_000ms
+            shuffleEnabled = true,
+            repeatMode = RepeatMode.ALL,
+        )
+
+        val fakePlayer = mockk<Player>(relaxed = true)
+        every { fakePlayer.playbackState } returns Player.STATE_READY
+        every { fakePlayer.isPlaying } returns false
+        every { fakePlayer.currentPosition } returns 100_000L
+        every { fakePlayer.duration } returns 100_000L
+
+        val authRepository = mockk<AuthRepository>()
+        every { authRepository.currentUser } returns MutableStateFlow(
+            UserProfile(uid = "user-a", email = "a@mood.test", displayName = "A"),
+        )
+        val libraryRepository = mockk<LibraryRepository>(relaxed = true)
+        coEvery { libraryRepository.recordHistory(any(), any()) } returns Unit
+
+        val managerScope = CoroutineScope(SupervisorJob() + Dispatchers.Main.immediate)
+        val controllerManager = PlayerControllerManager(
+            preferencesDataSource = playbackPreferences,
+            libraryDao = libraryDao,
+            downloadOwnershipDao = downloadOwnershipDao,
+            authRepository = authRepository,
+            libraryRepository = libraryRepository,
+            json = json,
+            scope = managerScope,
+            playerConnector = { fakePlayer },
+        )
+        val repository = PlayerRepositoryImpl(controllerManager)
+
+        try {
+            repository.restoreForUser("user-a")
+
+            val restored = repository.playbackState.value
+            assertEquals("track-1", restored.currentTrack?.id)
+            assertEquals(100_000L, restored.positionMs)
+            assertFalse(restored.isPlaying)
+            assertTrue(restored.shuffleEnabled)
+            assertEquals(RepeatMode.ALL, restored.repeatMode)
+            verify { fakePlayer.playWhenReady = false }
+            verify { fakePlayer.setMediaItems(any(), 1, 100_000L) }
+            verify { fakePlayer.prepare() }
+
+            repository.stopAndClearOnLogout()
+            val cleared = repository.playbackState.value
+            assertEquals(PlaybackState(), cleared)
+            assertNull(cleared.currentTrack)
+            verify { fakePlayer.stop() }
+            verify { fakePlayer.clearMediaItems() }
+        } finally {
+            managerScope.cancel()
+        }
+    }
+
+    @Test
+    fun playQueue_andTransportControls_updateStateAndClampSeek() = runTest {
+        val tracks = listOf(
+            sampleTrack(id = "track-1", durationSec = 120),
+            sampleTrack(id = "track-2", durationSec = 240),
+        )
+        val fakePlayer = mockk<Player>(relaxed = true)
+        every { fakePlayer.playbackState } returns Player.STATE_READY
+        every { fakePlayer.isPlaying } returns true
+        every { fakePlayer.currentPosition } returns 0L
+        every { fakePlayer.duration } returns 240_000L
+
+        val authRepository = mockk<AuthRepository>()
+        every { authRepository.currentUser } returns MutableStateFlow(
+            UserProfile(uid = "user-b", email = "b@mood.test", displayName = "B"),
+        )
+        val libraryRepository = mockk<LibraryRepository>(relaxed = true)
+        coEvery { libraryRepository.recordHistory(any(), any()) } returns Unit
+
+        val managerScope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
+        val controllerManager = PlayerControllerManager(
+            preferencesDataSource = playbackPreferences,
+            libraryDao = libraryDao,
+            downloadOwnershipDao = downloadOwnershipDao,
+            authRepository = authRepository,
+            libraryRepository = libraryRepository,
+            json = json,
+            scope = managerScope,
+            mainDispatcher = Dispatchers.Main.immediate,
+            playerConnector = { fakePlayer },
+        )
+        val repository = PlayerRepositoryImpl(controllerManager)
+
+        try {
+            repository.playQueue(tracks, startIndex = 99) // out-of-bounds index coerces to lastIndex (1)
+
+            val state = repository.playbackState.value
+            assertEquals(1, state.currentIndex)
+            assertEquals("track-2", state.currentTrack?.id)
+            assertEquals(240_000L, state.durationMs)
+            verify { fakePlayer.setMediaItems(any(), 1, 0L) }
+            verify { fakePlayer.play() }
+
+            repository.seekTo(-500L)
+            verify { fakePlayer.seekTo(0L) }
+            assertEquals(0L, repository.playbackState.value.positionMs)
+
+            repository.toggleShuffle()
+            assertTrue(repository.playbackState.value.shuffleEnabled)
+            verify { fakePlayer.shuffleModeEnabled = true }
+
+            repository.cycleRepeatMode()
+            assertEquals(RepeatMode.ALL, repository.playbackState.value.repeatMode)
+            verify { fakePlayer.repeatMode = Player.REPEAT_MODE_ALL }
+
+            coVerify(timeout = 2_000L) { libraryRepository.recordHistory("user-b", tracks[1]) }
+            val saved = playbackPreferences.readPlaybackSnapshot("user-b").first {
+                it.trackId == "track-2" && it.shuffleEnabled && it.repeatMode == RepeatMode.ALL
+            }
+            assertEquals("track-2", saved.trackId)
+        } finally {
+            repository.stopAndClearOnLogout()
+            managerScope.cancel()
+        }
+    }
+
+    private fun sampleTrack(
+        id: String,
+        title: String = "Track $id",
+        artistName: String = "Artist",
+        albumName: String = "Album",
+        durationSec: Int = 180,
+        artworkUrl: String = "https://cdn.jamendo.com/art/$id.jpg",
+        streamUrl: String = "https://cdn.jamendo.com/stream/$id.mp3",
+    ): Track = Track(
+        id = id,
+        title = title,
+        artistName = artistName,
+        albumName = albumName,
+        albumId = "album-$id",
+        durationSec = durationSec,
+        artworkUrl = artworkUrl,
+        streamUrl = streamUrl,
+        downloadUrl = null,
+        isDownloadAllowed = false,
+    )
+}

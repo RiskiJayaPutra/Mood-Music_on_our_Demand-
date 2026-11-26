@@ -1,0 +1,112 @@
+package com.mood.app.media.cache
+
+import android.content.Context
+import android.os.Environment
+import androidx.annotation.OptIn
+import androidx.media3.common.util.UnstableApi
+import androidx.media3.database.DatabaseProvider
+import androidx.media3.database.StandaloneDatabaseProvider
+import androidx.media3.datasource.DataSource
+import androidx.media3.datasource.DefaultDataSource
+import androidx.media3.datasource.cache.CacheDataSource
+import androidx.media3.datasource.cache.LeastRecentlyUsedCacheEvictor
+import androidx.media3.datasource.cache.NoOpCacheEvictor
+import androidx.media3.datasource.cache.SimpleCache
+import androidx.media3.datasource.okhttp.OkHttpDataSource
+import com.mood.app.di.MediaOkHttpClient
+import dagger.hilt.android.qualifiers.ApplicationContext
+import java.io.File
+import javax.inject.Inject
+import javax.inject.Singleton
+import okhttp3.OkHttpClient
+
+/**
+ * Provides Media3 [SimpleCache] instances and layered [CacheDataSource.Factory] pipelines:
+ * 1) Persistent offline [downloadCache] (read-only during playback via null write sink)
+ * 2) LRU [streamCache] for streamed audio segments
+ * 3) Clean [OkHttpDataSource.Factory] backed by `@MediaOkHttpClient`
+ */
+@OptIn(UnstableApi::class)
+@Singleton
+class MediaCacheProvider @Inject constructor(
+    @param:ApplicationContext private val context: Context,
+    @param:MediaOkHttpClient private val mediaOkHttpClient: OkHttpClient,
+) {
+
+    val databaseProvider: DatabaseProvider by lazy {
+        StandaloneDatabaseProvider(context)
+    }
+
+    val downloadsDir: File by lazy {
+        val externalMusic = context.getExternalFilesDir(Environment.DIRECTORY_MUSIC)
+        val dir = if (externalMusic != null) {
+            File(externalMusic, DOWNLOADS_DIR_NAME)
+        } else {
+            File(File(context.filesDir, FALLBACK_MUSIC_DIR_NAME), DOWNLOADS_DIR_NAME)
+        }
+        if (!dir.exists()) {
+            dir.mkdirs()
+        }
+        dir
+    }
+
+    val streamCacheDir: File by lazy {
+        val dir = File(context.cacheDir, STREAM_CACHE_DIR_NAME)
+        if (!dir.exists()) {
+            dir.mkdirs()
+        }
+        dir
+    }
+
+    val downloadCache: SimpleCache by lazy {
+        SimpleCache(downloadsDir, NoOpCacheEvictor(), databaseProvider)
+    }
+
+    val streamCache: SimpleCache by lazy {
+        SimpleCache(streamCacheDir, LeastRecentlyUsedCacheEvictor(STREAM_CACHE_MAX_BYTES), databaseProvider)
+    }
+
+    val upstreamHttpDataSourceFactory: OkHttpDataSource.Factory by lazy {
+        OkHttpDataSource.Factory(mediaOkHttpClient)
+            .setUserAgent(USER_AGENT)
+    }
+
+    val upstreamDataSourceFactory: DataSource.Factory by lazy {
+        DefaultDataSource.Factory(context, upstreamHttpDataSourceFactory)
+    }
+
+    val streamCacheDataSourceFactory: CacheDataSource.Factory by lazy {
+        CacheDataSource.Factory()
+            .setCache(streamCache)
+            .setUpstreamDataSourceFactory(upstreamDataSourceFactory)
+            .setFlags(CacheDataSource.FLAG_IGNORE_CACHE_ON_ERROR)
+    }
+
+    /**
+     * Playback data source prioritizing permanent [downloadCache] first without ever writing
+     * transient stream segments into it, falling back to [streamCache] and network HTTP.
+     */
+    val playbackDataSourceFactory: CacheDataSource.Factory by lazy {
+        CacheDataSource.Factory()
+            .setCache(downloadCache)
+            .setUpstreamDataSourceFactory(streamCacheDataSourceFactory)
+            .setCacheWriteDataSinkFactory(null)
+            .setFlags(CacheDataSource.FLAG_IGNORE_CACHE_ON_ERROR)
+    }
+
+    fun isTrackDownloaded(cacheKey: String): Boolean =
+        downloadCache.isCached(cacheKey, 0L, 1L)
+
+    fun release() {
+        runCatching { streamCache.release() }
+        runCatching { downloadCache.release() }
+    }
+
+    companion object {
+        private const val DOWNLOADS_DIR_NAME = "downloads"
+        private const val FALLBACK_MUSIC_DIR_NAME = "Music"
+        private const val STREAM_CACHE_DIR_NAME = "media_stream_cache"
+        private const val STREAM_CACHE_MAX_BYTES = 150L * 1024L * 1024L
+        private const val USER_AGENT = "MOOD-Android/1.0"
+    }
+}

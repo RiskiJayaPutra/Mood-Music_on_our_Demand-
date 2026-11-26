@@ -1,0 +1,57 @@
+package com.mood.app.data.repository
+
+import com.mood.app.domain.model.PlaybackState
+import com.mood.app.domain.model.Track
+import com.mood.app.domain.repository.PlayerRepository
+import com.mood.app.media.controller.PlayerControllerManager
+import javax.inject.Inject
+import javax.inject.Singleton
+import kotlinx.coroutines.flow.StateFlow
+
+/**
+ * [PlayerRepository] implementation delegating playback control and session persistence to [PlayerControllerManager].
+ */
+@Singleton
+class PlayerRepositoryImpl @Inject constructor(
+    private val playerControllerManager: PlayerControllerManager,
+) : PlayerRepository {
+
+    override val playbackState: StateFlow<PlaybackState>
+        get() = playerControllerManager.playbackState
+
+    override suspend fun playQueue(tracks: List<Track>, startIndex: Int) {
+        playerControllerManager.playQueue(tracks, startIndex)
+    }
+
+    override fun togglePlayPause() {
+        playerControllerManager.togglePlayPause()
+    }
+
+    override fun seekTo(positionMs: Long) {
+        playerControllerManager.seekTo(positionMs)
+    }
+
+    override fun skipNext() {
+        playerControllerManager.skipNext()
+    }
+
+    override fun skipPrevious() {
+        playerControllerManager.skipPrevious()
+    }
+
+    override fun toggleShuffle() {
+        playerControllerManager.toggleShuffle()
+    }
+
+    override fun cycleRepeatMode() {
+        playerControllerManager.cycleRepeatMode()
+    }
+
+    override suspend fun restoreForUser(userId: String) {
+        playerControllerManager.restoreForUser(userId)
+    }
+
+    override suspend fun stopAndClearOnLogout() {
+        playerControllerManager.stopAndClearOnLogout()
+    }
+}
