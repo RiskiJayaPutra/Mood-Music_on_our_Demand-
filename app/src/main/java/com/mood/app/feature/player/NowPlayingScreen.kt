@@ -142,11 +142,11 @@ fun NowPlayingScreen(
             }
         } else {
             BoxWithConstraints(modifier = Modifier.fillMaxSize()) {
-                val isLandscape = maxWidth > maxHeight && maxWidth >= 480.dp
+                val isLandscape = maxWidth > maxHeight && maxWidth >= 600.dp
                 val isCompactHeight = maxHeight < 560.dp
 
                 if (isLandscape) {
-                    val artworkSize = (maxHeight - 88.dp).coerceIn(140.dp, 280.dp)
+                    val artworkSize = minOf(maxHeight - 88.dp, maxWidth - 340.dp).coerceIn(120.dp, 280.dp)
                     Column(
                         modifier = Modifier
                             .fillMaxSize()

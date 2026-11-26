@@ -28,3 +28,10 @@ Implemented MOOD V1's persistent playback controls, full-screen Now Playing scre
 3. **Verification after fixes**:
    - `.\gradlew.bat :app:testDebugUnitTest --tests "com.mood.app.feature.player.PlayerViewModelTest" --console=plain` -> `BUILD SUCCESSFUL` (5/5 passed).
    - `.\gradlew.bat :app:testDebugUnitTest :app:assembleDebug --console=plain` -> `BUILD SUCCESSFUL` (all 60 unit tests pass with 0 failures/errors/skipped; `app-debug.apk` built cleanly).
+
+## Fix Round 2
+1. **Landscape horizontal space reservation (`NowPlayingScreen.kt`)**:
+   - Raised the side-by-side landscape threshold from `maxWidth >= 480.dp` to `maxWidth >= 600.dp` (falling back to the scrollable compact vertical layout below `600.dp`).
+   - Bounded `artworkSize` in landscape to `minOf(maxHeight - 88.dp, maxWidth - 340.dp).coerceIn(120.dp, 280.dp)` so `NowPlayingControlsSection` always receives at least `268.dp` width (`600 - 48 (padding) - 24 (gap) - 260`).
+2. **Verification after fix**:
+   - `.\gradlew.bat :app:testDebugUnitTest :app:assembleDebug --console=plain` -> `BUILD SUCCESSFUL` (all 60 unit tests pass with 0 failures/errors/skipped; `app-debug.apk` built cleanly).
