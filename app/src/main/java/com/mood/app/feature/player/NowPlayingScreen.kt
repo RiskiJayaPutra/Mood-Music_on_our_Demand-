@@ -1,0 +1,660 @@
+package com.mood.app.feature.player
+
+import androidx.compose.foundation.background
+import androidx.compose.foundation.interaction.MutableInteractionSource
+import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.aspectRatio
+import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.navigationBarsPadding
+import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.layout.statusBarsPadding
+import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.layout.widthIn
+import androidx.compose.foundation.shape.CircleShape
+import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.automirrored.rounded.PlaylistAdd
+import androidx.compose.material.icons.automirrored.rounded.QueueMusic
+import androidx.compose.material.icons.rounded.Block
+import androidx.compose.material.icons.rounded.CheckCircle
+import androidx.compose.material.icons.rounded.Download
+import androidx.compose.material.icons.rounded.Favorite
+import androidx.compose.material.icons.rounded.FavoriteBorder
+import androidx.compose.material.icons.rounded.KeyboardArrowDown
+import androidx.compose.material.icons.rounded.MusicNote
+import androidx.compose.material.icons.rounded.Pause
+import androidx.compose.material.icons.rounded.PlayArrow
+import androidx.compose.material.icons.rounded.Repeat
+import androidx.compose.material.icons.rounded.RepeatOne
+import androidx.compose.material.icons.rounded.Shuffle
+import androidx.compose.material.icons.rounded.SkipNext
+import androidx.compose.material.icons.rounded.SkipPrevious
+import androidx.compose.material3.CircularProgressIndicator
+import androidx.compose.material3.ExperimentalMaterial3Api
+import androidx.compose.material3.FilledIconButton
+import androidx.compose.material3.Icon
+import androidx.compose.material3.IconButton
+import androidx.compose.material3.IconButtonDefaults
+import androidx.compose.material3.LocalMinimumInteractiveComponentSize
+import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.Slider
+import androidx.compose.material3.SliderDefaults
+import androidx.compose.material3.Surface
+import androidx.compose.material3.Text
+import androidx.compose.runtime.Composable
+import androidx.compose.runtime.CompositionLocalProvider
+import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableFloatStateOf
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.setValue
+import androidx.compose.ui.Alignment
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.clip
+import androidx.compose.ui.draw.shadow
+import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.layout.ContentScale
+import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.text.style.TextAlign
+import androidx.compose.ui.text.style.TextOverflow
+import androidx.compose.ui.unit.Dp
+import androidx.compose.ui.unit.DpSize
+import androidx.compose.ui.unit.dp
+import androidx.lifecycle.compose.collectAsStateWithLifecycle
+import coil3.compose.SubcomposeAsyncImage
+import coil3.request.ImageRequest
+import coil3.request.crossfade
+import com.mood.app.domain.model.DownloadState
+import com.mood.app.domain.model.RepeatMode
+import com.mood.app.ui.components.AddToPlaylistSheet
+import com.mood.app.ui.components.MoodEmptyState
+import com.mood.app.ui.theme.LocalMoodSemanticColors
+import com.mood.app.ui.theme.MoodColors
+import java.util.Locale
+import kotlin.math.roundToLong
+
+/**
+ * Full-screen Now Playing route with dynamic artwork-derived palette, non-snapping scrubber,
+ * transport controls, download/like/playlist actions, and active queue bottom sheet.
+ */
+@OptIn(ExperimentalMaterial3Api::class)
+@Composable
+fun NowPlayingScreen(
+    viewModel: PlayerViewModel,
+    onBack: () -> Unit,
+    modifier: Modifier = Modifier,
+) {
+    val uiState by viewModel.uiState.collectAsStateWithLifecycle()
+    val track = uiState.currentTrack
+    val paletteColors = rememberAnimatedArtworkPalette(
+        artworkUrl = track?.artworkUrl,
+        fallbackAccent = MaterialTheme.colorScheme.primary,
+    )
+
+    var showQueueSheet by remember { mutableStateOf(false) }
+    var showAddToPlaylistSheet by remember { mutableStateOf(false) }
+
+    val backgroundBrush = remember(paletteColors.backgroundTint) {
+        smoothVerticalGradientBrush(
+            from = paletteColors.backgroundTint,
+            to = MoodColors.Background,
+        )
+    }
+
+    Box(
+        modifier = modifier
+            .fillMaxSize()
+            .background(backgroundBrush)
+            .statusBarsPadding()
+            .navigationBarsPadding(),
+    ) {
+        if (track == null) {
+            Column(modifier = Modifier.fillMaxSize()) {
+                NowPlayingTopBar(
+                    subtitle = "Queue",
+                    onBack = onBack,
+                    onOpenQueue = null,
+                )
+                Box(
+                    modifier = Modifier.fillMaxSize(),
+                    contentAlignment = Alignment.Center,
+                ) {
+                    MoodEmptyState(
+                        title = "Nothing playing right now",
+                        subtitle = "Pick a song from Home, Search, or Library to start listening.",
+                        actionLabel = "Browse music",
+                        onAction = onBack,
+                    )
+                }
+            }
+        } else {
+            Column(
+                modifier = Modifier
+                    .fillMaxSize()
+                    .padding(horizontal = 24.dp),
+                horizontalAlignment = Alignment.CenterHorizontally,
+            ) {
+                NowPlayingTopBar(
+                    subtitle = track.albumName.ifBlank { "Now Playing" },
+                    onBack = onBack,
+                    onOpenQueue = { showQueueSheet = true },
+                    modifier = Modifier.padding(horizontal = 0.dp),
+                )
+
+                Spacer(modifier = Modifier.weight(0.6f))
+
+                NowPlayingArtwork(
+                    artworkUrl = track.artworkUrl,
+                    title = track.title,
+                    modifier = Modifier
+                        .widthIn(max = 360.dp)
+                        .fillMaxWidth()
+                        .aspectRatio(1f),
+                )
+
+                Spacer(modifier = Modifier.weight(0.6f))
+
+                TrackHeaderRow(
+                    title = track.title,
+                    artistName = track.artistName,
+                    isLiked = uiState.isLiked,
+                    onToggleLike = viewModel::onToggleLike,
+                )
+
+                Spacer(modifier = Modifier.height(16.dp))
+
+                PlaybackScrubber(
+                    positionMs = uiState.displayPositionMs,
+                    durationMs = uiState.durationMs,
+                    accentColor = paletteColors.accent,
+                    onScrubChange = viewModel::onScrubChange,
+                    onScrubCommit = viewModel::onScrubCommit,
+                )
+
+                Spacer(modifier = Modifier.height(12.dp))
+
+                TransportControlsRow(
+                    isPlaying = uiState.isPlaying,
+                    isBuffering = uiState.isBuffering,
+                    shuffleEnabled = uiState.shuffleEnabled,
+                    repeatMode = uiState.repeatMode,
+                    accentColor = paletteColors.accent,
+                    onToggleShuffle = viewModel::toggleShuffle,
+                    onSkipPrevious = viewModel::skipPrevious,
+                    onTogglePlayPause = viewModel::togglePlayPause,
+                    onSkipNext = viewModel::skipNext,
+                    onCycleRepeat = viewModel::cycleRepeatMode,
+                )
+
+                Spacer(modifier = Modifier.height(18.dp))
+
+                SecondaryActionsRow(
+                    trackTitle = track.title,
+                    isDownloadAllowed = track.isDownloadAllowed,
+                    downloadState = uiState.downloadState,
+                    queueCount = uiState.queue.size,
+                    accentColor = paletteColors.accent,
+                    onDownloadClick = viewModel::onDownloadClick,
+                    onAddToPlaylistClick = { showAddToPlaylistSheet = true },
+                    onOpenQueueClick = { showQueueSheet = true },
+                )
+
+                Spacer(modifier = Modifier.height(16.dp))
+            }
+        }
+    }
+
+    if (showQueueSheet) {
+        QueueBottomSheet(
+            queue = uiState.queue,
+            currentIndex = uiState.currentIndex,
+            isPlaying = uiState.isPlaying,
+            accentColor = paletteColors.accent,
+            onSelectIndex = { index -> viewModel.onJumpToQueueIndex(index) },
+            onDismiss = { showQueueSheet = false },
+        )
+    }
+
+    if (showAddToPlaylistSheet && track != null) {
+        AddToPlaylistSheet(
+            track = track,
+            playlists = uiState.userPlaylists,
+            onSelectPlaylist = { playlist -> viewModel.onAddToPlaylist(playlist.id) },
+            onDismiss = { showAddToPlaylistSheet = false },
+        )
+    }
+}
+
+@Composable
+private fun NowPlayingTopBar(
+    subtitle: String,
+    onBack: () -> Unit,
+    onOpenQueue: (() -> Unit)?,
+    modifier: Modifier = Modifier,
+) {
+    Row(
+        modifier = modifier
+            .fillMaxWidth()
+            .padding(vertical = 8.dp),
+        verticalAlignment = Alignment.CenterVertically,
+    ) {
+        IconButton(onClick = onBack) {
+            Icon(
+                imageVector = Icons.Rounded.KeyboardArrowDown,
+                contentDescription = "Collapse Now Playing",
+                tint = MoodColors.TextPrimary,
+                modifier = Modifier.size(30.dp),
+            )
+        }
+
+        Column(
+            modifier = Modifier.weight(1f),
+            horizontalAlignment = Alignment.CenterHorizontally,
+        ) {
+            Text(
+                text = "PLAYING FROM",
+                style = MaterialTheme.typography.labelSmall,
+                color = MoodColors.TextSecondary,
+            )
+            Text(
+                text = subtitle,
+                style = MaterialTheme.typography.labelLarge,
+                color = MoodColors.TextPrimary,
+                maxLines = 1,
+                overflow = TextOverflow.Ellipsis,
+                textAlign = TextAlign.Center,
+            )
+        }
+
+        if (onOpenQueue != null) {
+            IconButton(onClick = onOpenQueue) {
+                Icon(
+                    imageVector = Icons.AutoMirrored.Rounded.QueueMusic,
+                    contentDescription = "Open queue",
+                    tint = MoodColors.TextPrimary,
+                )
+            }
+        } else {
+            Spacer(modifier = Modifier.width(48.dp))
+        }
+    }
+}
+
+@Composable
+private fun NowPlayingArtwork(
+    artworkUrl: String?,
+    title: String,
+    modifier: Modifier = Modifier,
+) {
+    val context = LocalContext.current
+    val shape = RoundedCornerShape(20.dp)
+    Surface(
+        modifier = modifier.shadow(elevation = 16.dp, shape = shape),
+        shape = shape,
+        color = MoodColors.SurfaceVariant,
+    ) {
+        if (artworkUrl.isNullOrBlank()) {
+            NowPlayingArtworkPlaceholder()
+        } else {
+            SubcomposeAsyncImage(
+                model = ImageRequest.Builder(context)
+                    .data(artworkUrl)
+                    .crossfade(true)
+                    .build(),
+                contentDescription = "$title album artwork",
+                contentScale = ContentScale.Crop,
+                modifier = Modifier
+                    .fillMaxSize()
+                    .clip(shape),
+                loading = { NowPlayingArtworkPlaceholder() },
+                error = { NowPlayingArtworkPlaceholder() },
+            )
+        }
+    }
+}
+
+@Composable
+private fun NowPlayingArtworkPlaceholder() {
+    Box(
+        modifier = Modifier
+            .fillMaxSize()
+            .background(MoodColors.SurfaceVariant),
+        contentAlignment = Alignment.Center,
+    ) {
+        Icon(
+            imageVector = Icons.Rounded.MusicNote,
+            contentDescription = null,
+            tint = MoodColors.TextSecondary,
+            modifier = Modifier.size(72.dp),
+        )
+    }
+}
+
+@Composable
+private fun TrackHeaderRow(
+    title: String,
+    artistName: String,
+    isLiked: Boolean,
+    onToggleLike: () -> Unit,
+) {
+    val semanticColors = LocalMoodSemanticColors.current
+    Row(
+        modifier = Modifier.fillMaxWidth(),
+        verticalAlignment = Alignment.CenterVertically,
+    ) {
+        Column(
+            modifier = Modifier.weight(1f),
+            verticalArrangement = Arrangement.spacedBy(4.dp),
+        ) {
+            Text(
+                text = title,
+                style = MaterialTheme.typography.headlineMedium,
+                color = MoodColors.TextPrimary,
+                maxLines = 1,
+                overflow = TextOverflow.Ellipsis,
+            )
+            Text(
+                text = artistName,
+                style = MaterialTheme.typography.bodyLarge,
+                color = MoodColors.TextSecondary,
+                maxLines = 1,
+                overflow = TextOverflow.Ellipsis,
+            )
+        }
+
+        IconButton(onClick = onToggleLike) {
+            Icon(
+                imageVector = if (isLiked) Icons.Rounded.Favorite else Icons.Rounded.FavoriteBorder,
+                contentDescription = if (isLiked) "Unlike $title" else "Like $title",
+                tint = if (isLiked) semanticColors.likedHeart else MoodColors.TextSecondary,
+                modifier = Modifier.size(28.dp),
+            )
+        }
+    }
+}
+
+@OptIn(ExperimentalMaterial3Api::class)
+@Composable
+private fun PlaybackScrubber(
+    positionMs: Long,
+    durationMs: Long,
+    accentColor: Color,
+    onScrubChange: (Long) -> Unit,
+    onScrubCommit: (Long) -> Unit,
+) {
+    val safeDurationMs = durationMs.coerceAtLeast(1L)
+    var isSliding by remember { mutableStateOf(false) }
+    var sliderFraction by remember { mutableFloatStateOf(0f) }
+
+    LaunchedEffect(positionMs, safeDurationMs, isSliding) {
+        if (!isSliding) {
+            sliderFraction = (positionMs.toFloat() / safeDurationMs.toFloat()).coerceIn(0f, 1f)
+        }
+    }
+
+    val displayedPositionMs = if (isSliding) {
+        (sliderFraction * safeDurationMs).roundToLong().coerceIn(0L, safeDurationMs)
+    } else {
+        positionMs.coerceIn(0L, safeDurationMs)
+    }
+
+    val thumbInteractionSource = remember { MutableInteractionSource() }
+
+    Column(modifier = Modifier.fillMaxWidth()) {
+        CompositionLocalProvider(LocalMinimumInteractiveComponentSize provides Dp.Unspecified) {
+            Slider(
+                value = sliderFraction,
+                onValueChange = { fraction ->
+                    val clamped = fraction.coerceIn(0f, 1f)
+                    isSliding = true
+                    sliderFraction = clamped
+                    onScrubChange((clamped * safeDurationMs).roundToLong())
+                },
+                onValueChangeFinished = {
+                    val targetMs = (sliderFraction * safeDurationMs).roundToLong()
+                    isSliding = false
+                    onScrubCommit(targetMs)
+                },
+                modifier = Modifier.fillMaxWidth(),
+                interactionSource = thumbInteractionSource,
+                colors = SliderDefaults.colors(
+                    thumbColor = MoodColors.TextPrimary,
+                    activeTrackColor = accentColor,
+                    inactiveTrackColor = MoodColors.TextPrimary.copy(alpha = 0.22f),
+                ),
+                track = { sliderState ->
+                    SliderDefaults.Track(
+                        modifier = Modifier.height(4.dp),
+                        sliderState = sliderState,
+                        colors = SliderDefaults.colors(
+                            activeTrackColor = accentColor,
+                            inactiveTrackColor = MoodColors.TextPrimary.copy(alpha = 0.22f),
+                        ),
+                        thumbTrackGapSize = 0.dp,
+                        drawTick = { _, _ -> },
+                        drawStopIndicator = null,
+                    )
+                },
+                thumb = {
+                    SliderDefaults.Thumb(
+                        modifier = Modifier
+                            .height(22.dp)
+                            .width(12.dp)
+                            .padding(vertical = 5.dp),
+                        thumbSize = DpSize(12.dp, 12.dp),
+                        interactionSource = thumbInteractionSource,
+                        colors = SliderDefaults.colors(thumbColor = MoodColors.TextPrimary),
+                    )
+                },
+            )
+        }
+
+        Spacer(modifier = Modifier.height(2.dp))
+
+        Row(
+            modifier = Modifier.fillMaxWidth(),
+            horizontalArrangement = Arrangement.SpaceBetween,
+        ) {
+            Text(
+                text = formatPlaybackMillis(displayedPositionMs),
+                style = MaterialTheme.typography.labelSmall,
+                color = MoodColors.TextSecondary,
+            )
+            Text(
+                text = formatPlaybackMillis(durationMs.coerceAtLeast(0L)),
+                style = MaterialTheme.typography.labelSmall,
+                color = MoodColors.TextSecondary,
+            )
+        }
+    }
+}
+
+@Composable
+private fun TransportControlsRow(
+    isPlaying: Boolean,
+    isBuffering: Boolean,
+    shuffleEnabled: Boolean,
+    repeatMode: RepeatMode,
+    accentColor: Color,
+    onToggleShuffle: () -> Unit,
+    onSkipPrevious: () -> Unit,
+    onTogglePlayPause: () -> Unit,
+    onSkipNext: () -> Unit,
+    onCycleRepeat: () -> Unit,
+) {
+    Row(
+        modifier = Modifier.fillMaxWidth(),
+        horizontalArrangement = Arrangement.SpaceBetween,
+        verticalAlignment = Alignment.CenterVertically,
+    ) {
+        IconButton(onClick = onToggleShuffle) {
+            Icon(
+                imageVector = Icons.Rounded.Shuffle,
+                contentDescription = if (shuffleEnabled) "Disable shuffle" else "Enable shuffle",
+                tint = if (shuffleEnabled) accentColor else MoodColors.TextSecondary,
+            )
+        }
+
+        IconButton(
+            onClick = onSkipPrevious,
+            modifier = Modifier.size(48.dp),
+        ) {
+            Icon(
+                imageVector = Icons.Rounded.SkipPrevious,
+                contentDescription = "Previous track",
+                tint = MoodColors.TextPrimary,
+                modifier = Modifier.size(34.dp),
+            )
+        }
+
+        FilledIconButton(
+            onClick = onTogglePlayPause,
+            modifier = Modifier.size(68.dp),
+            shape = CircleShape,
+            colors = IconButtonDefaults.filledIconButtonColors(
+                containerColor = MoodColors.TextPrimary,
+                contentColor = MoodColors.Background,
+            ),
+        ) {
+            if (isBuffering) {
+                CircularProgressIndicator(
+                    modifier = Modifier.size(26.dp),
+                    strokeWidth = 2.8.dp,
+                    color = MoodColors.Background,
+                )
+            } else {
+                Icon(
+                    imageVector = if (isPlaying) Icons.Rounded.Pause else Icons.Rounded.PlayArrow,
+                    contentDescription = if (isPlaying) "Pause" else "Play",
+                    modifier = Modifier.size(36.dp),
+                )
+            }
+        }
+
+        IconButton(
+            onClick = onSkipNext,
+            modifier = Modifier.size(48.dp),
+        ) {
+            Icon(
+                imageVector = Icons.Rounded.SkipNext,
+                contentDescription = "Next track",
+                tint = MoodColors.TextPrimary,
+                modifier = Modifier.size(34.dp),
+            )
+        }
+
+        IconButton(onClick = onCycleRepeat) {
+            val repeatIcon = if (repeatMode == RepeatMode.ONE) {
+                Icons.Rounded.RepeatOne
+            } else {
+                Icons.Rounded.Repeat
+            }
+            val repeatTint = if (repeatMode == RepeatMode.OFF) {
+                MoodColors.TextSecondary
+            } else {
+                accentColor
+            }
+            Icon(
+                imageVector = repeatIcon,
+                contentDescription = "Repeat mode: ${repeatMode.name}",
+                tint = repeatTint,
+            )
+        }
+    }
+}
+
+@Composable
+private fun SecondaryActionsRow(
+    trackTitle: String,
+    isDownloadAllowed: Boolean,
+    downloadState: DownloadState,
+    queueCount: Int,
+    accentColor: Color,
+    onDownloadClick: () -> Unit,
+    onAddToPlaylistClick: () -> Unit,
+    onOpenQueueClick: () -> Unit,
+) {
+    Row(
+        modifier = Modifier.fillMaxWidth(),
+        horizontalArrangement = Arrangement.SpaceEvenly,
+        verticalAlignment = Alignment.CenterVertically,
+    ) {
+        IconButton(onClick = onDownloadClick) {
+            when {
+                !isDownloadAllowed -> {
+                    Icon(
+                        imageVector = Icons.Rounded.Block,
+                        contentDescription = "Download unavailable for $trackTitle",
+                        tint = MoodColors.TextSecondary.copy(alpha = 0.45f),
+                    )
+                }
+                downloadState is DownloadState.Completed -> {
+                    Icon(
+                        imageVector = Icons.Rounded.CheckCircle,
+                        contentDescription = "Remove offline download for $trackTitle",
+                        tint = accentColor,
+                    )
+                }
+                downloadState is DownloadState.Queued || downloadState is DownloadState.Downloading -> {
+                    val progress = when (downloadState) {
+                        is DownloadState.Downloading -> downloadState.progress.coerceIn(0f, 1f)
+                        is DownloadState.Queued -> downloadState.progress.coerceIn(0f, 1f)
+                    }
+                    if (progress > 0f) {
+                        CircularProgressIndicator(
+                            progress = { progress },
+                            modifier = Modifier.size(22.dp),
+                            strokeWidth = 2.4.dp,
+                            color = accentColor,
+                        )
+                    } else {
+                        CircularProgressIndicator(
+                            modifier = Modifier.size(22.dp),
+                            strokeWidth = 2.4.dp,
+                            color = accentColor,
+                        )
+                    }
+                }
+                else -> {
+                    Icon(
+                        imageVector = Icons.Rounded.Download,
+                        contentDescription = "Download $trackTitle",
+                        tint = MoodColors.TextSecondary,
+                    )
+                }
+            }
+        }
+
+        IconButton(onClick = onAddToPlaylistClick) {
+            Icon(
+                imageVector = Icons.AutoMirrored.Rounded.PlaylistAdd,
+                contentDescription = "Add $trackTitle to playlist",
+                tint = MoodColors.TextSecondary,
+            )
+        }
+
+        IconButton(onClick = onOpenQueueClick) {
+            Icon(
+                imageVector = Icons.AutoMirrored.Rounded.QueueMusic,
+                contentDescription = "View queue ($queueCount tracks)",
+                tint = MoodColors.TextSecondary,
+            )
+        }
+    }
+}
+
+/** Formats milliseconds cleanly as `m:ss` with [Locale.US]. */
+internal fun formatPlaybackMillis(millis: Long): String {
+    val totalSeconds = (millis.coerceAtLeast(0L) / 1000L)
+    val minutes = totalSeconds / 60L
+    val seconds = totalSeconds % 60L
+    return String.format(Locale.US, "%d:%02d", minutes, seconds)
+}

@@ -6,8 +6,14 @@ import androidx.activity.ComponentActivity
 import androidx.activity.SystemBarStyle
 import androidx.activity.compose.setContent
 import androidx.activity.enableEdgeToEdge
+import androidx.compose.animation.AnimatedVisibility
+import androidx.compose.animation.fadeIn
+import androidx.compose.animation.fadeOut
+import androidx.compose.animation.slideInVertically
+import androidx.compose.animation.slideOutVertically
 import androidx.compose.material3.SnackbarHostState
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.key
 import androidx.compose.runtime.remember
@@ -24,10 +30,14 @@ import com.mood.app.domain.repository.AuthRepository
 import com.mood.app.domain.repository.LibraryRepository
 import com.mood.app.domain.repository.PlayerRepository
 import com.mood.app.feature.auth.AuthScreen
+import com.mood.app.feature.player.MiniPlayerBar
+import com.mood.app.feature.player.NowPlayingScreen
+import com.mood.app.feature.player.PlayerViewModel
 import com.mood.app.ui.navigation.MainScaffold
 import com.mood.app.ui.navigation.MoodNavHost
 import com.mood.app.ui.navigation.MoodRoute
 import com.mood.app.ui.navigation.navigateToBottomTab
+import com.mood.app.ui.permissions.NotificationPermissionEffect
 import com.mood.app.ui.theme.MoodTheme
 import com.mood.app.ui.theme.accentColor
 import dagger.hilt.android.AndroidEntryPoint
@@ -115,18 +125,60 @@ private fun AuthGate(
             val backStackEntry by navController.currentBackStackEntryAsState()
             val currentDestination = backStackEntry?.destination
             val isNowPlaying = currentDestination?.hasRoute(MoodRoute.NowPlaying::class) == true
+            val playerViewModel: PlayerViewModel = hiltViewModel()
+            val playerUiState by playerViewModel.uiState.collectAsStateWithLifecycle()
+
+            LaunchedEffect(playerViewModel) {
+                playerViewModel.events.collect { message ->
+                    snackbarHostState.currentSnackbarData?.dismiss()
+                    snackbarHostState.showSnackbar(message)
+                }
+            }
+
+            NotificationPermissionEffect(
+                shouldRequest = playerUiState.isPlaying || playerUiState.hasActiveDownload,
+            )
 
             MainScaffold(
                 currentDestination = currentDestination,
                 onNavigateToTab = { route -> navController.navigateToBottomTab(route) },
                 snackbarHostState = snackbarHostState,
                 showBottomBar = !isNowPlaying,
+                miniPlayerContent = {
+                    AnimatedVisibility(
+                        visible = playerUiState.currentTrack != null && !isNowPlaying,
+                        enter = slideInVertically(initialOffsetY = { it }) + fadeIn(),
+                        exit = slideOutVertically(targetOffsetY = { it }) + fadeOut(),
+                    ) {
+                        MiniPlayerBar(
+                            uiState = playerUiState,
+                            onOpenNowPlaying = {
+                                navController.navigate(MoodRoute.NowPlaying) {
+                                    launchSingleTop = true
+                                }
+                            },
+                            onTogglePlayPause = playerViewModel::togglePlayPause,
+                            onSkipNext = playerViewModel::skipNext,
+                        )
+                    }
+                },
             ) { innerPadding ->
                 MoodNavHost(
                     navController = navController,
                     innerPadding = innerPadding,
                     snackbarHostState = snackbarHostState,
                     onMoodChanged = onMoodChanged,
+                    onOpenNowPlaying = {
+                        navController.navigate(MoodRoute.NowPlaying) {
+                            launchSingleTop = true
+                        }
+                    },
+                    nowPlayingContent = { onBack ->
+                        NowPlayingScreen(
+                            viewModel = playerViewModel,
+                            onBack = onBack,
+                        )
+                    },
                 )
             }
         }

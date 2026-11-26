@@ -3,6 +3,8 @@ package com.mood.app.ui.navigation
 import androidx.compose.animation.core.tween
 import androidx.compose.animation.fadeIn
 import androidx.compose.animation.fadeOut
+import androidx.compose.animation.slideInVertically
+import androidx.compose.animation.slideOutVertically
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.consumeWindowInsets
 import androidx.compose.foundation.layout.fillMaxSize
@@ -10,6 +12,7 @@ import androidx.compose.material3.SnackbarHostState
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.ui.Modifier
+import androidx.hilt.navigation.compose.hiltViewModel
 import androidx.navigation.NavGraph.Companion.findStartDestination
 import androidx.navigation.NavHostController
 import androidx.navigation.compose.NavHost
@@ -19,6 +22,7 @@ import com.mood.app.domain.model.MoodCategory
 import com.mood.app.feature.home.HomeScreen
 import com.mood.app.feature.library.LibraryScreen
 import com.mood.app.feature.library.PlaylistDetailScreen
+import com.mood.app.feature.player.NowPlayingScreen
 import com.mood.app.feature.search.SearchScreen
 import kotlinx.coroutines.launch
 
@@ -99,8 +103,31 @@ fun MoodNavHost(
             )
         }
 
-        composable<MoodRoute.NowPlaying> {
-            nowPlayingContent?.invoke { navController.popBackStack() }
+        composable<MoodRoute.NowPlaying>(
+            enterTransition = {
+                slideInVertically(
+                    animationSpec = tween(280),
+                    initialOffsetY = { it },
+                ) + fadeIn(animationSpec = tween(200))
+            },
+            exitTransition = { fadeOut(animationSpec = tween(180)) },
+            popEnterTransition = { fadeIn(animationSpec = tween(180)) },
+            popExitTransition = {
+                slideOutVertically(
+                    animationSpec = tween(240),
+                    targetOffsetY = { it },
+                ) + fadeOut(animationSpec = tween(200))
+            },
+        ) {
+            val onBack: () -> Unit = { navController.popBackStack() }
+            if (nowPlayingContent != null) {
+                nowPlayingContent(onBack)
+            } else {
+                NowPlayingScreen(
+                    viewModel = hiltViewModel(),
+                    onBack = onBack,
+                )
+            }
         }
     }
 }
