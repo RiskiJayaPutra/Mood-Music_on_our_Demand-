@@ -1,21 +1,34 @@
 package com.mood.app.media
 
 import android.content.Context
+import android.net.Uri
 import androidx.annotation.OptIn
+import androidx.media3.common.C
 import androidx.media3.common.util.UnstableApi
+import androidx.media3.exoplayer.offline.Download
+import androidx.media3.exoplayer.offline.DownloadCursor
+import androidx.media3.exoplayer.offline.DownloadIndex
+import androidx.media3.exoplayer.offline.DownloadManager
+import androidx.media3.exoplayer.offline.DownloadProgress
 import androidx.media3.exoplayer.offline.DownloadRequest
 import androidx.room.Room
 import androidx.test.core.app.ApplicationProvider
 import com.mood.app.data.local.db.DownloadOwnershipDao
 import com.mood.app.data.local.db.MoodDatabase
+import com.mood.app.data.local.db.UserDownloadEntity
+import com.mood.app.data.local.db.toSnapshotJson
 import com.mood.app.data.repository.DownloadRepositoryImpl
 import com.mood.app.domain.model.AppError
 import com.mood.app.domain.model.DownloadState
 import com.mood.app.domain.model.Track
 import com.mood.app.media.download.DownloadCommandDispatcher
 import com.mood.app.media.download.DownloadTracker
+import io.mockk.every
+import io.mockk.mockk
+import io.mockk.verify
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.first
+import kotlinx.coroutines.test.StandardTestDispatcher
 import kotlinx.coroutines.test.runTest
 import kotlinx.serialization.json.Json
 import org.junit.After
@@ -116,6 +129,35 @@ class DownloadRepositoryImplTest {
     }
 
     @Test
+    fun enqueueDownload_whenDispatcherThrows_rollsBackNewOwnershipRowAndRestoresExistingRow() = runTest {
+        val newTrack = sampleTrack(id = "track-fail-new", isDownloadAllowed = true)
+        fakeDispatcher.enqueueFailure = IllegalStateException("Foreground service start not allowed")
+
+        val failedNewResult = repository.enqueueDownload("user-a", newTrack)
+
+        assertTrue(failedNewResult.isFailure)
+        assertTrue(failedNewResult.exceptionOrNull() is AppError.UnknownError)
+        assertTrue(downloadOwnershipDao.observeUserDownloads("user-a").first().isEmpty())
+        assertEquals(0, downloadOwnershipDao.countOwnersForTrack(newTrack.id))
+
+        val existingTrack = sampleTrack(id = "track-existing", title = "Original Title", isDownloadAllowed = true)
+        val originalEntity = UserDownloadEntity(
+            userId = "user-a",
+            trackId = existingTrack.id,
+            trackSnapshotJson = existingTrack.toSnapshotJson(json),
+            createdAt = 1234L,
+        )
+        downloadOwnershipDao.upsertUserDownload(originalEntity)
+
+        val updatedAttempt = existingTrack.copy(title = "Updated Attempt")
+        val failedExistingResult = repository.enqueueDownload("user-a", updatedAttempt)
+
+        assertTrue(failedExistingResult.isFailure)
+        val restored = downloadOwnershipDao.getUserDownload("user-a", existingTrack.id)
+        assertEquals(originalEntity, restored)
+    }
+
+    @Test
     fun removeDownload_whenSecondUserStillOwnsTrack_keepsMedia3DownloadAndRemovesOnlyCurrentUserRow() = runTest {
         val sharedTrack = sampleTrack(
             id = "shared-1",
@@ -199,6 +241,162 @@ class DownloadRepositoryImplTest {
         assertTrue(userBDownloadedTracks.isEmpty())
     }
 
+    @Test
+    fun mapToDownloadState_mapsAllMedia3DownloadStatesAndPercentageSentinel() {
+        assertEquals(
+            DownloadState.Queued(0f),
+            DownloadTracker.mapToDownloadState(
+                media3Download("t-queued-unset", Download.STATE_QUEUED, C.PERCENTAGE_UNSET.toFloat()),
+            ),
+        )
+        assertEquals(
+            DownloadState.Queued(0.25f),
+            DownloadTracker.mapToDownloadState(
+                media3Download("t-stopped", Download.STATE_STOPPED, 25f),
+            ),
+        )
+        assertEquals(
+            DownloadState.Downloading(0f),
+            DownloadTracker.mapToDownloadState(
+                media3Download("t-dl-unset", Download.STATE_DOWNLOADING, C.PERCENTAGE_UNSET.toFloat()),
+            ),
+        )
+        assertEquals(
+            DownloadState.Downloading(0.42f),
+            DownloadTracker.mapToDownloadState(
+                media3Download("t-dl", Download.STATE_DOWNLOADING, 42f),
+            ),
+        )
+        assertEquals(
+            DownloadState.Downloading(0.80f),
+            DownloadTracker.mapToDownloadState(
+                media3Download("t-restarting", Download.STATE_RESTARTING, 80f),
+            ),
+        )
+        assertEquals(
+            DownloadState.Completed,
+            DownloadTracker.mapToDownloadState(
+                media3Download("t-completed", Download.STATE_COMPLETED, 100f),
+            ),
+        )
+        assertEquals(
+            DownloadState.Failed("Download failed (code ${Download.FAILURE_REASON_UNKNOWN})"),
+            DownloadTracker.mapToDownloadState(
+                media3Download(
+                    id = "t-failed-unknown",
+                    state = Download.STATE_FAILED,
+                    percent = 10f,
+                    failureReason = Download.FAILURE_REASON_UNKNOWN,
+                ),
+            ),
+        )
+        assertEquals(
+            DownloadState.NotDownloaded,
+            DownloadTracker.mapToDownloadState(
+                media3Download("t-removing", Download.STATE_REMOVING, 50f),
+            ),
+        )
+    }
+
+    @Test
+    fun downloadTrackerListener_andAsyncDownloadIndexRefresh_updateStatesFlow() = runTest {
+        val ioDispatcher = StandardTestDispatcher(testScheduler)
+        val completedDownload = media3Download("track-1", Download.STATE_COMPLETED, 100f)
+        val mockCursor = mockk<DownloadCursor>(relaxed = true)
+        every { mockCursor.moveToNext() } returnsMany listOf(true, false)
+        every { mockCursor.download } returns completedDownload
+
+        val mockIndex = mockk<DownloadIndex>()
+        every { mockIndex.getDownloads() } returns mockCursor
+
+        val mockDownloadManager = mockk<DownloadManager>(relaxed = true)
+        every { mockDownloadManager.isInitialized } returns true
+        every { mockDownloadManager.downloadIndex } returns mockIndex
+
+        val states = MutableStateFlow<Map<String, DownloadState>>(emptyMap())
+        val tracker = DownloadTracker(
+            downloadOwnershipDao = downloadOwnershipDao,
+            json = json,
+            statesFlow = states,
+            downloadManager = mockDownloadManager,
+            ioDispatcher = ioDispatcher,
+        )
+
+        // Init must not block synchronously reading DownloadIndex on the caller thread.
+        assertTrue(tracker.downloadStates.value.isEmpty())
+        verify(exactly = 1) { mockDownloadManager.addListener(tracker.downloadManagerListener) }
+
+        testScheduler.advanceUntilIdle()
+        assertEquals(mapOf("track-1" to DownloadState.Completed), tracker.downloadStates.value)
+
+        val downloadingTrack2 = media3Download("track-2", Download.STATE_DOWNLOADING, 60f)
+        tracker.downloadManagerListener.onDownloadChanged(mockDownloadManager, downloadingTrack2, null)
+        assertEquals(
+            mapOf(
+                "track-1" to DownloadState.Completed,
+                "track-2" to DownloadState.Downloading(0.6f),
+            ),
+            tracker.downloadStates.value,
+        )
+
+        val removingTrack2 = media3Download("track-2", Download.STATE_REMOVING, 60f)
+        tracker.downloadManagerListener.onDownloadChanged(mockDownloadManager, removingTrack2, null)
+        assertEquals(mapOf("track-1" to DownloadState.Completed), tracker.downloadStates.value)
+
+        tracker.downloadManagerListener.onDownloadRemoved(mockDownloadManager, completedDownload)
+        assertTrue(tracker.downloadStates.value.isEmpty())
+
+        // Verify uninitialized manager defers index read until onInitialized callback.
+        val lazyCursor = mockk<DownloadCursor>(relaxed = true)
+        every { lazyCursor.moveToNext() } returnsMany listOf(true, false)
+        every { lazyCursor.download } returns completedDownload
+        val lazyIndex = mockk<DownloadIndex>()
+        every { lazyIndex.getDownloads() } returns lazyCursor
+        val uninitializedManager = mockk<DownloadManager>(relaxed = true)
+        every { uninitializedManager.isInitialized } returns false
+        every { uninitializedManager.downloadIndex } returns lazyIndex
+
+        val lazyTracker = DownloadTracker(
+            downloadOwnershipDao = downloadOwnershipDao,
+            json = json,
+            statesFlow = MutableStateFlow(emptyMap()),
+            downloadManager = uninitializedManager,
+            ioDispatcher = ioDispatcher,
+        )
+        testScheduler.advanceUntilIdle()
+        assertTrue(lazyTracker.downloadStates.value.isEmpty())
+        verify(exactly = 0) { lazyIndex.getDownloads() }
+
+        lazyTracker.downloadManagerListener.onInitialized(uninitializedManager)
+        testScheduler.advanceUntilIdle()
+        assertEquals(mapOf("track-1" to DownloadState.Completed), lazyTracker.downloadStates.value)
+    }
+
+    private fun media3Download(
+        id: String,
+        state: Int,
+        percent: Float,
+        failureReason: Int = Download.FAILURE_REASON_NONE,
+    ): Download {
+        val request = DownloadRequest.Builder(id, Uri.parse("https://cdn.jamendo.com/download/$id.mp3"))
+            .setCustomCacheKey(id)
+            .build()
+        val progress = DownloadProgress().apply {
+            bytesDownloaded = 1024L
+            percentDownloaded = percent
+        }
+        return Download(
+            request,
+            state,
+            1_000L,
+            2_000L,
+            2048L,
+            Download.STOP_REASON_NONE,
+            failureReason,
+            progress,
+        )
+    }
+
     private fun sampleTrack(
         id: String,
         title: String = "Track $id",
@@ -220,8 +418,10 @@ class DownloadRepositoryImplTest {
     private class FakeDownloadCommandDispatcher : DownloadCommandDispatcher {
         val enqueuedRequests = mutableListOf<DownloadRequest>()
         val removedTrackIds = mutableListOf<String>()
+        var enqueueFailure: Throwable? = null
 
         override fun enqueueDownload(request: DownloadRequest) {
+            enqueueFailure?.let { throw it }
             enqueuedRequests += request
         }
 

@@ -14,6 +14,9 @@ interface DownloadOwnershipDao {
     @Query("SELECT * FROM user_downloads WHERE userId = :userId ORDER BY createdAt DESC")
     fun observeUserDownloads(userId: String): Flow<List<UserDownloadEntity>>
 
+    @Query("SELECT * FROM user_downloads WHERE userId = :userId AND trackId = :trackId LIMIT 1")
+    suspend fun getUserDownload(userId: String, trackId: String): UserDownloadEntity?
+
     @Upsert
     suspend fun upsertUserDownload(entity: UserDownloadEntity)
 

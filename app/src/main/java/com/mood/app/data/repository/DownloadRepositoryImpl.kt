@@ -16,9 +16,11 @@ import com.mood.app.media.download.DownloadTracker
 import javax.inject.Inject
 import javax.inject.Singleton
 import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.NonCancellable
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.sync.Mutex
 import kotlinx.coroutines.sync.withLock
+import kotlinx.coroutines.withContext
 import kotlinx.serialization.json.Json
 
 /**
@@ -52,6 +54,14 @@ class DownloadRepositoryImpl @Inject constructor(
         }
 
         return mutationMutex.withLock {
+            val existingEntity = try {
+                downloadOwnershipDao.getUserDownload(userId, track.id)
+            } catch (e: CancellationException) {
+                throw e
+            } catch (e: Throwable) {
+                return@withLock Result.failure(AppError.UnknownError(e))
+            }
+
             try {
                 downloadOwnershipDao.upsertUserDownload(
                     UserDownloadEntity(
@@ -66,9 +76,19 @@ class DownloadRepositoryImpl @Inject constructor(
                     .build()
                 commandDispatcher.enqueueDownload(request)
                 Result.success(Unit)
-            } catch (e: CancellationException) {
-                throw e
             } catch (e: Throwable) {
+                withContext(NonCancellable) {
+                    runCatching {
+                        if (existingEntity != null) {
+                            downloadOwnershipDao.upsertUserDownload(existingEntity)
+                        } else {
+                            downloadOwnershipDao.deleteUserDownload(userId, track.id)
+                        }
+                    }
+                }
+                if (e is CancellationException) {
+                    throw e
+                }
                 Result.failure(AppError.UnknownError(e))
             }
         }

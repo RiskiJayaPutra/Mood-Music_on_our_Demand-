@@ -1,5 +1,6 @@
 package com.mood.app.media.download
 
+import android.util.Log
 import androidx.annotation.OptIn
 import androidx.media3.common.C
 import androidx.media3.common.util.UnstableApi
@@ -11,12 +12,20 @@ import com.mood.app.domain.model.DownloadState
 import com.mood.app.domain.model.Track
 import javax.inject.Inject
 import javax.inject.Singleton
+import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.CoroutineDispatcher
+import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.flow.combine
+import kotlinx.coroutines.flow.distinctUntilChanged
+import kotlinx.coroutines.flow.map
 import kotlinx.coroutines.flow.update
+import kotlinx.coroutines.launch
 import kotlinx.serialization.json.Json
 
 /**
@@ -30,6 +39,7 @@ class DownloadTracker internal constructor(
     private val json: Json,
     private val statesFlow: MutableStateFlow<Map<String, DownloadState>>,
     downloadManager: DownloadManager?,
+    ioDispatcher: CoroutineDispatcher = Dispatchers.IO,
 ) {
 
     @Inject
@@ -42,13 +52,16 @@ class DownloadTracker internal constructor(
         json = json,
         statesFlow = MutableStateFlow(emptyMap()),
         downloadManager = downloadManager,
+        ioDispatcher = Dispatchers.IO,
     )
+
+    private val scope = CoroutineScope(SupervisorJob() + ioDispatcher)
 
     val downloadStates: StateFlow<Map<String, DownloadState>> = statesFlow.asStateFlow()
 
-    private val downloadManagerListener = object : DownloadManager.Listener {
+    internal val downloadManagerListener = object : DownloadManager.Listener {
         override fun onInitialized(downloadManager: DownloadManager) {
-            refreshFromDownloadIndex(downloadManager)
+            scheduleRefreshFromDownloadIndex(downloadManager)
         }
 
         override fun onDownloadChanged(
@@ -76,8 +89,10 @@ class DownloadTracker internal constructor(
 
     init {
         if (downloadManager != null) {
-            refreshFromDownloadIndex(downloadManager)
             downloadManager.addListener(downloadManagerListener)
+            if (downloadManager.isInitialized) {
+                scheduleRefreshFromDownloadIndex(downloadManager)
+            }
         }
     }
 
@@ -90,35 +105,61 @@ class DownloadTracker internal constructor(
             }
         }
 
-    fun observeDownloadedTracks(userId: String): Flow<List<Track>> =
-        combine(downloadOwnershipDao.observeUserDownloads(userId), statesFlow) { ownedEntities, states ->
+    fun observeDownloadedTracks(userId: String): Flow<List<Track>> {
+        val completedIdsFlow = statesFlow
+            .map { states ->
+                states.mapNotNullTo(hashSetOf()) { (trackId, state) ->
+                    trackId.takeIf { state is DownloadState.Completed }
+                }
+            }
+            .distinctUntilChanged()
+
+        return combine(
+            downloadOwnershipDao.observeUserDownloads(userId),
+            completedIdsFlow,
+        ) { ownedEntities, completedIds ->
             ownedEntities.mapNotNull { entity ->
-                if (states[entity.trackId] is DownloadState.Completed) {
+                if (entity.trackId in completedIds) {
                     runCatching { entity.trackSnapshotJson.toTrack(json) }.getOrNull()
                 } else {
                     null
                 }
             }
         }
+    }
 
-    private fun refreshFromDownloadIndex(downloadManager: DownloadManager) {
-        val loaded = buildMap {
-            runCatching {
-                downloadManager.downloadIndex.getDownloads().use { cursor ->
-                    while (cursor.moveToNext()) {
-                        val download = cursor.download
-                        val mapped = mapToDownloadState(download)
-                        if (mapped != DownloadState.NotDownloaded) {
-                            put(download.request.id, mapped)
+    private fun scheduleRefreshFromDownloadIndex(downloadManager: DownloadManager) {
+        scope.launch {
+            val loaded: Map<String, DownloadState>? = try {
+                val cursor = downloadManager.downloadIndex.getDownloads()
+                try {
+                    buildMap {
+                        while (cursor.moveToNext()) {
+                            val download = cursor.download
+                            val mapped = mapToDownloadState(download)
+                            if (mapped != DownloadState.NotDownloaded) {
+                                put(download.request.id, mapped)
+                            }
                         }
                     }
+                } finally {
+                    cursor.close()
                 }
+            } catch (e: CancellationException) {
+                throw e
+            } catch (e: Throwable) {
+                Log.w(TAG, "Failed to read Media3 DownloadIndex", e)
+                null
+            }
+            if (loaded != null) {
+                statesFlow.update { current -> loaded + current }
             }
         }
-        statesFlow.value = loaded
     }
 
     companion object {
+        private const val TAG = "DownloadTracker"
+
         fun mapToDownloadState(download: Download): DownloadState = when (download.state) {
             Download.STATE_QUEUED,
             Download.STATE_STOPPED -> DownloadState.Queued(
