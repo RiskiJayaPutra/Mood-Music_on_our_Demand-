@@ -22,10 +22,13 @@ import io.mockk.mockk
 import io.mockk.verify
 import kotlinx.coroutines.ExperimentalCoroutinesApi
 import kotlinx.coroutines.flow.MutableStateFlow
+import kotlinx.coroutines.test.advanceTimeBy
 import kotlinx.coroutines.test.advanceUntilIdle
+import kotlinx.coroutines.test.runCurrent
 import kotlinx.coroutines.test.runTest
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
+import org.junit.Assert.assertNull
 import org.junit.Assert.assertTrue
 import org.junit.Before
 import org.junit.Rule
@@ -148,6 +151,48 @@ class PlayerViewModelTest {
         advanceUntilIdle()
         assertFalse(viewModel.uiState.value.isDraggingScrubber)
         verify(exactly = 1) { playerRepository.seekTo(95_000L) }
+    }
+
+    @Test
+    fun playerViewModel_postReleaseSeekRetention_holdsCommittedPositionUntilPlayerCatchesUp() = runTest {
+        val track = sampleTrack(id = "track-1", durationSec = 180)
+        playbackStateFlow.value = PlaybackState(
+            queue = listOf(track),
+            currentIndex = 0,
+            currentTrack = track,
+            isPlaying = true,
+            positionMs = 20_000L,
+            durationMs = 180_000L,
+        )
+
+        val viewModel = createViewModel()
+        runCurrent()
+
+        viewModel.onScrubChange(95_000L)
+        runCurrent()
+        assertEquals(95_000L, viewModel.uiState.value.displayPositionMs)
+
+        // Release finger before playerRepository asynchronously finishes seekTo
+        viewModel.onScrubCommit()
+        runCurrent()
+
+        assertFalse(viewModel.uiState.value.isDraggingScrubber)
+        assertEquals(95_000L, viewModel.uiState.value.pendingSeekTargetMs)
+        assertEquals(95_000L, viewModel.uiState.value.displayPositionMs)
+        verify(exactly = 1) { playerRepository.seekTo(95_000L) }
+
+        // Stale pre-seek tick arrives 300ms later; displayPositionMs must NOT snap back to 20_500L
+        advanceTimeBy(300L)
+        playbackStateFlow.value = playbackStateFlow.value.copy(positionMs = 20_500L)
+        runCurrent()
+        assertEquals(95_000L, viewModel.uiState.value.pendingSeekTargetMs)
+        assertEquals(95_000L, viewModel.uiState.value.displayPositionMs)
+
+        // Player catches up to seeked position -> pendingSeekTargetMs clears cleanly
+        playbackStateFlow.value = playbackStateFlow.value.copy(positionMs = 95_150L)
+        runCurrent()
+        assertNull(viewModel.uiState.value.pendingSeekTargetMs)
+        assertEquals(95_150L, viewModel.uiState.value.displayPositionMs)
     }
 
     @Test

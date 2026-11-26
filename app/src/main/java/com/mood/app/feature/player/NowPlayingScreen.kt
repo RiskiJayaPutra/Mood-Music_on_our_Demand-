@@ -4,6 +4,7 @@ import androidx.compose.foundation.background
 import androidx.compose.foundation.interaction.MutableInteractionSource
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.BoxWithConstraints
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
@@ -17,8 +18,10 @@ import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.statusBarsPadding
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.layout.widthIn
+import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.rounded.PlaylistAdd
 import androidx.compose.material.icons.automirrored.rounded.QueueMusic
@@ -79,7 +82,9 @@ import com.mood.app.ui.components.MoodEmptyState
 import com.mood.app.ui.theme.LocalMoodSemanticColors
 import com.mood.app.ui.theme.MoodColors
 import java.util.Locale
+import kotlin.math.abs
 import kotlin.math.roundToLong
+import kotlinx.coroutines.delay
 
 /**
  * Full-screen Now Playing route with dynamic artwork-derived palette, non-snapping scrubber,
@@ -136,78 +141,141 @@ fun NowPlayingScreen(
                 }
             }
         } else {
-            Column(
-                modifier = Modifier
-                    .fillMaxSize()
-                    .padding(horizontal = 24.dp),
-                horizontalAlignment = Alignment.CenterHorizontally,
-            ) {
-                NowPlayingTopBar(
-                    subtitle = track.albumName.ifBlank { "Now Playing" },
-                    onBack = onBack,
-                    onOpenQueue = { showQueueSheet = true },
-                    modifier = Modifier.padding(horizontal = 0.dp),
-                )
+            BoxWithConstraints(modifier = Modifier.fillMaxSize()) {
+                val isLandscape = maxWidth > maxHeight && maxWidth >= 480.dp
+                val isCompactHeight = maxHeight < 560.dp
 
-                Spacer(modifier = Modifier.weight(0.6f))
-
-                NowPlayingArtwork(
-                    artworkUrl = track.artworkUrl,
-                    title = track.title,
-                    modifier = Modifier
-                        .widthIn(max = 360.dp)
-                        .fillMaxWidth()
-                        .aspectRatio(1f),
-                )
-
-                Spacer(modifier = Modifier.weight(0.6f))
-
-                TrackHeaderRow(
-                    title = track.title,
-                    artistName = track.artistName,
-                    isLiked = uiState.isLiked,
-                    onToggleLike = viewModel::onToggleLike,
-                )
-
-                Spacer(modifier = Modifier.height(16.dp))
-
-                PlaybackScrubber(
-                    positionMs = uiState.displayPositionMs,
-                    durationMs = uiState.durationMs,
-                    accentColor = paletteColors.accent,
-                    onScrubChange = viewModel::onScrubChange,
-                    onScrubCommit = viewModel::onScrubCommit,
-                )
-
-                Spacer(modifier = Modifier.height(12.dp))
-
-                TransportControlsRow(
-                    isPlaying = uiState.isPlaying,
-                    isBuffering = uiState.isBuffering,
-                    shuffleEnabled = uiState.shuffleEnabled,
-                    repeatMode = uiState.repeatMode,
-                    accentColor = paletteColors.accent,
-                    onToggleShuffle = viewModel::toggleShuffle,
-                    onSkipPrevious = viewModel::skipPrevious,
-                    onTogglePlayPause = viewModel::togglePlayPause,
-                    onSkipNext = viewModel::skipNext,
-                    onCycleRepeat = viewModel::cycleRepeatMode,
-                )
-
-                Spacer(modifier = Modifier.height(18.dp))
-
-                SecondaryActionsRow(
-                    trackTitle = track.title,
-                    isDownloadAllowed = track.isDownloadAllowed,
-                    downloadState = uiState.downloadState,
-                    queueCount = uiState.queue.size,
-                    accentColor = paletteColors.accent,
-                    onDownloadClick = viewModel::onDownloadClick,
-                    onAddToPlaylistClick = { showAddToPlaylistSheet = true },
-                    onOpenQueueClick = { showQueueSheet = true },
-                )
-
-                Spacer(modifier = Modifier.height(16.dp))
+                if (isLandscape) {
+                    val artworkSize = (maxHeight - 88.dp).coerceIn(140.dp, 280.dp)
+                    Column(
+                        modifier = Modifier
+                            .fillMaxSize()
+                            .padding(horizontal = 24.dp),
+                    ) {
+                        NowPlayingTopBar(
+                            subtitle = track.albumName.ifBlank { "Now Playing" },
+                            onBack = onBack,
+                            onOpenQueue = { showQueueSheet = true },
+                        )
+                        Row(
+                            modifier = Modifier
+                                .weight(1f)
+                                .fillMaxWidth()
+                                .verticalScroll(rememberScrollState()),
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.spacedBy(24.dp),
+                        ) {
+                            NowPlayingArtwork(
+                                artworkUrl = track.artworkUrl,
+                                title = track.title,
+                                modifier = Modifier.size(artworkSize),
+                            )
+                            Column(
+                                modifier = Modifier
+                                    .weight(1f)
+                                    .padding(vertical = 8.dp),
+                            ) {
+                                NowPlayingControlsSection(
+                                    uiState = uiState,
+                                    accentColor = paletteColors.accent,
+                                    onToggleLike = viewModel::onToggleLike,
+                                    onScrubChange = viewModel::onScrubChange,
+                                    onScrubCommit = viewModel::onScrubCommit,
+                                    onToggleShuffle = viewModel::toggleShuffle,
+                                    onSkipPrevious = viewModel::skipPrevious,
+                                    onTogglePlayPause = viewModel::togglePlayPause,
+                                    onSkipNext = viewModel::skipNext,
+                                    onCycleRepeat = viewModel::cycleRepeatMode,
+                                    onDownloadClick = viewModel::onDownloadClick,
+                                    onAddToPlaylistClick = { showAddToPlaylistSheet = true },
+                                    onOpenQueueClick = { showQueueSheet = true },
+                                )
+                            }
+                        }
+                    }
+                } else if (isCompactHeight) {
+                    Column(
+                        modifier = Modifier
+                            .fillMaxSize()
+                            .verticalScroll(rememberScrollState())
+                            .padding(horizontal = 24.dp),
+                        horizontalAlignment = Alignment.CenterHorizontally,
+                    ) {
+                        NowPlayingTopBar(
+                            subtitle = track.albumName.ifBlank { "Now Playing" },
+                            onBack = onBack,
+                            onOpenQueue = { showQueueSheet = true },
+                        )
+                        Spacer(modifier = Modifier.height(8.dp))
+                        NowPlayingArtwork(
+                            artworkUrl = track.artworkUrl,
+                            title = track.title,
+                            modifier = Modifier.size(180.dp),
+                        )
+                        Spacer(modifier = Modifier.height(16.dp))
+                        NowPlayingControlsSection(
+                            uiState = uiState,
+                            accentColor = paletteColors.accent,
+                            onToggleLike = viewModel::onToggleLike,
+                            onScrubChange = viewModel::onScrubChange,
+                            onScrubCommit = viewModel::onScrubCommit,
+                            onToggleShuffle = viewModel::toggleShuffle,
+                            onSkipPrevious = viewModel::skipPrevious,
+                            onTogglePlayPause = viewModel::togglePlayPause,
+                            onSkipNext = viewModel::skipNext,
+                            onCycleRepeat = viewModel::cycleRepeatMode,
+                            onDownloadClick = viewModel::onDownloadClick,
+                            onAddToPlaylistClick = { showAddToPlaylistSheet = true },
+                            onOpenQueueClick = { showQueueSheet = true },
+                        )
+                        Spacer(modifier = Modifier.height(16.dp))
+                    }
+                } else {
+                    Column(
+                        modifier = Modifier
+                            .fillMaxSize()
+                            .padding(horizontal = 24.dp),
+                        horizontalAlignment = Alignment.CenterHorizontally,
+                    ) {
+                        NowPlayingTopBar(
+                            subtitle = track.albumName.ifBlank { "Now Playing" },
+                            onBack = onBack,
+                            onOpenQueue = { showQueueSheet = true },
+                        )
+                        Spacer(modifier = Modifier.weight(0.5f))
+                        Box(
+                            modifier = Modifier
+                                .weight(1f, fill = false)
+                                .fillMaxWidth(),
+                            contentAlignment = Alignment.Center,
+                        ) {
+                            NowPlayingArtwork(
+                                artworkUrl = track.artworkUrl,
+                                title = track.title,
+                                modifier = Modifier
+                                    .widthIn(max = 360.dp)
+                                    .aspectRatio(1f, matchHeightConstraintsFirst = true),
+                            )
+                        }
+                        Spacer(modifier = Modifier.weight(0.5f))
+                        NowPlayingControlsSection(
+                            uiState = uiState,
+                            accentColor = paletteColors.accent,
+                            onToggleLike = viewModel::onToggleLike,
+                            onScrubChange = viewModel::onScrubChange,
+                            onScrubCommit = viewModel::onScrubCommit,
+                            onToggleShuffle = viewModel::toggleShuffle,
+                            onSkipPrevious = viewModel::skipPrevious,
+                            onTogglePlayPause = viewModel::togglePlayPause,
+                            onSkipNext = viewModel::skipNext,
+                            onCycleRepeat = viewModel::cycleRepeatMode,
+                            onDownloadClick = viewModel::onDownloadClick,
+                            onAddToPlaylistClick = { showAddToPlaylistSheet = true },
+                            onOpenQueueClick = { showQueueSheet = true },
+                        )
+                        Spacer(modifier = Modifier.height(16.dp))
+                    }
+                }
             }
         }
     }
@@ -231,6 +299,69 @@ fun NowPlayingScreen(
             onDismiss = { showAddToPlaylistSheet = false },
         )
     }
+}
+
+@Composable
+private fun NowPlayingControlsSection(
+    uiState: PlayerUiState,
+    accentColor: Color,
+    onToggleLike: () -> Unit,
+    onScrubChange: (Long) -> Unit,
+    onScrubCommit: (Long) -> Unit,
+    onToggleShuffle: () -> Unit,
+    onSkipPrevious: () -> Unit,
+    onTogglePlayPause: () -> Unit,
+    onSkipNext: () -> Unit,
+    onCycleRepeat: () -> Unit,
+    onDownloadClick: () -> Unit,
+    onAddToPlaylistClick: () -> Unit,
+    onOpenQueueClick: () -> Unit,
+) {
+    val track = uiState.currentTrack ?: return
+    TrackHeaderRow(
+        title = track.title,
+        artistName = track.artistName,
+        isLiked = uiState.isLiked,
+        onToggleLike = onToggleLike,
+    )
+
+    Spacer(modifier = Modifier.height(16.dp))
+
+    PlaybackScrubber(
+        positionMs = uiState.displayPositionMs,
+        durationMs = uiState.durationMs,
+        accentColor = accentColor,
+        onScrubChange = onScrubChange,
+        onScrubCommit = onScrubCommit,
+    )
+
+    Spacer(modifier = Modifier.height(12.dp))
+
+    TransportControlsRow(
+        isPlaying = uiState.isPlaying,
+        isBuffering = uiState.isBuffering,
+        shuffleEnabled = uiState.shuffleEnabled,
+        repeatMode = uiState.repeatMode,
+        accentColor = accentColor,
+        onToggleShuffle = onToggleShuffle,
+        onSkipPrevious = onSkipPrevious,
+        onTogglePlayPause = onTogglePlayPause,
+        onSkipNext = onSkipNext,
+        onCycleRepeat = onCycleRepeat,
+    )
+
+    Spacer(modifier = Modifier.height(18.dp))
+
+    SecondaryActionsRow(
+        trackTitle = track.title,
+        isDownloadAllowed = track.isDownloadAllowed,
+        downloadState = uiState.downloadState,
+        queueCount = uiState.queue.size,
+        accentColor = accentColor,
+        onDownloadClick = onDownloadClick,
+        onAddToPlaylistClick = onAddToPlaylistClick,
+        onOpenQueueClick = onOpenQueueClick,
+    )
 }
 
 @Composable
@@ -392,18 +523,33 @@ private fun PlaybackScrubber(
 ) {
     val safeDurationMs = durationMs.coerceAtLeast(1L)
     var isSliding by remember { mutableStateOf(false) }
+    var pendingCommitMs by remember { mutableStateOf<Long?>(null) }
     var sliderFraction by remember { mutableFloatStateOf(0f) }
 
-    LaunchedEffect(positionMs, safeDurationMs, isSliding) {
-        if (!isSliding) {
+    LaunchedEffect(pendingCommitMs) {
+        val target = pendingCommitMs ?: return@LaunchedEffect
+        delay(1_500L)
+        if (pendingCommitMs == target) {
+            pendingCommitMs = null
+        }
+    }
+
+    LaunchedEffect(positionMs, safeDurationMs, isSliding, pendingCommitMs) {
+        val pending = pendingCommitMs
+        if (pending != null) {
+            if (!isSliding && abs(positionMs - pending) <= 1_500L) {
+                pendingCommitMs = null
+                sliderFraction = (positionMs.toFloat() / safeDurationMs.toFloat()).coerceIn(0f, 1f)
+            }
+        } else if (!isSliding) {
             sliderFraction = (positionMs.toFloat() / safeDurationMs.toFloat()).coerceIn(0f, 1f)
         }
     }
 
-    val displayedPositionMs = if (isSliding) {
-        (sliderFraction * safeDurationMs).roundToLong().coerceIn(0L, safeDurationMs)
-    } else {
-        positionMs.coerceIn(0L, safeDurationMs)
+    val displayedPositionMs = when {
+        isSliding -> (sliderFraction * safeDurationMs).roundToLong().coerceIn(0L, safeDurationMs)
+        pendingCommitMs != null -> (pendingCommitMs ?: positionMs).coerceIn(0L, safeDurationMs)
+        else -> positionMs.coerceIn(0L, safeDurationMs)
     }
 
     val thumbInteractionSource = remember { MutableInteractionSource() }
@@ -415,12 +561,14 @@ private fun PlaybackScrubber(
                 onValueChange = { fraction ->
                     val clamped = fraction.coerceIn(0f, 1f)
                     isSliding = true
+                    pendingCommitMs = null
                     sliderFraction = clamped
                     onScrubChange((clamped * safeDurationMs).roundToLong())
                 },
                 onValueChangeFinished = {
                     val targetMs = (sliderFraction * safeDurationMs).roundToLong()
                     isSliding = false
+                    pendingCommitMs = targetMs
                     onScrubCommit(targetMs)
                 },
                 modifier = Modifier.fillMaxWidth(),

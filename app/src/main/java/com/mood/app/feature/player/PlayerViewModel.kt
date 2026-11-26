@@ -17,7 +17,9 @@ import com.mood.app.ui.components.toReadableMessage
 import dagger.hilt.android.lifecycle.HiltViewModel
 import javax.inject.Inject
 import kotlinx.coroutines.ExperimentalCoroutinesApi
+import kotlinx.coroutines.Job
 import kotlinx.coroutines.channels.Channel
+import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.SharingStarted
@@ -32,7 +34,9 @@ import kotlinx.coroutines.flow.map
 import kotlinx.coroutines.flow.onEach
 import kotlinx.coroutines.flow.receiveAsFlow
 import kotlinx.coroutines.flow.stateIn
+import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.launch
+import kotlin.math.abs
 
 data class PlayerUiState(
     val playbackState: PlaybackState = PlaybackState(),
@@ -42,6 +46,7 @@ data class PlayerUiState(
     val userPlaylists: List<Playlist> = emptyList(),
     val isDraggingScrubber: Boolean = false,
     val dragPositionMs: Long = 0L,
+    val pendingSeekTargetMs: Long? = null,
 ) {
     val currentTrack: Track? get() = playbackState.currentTrack
     val queue: List<Track> get() = playbackState.queue
@@ -52,7 +57,11 @@ data class PlayerUiState(
         get() = playbackState.durationMs.takeIf { it > 0L }
             ?: ((playbackState.currentTrack?.durationSec ?: 0) * 1000L)
     val displayPositionMs: Long
-        get() = if (isDraggingScrubber) dragPositionMs else playbackState.positionMs
+        get() = when {
+            isDraggingScrubber -> dragPositionMs
+            pendingSeekTargetMs != null -> pendingSeekTargetMs
+            else -> playbackState.positionMs
+        }
     val shuffleEnabled: Boolean get() = playbackState.shuffleEnabled
     val repeatMode: RepeatMode get() = playbackState.repeatMode
 }
@@ -60,6 +69,7 @@ data class PlayerUiState(
 private data class ScrubberState(
     val isDragging: Boolean = false,
     val dragPositionMs: Long = 0L,
+    val pendingSeekTargetMs: Long? = null,
 )
 
 private data class UserLibrarySnapshot(
@@ -84,6 +94,7 @@ class PlayerViewModel @Inject constructor(
 ) : ViewModel() {
 
     private val scrubberState = MutableStateFlow(ScrubberState())
+    private var pendingSeekClearJob: Job? = null
 
     private val _events = Channel<String>(Channel.BUFFERED)
     val events: Flow<String> = _events.receiveAsFlow()
@@ -124,6 +135,7 @@ class PlayerViewModel @Inject constructor(
             userPlaylists = userSnapshot.playlists,
             isDraggingScrubber = scrubber.isDragging,
             dragPositionMs = scrubber.dragPositionMs,
+            pendingSeekTargetMs = scrubber.pendingSeekTargetMs,
         )
     }.stateIn(
         scope = viewModelScope,
@@ -135,7 +147,30 @@ class PlayerViewModel @Inject constructor(
         playerRepository.playbackState
             .map { it.currentTrack?.id }
             .distinctUntilChanged()
-            .onEach { scrubberState.value = ScrubberState() }
+            .onEach {
+                pendingSeekClearJob?.cancel()
+                scrubberState.value = ScrubberState()
+            }
+            .launchIn(viewModelScope)
+
+        playerRepository.playbackState
+            .onEach { playback ->
+                val current = scrubberState.value
+                val pendingTarget = current.pendingSeekTargetMs
+                if (!current.isDragging &&
+                    pendingTarget != null &&
+                    abs(playback.positionMs - pendingTarget) <= SEEK_CATCHUP_TOLERANCE_MS
+                ) {
+                    pendingSeekClearJob?.cancel()
+                    scrubberState.update {
+                        if (it.pendingSeekTargetMs == pendingTarget) {
+                            it.copy(pendingSeekTargetMs = null)
+                        } else {
+                            it
+                        }
+                    }
+                }
+            }
             .launchIn(viewModelScope)
 
         playerRepository.playbackState
@@ -167,19 +202,37 @@ class PlayerViewModel @Inject constructor(
     }
 
     fun onScrubChange(positionMs: Long) {
+        pendingSeekClearJob?.cancel()
         val maxDuration = uiState.value.durationMs.coerceAtLeast(0L)
         scrubberState.value = ScrubberState(
             isDragging = true,
             dragPositionMs = positionMs.coerceIn(0L, maxDuration),
+            pendingSeekTargetMs = null,
         )
     }
 
     fun onScrubCommit(positionMs: Long? = null) {
         val currentScrubber = scrubberState.value
-        val targetMs = positionMs ?: if (currentScrubber.isDragging) currentScrubber.dragPositionMs else return
+        val rawTarget = positionMs ?: if (currentScrubber.isDragging) currentScrubber.dragPositionMs else return
         val maxDuration = uiState.value.durationMs.coerceAtLeast(0L)
-        scrubberState.value = ScrubberState()
-        playerRepository.seekTo(targetMs.coerceIn(0L, maxDuration))
+        val clampedTarget = rawTarget.coerceIn(0L, maxDuration)
+        scrubberState.value = ScrubberState(
+            isDragging = false,
+            dragPositionMs = 0L,
+            pendingSeekTargetMs = clampedTarget,
+        )
+        pendingSeekClearJob?.cancel()
+        pendingSeekClearJob = viewModelScope.launch {
+            delay(PENDING_SEEK_TIMEOUT_MS)
+            scrubberState.update {
+                if (it.pendingSeekTargetMs == clampedTarget) {
+                    it.copy(pendingSeekTargetMs = null)
+                } else {
+                    it
+                }
+            }
+        }
+        playerRepository.seekTo(clampedTarget)
     }
 
     fun onJumpToQueueIndex(index: Int) {
@@ -243,5 +296,10 @@ class PlayerViewModel @Inject constructor(
                 onFailure = { _events.trySend(it.toReadableMessage()) },
             )
         }
+    }
+
+    private companion object {
+        const val SEEK_CATCHUP_TOLERANCE_MS = 1_500L
+        const val PENDING_SEEK_TIMEOUT_MS = 1_500L
     }
 }

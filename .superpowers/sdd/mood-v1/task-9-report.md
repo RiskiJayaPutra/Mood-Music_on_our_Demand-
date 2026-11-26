@@ -15,5 +15,16 @@ Implemented MOOD V1's persistent playback controls, full-screen Now Playing scre
 - **TDD Red Phase**: `.\gradlew.bat :app:testDebugUnitTest --tests "com.mood.app.feature.player.PlayerViewModelTest" --console=plain` failed before implementation (`Unresolved reference 'PlayerViewModel'`).
 - **Full Build & Test Verification**: `.\gradlew.bat :app:testDebugUnitTest :app:assembleDebug --console=plain` passed (`BUILD SUCCESSFUL`), with:
   - `PlayerViewModelTest`: 4/4 passed (`playerViewModel_combinesPlaybackLikeAndDownloadStateIntoUiState`, `playerViewModel_seekPreviewDoesNotSnapBackWhileDraggingSlider`, `playerViewModel_onDownloadClick_whenNotAllowed_emitsSnackbarMessage`, `playerViewModel_onJumpToQueueIndex_playsQueueAtSelectedIndex`)
-  - All unit test suites (9 suites, 60 tests total): 0 failures, 0 errors, 0 skipped
+  - All unit test suites (9 suites, 59 tests total): 0 failures, 0 errors, 0 skipped
   - `app/build/outputs/apk/debug/app-debug.apk` built cleanly.
+
+## Fix Round 1
+1. **Post-release scrubber retention (`PlayerViewModel.kt`, `NowPlayingScreen.kt`, `PlayerViewModelTest.kt`)**:
+   - Added `pendingSeekTargetMs` to `ScrubberState` / `PlayerUiState` so `displayPositionMs` retains the committed seek position after `onScrubCommit()` until `playbackState.positionMs` catches up within `1500ms` (or times out after `1500ms` / track change).
+   - Added matching `pendingCommitMs` retention inside `NowPlayingScreen`'s `PlaybackScrubber` so releasing the thumb never flickers back during the `StateFlow` `combine` dispatch frame.
+   - Added `playerViewModel_postReleaseSeekRetention_holdsCommittedPositionUntilPlayerCatchesUp` in `PlayerViewModelTest.kt`.
+2. **Responsive NowPlaying viewport layout (`NowPlayingScreen.kt`)**:
+   - Replaced the non-scrollable fixed-aspect artwork layout with a `BoxWithConstraints` responsive layout: side-by-side artwork + controls on landscape/wide viewports, scrollable compact layout when height `< 560.dp`, and `weight(1f, fill = false)` + `aspectRatio(1f, matchHeightConstraintsFirst = true)` on portrait viewports, sharing a single `NowPlayingControlsSection`.
+3. **Verification after fixes**:
+   - `.\gradlew.bat :app:testDebugUnitTest --tests "com.mood.app.feature.player.PlayerViewModelTest" --console=plain` -> `BUILD SUCCESSFUL` (5/5 passed).
+   - `.\gradlew.bat :app:testDebugUnitTest :app:assembleDebug --console=plain` -> `BUILD SUCCESSFUL` (all 60 unit tests pass with 0 failures/errors/skipped; `app-debug.apk` built cleanly).
