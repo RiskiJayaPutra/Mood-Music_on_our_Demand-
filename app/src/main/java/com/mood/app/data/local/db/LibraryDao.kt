@@ -1,0 +1,75 @@
+package com.mood.app.data.local.db
+
+import androidx.room.Dao
+import androidx.room.Query
+import androidx.room.Transaction
+import androidx.room.Upsert
+import kotlinx.coroutines.flow.Flow
+
+/**
+ * Room DAO for uid-partitioned liked tracks, user playlists, and playback history.
+ */
+@Dao
+interface LibraryDao {
+
+    @Query("SELECT * FROM liked_tracks WHERE userId = :userId ORDER BY likedAt DESC")
+    fun observeLikedTracks(userId: String): Flow<List<LikedTrackEntity>>
+
+    @Query("SELECT trackId FROM liked_tracks WHERE userId = :userId ORDER BY likedAt DESC")
+    fun observeLikedTrackIds(userId: String): Flow<List<String>>
+
+    @Query("SELECT EXISTS(SELECT 1 FROM liked_tracks WHERE userId = :userId AND trackId = :trackId)")
+    suspend fun isTrackLiked(userId: String, trackId: String): Boolean
+
+    @Upsert
+    suspend fun upsertLikedTrack(entity: LikedTrackEntity)
+
+    @Upsert
+    suspend fun upsertLikedTracks(items: List<LikedTrackEntity>)
+
+    @Query("DELETE FROM liked_tracks WHERE userId = :userId AND trackId = :trackId")
+    suspend fun deleteLikedTrack(userId: String, trackId: String)
+
+    @Query("DELETE FROM liked_tracks WHERE userId = :userId")
+    suspend fun deleteLikedTracksForUser(userId: String)
+
+    @Transaction
+    suspend fun replaceLikedTracksForUser(userId: String, items: List<LikedTrackEntity>) {
+        deleteLikedTracksForUser(userId)
+        if (items.isNotEmpty()) {
+            upsertLikedTracks(items.map { item -> if (item.userId == userId) item else item.copy(userId = userId) })
+        }
+    }
+
+    @Query("SELECT * FROM user_playlists WHERE userId = :userId ORDER BY updatedAt DESC")
+    fun observePlaylists(userId: String): Flow<List<UserPlaylistEntity>>
+
+    @Query("SELECT * FROM user_playlists WHERE userId = :userId AND playlistId = :playlistId LIMIT 1")
+    fun observePlaylist(userId: String, playlistId: String): Flow<UserPlaylistEntity?>
+
+    @Upsert
+    suspend fun upsertPlaylist(entity: UserPlaylistEntity)
+
+    @Upsert
+    suspend fun upsertPlaylists(items: List<UserPlaylistEntity>)
+
+    @Query("DELETE FROM user_playlists WHERE userId = :userId AND playlistId = :playlistId")
+    suspend fun deletePlaylist(userId: String, playlistId: String)
+
+    @Query("DELETE FROM user_playlists WHERE userId = :userId")
+    suspend fun deletePlaylistsForUser(userId: String)
+
+    @Transaction
+    suspend fun replacePlaylistsForUser(userId: String, items: List<UserPlaylistEntity>) {
+        deletePlaylistsForUser(userId)
+        if (items.isNotEmpty()) {
+            upsertPlaylists(items.map { item -> if (item.userId == userId) item else item.copy(userId = userId) })
+        }
+    }
+
+    @Query("SELECT * FROM playback_history WHERE userId = :userId ORDER BY playedAt DESC LIMIT :limit")
+    fun observeHistory(userId: String, limit: Int = 50): Flow<List<HistoryEntity>>
+
+    @Upsert
+    suspend fun upsertHistory(entity: HistoryEntity)
+}
