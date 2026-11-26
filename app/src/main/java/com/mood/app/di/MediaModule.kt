@@ -1,12 +1,25 @@
 package com.mood.app.di
 
+import android.content.Context
+import androidx.annotation.OptIn
+import androidx.media3.common.util.UnstableApi
+import androidx.media3.exoplayer.offline.DownloadManager
+import androidx.media3.exoplayer.offline.DownloadNotificationHelper
+import com.mood.app.data.repository.DownloadRepositoryImpl
 import com.mood.app.data.repository.PlayerRepositoryImpl
+import com.mood.app.domain.repository.DownloadRepository
 import com.mood.app.domain.repository.PlayerRepository
+import com.mood.app.media.cache.MediaCacheProvider
+import com.mood.app.media.download.DownloadCommandDispatcher
+import com.mood.app.media.download.Media3DownloadCommandDispatcher
+import com.mood.app.media.service.MoodDownloadService
 import dagger.Binds
 import dagger.Module
 import dagger.Provides
 import dagger.hilt.InstallIn
+import dagger.hilt.android.qualifiers.ApplicationContext
 import dagger.hilt.components.SingletonComponent
+import java.util.concurrent.Executors
 import java.util.concurrent.TimeUnit
 import javax.inject.Qualifier
 import javax.inject.Singleton
@@ -21,7 +34,7 @@ import okhttp3.OkHttpClient
 annotation class MediaOkHttpClient
 
 /**
- * Hilt module wiring Media3 networking and binding [PlayerRepository].
+ * Hilt module wiring Media3 networking, offline download stack, and binding [PlayerRepository] / [DownloadRepository].
  */
 @Module
 @InstallIn(SingletonComponent::class)
@@ -31,10 +44,23 @@ abstract class MediaModule {
     @Singleton
     abstract fun bindPlayerRepository(impl: PlayerRepositoryImpl): PlayerRepository
 
+    @Binds
+    @Singleton
+    abstract fun bindDownloadRepository(impl: DownloadRepositoryImpl): DownloadRepository
+
+    @Binds
+    @Singleton
+    @OptIn(UnstableApi::class)
+    abstract fun bindDownloadCommandDispatcher(
+        impl: Media3DownloadCommandDispatcher,
+    ): DownloadCommandDispatcher
+
     companion object {
         private const val MEDIA_CONNECT_TIMEOUT_SECONDS = 20L
         private const val MEDIA_READ_TIMEOUT_SECONDS = 30L
         private const val MEDIA_WRITE_TIMEOUT_SECONDS = 20L
+        private const val DOWNLOAD_THREAD_POOL_SIZE = 2
+        private const val MAX_PARALLEL_DOWNLOADS = 2
 
         @Provides
         @Singleton
@@ -46,5 +72,31 @@ abstract class MediaModule {
             .followRedirects(true)
             .followSslRedirects(true)
             .build()
+
+        @Provides
+        @Singleton
+        @OptIn(UnstableApi::class)
+        fun provideDownloadManager(
+            @ApplicationContext context: Context,
+            mediaCacheProvider: MediaCacheProvider,
+        ): DownloadManager = DownloadManager(
+            context,
+            mediaCacheProvider.databaseProvider,
+            mediaCacheProvider.downloadCache,
+            mediaCacheProvider.upstreamHttpDataSourceFactory,
+            Executors.newFixedThreadPool(DOWNLOAD_THREAD_POOL_SIZE),
+        ).apply {
+            maxParallelDownloads = MAX_PARALLEL_DOWNLOADS
+        }
+
+        @Provides
+        @Singleton
+        @OptIn(UnstableApi::class)
+        fun provideDownloadNotificationHelper(
+            @ApplicationContext context: Context,
+        ): DownloadNotificationHelper = DownloadNotificationHelper(
+            context,
+            MoodDownloadService.CHANNEL_ID,
+        )
     }
 }

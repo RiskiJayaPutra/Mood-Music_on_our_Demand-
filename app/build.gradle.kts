@@ -101,7 +101,9 @@ dependencies {
     implementation(libs.media3.datasource.okhttp)
     implementation(libs.media3.datasource)
     implementation(libs.media3.database)
+    implementation(libs.media3.exoplayer.workmanager)
     implementation(libs.media3.common)
+    implementation(libs.work.runtime.ktx)
 
     implementation(libs.retrofit)
     implementation(libs.retrofit.kotlinx.serialization)

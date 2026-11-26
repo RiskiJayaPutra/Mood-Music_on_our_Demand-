@@ -8,8 +8,10 @@ import com.mood.app.data.repository.AuthRepositoryImpl
 import com.mood.app.data.repository.LibraryRepositoryImpl
 import com.mood.app.data.repository.RemoteSyncSession
 import com.mood.app.domain.repository.AuthRepository
+import com.mood.app.domain.repository.DownloadRepository
 import com.mood.app.domain.repository.LibraryRepository
 import com.mood.app.domain.repository.MusicRepository
+import com.mood.app.domain.usecase.DownloadTrackUseCase
 import com.mood.app.domain.usecase.GetTracksByMoodUseCase
 import com.mood.app.domain.usecase.SearchTracksUseCase
 import com.mood.app.domain.usecase.ToggleLikeTrackUseCase
@@ -63,5 +65,11 @@ abstract class RepositoryModule {
             authRepository: AuthRepository,
             libraryRepository: LibraryRepository,
         ): ToggleLikeTrackUseCase = ToggleLikeTrackUseCase(authRepository, libraryRepository)
+
+        @Provides
+        fun provideDownloadTrackUseCase(
+            authRepository: AuthRepository,
+            downloadRepository: DownloadRepository,
+        ): DownloadTrackUseCase = DownloadTrackUseCase(authRepository, downloadRepository)
     }
 }
