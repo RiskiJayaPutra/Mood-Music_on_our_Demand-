@@ -1,24 +1,36 @@
 package com.mood.app.ui.theme
 
+import androidx.compose.animation.animateColorAsState
+import androidx.compose.animation.core.tween
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.darkColorScheme
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.CompositionLocalProvider
+import androidx.compose.runtime.staticCompositionLocalOf
 import androidx.compose.ui.graphics.Color
 
+val LocalMoodSemanticColors = staticCompositionLocalOf { MoodSemanticColors() }
+
 /**
- * Dark-first Material 3 theme for MOOD supporting mood-adaptive accent colors.
+ * Dark-first Material 3 theme for MOOD supporting smooth mood-adaptive accent colors.
  */
 @Composable
 fun MoodTheme(
     activeMoodAccent: Color = MoodColors.DefaultAccent,
     content: @Composable () -> Unit,
 ) {
+    val animatedAccent = animateColorAsState(
+        targetValue = activeMoodAccent,
+        animationSpec = tween(durationMillis = 350),
+        label = "MoodAccentColor",
+    ).value
+
     val colorScheme = darkColorScheme(
-        primary = activeMoodAccent,
+        primary = animatedAccent,
         onPrimary = MoodColors.OnAccent,
         primaryContainer = MoodColors.SurfaceVariant,
         onPrimaryContainer = MoodColors.TextPrimary,
-        secondary = activeMoodAccent.copy(alpha = 0.85f),
+        secondary = animatedAccent.copy(alpha = 0.85f),
         onSecondary = MoodColors.OnAccent,
         background = MoodColors.Background,
         onBackground = MoodColors.TextPrimary,
@@ -31,9 +43,11 @@ fun MoodTheme(
         onError = MoodColors.OnError,
     )
 
-    MaterialTheme(
-        colorScheme = colorScheme,
-        typography = MoodTypography,
-        content = content,
-    )
+    CompositionLocalProvider(LocalMoodSemanticColors provides MoodSemanticColors()) {
+        MaterialTheme(
+            colorScheme = colorScheme,
+            typography = MoodTypography,
+            content = content,
+        )
+    }
 }

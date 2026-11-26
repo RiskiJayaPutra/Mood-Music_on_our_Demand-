@@ -6,16 +6,76 @@ import androidx.activity.ComponentActivity
 import androidx.activity.SystemBarStyle
 import androidx.activity.compose.setContent
 import androidx.activity.enableEdgeToEdge
-import androidx.compose.foundation.layout.Box
-import androidx.compose.foundation.layout.fillMaxSize
-import androidx.compose.foundation.layout.systemBarsPadding
-import androidx.compose.material3.MaterialTheme
-import androidx.compose.material3.Surface
-import androidx.compose.material3.Text
-import androidx.compose.ui.Alignment
-import androidx.compose.ui.Modifier
+import androidx.compose.material3.SnackbarHostState
+import androidx.compose.runtime.Composable
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.key
+import androidx.compose.runtime.remember
+import androidx.hilt.navigation.compose.hiltViewModel
+import androidx.lifecycle.ViewModel
+import androidx.lifecycle.compose.collectAsStateWithLifecycle
+import androidx.lifecycle.viewModelScope
+import androidx.navigation.NavDestination.Companion.hasRoute
+import androidx.navigation.compose.currentBackStackEntryAsState
+import androidx.navigation.compose.rememberNavController
+import com.mood.app.domain.model.MoodCategory
+import com.mood.app.domain.model.UserProfile
+import com.mood.app.domain.repository.AuthRepository
+import com.mood.app.domain.repository.LibraryRepository
+import com.mood.app.domain.repository.PlayerRepository
+import com.mood.app.feature.auth.AuthScreen
+import com.mood.app.ui.navigation.MainScaffold
+import com.mood.app.ui.navigation.MoodNavHost
+import com.mood.app.ui.navigation.MoodRoute
+import com.mood.app.ui.navigation.navigateToBottomTab
 import com.mood.app.ui.theme.MoodTheme
+import com.mood.app.ui.theme.accentColor
 import dagger.hilt.android.AndroidEntryPoint
+import dagger.hilt.android.lifecycle.HiltViewModel
+import javax.inject.Inject
+import kotlinx.coroutines.flow.MutableStateFlow
+import kotlinx.coroutines.flow.StateFlow
+import kotlinx.coroutines.flow.asStateFlow
+import kotlinx.coroutines.flow.distinctUntilChangedBy
+import kotlinx.coroutines.launch
+
+/** Coordinates app-level session lifecycle (sync & playback restore/clear) and active mood theme. */
+@HiltViewModel
+class MainSessionViewModel @Inject constructor(
+    private val authRepository: AuthRepository,
+    private val libraryRepository: LibraryRepository,
+    private val playerRepository: PlayerRepository,
+) : ViewModel() {
+
+    val currentUser: StateFlow<UserProfile?> = authRepository.currentUser
+
+    private val _activeMood = MutableStateFlow(MoodCategory.CHILL)
+    val activeMood: StateFlow<MoodCategory> = _activeMood.asStateFlow()
+
+    private var lastSyncedUid: String? = null
+
+    init {
+        viewModelScope.launch {
+            authRepository.currentUser
+                .distinctUntilChangedBy { it?.uid }
+                .collect { user ->
+                    val uid = user?.uid
+                    if (uid != null && uid != lastSyncedUid) {
+                        lastSyncedUid = uid
+                        launch { libraryRepository.syncFromRemote(uid) }
+                        launch { playerRepository.restoreForUser(uid) }
+                    } else if (uid == null && lastSyncedUid != null) {
+                        lastSyncedUid = null
+                        playerRepository.stopAndClearOnLogout()
+                    }
+                }
+        }
+    }
+
+    fun onMoodChanged(mood: MoodCategory) {
+        _activeMood.value = mood
+    }
+}
 
 /** Single-activity host for the MOOD Compose UI. */
 @AndroidEntryPoint
@@ -27,23 +87,47 @@ class MainActivity : ComponentActivity() {
             navigationBarStyle = SystemBarStyle.dark(AndroidColor.TRANSPARENT),
         )
         setContent {
-            MoodTheme {
-                Surface(
-                    modifier = Modifier.fillMaxSize(),
-                    color = MaterialTheme.colorScheme.background,
-                ) {
-                    Box(
-                        modifier = Modifier
-                            .fillMaxSize()
-                            .systemBarsPadding(),
-                        contentAlignment = Alignment.Center,
-                    ) {
-                        Text(
-                            text = "MOOD",
-                            style = MaterialTheme.typography.headlineMedium,
-                        )
-                    }
-                }
+            val sessionViewModel: MainSessionViewModel = hiltViewModel()
+            val currentUser by sessionViewModel.currentUser.collectAsStateWithLifecycle()
+            val activeMood by sessionViewModel.activeMood.collectAsStateWithLifecycle()
+
+            MoodTheme(activeMoodAccent = activeMood.accentColor()) {
+                AuthGate(
+                    currentUser = currentUser,
+                    onMoodChanged = sessionViewModel::onMoodChanged,
+                )
+            }
+        }
+    }
+}
+
+@Composable
+private fun AuthGate(
+    currentUser: UserProfile?,
+    onMoodChanged: (MoodCategory) -> Unit,
+) {
+    if (currentUser == null) {
+        AuthScreen()
+    } else {
+        key(currentUser.uid) {
+            val navController = rememberNavController()
+            val snackbarHostState = remember { SnackbarHostState() }
+            val backStackEntry by navController.currentBackStackEntryAsState()
+            val currentDestination = backStackEntry?.destination
+            val isNowPlaying = currentDestination?.hasRoute(MoodRoute.NowPlaying::class) == true
+
+            MainScaffold(
+                currentDestination = currentDestination,
+                onNavigateToTab = { route -> navController.navigateToBottomTab(route) },
+                snackbarHostState = snackbarHostState,
+                showBottomBar = !isNowPlaying,
+            ) { innerPadding ->
+                MoodNavHost(
+                    navController = navController,
+                    innerPadding = innerPadding,
+                    snackbarHostState = snackbarHostState,
+                    onMoodChanged = onMoodChanged,
+                )
             }
         }
     }

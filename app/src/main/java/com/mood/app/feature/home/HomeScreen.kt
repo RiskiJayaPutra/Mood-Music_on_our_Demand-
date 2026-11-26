@@ -1,0 +1,259 @@
+package com.mood.app.feature.home
+
+import androidx.compose.foundation.background
+import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.PaddingValues
+import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.lazy.LazyColumn
+import androidx.compose.foundation.lazy.LazyRow
+import androidx.compose.foundation.lazy.items
+import androidx.compose.foundation.lazy.rememberLazyListState
+import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.rounded.Refresh
+import androidx.compose.material3.CircularProgressIndicator
+import androidx.compose.material3.Icon
+import androidx.compose.material3.IconButton
+import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.Text
+import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.derivedStateOf
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.setValue
+import androidx.compose.ui.Alignment
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.graphics.Brush
+import androidx.compose.ui.unit.dp
+import androidx.hilt.navigation.compose.hiltViewModel
+import androidx.lifecycle.compose.collectAsStateWithLifecycle
+import com.mood.app.domain.model.DownloadState
+import com.mood.app.domain.model.MoodCategory
+import com.mood.app.domain.model.PlaylistSource
+import com.mood.app.domain.model.Track
+import com.mood.app.ui.components.AddToPlaylistSheet
+import com.mood.app.ui.components.CuratedPlaylistCard
+import com.mood.app.ui.components.MoodChipRow
+import com.mood.app.ui.components.MoodEmptyState
+import com.mood.app.ui.components.MoodErrorState
+import com.mood.app.ui.components.PlaylistCarouselSkeleton
+import com.mood.app.ui.components.TrackListSkeleton
+import com.mood.app.ui.components.TrackRow
+import com.mood.app.ui.theme.MoodColors
+
+/** Home discovery screen with mood accent selector, curated playlists, and paginated mood feed. */
+@Composable
+fun HomeScreen(
+    onPlaylistClick: (playlistId: String, source: PlaylistSource) -> Unit,
+    onMoodChanged: (MoodCategory) -> Unit,
+    onShowMessage: (String) -> Unit,
+    viewModel: HomeViewModel = hiltViewModel(),
+) {
+    val uiState by viewModel.uiState.collectAsStateWithLifecycle()
+    val listState = rememberLazyListState()
+    var playlistTargetTrack by remember { mutableStateOf<Track?>(null) }
+
+    LaunchedEffect(uiState.selectedMood) {
+        onMoodChanged(uiState.selectedMood)
+    }
+
+    LaunchedEffect(viewModel) {
+        viewModel.events.collect { message ->
+            onShowMessage(message)
+        }
+    }
+
+    val shouldLoadMore by remember {
+        derivedStateOf {
+            val layoutInfo = listState.layoutInfo
+            val lastVisible = layoutInfo.visibleItemsInfo.lastOrNull()?.index ?: 0
+            layoutInfo.totalItemsCount > 0 && lastVisible >= layoutInfo.totalItemsCount - 4
+        }
+    }
+    LaunchedEffect(shouldLoadMore, uiState.tracks.size) {
+        if (shouldLoadMore && uiState.hasMore && !uiState.isLoading && !uiState.isLoadingMore) {
+            viewModel.loadMore()
+        }
+    }
+
+    Box(
+        modifier = Modifier
+            .fillMaxSize()
+            .background(
+                Brush.verticalGradient(
+                    colors = listOf(
+                        MaterialTheme.colorScheme.primary.copy(alpha = 0.14f),
+                        MoodColors.Background,
+                    ),
+                    endY = 480f,
+                ),
+            ),
+    ) {
+        LazyColumn(
+            state = listState,
+            modifier = Modifier.fillMaxSize(),
+            contentPadding = PaddingValues(bottom = 24.dp),
+        ) {
+            item(key = "home-header") {
+                Row(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .padding(start = 16.dp, end = 8.dp, top = 16.dp, bottom = 8.dp),
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.SpaceBetween,
+                ) {
+                    Column {
+                        Text(
+                            text = "Discover by Mood",
+                            style = MaterialTheme.typography.headlineMedium,
+                            color = MaterialTheme.colorScheme.onBackground,
+                        )
+                        Text(
+                            text = "Curated Jamendo tracks for ${uiState.selectedMood.label.lowercase()}",
+                            style = MaterialTheme.typography.bodyMedium,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant,
+                        )
+                    }
+                    IconButton(onClick = viewModel::refresh) {
+                        Icon(
+                            imageVector = Icons.Rounded.Refresh,
+                            contentDescription = "Refresh discovery feed",
+                            tint = MaterialTheme.colorScheme.onSurfaceVariant,
+                        )
+                    }
+                }
+            }
+
+            item(key = "home-mood-chips") {
+                MoodChipRow(
+                    selectedMood = uiState.selectedMood,
+                    onMoodSelected = viewModel::selectMood,
+                    modifier = Modifier.padding(vertical = 8.dp),
+                )
+            }
+
+            item(key = "home-curated-header") {
+                Text(
+                    text = "Curated Playlists",
+                    style = MaterialTheme.typography.titleLarge,
+                    color = MaterialTheme.colorScheme.onBackground,
+                    modifier = Modifier.padding(start = 16.dp, end = 16.dp, top = 16.dp, bottom = 10.dp),
+                )
+            }
+
+            item(key = "home-curated-carousel") {
+                if (uiState.isLoading && uiState.curatedPlaylists.isEmpty()) {
+                    PlaylistCarouselSkeleton()
+                } else if (uiState.curatedPlaylists.isEmpty()) {
+                    Text(
+                        text = "Curated playlists will appear when Jamendo is reachable.",
+                        style = MaterialTheme.typography.bodyMedium,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                        modifier = Modifier.padding(horizontal = 16.dp, vertical = 8.dp),
+                    )
+                } else {
+                    LazyRow(
+                        contentPadding = PaddingValues(horizontal = 16.dp),
+                        horizontalArrangement = Arrangement.spacedBy(12.dp),
+                    ) {
+                        items(
+                            items = uiState.curatedPlaylists,
+                            key = { playlist -> playlist.id },
+                        ) { playlist ->
+                            CuratedPlaylistCard(
+                                playlist = playlist,
+                                onClick = {
+                                    onPlaylistClick(playlist.id, PlaylistSource.REMOTE_JAMENDO)
+                                },
+                            )
+                        }
+                    }
+                }
+            }
+
+            item(key = "home-tracks-header") {
+                Text(
+                    text = "${uiState.selectedMood.label} Mix",
+                    style = MaterialTheme.typography.titleLarge,
+                    color = MaterialTheme.colorScheme.onBackground,
+                    modifier = Modifier.padding(start = 16.dp, end = 16.dp, top = 22.dp, bottom = 6.dp),
+                )
+            }
+
+            when {
+                uiState.isLoading && uiState.tracks.isEmpty() -> {
+                    item(key = "home-tracks-skeleton") {
+                        Box(modifier = Modifier.height(420.dp)) {
+                            TrackListSkeleton()
+                        }
+                    }
+                }
+                uiState.errorMessage != null && uiState.tracks.isEmpty() -> {
+                    item(key = "home-tracks-error") {
+                        MoodErrorState(
+                            message = uiState.errorMessage.orEmpty(),
+                            onRetry = viewModel::refresh,
+                        )
+                    }
+                }
+                uiState.tracks.isEmpty() -> {
+                    item(key = "home-tracks-empty") {
+                        MoodEmptyState(
+                            title = "No ${uiState.selectedMood.label} tracks yet",
+                            subtitle = "Try another mood or refresh to load new tracks.",
+                            actionLabel = "Refresh",
+                            onAction = viewModel::refresh,
+                        )
+                    }
+                }
+                else -> {
+                    items(
+                        items = uiState.tracks,
+                        key = { track -> track.id },
+                    ) { track ->
+                        TrackRow(
+                            track = track,
+                            isLiked = track.id in uiState.likedTrackIds,
+                            downloadState = uiState.downloadStates[track.id] ?: DownloadState.NotDownloaded,
+                            onClick = { viewModel.playTrack(track) },
+                            onToggleLike = { viewModel.toggleLike(track) },
+                            onDownloadClick = { viewModel.downloadOrRemove(track) },
+                            onAddToPlaylistClick = { playlistTargetTrack = track },
+                        )
+                    }
+
+                    if (uiState.isLoadingMore) {
+                        item(key = "home-loading-more") {
+                            Box(
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .padding(vertical = 16.dp),
+                                contentAlignment = Alignment.Center,
+                            ) {
+                                CircularProgressIndicator(modifier = Modifier.size(24.dp))
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+
+    playlistTargetTrack?.let { target ->
+        AddToPlaylistSheet(
+            track = target,
+            playlists = uiState.userPlaylists,
+            onSelectPlaylist = { playlist -> viewModel.addToPlaylist(playlist.id, target) },
+            onDismiss = { playlistTargetTrack = null },
+        )
+    }
+}

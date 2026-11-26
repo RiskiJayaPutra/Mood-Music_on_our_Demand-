@@ -1,0 +1,235 @@
+package com.mood.app.feature.library
+
+import androidx.lifecycle.ViewModel
+import androidx.lifecycle.viewModelScope
+import com.mood.app.domain.model.DownloadState
+import com.mood.app.domain.model.Playlist
+import com.mood.app.domain.model.Track
+import com.mood.app.domain.repository.AuthRepository
+import com.mood.app.domain.repository.DownloadRepository
+import com.mood.app.domain.repository.LibraryRepository
+import com.mood.app.domain.repository.PlayerRepository
+import com.mood.app.domain.usecase.DownloadTrackUseCase
+import com.mood.app.domain.usecase.ToggleLikeTrackUseCase
+import com.mood.app.ui.components.toReadableMessage
+import dagger.hilt.android.lifecycle.HiltViewModel
+import javax.inject.Inject
+import kotlinx.coroutines.ExperimentalCoroutinesApi
+import kotlinx.coroutines.channels.Channel
+import kotlinx.coroutines.flow.Flow
+import kotlinx.coroutines.flow.MutableStateFlow
+import kotlinx.coroutines.flow.StateFlow
+import kotlinx.coroutines.flow.asStateFlow
+import kotlinx.coroutines.flow.combine
+import kotlinx.coroutines.flow.flatMapLatest
+import kotlinx.coroutines.flow.flowOf
+import kotlinx.coroutines.flow.launchIn
+import kotlinx.coroutines.flow.onEach
+import kotlinx.coroutines.flow.receiveAsFlow
+import kotlinx.coroutines.flow.update
+import kotlinx.coroutines.launch
+
+enum class LibraryTab(val label: String) {
+    LIKED("Liked Songs"),
+    PLAYLISTS("Playlists"),
+    DOWNLOADS("Downloads"),
+}
+
+data class LibraryUiState(
+    val selectedTab: LibraryTab = LibraryTab.LIKED,
+    val userEmail: String? = null,
+    val userDisplayName: String? = null,
+    val likedTracks: List<Track> = emptyList(),
+    val likedTrackIds: Set<String> = emptySet(),
+    val playlists: List<Playlist> = emptyList(),
+    val downloadedTracks: List<Track> = emptyList(),
+    val downloadStates: Map<String, DownloadState> = emptyMap(),
+    val isLoading: Boolean = false,
+    val errorMessage: String? = null,
+)
+
+private data class LibrarySnapshot(
+    val email: String?,
+    val displayName: String?,
+    val likedTracks: List<Track>,
+    val likedIds: Set<String>,
+    val playlists: List<Playlist>,
+    val downloadedTracks: List<Track>,
+    val downloadStates: Map<String, DownloadState>,
+)
+
+/** Manages user-scoped Liked Songs, Playlists, Offline Downloads, and Sign Out. */
+@OptIn(ExperimentalCoroutinesApi::class)
+@HiltViewModel
+class LibraryViewModel @Inject constructor(
+    private val authRepository: AuthRepository,
+    private val libraryRepository: LibraryRepository,
+    private val downloadRepository: DownloadRepository,
+    private val playerRepository: PlayerRepository,
+    private val toggleLikeTrackUseCase: ToggleLikeTrackUseCase,
+    private val downloadTrackUseCase: DownloadTrackUseCase,
+) : ViewModel() {
+
+    private val _uiState = MutableStateFlow(LibraryUiState(isLoading = true))
+    val uiState: StateFlow<LibraryUiState> = _uiState.asStateFlow()
+
+    private val _events = Channel<String>(Channel.BUFFERED)
+    val events: Flow<String> = _events.receiveAsFlow()
+
+    init {
+        observeLibraryData()
+    }
+
+    private fun observeLibraryData() {
+        authRepository.currentUser
+            .flatMapLatest { user ->
+                if (user == null) {
+                    flowOf(
+                        LibrarySnapshot(
+                            email = null,
+                            displayName = null,
+                            likedTracks = emptyList(),
+                            likedIds = emptySet(),
+                            playlists = emptyList(),
+                            downloadedTracks = emptyList(),
+                            downloadStates = emptyMap(),
+                        ),
+                    )
+                } else {
+                    combine(
+                        libraryRepository.observeLikedTracks(user.uid),
+                        libraryRepository.observeLikedTrackIds(user.uid),
+                        libraryRepository.observePlaylists(user.uid),
+                        downloadRepository.observeDownloadedTracks(user.uid),
+                        downloadRepository.observeDownloadStates(user.uid),
+                    ) { likedTracks, likedIds, playlists, downloadedTracks, downloadStates ->
+                        LibrarySnapshot(
+                            email = user.email,
+                            displayName = user.displayName,
+                            likedTracks = likedTracks,
+                            likedIds = likedIds,
+                            playlists = playlists,
+                            downloadedTracks = downloadedTracks,
+                            downloadStates = downloadStates,
+                        )
+                    }
+                }
+            }
+            .onEach { snapshot ->
+                _uiState.update {
+                    it.copy(
+                        userEmail = snapshot.email,
+                        userDisplayName = snapshot.displayName,
+                        likedTracks = snapshot.likedTracks,
+                        likedTrackIds = snapshot.likedIds,
+                        playlists = snapshot.playlists,
+                        downloadedTracks = snapshot.downloadedTracks,
+                        downloadStates = snapshot.downloadStates,
+                        isLoading = false,
+                    )
+                }
+            }
+            .launchIn(viewModelScope)
+    }
+
+    fun selectTab(tab: LibraryTab) {
+        _uiState.update { it.copy(selectedTab = tab) }
+    }
+
+    fun createPlaylist(name: String, description: String = "") {
+        val user = authRepository.currentUser.value ?: return
+        val trimmedName = name.trim()
+        if (trimmedName.isEmpty()) {
+            _events.trySend("Playlist name cannot be empty.")
+            return
+        }
+        viewModelScope.launch {
+            libraryRepository.createPlaylist(
+                userId = user.uid,
+                name = trimmedName,
+                description = description.trim(),
+            ).fold(
+                onSuccess = { _events.trySend("Created playlist \"$trimmedName\"") },
+                onFailure = { _events.trySend(it.toReadableMessage()) },
+            )
+        }
+    }
+
+    fun deletePlaylist(playlistId: String) {
+        val user = authRepository.currentUser.value ?: return
+        viewModelScope.launch {
+            libraryRepository.deletePlaylist(user.uid, playlistId).fold(
+                onSuccess = { _events.trySend("Playlist deleted") },
+                onFailure = { _events.trySend(it.toReadableMessage()) },
+            )
+        }
+    }
+
+    fun playTrackList(tracks: List<Track>, startIndex: Int = 0) {
+        if (tracks.isEmpty()) return
+        viewModelScope.launch {
+            playerRepository.playQueue(tracks = tracks, startIndex = startIndex)
+        }
+    }
+
+    fun removeDownload(trackId: String) {
+        val user = authRepository.currentUser.value ?: return
+        viewModelScope.launch {
+            downloadRepository.removeDownload(user.uid, trackId).fold(
+                onSuccess = { _events.trySend("Removed offline download") },
+                onFailure = { _events.trySend(it.toReadableMessage()) },
+            )
+        }
+    }
+
+    fun downloadOrRemove(track: Track) {
+        val user = authRepository.currentUser.value ?: return
+        val state = _uiState.value.downloadStates[track.id] ?: DownloadState.NotDownloaded
+        viewModelScope.launch {
+            when (state) {
+                is DownloadState.Completed,
+                is DownloadState.Queued,
+                is DownloadState.Downloading,
+                -> {
+                    downloadRepository.removeDownload(user.uid, track.id).fold(
+                        onSuccess = { _events.trySend("Removed offline download") },
+                        onFailure = { _events.trySend(it.toReadableMessage()) },
+                    )
+                }
+                is DownloadState.NotDownloaded,
+                is DownloadState.Failed,
+                -> {
+                    downloadTrackUseCase(track).fold(
+                        onSuccess = { _events.trySend("Downloading ${track.title}") },
+                        onFailure = { _events.trySend(it.toReadableMessage()) },
+                    )
+                }
+            }
+        }
+    }
+
+    fun toggleLike(track: Track) {
+        viewModelScope.launch {
+            toggleLikeTrackUseCase(track).onFailure { error ->
+                _events.trySend(error.toReadableMessage())
+            }
+        }
+    }
+
+    fun addToPlaylist(playlistId: String, track: Track) {
+        val user = authRepository.currentUser.value ?: return
+        viewModelScope.launch {
+            libraryRepository.addTrackToPlaylist(user.uid, playlistId, track).fold(
+                onSuccess = { _events.trySend("Added \"${track.title}\" to playlist") },
+                onFailure = { _events.trySend(it.toReadableMessage()) },
+            )
+        }
+    }
+
+    fun signOut() {
+        viewModelScope.launch {
+            playerRepository.stopAndClearOnLogout()
+            authRepository.signOut()
+        }
+    }
+}

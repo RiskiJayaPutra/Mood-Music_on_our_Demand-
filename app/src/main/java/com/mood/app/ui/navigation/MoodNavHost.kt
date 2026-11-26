@@ -1,0 +1,115 @@
+package com.mood.app.ui.navigation
+
+import androidx.compose.animation.core.tween
+import androidx.compose.animation.fadeIn
+import androidx.compose.animation.fadeOut
+import androidx.compose.foundation.layout.PaddingValues
+import androidx.compose.foundation.layout.consumeWindowInsets
+import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.foundation.layout.padding
+import androidx.compose.material3.SnackbarHostState
+import androidx.compose.runtime.Composable
+import androidx.compose.runtime.rememberCoroutineScope
+import androidx.compose.ui.Modifier
+import androidx.navigation.NavGraph.Companion.findStartDestination
+import androidx.navigation.NavHostController
+import androidx.navigation.compose.NavHost
+import androidx.navigation.compose.composable
+import androidx.navigation.toRoute
+import com.mood.app.domain.model.MoodCategory
+import com.mood.app.feature.home.HomeScreen
+import com.mood.app.feature.library.LibraryScreen
+import com.mood.app.feature.library.PlaylistDetailScreen
+import com.mood.app.feature.search.SearchScreen
+import kotlinx.coroutines.launch
+
+/** Top-level authenticated navigation graph for MOOD. */
+@Composable
+fun MoodNavHost(
+    navController: NavHostController,
+    innerPadding: PaddingValues,
+    snackbarHostState: SnackbarHostState,
+    onMoodChanged: (MoodCategory) -> Unit,
+    onOpenNowPlaying: () -> Unit = { navController.navigate(MoodRoute.NowPlaying) },
+    nowPlayingContent: (@Composable (onBack: () -> Unit) -> Unit)? = null,
+) {
+    val scope = rememberCoroutineScope()
+    val showSnackbar: (String) -> Unit = { message ->
+        scope.launch {
+            snackbarHostState.currentSnackbarData?.dismiss()
+            snackbarHostState.showSnackbar(message)
+        }
+    }
+
+    NavHost(
+        navController = navController,
+        startDestination = MoodRoute.Home,
+        modifier = Modifier
+            .fillMaxSize()
+            .padding(innerPadding)
+            .consumeWindowInsets(innerPadding),
+        enterTransition = { fadeIn(animationSpec = tween(220)) },
+        exitTransition = { fadeOut(animationSpec = tween(180)) },
+        popEnterTransition = { fadeIn(animationSpec = tween(220)) },
+        popExitTransition = { fadeOut(animationSpec = tween(180)) },
+    ) {
+        composable<MoodRoute.Home> {
+            HomeScreen(
+                onPlaylistClick = { playlistId, source ->
+                    navController.navigate(
+                        MoodRoute.PlaylistDetail(
+                            playlistId = playlistId,
+                            source = source.name,
+                        ),
+                    )
+                },
+                onMoodChanged = onMoodChanged,
+                onShowMessage = showSnackbar,
+            )
+        }
+
+        composable<MoodRoute.Search> {
+            SearchScreen(
+                onShowMessage = showSnackbar,
+            )
+        }
+
+        composable<MoodRoute.Library> {
+            LibraryScreen(
+                onPlaylistClick = { playlistId, source ->
+                    navController.navigate(
+                        MoodRoute.PlaylistDetail(
+                            playlistId = playlistId,
+                            source = source.name,
+                        ),
+                    )
+                },
+                onShowMessage = showSnackbar,
+            )
+        }
+
+        composable<MoodRoute.PlaylistDetail> {
+            // Arguments are read by PlaylistDetailViewModel via SavedStateHandle.
+            it.toRoute<MoodRoute.PlaylistDetail>()
+            PlaylistDetailScreen(
+                onBack = { navController.popBackStack() },
+                onShowMessage = showSnackbar,
+            )
+        }
+
+        composable<MoodRoute.NowPlaying> {
+            nowPlayingContent?.invoke { navController.popBackStack() }
+        }
+    }
+}
+
+/** Navigates between bottom-bar destinations preserving each tab's saved state. */
+fun NavHostController.navigateToBottomTab(route: MoodRoute) {
+    navigate(route) {
+        popUpTo(graph.findStartDestination().id) {
+            saveState = true
+        }
+        launchSingleTop = true
+        restoreState = true
+    }
+}
