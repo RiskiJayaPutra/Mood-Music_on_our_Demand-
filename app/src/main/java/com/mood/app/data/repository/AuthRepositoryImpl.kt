@@ -1,0 +1,98 @@
+package com.mood.app.data.repository
+
+import com.google.firebase.FirebaseNetworkException
+import com.mood.app.data.remote.firebase.AuthDataSource
+import com.mood.app.di.ApplicationScope
+import com.mood.app.domain.model.AppError
+import com.mood.app.domain.model.UserProfile
+import com.mood.app.domain.repository.AuthRepository
+import java.io.IOException
+import javax.inject.Inject
+import javax.inject.Singleton
+import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.flow.MutableStateFlow
+import kotlinx.coroutines.flow.StateFlow
+import kotlinx.coroutines.flow.asStateFlow
+import kotlinx.coroutines.flow.distinctUntilChanged
+import kotlinx.coroutines.launch
+
+/**
+ * Coordinates tearing down active remote sync listeners when the user signs out.
+ */
+interface RemoteSyncSession {
+    suspend fun detachRemoteListeners()
+}
+
+/**
+ * [AuthRepository] implementation delegating to [AuthDataSource] and detaching active Firestore
+ * sync listeners on sign-out without wiping uid-partitioned local Room data.
+ */
+@Singleton
+class AuthRepositoryImpl @Inject constructor(
+    private val authDataSource: AuthDataSource,
+    @param:ApplicationScope private val applicationScope: CoroutineScope,
+    private val remoteSyncSession: RemoteSyncSession? = null,
+) : AuthRepository {
+
+    private val _currentUser = MutableStateFlow<UserProfile?>(null)
+    override val currentUser: StateFlow<UserProfile?> = _currentUser.asStateFlow()
+
+    init {
+        applicationScope.launch {
+            authDataSource.observeCurrentUser()
+                .distinctUntilChanged()
+                .collect { user ->
+                    _currentUser.value = user
+                }
+        }
+    }
+
+    override suspend fun signInWithEmail(email: String, password: String): Result<UserProfile> =
+        safeAuthCall {
+            val user = authDataSource.signInWithEmail(email, password)
+            _currentUser.value = user
+            user
+        }
+
+    override suspend fun registerWithEmail(
+        email: String,
+        password: String,
+        displayName: String,
+    ): Result<UserProfile> = safeAuthCall {
+        val user = authDataSource.registerWithEmail(email, password, displayName)
+        _currentUser.value = user
+        user
+    }
+
+    override suspend fun signInWithGoogleIdToken(idToken: String): Result<UserProfile> =
+        safeAuthCall {
+            val user = authDataSource.signInWithGoogleIdToken(idToken)
+            _currentUser.value = user
+            user
+        }
+
+    override suspend fun signOut() {
+        remoteSyncSession?.detachRemoteListeners()
+        authDataSource.signOut()
+        _currentUser.value = null
+    }
+
+    private inline fun <T> safeAuthCall(block: () -> T): Result<T> {
+        return try {
+            Result.success(block())
+        } catch (ce: CancellationException) {
+            throw ce
+        } catch (t: Throwable) {
+            Result.failure(mapError(t))
+        }
+    }
+
+    private fun mapError(throwable: Throwable): AppError {
+        return when (throwable) {
+            is AppError -> throwable
+            is FirebaseNetworkException, is IOException -> AppError.NetworkError(throwable)
+            else -> AppError.UnknownError(throwable)
+        }
+    }
+}

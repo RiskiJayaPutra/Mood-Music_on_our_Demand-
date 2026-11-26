@@ -1,0 +1,67 @@
+package com.mood.app.di
+
+import com.mood.app.data.remote.firebase.AuthDataSource
+import com.mood.app.data.remote.firebase.FirebaseAuthDataSource
+import com.mood.app.data.remote.firebase.FirestoreLibraryDataSource
+import com.mood.app.data.remote.firebase.LibraryRemoteDataSource
+import com.mood.app.data.repository.AuthRepositoryImpl
+import com.mood.app.data.repository.LibraryRepositoryImpl
+import com.mood.app.data.repository.RemoteSyncSession
+import com.mood.app.domain.repository.AuthRepository
+import com.mood.app.domain.repository.LibraryRepository
+import com.mood.app.domain.repository.MusicRepository
+import com.mood.app.domain.usecase.GetTracksByMoodUseCase
+import com.mood.app.domain.usecase.SearchTracksUseCase
+import com.mood.app.domain.usecase.ToggleLikeTrackUseCase
+import dagger.Binds
+import dagger.Module
+import dagger.Provides
+import dagger.hilt.InstallIn
+import dagger.hilt.components.SingletonComponent
+import javax.inject.Singleton
+
+/**
+ * Hilt module binding Firebase data sources, Auth/Library repositories, and domain use cases.
+ */
+@Module
+@InstallIn(SingletonComponent::class)
+abstract class RepositoryModule {
+
+    @Binds
+    @Singleton
+    abstract fun bindAuthDataSource(impl: FirebaseAuthDataSource): AuthDataSource
+
+    @Binds
+    @Singleton
+    abstract fun bindLibraryRemoteDataSource(impl: FirestoreLibraryDataSource): LibraryRemoteDataSource
+
+    @Binds
+    @Singleton
+    abstract fun bindAuthRepository(impl: AuthRepositoryImpl): AuthRepository
+
+    @Binds
+    @Singleton
+    abstract fun bindLibraryRepository(impl: LibraryRepositoryImpl): LibraryRepository
+
+    @Binds
+    @Singleton
+    abstract fun bindRemoteSyncSession(impl: LibraryRepositoryImpl): RemoteSyncSession
+
+    companion object {
+        @Provides
+        fun provideGetTracksByMoodUseCase(
+            musicRepository: MusicRepository,
+        ): GetTracksByMoodUseCase = GetTracksByMoodUseCase(musicRepository)
+
+        @Provides
+        fun provideSearchTracksUseCase(
+            musicRepository: MusicRepository,
+        ): SearchTracksUseCase = SearchTracksUseCase(musicRepository)
+
+        @Provides
+        fun provideToggleLikeTrackUseCase(
+            authRepository: AuthRepository,
+            libraryRepository: LibraryRepository,
+        ): ToggleLikeTrackUseCase = ToggleLikeTrackUseCase(authRepository, libraryRepository)
+    }
+}
