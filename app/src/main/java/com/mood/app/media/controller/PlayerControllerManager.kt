@@ -15,6 +15,7 @@ import com.mood.app.data.local.db.toTrackList
 import com.mood.app.data.local.prefs.PlaybackPreferencesDataSource
 import com.mood.app.di.ApplicationScope
 import com.mood.app.domain.model.PlaybackState
+import com.mood.app.domain.model.RepeatMode
 import com.mood.app.domain.model.Track
 import com.mood.app.domain.repository.AuthRepository
 import com.mood.app.domain.repository.LibraryRepository
@@ -78,8 +79,12 @@ class PlayerControllerManager internal constructor(
         json = json,
         scope = scope,
         mainDispatcher = Dispatchers.Main.immediate,
-        playerConnector = { connectMediaController(context) },
-    )
+        playerConnector = { error("Replaced in init") },
+    ) {
+        this.mediaControllerConnector = { connectMediaController(context, ::onControllerDisconnected) }
+    }
+
+    private var mediaControllerConnector: (suspend () -> Player)? = null
 
     private val commandMutex = Mutex()
     private val _playbackState = MutableStateFlow(PlaybackState())
@@ -186,7 +191,7 @@ class PlayerControllerManager internal constructor(
     fun togglePlayPause() {
         scope.launch(mainDispatcher) {
             commandMutex.withLock {
-                val player = activePlayer
+                val player = activeConnectedPlayerOrNull()
                 if (player == null) {
                     val queue = activeQueue
                     val index = _playbackState.value.currentIndex
@@ -226,48 +231,58 @@ class PlayerControllerManager internal constructor(
     fun seekTo(positionMs: Long) {
         val safePositionMs = positionMs.coerceAtLeast(0L)
         scope.launch(mainDispatcher) {
-            val player = activePlayer ?: return@launch
-            player.seekTo(safePositionMs)
-            _playbackState.value = _playbackState.value.copy(positionMs = safePositionMs)
-            saveCurrentSnapshotAsync(overridePositionMs = safePositionMs)
+            commandMutex.withLock {
+                val player = activeConnectedPlayerOrNull() ?: return@withLock
+                player.seekTo(safePositionMs)
+                _playbackState.value = _playbackState.value.copy(positionMs = safePositionMs)
+                saveCurrentSnapshotAsync(overridePositionMs = safePositionMs)
+            }
         }
     }
 
     fun skipNext() {
         scope.launch(mainDispatcher) {
-            val player = activePlayer ?: return@launch
-            if (player.hasNextMediaItem()) {
-                player.seekToNextMediaItem()
-            } else if (_playbackState.value.repeatMode == com.mood.app.domain.model.RepeatMode.ALL &&
-                player.mediaItemCount > 0
-            ) {
-                player.seekTo(0, 0L)
+            commandMutex.withLock {
+                val player = activeConnectedPlayerOrNull() ?: return@withLock
+                if (player.hasNextMediaItem()) {
+                    player.seekToNextMediaItem()
+                } else if (_playbackState.value.repeatMode == RepeatMode.ALL &&
+                    player.mediaItemCount > 0
+                ) {
+                    player.seekTo(0, 0L)
+                }
             }
         }
     }
 
     fun skipPrevious() {
         scope.launch(mainDispatcher) {
-            val player = activePlayer ?: return@launch
-            player.seekToPrevious()
+            commandMutex.withLock {
+                val player = activeConnectedPlayerOrNull() ?: return@withLock
+                player.seekToPrevious()
+            }
         }
     }
 
     fun toggleShuffle() {
         scope.launch(mainDispatcher) {
-            val nextShuffle = !_playbackState.value.shuffleEnabled
-            activePlayer?.shuffleModeEnabled = nextShuffle
-            _playbackState.value = _playbackState.value.copy(shuffleEnabled = nextShuffle)
-            saveCurrentSnapshotAsync()
+            commandMutex.withLock {
+                val nextShuffle = !_playbackState.value.shuffleEnabled
+                activeConnectedPlayerOrNull()?.shuffleModeEnabled = nextShuffle
+                _playbackState.value = _playbackState.value.copy(shuffleEnabled = nextShuffle)
+                saveCurrentSnapshotAsync()
+            }
         }
     }
 
     fun cycleRepeatMode() {
         scope.launch(mainDispatcher) {
-            val nextMode = PlaybackStateMapper.nextRepeatMode(_playbackState.value.repeatMode)
-            activePlayer?.repeatMode = PlaybackStateMapper.toMedia3RepeatMode(nextMode)
-            _playbackState.value = _playbackState.value.copy(repeatMode = nextMode)
-            saveCurrentSnapshotAsync()
+            commandMutex.withLock {
+                val nextMode = PlaybackStateMapper.nextRepeatMode(_playbackState.value.repeatMode)
+                activeConnectedPlayerOrNull()?.repeatMode = PlaybackStateMapper.toMedia3RepeatMode(nextMode)
+                _playbackState.value = _playbackState.value.copy(repeatMode = nextMode)
+                saveCurrentSnapshotAsync()
+            }
         }
     }
 
@@ -288,7 +303,7 @@ class PlayerControllerManager internal constructor(
 
                 if (restoredIndex < 0) {
                     activeQueue = emptyList()
-                    activePlayer?.let { player ->
+                    activeConnectedPlayerOrNull()?.let { player ->
                         isRestoring = true
                         try {
                             player.stop()
@@ -345,7 +360,7 @@ class PlayerControllerManager internal constructor(
             val currentState = _playbackState.value
             val previousUserId = activeUserId ?: authRepository.currentUser.value?.uid
             val positionSnapshot = withContext(mainDispatcher) {
-                activePlayer?.currentPosition?.coerceAtLeast(0L) ?: currentState.positionMs
+                activeConnectedPlayerOrNull()?.currentPosition?.coerceAtLeast(0L) ?: currentState.positionMs
             }
 
             if (previousUserId != null && currentState.currentTrack != null) {
@@ -364,7 +379,7 @@ class PlayerControllerManager internal constructor(
                 stopPositionTicker()
                 activeUserId = null
                 activeQueue = emptyList()
-                activePlayer?.let { player ->
+                activeConnectedPlayerOrNull()?.let { player ->
                     isRestoring = true
                     try {
                         player.stop()
@@ -406,11 +421,47 @@ class PlayerControllerManager internal constructor(
     }
 
     private suspend fun ensureConnected(): Player {
-        activePlayer?.let { return it }
-        val connected = playerConnector()
+        activeConnectedPlayerOrNull()?.let { return it }
+        val connector = mediaControllerConnector ?: playerConnector
+        val connected = connector()
         connected.addListener(playerListener)
         activePlayer = connected
         return connected
+    }
+
+    private fun activeConnectedPlayerOrNull(): Player? {
+        val player = activePlayer ?: return null
+        if (player is MediaController && !player.isConnected) {
+            detachStalePlayer(player)
+            return null
+        }
+        return player
+    }
+
+    private fun detachStalePlayer(player: Player) {
+        runCatching { player.removeListener(playerListener) }
+        if (player is MediaController) {
+            runCatching { player.release() }
+        }
+        if (activePlayer === player) {
+            activePlayer = null
+        }
+    }
+
+    internal fun onControllerDisconnected(controller: MediaController) {
+        scope.launch(mainDispatcher) {
+            commandMutex.withLock {
+                stopPositionTicker()
+                if (activePlayer === controller) {
+                    runCatching { controller.removeListener(playerListener) }
+                    activePlayer = null
+                    _playbackState.value = _playbackState.value.copy(
+                        isPlaying = false,
+                        isBuffering = false,
+                    )
+                }
+            }
+        }
     }
 
     private fun syncStateFromPlayer(errorMessage: String? = null) {
@@ -499,13 +550,23 @@ class PlayerControllerManager internal constructor(
         private const val SNAPSHOT_SAVE_INTERVAL_MS = 5_000L
         private const val DEFAULT_PLAYBACK_ERROR = "Unable to play track"
 
-        private suspend fun connectMediaController(context: Context): MediaController {
+        private suspend fun connectMediaController(
+            context: Context,
+            onDisconnected: (MediaController) -> Unit,
+        ): MediaController {
             val sessionToken = SessionToken(
                 context,
                 ComponentName(context, MoodPlaybackService::class.java),
             )
+            val controllerListener = object : MediaController.Listener {
+                override fun onDisconnected(controller: MediaController) {
+                    onDisconnected(controller)
+                }
+            }
             val future: ListenableFuture<MediaController> =
-                MediaController.Builder(context, sessionToken).buildAsync()
+                MediaController.Builder(context, sessionToken)
+                    .setListener(controllerListener)
+                    .buildAsync()
             val executor = ContextCompat.getMainExecutor(context)
             return suspendCancellableCoroutine { continuation ->
                 future.addListener(
