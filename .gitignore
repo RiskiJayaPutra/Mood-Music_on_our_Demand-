@@ -1,0 +1,24 @@
+# Gradle & Android build outputs
+.gradle/
+build/
+*/build/
+captures/
+*.apk
+*.ap_
+*.aab
+*.dex
+*.class
+
+# Local config & secrets (NEVER commit)
+local.properties
+app/google-services.json
+google-services*.json
+*.jks
+*.keystore
+
+# IDE & SDD scratch
+.idea/
+*.iml
+.superpowers/
+.cxx/
+*.log
