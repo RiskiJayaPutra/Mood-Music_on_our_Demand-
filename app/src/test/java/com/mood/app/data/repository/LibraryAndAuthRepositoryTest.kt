@@ -3,6 +3,7 @@ package com.mood.app.data.repository
 import android.content.Context
 import androidx.room.Room
 import androidx.test.core.app.ApplicationProvider
+import com.google.firebase.firestore.FirebaseFirestoreException
 import com.mood.app.data.local.db.LibraryDao
 import com.mood.app.data.local.db.MoodDatabase
 import com.mood.app.data.remote.firebase.AuthDataSource
@@ -14,14 +15,22 @@ import com.mood.app.domain.model.UserProfile
 import java.io.IOException
 import java.util.concurrent.atomic.AtomicInteger
 import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.CoroutineStart
+import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.ExperimentalCoroutinesApi
 import kotlinx.coroutines.SupervisorJob
+import kotlinx.coroutines.async
+import kotlinx.coroutines.awaitAll
 import kotlinx.coroutines.cancel
+import kotlinx.coroutines.coroutineScope
+import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.Flow
+import kotlinx.coroutines.flow.MutableSharedFlow
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.flow.onCompletion
 import kotlinx.coroutines.flow.onStart
+import kotlinx.coroutines.launch
 import kotlinx.coroutines.test.UnconfinedTestDispatcher
 import kotlinx.coroutines.test.runTest
 import kotlinx.serialization.json.Json
@@ -207,6 +216,126 @@ class LibraryAndAuthRepositoryTest {
         assertEquals(listOf(likedTrack), libraryRepository.observeLikedTracks("user-a").first())
     }
 
+    @Test
+    fun syncFromRemote_usesSingleCollectorPerStreamAndIgnoresStaleProjectionAfterDetach() = runTest {
+        val track1 = sampleTrack(id = "s-1", title = "Initial")
+        val track2 = sampleTrack(id = "s-2", title = "FollowUp")
+        fakeRemoteDataSource.setLikedTracks("user-a", listOf(track1 to 1_000L))
+
+        assertTrue(libraryRepository.syncFromRemote("user-a").isSuccess)
+        // Exactly 1 collector for liked tracks + 1 for playlists (no double listener gap).
+        assertEquals(2, fakeRemoteDataSource.activeCollectors)
+        assertEquals(listOf(track1), libraryRepository.observeLikedTracks("user-a").first())
+
+        // Continuous emission on the same collector must not be skipped.
+        fakeRemoteDataSource.setLikedTracks("user-a", listOf(track1 to 1_000L, track2 to 2_000L))
+        assertEquals(
+            listOf("s-2", "s-1"),
+            libraryRepository.observeLikedTracks("user-a").first().map { it.id },
+        )
+
+        libraryRepository.detachRemoteListeners()
+        assertEquals(0, fakeRemoteDataSource.activeCollectors)
+
+        // Verify stale emissions arriving as detach runs do not overwrite Room.
+        val deferredLikedStream = MutableSharedFlow<List<Pair<Track, Long>>>()
+        val deferredPlaylistStream = MutableSharedFlow<List<Playlist>>()
+        val delayedRepo = LibraryRepositoryImpl(
+            libraryDao = libraryDao,
+            remoteDataSource = object : LibraryRemoteDataSource by fakeRemoteDataSource {
+                override fun observeLikedTracks(userId: String): Flow<List<Pair<Track, Long>>> =
+                    deferredLikedStream
+                override fun observePlaylists(userId: String): Flow<List<Playlist>> =
+                    deferredPlaylistStream
+            },
+            json = json,
+            applicationScope = repoScope,
+        )
+        val syncCall = launch(start = CoroutineStart.UNDISPATCHED) {
+            delayedRepo.syncFromRemote("user-a")
+        }
+        delayedRepo.detachRemoteListeners()
+        val staleTrack = sampleTrack(id = "stale-1", title = "Stale")
+        deferredLikedStream.emit(listOf(staleTrack to 9_999L))
+        deferredPlaylistStream.emit(emptyList())
+        syncCall.join()
+
+        assertEquals(
+            listOf("s-2", "s-1"),
+            libraryRepository.observeLikedTracks("user-a").first().map { it.id },
+        )
+    }
+
+    @Test
+    fun concurrentPlaylistMutations_areSerializedWithoutClobberingTracks() = runTest {
+        val playlist = libraryRepository.createPlaylist("user-a", "Concurrent Mix", "").getOrThrow()
+        fakeRemoteDataSource.writeDelayMs = 15L
+        val tracks = (1..5).map { idx -> sampleTrack(id = "c-$idx", title = "Track $idx") }
+
+        coroutineScope {
+            tracks.map { track ->
+                async(Dispatchers.Default) {
+                    libraryRepository.addTrackToPlaylist("user-a", playlist.id, track)
+                }
+            }.awaitAll()
+        }
+
+        val updated = libraryRepository.observePlaylistDetail("user-a", playlist.id).first()!!
+        assertEquals(5, updated.trackCount)
+        assertEquals(tracks.map { it.id }.toSet(), updated.tracks.map { it.id }.toSet())
+    }
+
+    @Test
+    fun nonTransientRemoteError_rollsBackOptimisticRoomState() = runTest {
+        val track1 = sampleTrack(id = "rb-1", title = "Existing Liked")
+        val track2 = sampleTrack(id = "rb-2", title = "Rejected Track")
+        assertTrue(libraryRepository.toggleLike("user-a", track1).isSuccess)
+        val playlist = libraryRepository.createPlaylist("user-a", "Original Name", "Desc").getOrThrow()
+        assertTrue(libraryRepository.addTrackToPlaylist("user-a", playlist.id, track1).isSuccess)
+
+        fakeRemoteDataSource.writeError = FirebaseFirestoreException(
+            "Permission denied",
+            FirebaseFirestoreException.Code.PERMISSION_DENIED,
+        )
+
+        // Like new track fails -> rolled back (track2 not in Room)
+        assertTrue(libraryRepository.toggleLike("user-a", track2).isFailure)
+        assertEquals(listOf(track1), libraryRepository.observeLikedTracks("user-a").first())
+
+        // Unlike existing track fails -> rolled back (track1 remains liked)
+        assertTrue(libraryRepository.toggleLike("user-a", track1).isFailure)
+        assertEquals(listOf(track1), libraryRepository.observeLikedTracks("user-a").first())
+
+        // Create playlist fails -> rolled back (still only 1 playlist)
+        assertTrue(libraryRepository.createPlaylist("user-a", "Should Rollback", "").isFailure)
+        assertEquals(1, libraryRepository.observePlaylists("user-a").first().size)
+
+        // Rename fails -> rolled back
+        assertTrue(libraryRepository.renamePlaylist("user-a", playlist.id, "New Name").isFailure)
+        assertEquals(
+            "Original Name",
+            libraryRepository.observePlaylistDetail("user-a", playlist.id).first()?.name,
+        )
+
+        // Add track fails -> rolled back
+        assertTrue(libraryRepository.addTrackToPlaylist("user-a", playlist.id, track2).isFailure)
+        assertEquals(
+            listOf(track1),
+            libraryRepository.observePlaylistDetail("user-a", playlist.id).first()?.tracks,
+        )
+
+        // Remove track fails -> rolled back
+        assertTrue(libraryRepository.removeTrackFromPlaylist("user-a", playlist.id, track1.id).isFailure)
+        assertEquals(
+            listOf(track1),
+            libraryRepository.observePlaylistDetail("user-a", playlist.id).first()?.tracks,
+        )
+
+        // Delete playlist fails -> rolled back
+        assertTrue(libraryRepository.deletePlaylist("user-a", playlist.id).isFailure)
+        assertEquals(1, libraryRepository.observePlaylists("user-a").first().size)
+    }
+
     private fun sampleTrack(id: String, title: String) = Track(
         id = id,
         title = title,
@@ -269,6 +398,7 @@ class LibraryAndAuthRepositoryTest {
         private val playlistsByUser = mutableMapOf<String, MutableStateFlow<List<Playlist>>>()
 
         var writeError: Throwable? = null
+        var writeDelayMs: Long = 0L
         private val collectorCount = AtomicInteger(0)
         val activeCollectors: Int
             get() = collectorCount.get()
@@ -297,6 +427,7 @@ class LibraryAndAuthRepositoryTest {
             liked: Boolean,
             likedAt: Long,
         ) {
+            if (writeDelayMs > 0L) delay(writeDelayMs)
             writeError?.let { throw it }
             val flow = likedByUser.getOrPut(userId) { MutableStateFlow(emptyList()) }
             val current = flow.value.filterNot { it.first.id == track.id }
@@ -308,12 +439,14 @@ class LibraryAndAuthRepositoryTest {
             playlist: Playlist,
             updatedAt: Long,
         ) {
+            if (writeDelayMs > 0L) delay(writeDelayMs)
             writeError?.let { throw it }
             val flow = playlistsByUser.getOrPut(userId) { MutableStateFlow(emptyList()) }
             flow.value = flow.value.filterNot { it.id == playlist.id } + playlist
         }
 
         override suspend fun deletePlaylist(userId: String, playlistId: String) {
+            if (writeDelayMs > 0L) delay(writeDelayMs)
             writeError?.let { throw it }
             val flow = playlistsByUser.getOrPut(userId) { MutableStateFlow(emptyList()) }
             flow.value = flow.value.filterNot { it.id == playlistId }

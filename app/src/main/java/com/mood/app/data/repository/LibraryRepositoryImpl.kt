@@ -17,17 +17,18 @@ import com.mood.app.domain.model.Track
 import com.mood.app.domain.repository.LibraryRepository
 import java.io.IOException
 import java.util.UUID
+import java.util.concurrent.atomic.AtomicLong
 import javax.inject.Inject
 import javax.inject.Singleton
 import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Job
-import kotlinx.coroutines.async
+import kotlinx.coroutines.awaitAll
 import kotlinx.coroutines.cancelAndJoin
-import kotlinx.coroutines.coroutineScope
+import kotlinx.coroutines.currentCoroutineContext
+import kotlinx.coroutines.ensureActive
 import kotlinx.coroutines.flow.Flow
-import kotlinx.coroutines.flow.catch
-import kotlinx.coroutines.flow.drop
 import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.flow.map
 import kotlinx.coroutines.launch
@@ -47,9 +48,11 @@ class LibraryRepositoryImpl @Inject constructor(
     @param:ApplicationScope private val applicationScope: CoroutineScope,
 ) : LibraryRepository, RemoteSyncSession {
 
+    // Lock order invariant: never acquire syncMutex while holding writeMutex.
     private val syncMutex = Mutex()
+    private val writeMutex = Mutex()
     private var syncJob: Job? = null
-    private var syncGeneration: Long = 0L
+    private val syncGeneration = AtomicLong(0L)
 
     override fun observeLikedTracks(userId: String): Flow<List<Track>> =
         libraryDao.observeLikedTracks(userId).map { entities ->
@@ -74,33 +77,41 @@ class LibraryRepositoryImpl @Inject constructor(
             entities.map { it.trackSnapshotJson.toTrack(json) }
         }
 
-    override suspend fun toggleLike(userId: String, track: Track): Result<Boolean> {
-        return try {
-            val currentlyLiked = libraryDao.isTrackLiked(userId, track.id)
-            val newLikedState = !currentlyLiked
+    override suspend fun toggleLike(userId: String, track: Track): Result<Boolean> =
+        writeMutex.withLock {
+            val previousEntity = libraryDao.observeLikedTracks(userId)
+                .first()
+                .firstOrNull { it.trackId == track.id }
+            val newLikedState = previousEntity == null
             val now = System.currentTimeMillis()
-            if (newLikedState) {
-                libraryDao.upsertLikedTrack(
-                    LikedTrackEntity(
-                        userId = userId,
-                        trackId = track.id,
-                        trackSnapshotJson = track.toSnapshotJson(json),
-                        likedAt = now,
-                    ),
-                )
-            } else {
-                libraryDao.deleteLikedTrack(userId, track.id)
-            }
-            runRemoteMutation {
-                remoteDataSource.setTrackLiked(userId, track, newLikedState, now)
-            }
-            Result.success(newLikedState)
-        } catch (ce: CancellationException) {
-            throw ce
-        } catch (t: Throwable) {
-            Result.failure(mapError(t))
+            executeLockedWithRollback(
+                writeOptimistic = {
+                    if (newLikedState) {
+                        libraryDao.upsertLikedTrack(
+                            LikedTrackEntity(
+                                userId = userId,
+                                trackId = track.id,
+                                trackSnapshotJson = track.toSnapshotJson(json),
+                                likedAt = now,
+                            ),
+                        )
+                    } else {
+                        libraryDao.deleteLikedTrack(userId, track.id)
+                    }
+                    newLikedState
+                },
+                remoteCall = { liked ->
+                    remoteDataSource.setTrackLiked(userId, track, liked, now)
+                },
+                rollback = {
+                    if (previousEntity != null) {
+                        libraryDao.upsertLikedTrack(previousEntity)
+                    } else {
+                        libraryDao.deleteLikedTrack(userId, track.id)
+                    }
+                },
+            )
         }
-    }
 
     override suspend fun createPlaylist(
         userId: String,
@@ -113,7 +124,7 @@ class LibraryRepositoryImpl @Inject constructor(
                 AppError.UnknownError(IllegalArgumentException("Playlist name cannot be blank")),
             )
         }
-        return try {
+        return writeMutex.withLock {
             val now = System.currentTimeMillis()
             val entity = UserPlaylistEntity(
                 playlistId = UUID.randomUUID().toString(),
@@ -123,16 +134,18 @@ class LibraryRepositoryImpl @Inject constructor(
                 tracksJson = emptyList<Track>().toSnapshotJson(json),
                 updatedAt = now,
             )
-            libraryDao.upsertPlaylist(entity)
-            val playlist = entity.toDomain()
-            runRemoteMutation {
-                remoteDataSource.upsertPlaylist(userId, playlist, now)
-            }
-            Result.success(playlist)
-        } catch (ce: CancellationException) {
-            throw ce
-        } catch (t: Throwable) {
-            Result.failure(mapError(t))
+            executeLockedWithRollback(
+                writeOptimistic = {
+                    libraryDao.upsertPlaylist(entity)
+                    entity.toDomain()
+                },
+                remoteCall = { playlist ->
+                    remoteDataSource.upsertPlaylist(userId, playlist, now)
+                },
+                rollback = {
+                    libraryDao.deletePlaylist(userId, entity.playlistId)
+                },
+            )
         }
     }
 
@@ -147,101 +160,106 @@ class LibraryRepositoryImpl @Inject constructor(
                 AppError.UnknownError(IllegalArgumentException("Playlist name cannot be blank")),
             )
         }
-        return try {
-            val existing = libraryDao.observePlaylist(userId, playlistId).first()
-                ?: return Result.failure(
+        return writeMutex.withLock {
+            val previous = libraryDao.observePlaylist(userId, playlistId).first()
+                ?: return@withLock Result.failure(
                     AppError.UnknownError(NoSuchElementException("Playlist $playlistId not found")),
                 )
             val now = System.currentTimeMillis()
-            val updated = existing.copy(name = trimmedName, updatedAt = now)
-            libraryDao.upsertPlaylist(updated)
-            runRemoteMutation {
-                remoteDataSource.upsertPlaylist(userId, updated.toDomain(), now)
-            }
-            Result.success(Unit)
-        } catch (ce: CancellationException) {
-            throw ce
-        } catch (t: Throwable) {
-            Result.failure(mapError(t))
+            val updated = previous.copy(name = trimmedName, updatedAt = now)
+            executeLockedWithRollback(
+                writeOptimistic = {
+                    libraryDao.upsertPlaylist(updated)
+                },
+                remoteCall = {
+                    remoteDataSource.upsertPlaylist(userId, updated.toDomain(), now)
+                },
+                rollback = {
+                    libraryDao.upsertPlaylist(previous)
+                },
+            )
         }
     }
 
-    override suspend fun deletePlaylist(userId: String, playlistId: String): Result<Unit> {
-        return try {
-            libraryDao.deletePlaylist(userId, playlistId)
-            runRemoteMutation {
-                remoteDataSource.deletePlaylist(userId, playlistId)
-            }
-            Result.success(Unit)
-        } catch (ce: CancellationException) {
-            throw ce
-        } catch (t: Throwable) {
-            Result.failure(mapError(t))
+    override suspend fun deletePlaylist(userId: String, playlistId: String): Result<Unit> =
+        writeMutex.withLock {
+            val previous = libraryDao.observePlaylist(userId, playlistId).first()
+            executeLockedWithRollback(
+                writeOptimistic = {
+                    libraryDao.deletePlaylist(userId, playlistId)
+                },
+                remoteCall = {
+                    remoteDataSource.deletePlaylist(userId, playlistId)
+                },
+                rollback = {
+                    if (previous != null) {
+                        libraryDao.upsertPlaylist(previous)
+                    }
+                },
+            )
         }
-    }
 
     override suspend fun addTrackToPlaylist(
         userId: String,
         playlistId: String,
         track: Track,
-    ): Result<Unit> {
-        return try {
-            val existing = libraryDao.observePlaylist(userId, playlistId).first()
-                ?: return Result.failure(
-                    AppError.UnknownError(NoSuchElementException("Playlist $playlistId not found")),
-                )
-            val currentTracks = existing.tracksJson.toTrackList(json)
-            if (currentTracks.any { it.id == track.id }) {
-                return Result.success(Unit)
-            }
-            val now = System.currentTimeMillis()
-            val updatedTracks = currentTracks + track
-            val updated = existing.copy(
-                tracksJson = updatedTracks.toSnapshotJson(json),
-                updatedAt = now,
+    ): Result<Unit> = writeMutex.withLock {
+        val previous = libraryDao.observePlaylist(userId, playlistId).first()
+            ?: return@withLock Result.failure(
+                AppError.UnknownError(NoSuchElementException("Playlist $playlistId not found")),
             )
-            libraryDao.upsertPlaylist(updated)
-            runRemoteMutation {
-                remoteDataSource.upsertPlaylist(userId, updated.toDomain(), now)
-            }
-            Result.success(Unit)
-        } catch (ce: CancellationException) {
-            throw ce
-        } catch (t: Throwable) {
-            Result.failure(mapError(t))
+        val currentTracks = previous.tracksJson.toTrackList(json)
+        if (currentTracks.any { it.id == track.id }) {
+            return@withLock Result.success(Unit)
         }
+        val now = System.currentTimeMillis()
+        val updated = previous.copy(
+            tracksJson = (currentTracks + track).toSnapshotJson(json),
+            updatedAt = now,
+        )
+        executeLockedWithRollback(
+            writeOptimistic = {
+                libraryDao.upsertPlaylist(updated)
+            },
+            remoteCall = {
+                remoteDataSource.upsertPlaylist(userId, updated.toDomain(), now)
+            },
+            rollback = {
+                libraryDao.upsertPlaylist(previous)
+            },
+        )
     }
 
     override suspend fun removeTrackFromPlaylist(
         userId: String,
         playlistId: String,
         trackId: String,
-    ): Result<Unit> {
-        return try {
-            val existing = libraryDao.observePlaylist(userId, playlistId).first()
-                ?: return Result.failure(
-                    AppError.UnknownError(NoSuchElementException("Playlist $playlistId not found")),
-                )
-            val currentTracks = existing.tracksJson.toTrackList(json)
-            val updatedTracks = currentTracks.filterNot { it.id == trackId }
-            if (updatedTracks.size == currentTracks.size) {
-                return Result.success(Unit)
-            }
-            val now = System.currentTimeMillis()
-            val updated = existing.copy(
-                tracksJson = updatedTracks.toSnapshotJson(json),
-                updatedAt = now,
+    ): Result<Unit> = writeMutex.withLock {
+        val previous = libraryDao.observePlaylist(userId, playlistId).first()
+            ?: return@withLock Result.failure(
+                AppError.UnknownError(NoSuchElementException("Playlist $playlistId not found")),
             )
-            libraryDao.upsertPlaylist(updated)
-            runRemoteMutation {
-                remoteDataSource.upsertPlaylist(userId, updated.toDomain(), now)
-            }
-            Result.success(Unit)
-        } catch (ce: CancellationException) {
-            throw ce
-        } catch (t: Throwable) {
-            Result.failure(mapError(t))
+        val currentTracks = previous.tracksJson.toTrackList(json)
+        val updatedTracks = currentTracks.filterNot { it.id == trackId }
+        if (updatedTracks.size == currentTracks.size) {
+            return@withLock Result.success(Unit)
         }
+        val now = System.currentTimeMillis()
+        val updated = previous.copy(
+            tracksJson = updatedTracks.toSnapshotJson(json),
+            updatedAt = now,
+        )
+        executeLockedWithRollback(
+            writeOptimistic = {
+                libraryDao.upsertPlaylist(updated)
+            },
+            remoteCall = {
+                remoteDataSource.upsertPlaylist(userId, updated.toDomain(), now)
+            },
+            rollback = {
+                libraryDao.upsertPlaylist(previous)
+            },
+        )
     }
 
     override suspend fun recordHistory(userId: String, track: Track) {
@@ -256,46 +274,39 @@ class LibraryRepositoryImpl @Inject constructor(
     }
 
     override suspend fun syncFromRemote(userId: String): Result<Unit> {
-        val generation = syncMutex.withLock {
+        val likedReady = CompletableDeferred<Unit>()
+        val playlistsReady = CompletableDeferred<Unit>()
+        val generation: Long
+
+        syncMutex.withLock {
             syncJob?.cancelAndJoin()
-            syncJob = null
-            ++syncGeneration
-        }
-        return try {
-            val (likedItems, playlists) = coroutineScope {
-                val likedDeferred = async { remoteDataSource.observeLikedTracks(userId).first() }
-                val playlistsDeferred = async { remoteDataSource.observePlaylists(userId).first() }
-                likedDeferred.await() to playlistsDeferred.await()
-            }
-
-            projectLikedTracks(userId, likedItems)
-            projectPlaylists(userId, playlists)
-
-            syncMutex.withLock {
-                if (syncGeneration == generation) {
-                    syncJob = applicationScope.launch {
-                        launch {
-                            remoteDataSource.observeLikedTracks(userId)
-                                .drop(1)
-                                .catch { throwable ->
-                                    if (throwable is CancellationException) throw throwable
-                                }
-                                .collect { items -> projectLikedTracks(userId, items) }
-                        }
-                        launch {
-                            remoteDataSource.observePlaylists(userId)
-                                .drop(1)
-                                .catch { throwable ->
-                                    if (throwable is CancellationException) throw throwable
-                                }
-                                .collect { items -> projectPlaylists(userId, items) }
-                        }
+            generation = syncGeneration.incrementAndGet()
+            syncJob = applicationScope.launch {
+                launch {
+                    collectStreamIntoRoom(
+                        flow = remoteDataSource.observeLikedTracks(userId),
+                        readySignal = likedReady,
+                    ) { items ->
+                        projectLikedTracks(userId, items, generation)
+                    }
+                }
+                launch {
+                    collectStreamIntoRoom(
+                        flow = remoteDataSource.observePlaylists(userId),
+                        readySignal = playlistsReady,
+                    ) { items ->
+                        projectPlaylists(userId, items, generation)
                     }
                 }
             }
+        }
+
+        return try {
+            awaitAll(likedReady, playlistsReady)
             Result.success(Unit)
         } catch (ce: CancellationException) {
-            throw ce
+            currentCoroutineContext().ensureActive()
+            Result.failure(AppError.UnknownError(ce))
         } catch (t: Throwable) {
             Result.failure(mapError(t))
         }
@@ -303,48 +314,100 @@ class LibraryRepositoryImpl @Inject constructor(
 
     override suspend fun detachRemoteListeners() {
         syncMutex.withLock {
-            syncGeneration++
+            syncGeneration.incrementAndGet()
             syncJob?.cancelAndJoin()
             syncJob = null
         }
     }
 
-    private suspend fun projectLikedTracks(userId: String, items: List<Pair<Track, Long>>) {
-        val entities = items.map { (track, likedAt) ->
-            LikedTrackEntity(
-                userId = userId,
-                trackId = track.id,
-                trackSnapshotJson = track.toSnapshotJson(json),
-                likedAt = likedAt,
-            )
-        }
-        libraryDao.replaceLikedTracksForUser(userId, entities)
-    }
-
-    private suspend fun projectPlaylists(userId: String, playlists: List<Playlist>) {
-        val baseTime = System.currentTimeMillis()
-        val entities = playlists.mapIndexed { index, playlist ->
-            UserPlaylistEntity(
-                playlistId = playlist.id,
-                userId = userId,
-                name = playlist.name,
-                description = playlist.description,
-                tracksJson = playlist.tracks.toSnapshotJson(json),
-                updatedAt = baseTime - index,
-            )
-        }
-        libraryDao.replacePlaylistsForUser(userId, entities)
-    }
-
-    private suspend inline fun runRemoteMutation(crossinline block: suspend () -> Unit) {
+    private suspend fun <T> collectStreamIntoRoom(
+        flow: Flow<T>,
+        readySignal: CompletableDeferred<Unit>,
+        project: suspend (T) -> Unit,
+    ) {
         try {
-            block()
+            flow.collect { item ->
+                project(item)
+                if (!readySignal.isCompleted) {
+                    readySignal.complete(Unit)
+                }
+            }
+            if (!readySignal.isCompleted) {
+                readySignal.complete(Unit)
+            }
+        } catch (ce: CancellationException) {
+            readySignal.cancel(ce)
+            throw ce
+        } catch (t: Throwable) {
+            if (!readySignal.isCompleted) {
+                readySignal.completeExceptionally(t)
+            }
+        }
+    }
+
+    private suspend fun projectLikedTracks(
+        userId: String,
+        items: List<Pair<Track, Long>>,
+        expectedGeneration: Long,
+    ) {
+        writeMutex.withLock {
+            if (syncGeneration.get() != expectedGeneration) return
+            val entities = items.map { (track, likedAt) ->
+                LikedTrackEntity(
+                    userId = userId,
+                    trackId = track.id,
+                    trackSnapshotJson = track.toSnapshotJson(json),
+                    likedAt = likedAt,
+                )
+            }
+            libraryDao.replaceLikedTracksForUser(userId, entities)
+        }
+    }
+
+    private suspend fun projectPlaylists(
+        userId: String,
+        playlists: List<Playlist>,
+        expectedGeneration: Long,
+    ) {
+        writeMutex.withLock {
+            if (syncGeneration.get() != expectedGeneration) return
+            val baseTime = System.currentTimeMillis()
+            val entities = playlists.mapIndexed { index, playlist ->
+                UserPlaylistEntity(
+                    playlistId = playlist.id,
+                    userId = userId,
+                    name = playlist.name,
+                    description = playlist.description,
+                    tracksJson = playlist.tracks.toSnapshotJson(json),
+                    updatedAt = baseTime - index,
+                )
+            }
+            libraryDao.replacePlaylistsForUser(userId, entities)
+        }
+    }
+
+    private suspend inline fun <T> executeLockedWithRollback(
+        crossinline writeOptimistic: suspend () -> T,
+        crossinline remoteCall: suspend (T) -> Unit,
+        crossinline rollback: suspend () -> Unit,
+    ): Result<T> {
+        return try {
+            val resultValue = writeOptimistic()
+            try {
+                remoteCall(resultValue)
+            } catch (ce: CancellationException) {
+                throw ce
+            } catch (t: Throwable) {
+                if (!isOfflineOrTransient(t)) {
+                    rollback()
+                    return Result.failure(mapError(t))
+                }
+            }
+            Result.success(resultValue)
         } catch (ce: CancellationException) {
             throw ce
         } catch (t: Throwable) {
-            if (!isOfflineOrTransient(t)) {
-                throw t
-            }
+            Result.failure(mapError(t))
         }
     }
 
