@@ -6,7 +6,6 @@ import androidx.compose.animation.fadeOut
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.consumeWindowInsets
 import androidx.compose.foundation.layout.fillMaxSize
-import androidx.compose.foundation.layout.padding
 import androidx.compose.material3.SnackbarHostState
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.rememberCoroutineScope
@@ -46,7 +45,6 @@ fun MoodNavHost(
         startDestination = MoodRoute.Home,
         modifier = Modifier
             .fillMaxSize()
-            .padding(innerPadding)
             .consumeWindowInsets(innerPadding),
         enterTransition = { fadeIn(animationSpec = tween(220)) },
         exitTransition = { fadeOut(animationSpec = tween(180)) },
@@ -55,6 +53,7 @@ fun MoodNavHost(
     ) {
         composable<MoodRoute.Home> {
             HomeScreen(
+                contentPadding = innerPadding,
                 onPlaylistClick = { playlistId, source ->
                     navController.navigate(
                         MoodRoute.PlaylistDetail(
@@ -70,12 +69,14 @@ fun MoodNavHost(
 
         composable<MoodRoute.Search> {
             SearchScreen(
+                contentPadding = innerPadding,
                 onShowMessage = showSnackbar,
             )
         }
 
         composable<MoodRoute.Library> {
             LibraryScreen(
+                contentPadding = innerPadding,
                 onPlaylistClick = { playlistId, source ->
                     navController.navigate(
                         MoodRoute.PlaylistDetail(
@@ -92,6 +93,7 @@ fun MoodNavHost(
             // Arguments are read by PlaylistDetailViewModel via SavedStateHandle.
             it.toRoute<MoodRoute.PlaylistDetail>()
             PlaylistDetailScreen(
+                contentPadding = innerPadding,
                 onBack = { navController.popBackStack() },
                 onShowMessage = showSnackbar,
             )

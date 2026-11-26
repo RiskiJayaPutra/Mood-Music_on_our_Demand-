@@ -56,6 +56,7 @@ fun HomeScreen(
     onPlaylistClick: (playlistId: String, source: PlaylistSource) -> Unit,
     onMoodChanged: (MoodCategory) -> Unit,
     onShowMessage: (String) -> Unit,
+    contentPadding: PaddingValues = PaddingValues(),
     viewModel: HomeViewModel = hiltViewModel(),
 ) {
     val uiState by viewModel.uiState.collectAsStateWithLifecycle()
@@ -101,7 +102,10 @@ fun HomeScreen(
         LazyColumn(
             state = listState,
             modifier = Modifier.fillMaxSize(),
-            contentPadding = PaddingValues(bottom = 24.dp),
+            contentPadding = PaddingValues(
+                top = contentPadding.calculateTopPadding(),
+                bottom = contentPadding.calculateBottomPadding() + 24.dp,
+            ),
         ) {
             item(key = "home-header") {
                 Row(

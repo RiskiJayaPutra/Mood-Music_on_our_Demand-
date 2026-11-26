@@ -61,6 +61,7 @@ import com.mood.app.ui.components.TrackRow
 fun PlaylistDetailScreen(
     onBack: () -> Unit,
     onShowMessage: (String) -> Unit,
+    contentPadding: PaddingValues = PaddingValues(),
     viewModel: PlaylistDetailViewModel = hiltViewModel(),
 ) {
     val uiState by viewModel.uiState.collectAsStateWithLifecycle()
@@ -82,7 +83,7 @@ fun PlaylistDetailScreen(
 
     Column(modifier = Modifier.fillMaxSize()) {
         TopAppBar(
-            windowInsets = WindowInsets(0),
+            windowInsets = WindowInsets(top = contentPadding.calculateTopPadding()),
             colors = TopAppBarDefaults.topAppBarColors(
                 containerColor = MaterialTheme.colorScheme.background,
             ),
@@ -133,7 +134,7 @@ fun PlaylistDetailScreen(
                 val playlist = uiState.playlist!!
                 LazyColumn(
                     modifier = Modifier.fillMaxSize(),
-                    contentPadding = PaddingValues(bottom = 24.dp),
+                    contentPadding = PaddingValues(bottom = contentPadding.calculateBottomPadding() + 24.dp),
                 ) {
                     item(key = "playlist-detail-header") {
                         Row(

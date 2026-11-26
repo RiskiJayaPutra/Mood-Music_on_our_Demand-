@@ -57,6 +57,7 @@ import com.mood.app.ui.components.UserPlaylistRow
 fun LibraryScreen(
     onPlaylistClick: (playlistId: String, source: PlaylistSource) -> Unit,
     onShowMessage: (String) -> Unit,
+    contentPadding: PaddingValues = PaddingValues(),
     viewModel: LibraryViewModel = hiltViewModel(),
 ) {
     val uiState by viewModel.uiState.collectAsStateWithLifecycle()
@@ -71,7 +72,13 @@ fun LibraryScreen(
         }
     }
 
-    Column(modifier = Modifier.fillMaxSize()) {
+    val listBottomPadding = contentPadding.calculateBottomPadding() + 24.dp
+
+    Column(
+        modifier = Modifier
+            .fillMaxSize()
+            .padding(top = contentPadding.calculateTopPadding()),
+    ) {
         Row(
             modifier = Modifier
                 .fillMaxWidth()
@@ -141,7 +148,7 @@ fun LibraryScreen(
                 } else {
                     LazyColumn(
                         modifier = Modifier.fillMaxSize(),
-                        contentPadding = PaddingValues(bottom = 24.dp),
+                        contentPadding = PaddingValues(bottom = listBottomPadding),
                     ) {
                         itemsIndexed(
                             items = uiState.likedTracks,
@@ -188,7 +195,7 @@ fun LibraryScreen(
                 } else {
                     LazyColumn(
                         modifier = Modifier.fillMaxSize(),
-                        contentPadding = PaddingValues(bottom = 24.dp),
+                        contentPadding = PaddingValues(bottom = listBottomPadding),
                     ) {
                         items(
                             items = uiState.playlists,
@@ -215,7 +222,7 @@ fun LibraryScreen(
                 } else {
                     LazyColumn(
                         modifier = Modifier.fillMaxSize(),
-                        contentPadding = PaddingValues(bottom = 24.dp),
+                        contentPadding = PaddingValues(bottom = listBottomPadding),
                     ) {
                         itemsIndexed(
                             items = uiState.downloadedTracks,

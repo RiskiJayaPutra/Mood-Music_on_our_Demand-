@@ -311,6 +311,110 @@ class FeatureViewModelsTest {
         coVerify(exactly = 0) { authRepository.registerWithEmail(any(), any(), any()) }
     }
 
+    @Test
+    fun authViewModel_signInSuccess_clearsCredentialsAndLoadingState() = runTest {
+        val profile = UserProfile(uid = "user-1", email = "listener@mood.app", displayName = "Listener")
+        coEvery { authRepository.signInWithEmail("listener@mood.app", "secret123") } returns Result.success(profile)
+
+        val viewModel = AuthViewModel(authRepository)
+        viewModel.onDisplayNameChange("Listener")
+        viewModel.onEmailChange("listener@mood.app")
+        viewModel.onPasswordChange("secret123")
+        viewModel.submitEmailAuth()
+        advanceUntilIdle()
+
+        val state = viewModel.uiState.value
+        assertEquals("", state.email)
+        assertEquals("", state.password)
+        assertEquals("", state.displayName)
+        assertFalse(state.isLoading)
+        assertEquals(null, state.errorMessage)
+    }
+
+    @Test
+    fun homeViewModel_loadMore_cancelsAndIgnoresStalePageWhenMoodChanges() = runTest {
+        val chillPage0 = (1..20).map { sampleTrack(id = "chill-$it") }
+        val staleChillPage1 = listOf(sampleTrack(id = "chill-stale-21"))
+        val focusPage0 = listOf(sampleTrack(id = "focus-1"))
+        val page1Gate = CompletableDeferred<Result<List<Track>>>()
+
+        coEvery { musicRepository.getTracksByMood(MoodCategory.CHILL, 0, any()) } returns Result.success(chillPage0)
+        coEvery { musicRepository.getTracksByMood(MoodCategory.CHILL, 1, any()) } coAnswers { page1Gate.await() }
+        coEvery { musicRepository.getTracksByMood(MoodCategory.FOCUS, 0, any()) } returns Result.success(focusPage0)
+        coEvery { musicRepository.getCuratedPlaylists(0, any()) } returns Result.success(emptyList())
+
+        val viewModel = HomeViewModel(
+            getTracksByMoodUseCase = getTracksByMoodUseCase,
+            musicRepository = musicRepository,
+            authRepository = authRepository,
+            libraryRepository = libraryRepository,
+            downloadRepository = downloadRepository,
+            playerRepository = playerRepository,
+            toggleLikeTrackUseCase = toggleLikeTrackUseCase,
+            downloadTrackUseCase = downloadTrackUseCase,
+        )
+        advanceUntilIdle()
+        assertEquals(chillPage0, viewModel.uiState.value.tracks)
+
+        viewModel.loadMore()
+        runCurrent()
+        assertTrue(viewModel.uiState.value.isLoadingMore)
+
+        viewModel.selectMood(MoodCategory.FOCUS)
+        advanceUntilIdle()
+
+        // Complete the stale CHILL page 1 after switching to FOCUS
+        page1Gate.complete(Result.success(staleChillPage1))
+        advanceUntilIdle()
+
+        assertEquals(MoodCategory.FOCUS, viewModel.uiState.value.selectedMood)
+        assertEquals(focusPage0, viewModel.uiState.value.tracks)
+        assertFalse(viewModel.uiState.value.isLoadingMore)
+    }
+
+    @Test
+    fun searchViewModel_loadMore_cancelsAndIgnoresStalePageWhenQueryChanges() = runTest {
+        val chillPage0 = (1..20).map { sampleTrack(id = "s-chill-$it") }
+        val staleChillPage1 = listOf(sampleTrack(id = "s-chill-stale-21"))
+        val focusPage0 = listOf(sampleTrack(id = "s-focus-1"))
+        val page1Gate = CompletableDeferred<Result<List<Track>>>()
+
+        coEvery { musicRepository.searchTracks("chill", null, 0, any()) } returns Result.success(chillPage0)
+        coEvery { musicRepository.searchTracks("chill", null, 1, any()) } coAnswers { page1Gate.await() }
+        coEvery { musicRepository.searchTracks("focus", null, 0, any()) } returns Result.success(focusPage0)
+
+        val viewModel = SearchViewModel(
+            searchTracksUseCase = searchTracksUseCase,
+            authRepository = authRepository,
+            libraryRepository = libraryRepository,
+            downloadRepository = downloadRepository,
+            playerRepository = playerRepository,
+            toggleLikeTrackUseCase = toggleLikeTrackUseCase,
+            downloadTrackUseCase = downloadTrackUseCase,
+        )
+        runCurrent()
+
+        viewModel.onQueryChange("chill")
+        advanceTimeBy(450L)
+        advanceUntilIdle()
+        assertEquals(chillPage0, viewModel.uiState.value.results)
+
+        viewModel.loadMore()
+        runCurrent()
+        assertTrue(viewModel.uiState.value.isLoadingMore)
+
+        viewModel.onQueryChange("focus")
+        advanceTimeBy(450L)
+        advanceUntilIdle()
+
+        page1Gate.complete(Result.success(staleChillPage1))
+        advanceUntilIdle()
+
+        assertEquals("focus", viewModel.uiState.value.query)
+        assertEquals(focusPage0, viewModel.uiState.value.results)
+        assertFalse(viewModel.uiState.value.isLoadingMore)
+    }
+
     private fun sampleTrack(
         id: String,
         title: String = "Track $id",

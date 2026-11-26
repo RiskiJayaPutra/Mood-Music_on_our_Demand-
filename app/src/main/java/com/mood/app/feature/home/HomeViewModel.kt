@@ -70,6 +70,7 @@ class HomeViewModel @Inject constructor(
 
     private var currentPage = 0
     private var loadJob: Job? = null
+    private var loadMoreJob: Job? = null
 
     init {
         observeUserScopedState()
@@ -126,6 +127,8 @@ class HomeViewModel @Inject constructor(
 
     private fun loadMoodContent(mood: MoodCategory, refreshPlaylists: Boolean) {
         loadJob?.cancel()
+        loadMoreJob?.cancel()
+        loadMoreJob = null
         currentPage = 0
         loadJob = viewModelScope.launch {
             _uiState.update {
@@ -182,15 +185,18 @@ class HomeViewModel @Inject constructor(
         val current = _uiState.value
         if (current.isLoading || current.isLoadingMore || !current.hasMore) return
 
-        viewModelScope.launch {
+        val requestedMood = current.selectedMood
+        val nextPage = currentPage + 1
+        loadMoreJob?.cancel()
+        loadMoreJob = viewModelScope.launch {
             _uiState.update { it.copy(isLoadingMore = true) }
-            val nextPage = currentPage + 1
             getTracksByMoodUseCase(
-                mood = current.selectedMood,
+                mood = requestedMood,
                 page = nextPage,
                 pageSize = PAGE_SIZE,
             ).fold(
                 onSuccess = { moreTracks ->
+                    if (_uiState.value.selectedMood != requestedMood) return@launch
                     currentPage = nextPage
                     val merged = (_uiState.value.tracks + moreTracks).distinctBy { it.id }
                     _uiState.update {
@@ -202,6 +208,7 @@ class HomeViewModel @Inject constructor(
                     }
                 },
                 onFailure = { error ->
+                    if (_uiState.value.selectedMood != requestedMood) return@launch
                     _uiState.update { it.copy(isLoadingMore = false) }
                     _events.trySend(error.toReadableMessage())
                 },

@@ -55,6 +55,10 @@ class AuthViewModel @Inject constructor(
         _uiState.update { it.copy(errorMessage = null) }
     }
 
+    fun resetForm() {
+        _uiState.value = AuthUiState()
+    }
+
     fun setGoogleLoading(loading: Boolean) {
         _uiState.update { it.copy(isLoading = loading, errorMessage = null) }
     }
@@ -96,7 +100,7 @@ class AuthViewModel @Inject constructor(
             }
             result.fold(
                 onSuccess = {
-                    _uiState.update { it.copy(isLoading = false, errorMessage = null) }
+                    _uiState.value = AuthUiState()
                 },
                 onFailure = { error ->
                     _uiState.update {
@@ -118,7 +122,7 @@ class AuthViewModel @Inject constructor(
             _uiState.update { it.copy(isLoading = true, errorMessage = null) }
             authRepository.signInWithGoogleIdToken(idToken).fold(
                 onSuccess = {
-                    _uiState.update { it.copy(isLoading = false, errorMessage = null) }
+                    _uiState.value = AuthUiState()
                 },
                 onFailure = { error ->
                     _uiState.update {

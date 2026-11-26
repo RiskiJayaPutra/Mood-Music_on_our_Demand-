@@ -56,6 +56,7 @@ import androidx.compose.ui.unit.dp
 import androidx.hilt.navigation.compose.hiltViewModel
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import com.mood.app.ui.theme.MoodColors
+import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.launch
 
 /** Authentication screen supporting Email Login, Registration, and Google Sign-In. */
@@ -270,14 +271,19 @@ fun AuthScreen(
                 onClick = {
                     scope.launch {
                         viewModel.setGoogleLoading(true)
-                        GoogleSignInHelper.requestGoogleIdToken(context).fold(
-                            onSuccess = { idToken -> viewModel.signInWithGoogleIdToken(idToken) },
-                            onFailure = { error ->
-                                viewModel.onGoogleSignInError(
-                                    error.localizedMessage ?: "Google Sign-In failed.",
-                                )
-                            },
-                        )
+                        try {
+                            GoogleSignInHelper.requestGoogleIdToken(context).fold(
+                                onSuccess = { idToken -> viewModel.signInWithGoogleIdToken(idToken) },
+                                onFailure = { error ->
+                                    viewModel.onGoogleSignInError(
+                                        error.localizedMessage ?: "Google Sign-In failed.",
+                                    )
+                                },
+                            )
+                        } catch (ce: CancellationException) {
+                            viewModel.setGoogleLoading(false)
+                            throw ce
+                        }
                     }
                 },
                 enabled = !uiState.isLoading,

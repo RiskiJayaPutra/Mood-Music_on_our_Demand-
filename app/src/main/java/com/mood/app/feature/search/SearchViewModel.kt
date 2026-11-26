@@ -18,6 +18,7 @@ import dagger.hilt.android.lifecycle.HiltViewModel
 import javax.inject.Inject
 import kotlinx.coroutines.ExperimentalCoroutinesApi
 import kotlinx.coroutines.FlowPreview
+import kotlinx.coroutines.Job
 import kotlinx.coroutines.channels.Channel
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.MutableStateFlow
@@ -81,6 +82,7 @@ class SearchViewModel @Inject constructor(
     val events: Flow<String> = _events.receiveAsFlow()
 
     private var currentPage = 0
+    private var loadMoreJob: Job? = null
 
     init {
         observeUserScopedState()
@@ -125,6 +127,8 @@ class SearchViewModel @Inject constructor(
             .map { (query, mood, retry) -> Triple(query.trim(), mood, retry) }
             .distinctUntilChanged()
             .flatMapLatest { (trimmedQuery, mood, _) ->
+                loadMoreJob?.cancel()
+                loadMoreJob = null
                 if (trimmedQuery.isEmpty() && mood == null) {
                     flowOf<SearchDispatch>(SearchDispatch.Cleared)
                 } else {
@@ -197,6 +201,8 @@ class SearchViewModel @Inject constructor(
     }
 
     fun onQueryChange(query: String) {
+        loadMoreJob?.cancel()
+        loadMoreJob = null
         _query.value = query
         val shouldClearNow = query.isBlank() && _selectedMood.value == null
         _uiState.update { state ->
@@ -205,17 +211,20 @@ class SearchViewModel @Inject constructor(
                     query = query,
                     results = emptyList(),
                     isLoading = false,
+                    isLoadingMore = false,
                     hasMore = false,
                     hasSearched = false,
                     errorMessage = null,
                 )
             } else {
-                state.copy(query = query, errorMessage = null)
+                state.copy(query = query, isLoadingMore = false, errorMessage = null)
             }
         }
     }
 
     fun onMoodFilterToggle(mood: MoodCategory?) {
+        loadMoreJob?.cancel()
+        loadMoreJob = null
         val nextMood = if (mood == null || _selectedMood.value == mood) null else mood
         _selectedMood.value = nextMood
         val shouldClearNow = _query.value.isBlank() && nextMood == null
@@ -225,17 +234,20 @@ class SearchViewModel @Inject constructor(
                     selectedMood = null,
                     results = emptyList(),
                     isLoading = false,
+                    isLoadingMore = false,
                     hasMore = false,
                     hasSearched = false,
                     errorMessage = null,
                 )
             } else {
-                state.copy(selectedMood = nextMood, errorMessage = null)
+                state.copy(selectedMood = nextMood, isLoadingMore = false, errorMessage = null)
             }
         }
     }
 
     fun retry() {
+        loadMoreJob?.cancel()
+        loadMoreJob = null
         _retryTrigger.update { it + 1 }
     }
 
@@ -245,16 +257,24 @@ class SearchViewModel @Inject constructor(
         if (current.isLoading || current.isLoadingMore || !current.hasMore) return
         if (trimmedQuery.isEmpty() && current.selectedMood == null) return
 
-        viewModelScope.launch {
+        val requestedQuery = trimmedQuery
+        val requestedMood = current.selectedMood
+        val nextPage = currentPage + 1
+        loadMoreJob?.cancel()
+        loadMoreJob = viewModelScope.launch {
             _uiState.update { it.copy(isLoadingMore = true) }
-            val nextPage = currentPage + 1
             searchTracksUseCase(
-                query = trimmedQuery,
-                mood = current.selectedMood,
+                query = requestedQuery,
+                mood = requestedMood,
                 page = nextPage,
                 pageSize = PAGE_SIZE,
             ).fold(
                 onSuccess = { moreTracks ->
+                    if (_uiState.value.query.trim() != requestedQuery ||
+                        _uiState.value.selectedMood != requestedMood
+                    ) {
+                        return@launch
+                    }
                     currentPage = nextPage
                     val merged = (_uiState.value.results + moreTracks).distinctBy { it.id }
                     _uiState.update {
@@ -266,6 +286,11 @@ class SearchViewModel @Inject constructor(
                     }
                 },
                 onFailure = { error ->
+                    if (_uiState.value.query.trim() != requestedQuery ||
+                        _uiState.value.selectedMood != requestedMood
+                    ) {
+                        return@launch
+                    }
                     _uiState.update { it.copy(isLoadingMore = false) }
                     _events.trySend(error.toReadableMessage())
                 },
