@@ -1,5 +1,6 @@
 package com.mood.app.data.repository
 
+import android.util.Log
 import com.google.firebase.FirebaseNetworkException
 import com.mood.app.data.remote.firebase.AuthDataSource
 import com.mood.app.di.ApplicationScope
@@ -14,6 +15,7 @@ import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
+import kotlinx.coroutines.flow.catch
 import kotlinx.coroutines.flow.distinctUntilChanged
 import kotlinx.coroutines.launch
 
@@ -35,13 +37,17 @@ class AuthRepositoryImpl @Inject constructor(
     private val remoteSyncSession: RemoteSyncSession? = null,
 ) : AuthRepository {
 
-    private val _currentUser = MutableStateFlow<UserProfile?>(null)
+    private val _currentUser = MutableStateFlow(authDataSource.currentUserSnapshot())
     override val currentUser: StateFlow<UserProfile?> = _currentUser.asStateFlow()
 
     init {
         applicationScope.launch {
             authDataSource.observeCurrentUser()
                 .distinctUntilChanged()
+                .catch { throwable ->
+                    if (throwable is CancellationException) throw throwable
+                    Log.w(TAG, "Auth state observation failed", throwable)
+                }
                 .collect { user ->
                     _currentUser.value = user
                 }
@@ -94,5 +100,9 @@ class AuthRepositoryImpl @Inject constructor(
             is FirebaseNetworkException, is IOException -> AppError.NetworkError(throwable)
             else -> AppError.UnknownError(throwable)
         }
+    }
+
+    private companion object {
+        const val TAG = "AuthRepositoryImpl"
     }
 }

@@ -47,6 +47,7 @@ import coil3.request.crossfade
 import com.mood.app.domain.model.DownloadState
 import com.mood.app.domain.model.Track
 import com.mood.app.ui.theme.LocalMoodSemanticColors
+import java.util.Locale
 
 /** Reusable Spotify-style dark track row with artwork, like, download, and playlist actions. */
 @Composable
@@ -284,5 +285,5 @@ fun formatDuration(durationSec: Int): String {
     val safeSec = durationSec.coerceAtLeast(0)
     val minutes = safeSec / 60
     val seconds = safeSec % 60
-    return "%d:%02d".format(minutes, seconds)
+    return String.format(Locale.US, "%d:%02d", minutes, seconds)
 }

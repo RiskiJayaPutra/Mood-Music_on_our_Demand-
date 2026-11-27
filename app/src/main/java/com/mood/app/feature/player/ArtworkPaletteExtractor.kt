@@ -66,9 +66,10 @@ fun rememberAnimatedArtworkPalette(
             artworkUrl = artworkUrl,
             fallbackAccent = fallbackAccent,
         )
-        if (extracted != null) {
-            resolvedPalette = extracted
-        }
+        resolvedPalette = extracted ?: ArtworkPaletteColors(
+            backgroundTint = MoodColors.Background,
+            accent = fallbackAccent,
+        )
     }
 
     val animatedBackground by animateColorAsState(

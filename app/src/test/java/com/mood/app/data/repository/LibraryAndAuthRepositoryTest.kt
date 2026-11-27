@@ -3,6 +3,7 @@ package com.mood.app.data.repository
 import android.content.Context
 import androidx.room.Room
 import androidx.test.core.app.ApplicationProvider
+import com.google.firebase.FirebaseNetworkException
 import com.google.firebase.firestore.FirebaseFirestoreException
 import com.mood.app.data.local.db.LibraryDao
 import com.mood.app.data.local.db.MoodDatabase
@@ -24,10 +25,12 @@ import kotlinx.coroutines.awaitAll
 import kotlinx.coroutines.cancel
 import kotlinx.coroutines.coroutineScope
 import kotlinx.coroutines.delay
+import kotlinx.coroutines.isActive
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.MutableSharedFlow
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.first
+import kotlinx.coroutines.flow.flow
 import kotlinx.coroutines.flow.onCompletion
 import kotlinx.coroutines.flow.onStart
 import kotlinx.coroutines.launch
@@ -336,6 +339,67 @@ class LibraryAndAuthRepositoryTest {
         assertEquals(1, libraryRepository.observePlaylists("user-a").first().size)
     }
 
+    @OptIn(ExperimentalCoroutinesApi::class)
+    @Test
+    fun authRepository_seedsCurrentUserSynchronouslyAndSurvivesObserveError() = runTest {
+        val initialProfile = UserProfile(
+            uid = "cached-uid",
+            email = "cached@mood.app",
+            displayName = "Cached User",
+        )
+        val throwingAuthSource = object : AuthDataSource {
+            override fun currentUserSnapshot(): UserProfile? = initialProfile
+            override fun observeCurrentUser(): Flow<UserProfile?> = flow {
+                throw IllegalStateException("Auth listener failed")
+            }
+            override suspend fun signInWithEmail(email: String, password: String) = initialProfile
+            override suspend fun registerWithEmail(email: String, password: String, displayName: String) = initialProfile
+            override suspend fun signInWithGoogleIdToken(idToken: String) = initialProfile
+            override suspend fun signOut() = Unit
+        }
+        val scopedJob = SupervisorJob()
+        val scope = CoroutineScope(scopedJob + UnconfinedTestDispatcher())
+        try {
+            val repo = AuthRepositoryImpl(
+                authDataSource = throwingAuthSource,
+                applicationScope = scope,
+                remoteSyncSession = null,
+            )
+            assertEquals(initialProfile, repo.currentUser.value)
+            assertTrue(scope.isActive)
+        } finally {
+            scope.cancel()
+        }
+    }
+
+    @Test
+    fun libraryRepository_treatsFirebaseNetworkExceptionAsOfflineTransient_andSurvivesPostReadyStreamError() = runTest {
+        val track = sampleTrack(id = "net-1", title = "Network Track")
+        fakeRemoteDataSource.writeError = FirebaseNetworkException("Network unreachable")
+
+        val likeResult = libraryRepository.toggleLike("user-a", track)
+        assertTrue(likeResult.isSuccess)
+        assertEquals(listOf(track), libraryRepository.observeLikedTracks("user-a").first())
+
+        val postReadyErrorRepo = LibraryRepositoryImpl(
+            libraryDao = libraryDao,
+            remoteDataSource = object : LibraryRemoteDataSource by fakeRemoteDataSource {
+                override fun observeLikedTracks(userId: String): Flow<List<Pair<Track, Long>>> = flow {
+                    emit(listOf(track to 1_000L))
+                    throw IllegalStateException("Post-ready listener error")
+                }
+                override fun observePlaylists(userId: String): Flow<List<Playlist>> = flow {
+                    emit(emptyList())
+                }
+            },
+            json = json,
+            applicationScope = repoScope,
+        )
+        val syncResult = postReadyErrorRepo.syncFromRemote("user-a")
+        assertTrue(syncResult.isSuccess)
+        assertTrue(repoScope.isActive)
+    }
+
     private fun sampleTrack(id: String, title: String) = Track(
         id = id,
         title = title,
@@ -351,6 +415,8 @@ class LibraryAndAuthRepositoryTest {
 
     private class FakeAuthDataSource : AuthDataSource {
         private val userState = MutableStateFlow<UserProfile?>(null)
+
+        override fun currentUserSnapshot(): UserProfile? = userState.value
 
         override fun observeCurrentUser(): Flow<UserProfile?> = userState
 

@@ -117,7 +117,10 @@ class PlayerControllerManager internal constructor(
 
         override fun onMediaItemTransition(mediaItem: androidx.media3.common.MediaItem?, reason: Int) {
             syncStateFromPlayer()
-            if (!isQueueRebuilding && !isRestoring) {
+            if (!isQueueRebuilding &&
+                !isRestoring &&
+                reason != Player.MEDIA_ITEM_TRANSITION_REASON_PLAYLIST_CHANGED
+            ) {
                 val track = _playbackState.value.currentTrack
                 if (track != null) {
                     recordHistoryAsync(track)
@@ -191,28 +194,8 @@ class PlayerControllerManager internal constructor(
     fun togglePlayPause() {
         scope.launch(mainDispatcher) {
             commandMutex.withLock {
-                val player = activeConnectedPlayerOrNull()
-                if (player == null) {
-                    val queue = activeQueue
-                    val index = _playbackState.value.currentIndex
-                    if (queue.isNotEmpty() && index in queue.indices) {
-                        val resumePosition = _playbackState.value.positionMs
-                        val connected = ensureConnected()
-                        isRestoring = true
-                        try {
-                            connected.shuffleModeEnabled = _playbackState.value.shuffleEnabled
-                            connected.repeatMode =
-                                PlaybackStateMapper.toMedia3RepeatMode(_playbackState.value.repeatMode)
-                            connected.setMediaItems(queue.map { it.toMediaItem() }, index, resumePosition)
-                            connected.prepare()
-                            connected.play()
-                        } finally {
-                            isRestoring = false
-                        }
-                        syncStateFromPlayer()
-                    }
-                    return@withLock
-                }
+                val (player, reconnected) = ensureConnectedAndPrepared(autoPlay = true) ?: return@withLock
+                if (reconnected) return@withLock
 
                 if (player.isPlaying) {
                     player.pause()
@@ -232,7 +215,7 @@ class PlayerControllerManager internal constructor(
         val safePositionMs = positionMs.coerceAtLeast(0L)
         scope.launch(mainDispatcher) {
             commandMutex.withLock {
-                val player = activeConnectedPlayerOrNull() ?: return@withLock
+                val (player, _) = ensureConnectedAndPrepared(autoPlay = false) ?: return@withLock
                 player.seekTo(safePositionMs)
                 _playbackState.value = _playbackState.value.copy(positionMs = safePositionMs)
                 saveCurrentSnapshotAsync(overridePositionMs = safePositionMs)
@@ -243,14 +226,8 @@ class PlayerControllerManager internal constructor(
     fun skipNext() {
         scope.launch(mainDispatcher) {
             commandMutex.withLock {
-                val player = activeConnectedPlayerOrNull() ?: return@withLock
-                if (player.hasNextMediaItem()) {
-                    player.seekToNextMediaItem()
-                } else if (_playbackState.value.repeatMode == RepeatMode.ALL &&
-                    player.mediaItemCount > 0
-                ) {
-                    player.seekTo(0, 0L)
-                }
+                val (player, _) = ensureConnectedAndPrepared(autoPlay = false) ?: return@withLock
+                player.seekToNext()
             }
         }
     }
@@ -258,10 +235,36 @@ class PlayerControllerManager internal constructor(
     fun skipPrevious() {
         scope.launch(mainDispatcher) {
             commandMutex.withLock {
-                val player = activeConnectedPlayerOrNull() ?: return@withLock
+                val (player, _) = ensureConnectedAndPrepared(autoPlay = false) ?: return@withLock
                 player.seekToPrevious()
             }
         }
+    }
+
+    private suspend fun ensureConnectedAndPrepared(autoPlay: Boolean): Pair<Player, Boolean>? {
+        activeConnectedPlayerOrNull()?.let { return it to false }
+        val queue = activeQueue
+        val index = _playbackState.value.currentIndex
+        if (queue.isEmpty() || index !in queue.indices) return null
+
+        val resumePosition = _playbackState.value.positionMs.coerceAtLeast(0L)
+        val connected = ensureConnected()
+        isRestoring = true
+        try {
+            connected.playWhenReady = autoPlay
+            connected.shuffleModeEnabled = _playbackState.value.shuffleEnabled
+            connected.repeatMode =
+                PlaybackStateMapper.toMedia3RepeatMode(_playbackState.value.repeatMode)
+            connected.setMediaItems(queue.map { it.toMediaItem() }, index, resumePosition)
+            connected.prepare()
+            if (autoPlay) {
+                connected.play()
+            }
+        } finally {
+            isRestoring = false
+        }
+        syncStateFromPlayer()
+        return connected to true
     }
 
     fun toggleShuffle() {

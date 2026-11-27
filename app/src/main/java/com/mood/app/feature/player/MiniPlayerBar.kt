@@ -1,7 +1,6 @@
 package com.mood.app.feature.player
 
 import androidx.compose.foundation.background
-import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
@@ -27,7 +26,6 @@ import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
-import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.StrokeCap
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
@@ -50,11 +48,11 @@ fun MiniPlayerBar(
     val progress = (uiState.displayPositionMs.toFloat() / durationMs.toFloat()).coerceIn(0f, 1f)
 
     Surface(
+        onClick = onOpenNowPlaying,
         modifier = modifier
             .fillMaxWidth()
-            .padding(horizontal = 8.dp, vertical = 4.dp)
-            .clip(RoundedCornerShape(14.dp))
-            .clickable(onClick = onOpenNowPlaying),
+            .padding(horizontal = 8.dp, vertical = 4.dp),
+        shape = RoundedCornerShape(14.dp),
         color = MoodColors.ElevatedSurface,
         tonalElevation = 4.dp,
         shadowElevation = 6.dp,

@@ -7,6 +7,8 @@ import kotlinx.coroutines.flow.Flow
  * Remote authentication data source abstraction for Firebase Auth and unit testing.
  */
 interface AuthDataSource {
+    fun currentUserSnapshot(): UserProfile?
+
     fun observeCurrentUser(): Flow<UserProfile?>
 
     suspend fun signInWithEmail(email: String, password: String): UserProfile

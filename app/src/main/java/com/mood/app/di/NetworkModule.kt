@@ -32,6 +32,7 @@ abstract class NetworkModule {
 
     companion object {
         private const val TIMEOUT_SECONDS = 20L
+        private val CLIENT_ID_QUERY_REGEX = Regex("([?&]client_id=)[^&\\s]+")
 
         @Provides
         @Singleton
@@ -52,12 +53,16 @@ abstract class NetworkModule {
         fun provideOkHttpClient(
             authInterceptor: JamendoAuthInterceptor,
         ): OkHttpClient {
-            val loggingInterceptor = HttpLoggingInterceptor().apply {
+            val loggingInterceptor = HttpLoggingInterceptor { message ->
+                val redacted = CLIENT_ID_QUERY_REGEX.replace(message, "$1***")
+                HttpLoggingInterceptor.Logger.DEFAULT.log(redacted)
+            }.apply {
                 level = if (BuildConfig.DEBUG) {
                     HttpLoggingInterceptor.Level.BASIC
                 } else {
                     HttpLoggingInterceptor.Level.NONE
                 }
+                redactHeader("Authorization")
             }
             return OkHttpClient.Builder()
                 .connectTimeout(TIMEOUT_SECONDS, TimeUnit.SECONDS)

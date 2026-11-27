@@ -34,7 +34,7 @@ fun MoodNavHost(
     snackbarHostState: SnackbarHostState,
     onMoodChanged: (MoodCategory) -> Unit,
     onOpenNowPlaying: () -> Unit = { navController.navigate(MoodRoute.NowPlaying) },
-    nowPlayingContent: (@Composable (onBack: () -> Unit) -> Unit)? = null,
+    nowPlayingContent: (@Composable (contentPadding: PaddingValues, onBack: () -> Unit) -> Unit)? = null,
 ) {
     val scope = rememberCoroutineScope()
     val showSnackbar: (String) -> Unit = { message ->
@@ -121,10 +121,11 @@ fun MoodNavHost(
         ) {
             val onBack: () -> Unit = { navController.popBackStack() }
             if (nowPlayingContent != null) {
-                nowPlayingContent(onBack)
+                nowPlayingContent(innerPadding, onBack)
             } else {
                 NowPlayingScreen(
                     viewModel = hiltViewModel(),
+                    contentPadding = innerPadding,
                     onBack = onBack,
                 )
             }

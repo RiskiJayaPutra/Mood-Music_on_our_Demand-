@@ -1,5 +1,7 @@
 package com.mood.app.data.repository
 
+import android.util.Log
+import com.google.firebase.FirebaseNetworkException
 import com.google.firebase.firestore.FirebaseFirestoreException
 import com.mood.app.data.local.db.HistoryEntity
 import com.mood.app.data.local.db.LibraryDao
@@ -341,6 +343,8 @@ class LibraryRepositoryImpl @Inject constructor(
         } catch (t: Throwable) {
             if (!readySignal.isCompleted) {
                 readySignal.completeExceptionally(t)
+            } else {
+                Log.w(TAG, "Firestore sync stream failed after initial sync", t)
             }
         }
     }
@@ -413,8 +417,10 @@ class LibraryRepositoryImpl @Inject constructor(
 
     private fun isOfflineOrTransient(throwable: Throwable): Boolean {
         return when (throwable) {
-            is IOException -> true
-            is AppError.NetworkError -> true
+            is IOException,
+            is FirebaseNetworkException,
+            is AppError.NetworkError,
+            -> true
             is FirebaseFirestoreException -> throwable.code == FirebaseFirestoreException.Code.UNAVAILABLE ||
                 throwable.code == FirebaseFirestoreException.Code.DEADLINE_EXCEEDED
             else -> false
@@ -424,7 +430,7 @@ class LibraryRepositoryImpl @Inject constructor(
     private fun mapError(throwable: Throwable): AppError {
         return when (throwable) {
             is AppError -> throwable
-            is IOException -> AppError.NetworkError(throwable)
+            is IOException, is FirebaseNetworkException -> AppError.NetworkError(throwable)
             is FirebaseFirestoreException -> {
                 if (throwable.code == FirebaseFirestoreException.Code.UNAVAILABLE ||
                     throwable.code == FirebaseFirestoreException.Code.DEADLINE_EXCEEDED
@@ -450,5 +456,9 @@ class LibraryRepositoryImpl @Inject constructor(
             tracks = tracks,
             trackCount = tracks.size,
         )
+    }
+
+    private companion object {
+        const val TAG = "LibraryRepositoryImpl"
     }
 }

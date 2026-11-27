@@ -98,6 +98,9 @@ class DownloadRepositoryImpl @Inject constructor(
         if (userId.isBlank()) {
             return Result.failure(AppError.NotAuthenticated)
         }
+        if (trackId.isBlank()) {
+            return Result.success(Unit)
+        }
 
         return mutationMutex.withLock {
             try {

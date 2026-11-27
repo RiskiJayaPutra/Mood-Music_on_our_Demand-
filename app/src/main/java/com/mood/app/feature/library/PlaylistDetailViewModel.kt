@@ -80,6 +80,7 @@ class PlaylistDetailViewModel @Inject constructor(
 
     private val _events = Channel<String>(Channel.BUFFERED)
     val events: Flow<String> = _events.receiveAsFlow()
+    private var isDeletingPlaylist: Boolean = false
 
     init {
         observeUserScopedState()
@@ -163,7 +164,11 @@ class PlaylistDetailViewModel @Inject constructor(
                     it.copy(
                         playlist = playlist,
                         isLoading = false,
-                        errorMessage = if (playlist == null) "Playlist not found." else null,
+                        errorMessage = if (playlist == null && !it.playlistDeleted && !isDeletingPlaylist) {
+                            "Playlist not found."
+                        } else {
+                            null
+                        },
                     )
                 }
             }
@@ -217,10 +222,14 @@ class PlaylistDetailViewModel @Inject constructor(
     fun deletePlaylist() {
         if (!isEditable) return
         val user = authRepository.currentUser.value ?: return
+        isDeletingPlaylist = true
         viewModelScope.launch {
             libraryRepository.deletePlaylist(user.uid, playlistId).fold(
-                onSuccess = { _uiState.update { it.copy(playlistDeleted = true) } },
-                onFailure = { _events.trySend(it.toReadableMessage()) },
+                onSuccess = { _uiState.update { it.copy(playlistDeleted = true, errorMessage = null) } },
+                onFailure = {
+                    isDeletingPlaylist = false
+                    _events.trySend(it.toReadableMessage())
+                },
             )
         }
     }

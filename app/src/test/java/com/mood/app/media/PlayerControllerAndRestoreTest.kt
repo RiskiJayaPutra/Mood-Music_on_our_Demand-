@@ -29,6 +29,7 @@ import io.mockk.coEvery
 import io.mockk.coVerify
 import io.mockk.every
 import io.mockk.mockk
+import io.mockk.slot
 import io.mockk.verify
 import java.io.File
 import kotlinx.coroutines.CompletableDeferred
@@ -444,21 +445,188 @@ class PlayerControllerAndRestoreTest {
 
             // Simulate OS stopping MoodPlaybackService while paused (controller becomes disconnected).
             staleConnected = false
-            repository.seekTo(12_000L) // safely ignored without touching dead controller? Wait: detaches stale controller
-
-            // Now togglePlayPause should detect disconnected/cleared controller and reconnect freshController.
-            repository.togglePlayPause()
+            // seekTo while disconnected should detach staleController, reconnect freshController, and seek.
+            repository.seekTo(12_000L)
 
             assertEquals(2, connectCalls)
             verify { staleController.release() }
+            verify { freshController.playWhenReady = false }
             verify { freshController.setMediaItems(any(), 0, any()) }
             verify { freshController.prepare() }
-            verify { freshController.play() }
+            verify { freshController.seekTo(12_000L) }
 
             // Also verify onControllerDisconnected clears activePlayer and stops playing state.
             controllerManager.onControllerDisconnected(freshController)
             assertFalse(repository.playbackState.value.isPlaying)
             assertFalse(repository.playbackState.value.isBuffering)
+
+            // togglePlayPause while disconnected reconnects and starts playback.
+            repository.togglePlayPause()
+            assertEquals(3, connectCalls)
+            verify(exactly = 1) { freshController.play() }
+        } finally {
+            repository.stopAndClearOnLogout()
+            managerScope.cancel()
+        }
+    }
+
+    @Test
+    fun restoreForUser_playlistChangedTransitionDoesNotOverwritePositionOrRecordHistory() = runTest {
+        val track1 = sampleTrack(id = "track-1", durationSec = 180)
+        val track2 = sampleTrack(id = "track-2", durationSec = 200)
+        libraryDao.upsertHistory(
+            HistoryEntity(
+                userId = "user-restore",
+                trackId = track1.id,
+                trackSnapshotJson = track1.toSnapshotJson(json),
+                playedAt = 1_000L,
+            ),
+        )
+        libraryDao.upsertHistory(
+            HistoryEntity(
+                userId = "user-restore",
+                trackId = track2.id,
+                trackSnapshotJson = track2.toSnapshotJson(json),
+                playedAt = 2_000L,
+            ),
+        )
+        playbackPreferences.savePlaybackSnapshot(
+            userId = "user-restore",
+            trackId = track2.id,
+            positionMs = 65_000L,
+            shuffleEnabled = false,
+            repeatMode = RepeatMode.OFF,
+        )
+
+        val listenerSlot = slot<Player.Listener>()
+        val fakePlayer = mockk<Player>(relaxed = true)
+        every { fakePlayer.addListener(capture(listenerSlot)) } returns Unit
+        every { fakePlayer.playbackState } returns Player.STATE_READY
+        every { fakePlayer.isPlaying } returns false
+        every { fakePlayer.currentMediaItem } returns track2.toMediaItem()
+        every { fakePlayer.currentMediaItemIndex } returns 0
+        every { fakePlayer.currentPosition } returns 65_000L
+        every { fakePlayer.duration } returns 200_000L
+
+        val authRepository = mockk<AuthRepository>()
+        every { authRepository.currentUser } returns MutableStateFlow(
+            UserProfile(uid = "user-restore", email = "r@mood.test", displayName = "R"),
+        )
+        val libraryRepository = mockk<LibraryRepository>(relaxed = true)
+        coEvery { libraryRepository.recordHistory(any(), any()) } returns Unit
+
+        val managerScope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
+        val controllerManager = PlayerControllerManager(
+            preferencesDataSource = playbackPreferences,
+            libraryDao = libraryDao,
+            downloadOwnershipDao = downloadOwnershipDao,
+            authRepository = authRepository,
+            libraryRepository = libraryRepository,
+            json = json,
+            scope = managerScope,
+            mainDispatcher = Dispatchers.Main.immediate,
+            playerConnector = { fakePlayer },
+        )
+        val repository = PlayerRepositoryImpl(controllerManager)
+
+        try {
+            repository.restoreForUser("user-restore")
+            assertTrue(listenerSlot.isCaptured)
+
+            // Simulate asynchronous Binder IPC callback arriving after isRestoring = false.
+            listenerSlot.captured.onMediaItemTransition(
+                track2.toMediaItem(),
+                Player.MEDIA_ITEM_TRANSITION_REASON_PLAYLIST_CHANGED,
+            )
+
+            // Yield briefly on real dispatcher to ensure no async history/snapshot overwrite was queued.
+            kotlinx.coroutines.withContext(Dispatchers.IO) { kotlinx.coroutines.delay(50L) }
+            coVerify(exactly = 0) { libraryRepository.recordHistory(any(), any()) }
+            val snapshot = playbackPreferences.readPlaybackSnapshot("user-restore").first()
+            assertEquals(65_000L, snapshot.positionMs)
+
+            // Real track transition (AUTO) should still record history and reset snapshot position to 0L.
+            every { fakePlayer.currentMediaItem } returns track1.toMediaItem()
+            every { fakePlayer.currentMediaItemIndex } returns 1
+            every { fakePlayer.currentPosition } returns 0L
+            listenerSlot.captured.onMediaItemTransition(
+                track1.toMediaItem(),
+                Player.MEDIA_ITEM_TRANSITION_REASON_AUTO,
+            )
+            coVerify(timeout = 2_000L, exactly = 1) { libraryRepository.recordHistory("user-restore", track1) }
+            val updatedSnapshot = playbackPreferences.readPlaybackSnapshot("user-restore").first {
+                it.trackId == track1.id
+            }
+            assertEquals(0L, updatedSnapshot.positionMs)
+        } finally {
+            repository.stopAndClearOnLogout()
+            managerScope.cancel()
+        }
+    }
+
+    @Test
+    fun skipNextAndSkipPrevious_reconnectWhenDisconnectedAndUseSeekToNextForShuffleRepeatAll() = runTest {
+        val tracks = listOf(
+            sampleTrack(id = "track-1", durationSec = 120),
+            sampleTrack(id = "track-2", durationSec = 180),
+        )
+        var staleConnected = true
+        val staleController = mockk<MediaController>(relaxed = true)
+        every { staleController.isConnected } answers { staleConnected }
+        every { staleController.playbackState } returns Player.STATE_READY
+        every { staleController.isPlaying } returns false
+
+        val freshController = mockk<MediaController>(relaxed = true)
+        every { freshController.isConnected } returns true
+        every { freshController.playbackState } returns Player.STATE_READY
+        every { freshController.isPlaying } returns false
+        every { freshController.shuffleModeEnabled } returns true
+        every { freshController.repeatMode } returns Player.REPEAT_MODE_ALL
+        every { freshController.hasNextMediaItem() } returns false
+
+        var connectCalls = 0
+        val authRepository = mockk<AuthRepository>()
+        every { authRepository.currentUser } returns MutableStateFlow(
+            UserProfile(uid = "user-skip", email = "s@mood.test", displayName = "S"),
+        )
+        val libraryRepository = mockk<LibraryRepository>(relaxed = true)
+
+        val managerScope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
+        val controllerManager = PlayerControllerManager(
+            preferencesDataSource = playbackPreferences,
+            libraryDao = libraryDao,
+            downloadOwnershipDao = downloadOwnershipDao,
+            authRepository = authRepository,
+            libraryRepository = libraryRepository,
+            json = json,
+            scope = managerScope,
+            mainDispatcher = Dispatchers.Main.immediate,
+            playerConnector = {
+                connectCalls += 1
+                if (connectCalls == 1) staleController else freshController
+            },
+        )
+        val repository = PlayerRepositoryImpl(controllerManager)
+
+        try {
+            repository.playQueue(tracks, startIndex = 0)
+            repository.toggleShuffle()
+            repository.cycleRepeatMode() // OFF -> ALL
+
+            // Disconnect while paused and issue skipNext -> must reconnect and invoke seekToNext()
+            staleConnected = false
+            repository.skipNext()
+
+            assertEquals(2, connectCalls)
+            verify { freshController.prepare() }
+            verify { freshController.seekToNext() }
+            verify(exactly = 0) { freshController.seekTo(0, 0L) }
+
+            // Disconnect again and issue skipPrevious -> must reconnect and invoke seekToPrevious()
+            controllerManager.onControllerDisconnected(freshController)
+            repository.skipPrevious()
+            assertEquals(3, connectCalls)
+            verify { freshController.seekToPrevious() }
         } finally {
             repository.stopAndClearOnLogout()
             managerScope.cancel()

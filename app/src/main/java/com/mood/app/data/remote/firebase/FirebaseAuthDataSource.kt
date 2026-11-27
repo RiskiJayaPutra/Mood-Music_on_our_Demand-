@@ -22,6 +22,8 @@ class FirebaseAuthDataSource @Inject constructor(
     private val firebaseAuth: FirebaseAuth,
 ) : AuthDataSource {
 
+    override fun currentUserSnapshot(): UserProfile? = firebaseAuth.currentUser?.toUserProfile()
+
     override fun observeCurrentUser(): Flow<UserProfile?> = callbackFlow {
         val listener = FirebaseAuth.AuthStateListener { auth ->
             trySend(auth.currentUser?.toUserProfile())

@@ -6,16 +6,15 @@ import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.BoxWithConstraints
 import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.aspectRatio
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
-import androidx.compose.foundation.layout.navigationBarsPadding
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
-import androidx.compose.foundation.layout.statusBarsPadding
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.rememberScrollState
@@ -45,14 +44,12 @@ import androidx.compose.material3.FilledIconButton
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.IconButtonDefaults
-import androidx.compose.material3.LocalMinimumInteractiveComponentSize
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Slider
 import androidx.compose.material3.SliderDefaults
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
-import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableFloatStateOf
@@ -68,7 +65,6 @@ import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
-import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.DpSize
 import androidx.compose.ui.unit.dp
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
@@ -96,6 +92,7 @@ fun NowPlayingScreen(
     viewModel: PlayerViewModel,
     onBack: () -> Unit,
     modifier: Modifier = Modifier,
+    contentPadding: PaddingValues = PaddingValues(0.dp),
 ) {
     val uiState by viewModel.uiState.collectAsStateWithLifecycle()
     val track = uiState.currentTrack
@@ -118,8 +115,7 @@ fun NowPlayingScreen(
         modifier = modifier
             .fillMaxSize()
             .background(backgroundBrush)
-            .statusBarsPadding()
-            .navigationBarsPadding(),
+            .padding(contentPadding),
     ) {
         if (track == null) {
             Column(modifier = Modifier.fillMaxSize()) {
@@ -555,55 +551,53 @@ private fun PlaybackScrubber(
     val thumbInteractionSource = remember { MutableInteractionSource() }
 
     Column(modifier = Modifier.fillMaxWidth()) {
-        CompositionLocalProvider(LocalMinimumInteractiveComponentSize provides Dp.Unspecified) {
-            Slider(
-                value = sliderFraction,
-                onValueChange = { fraction ->
-                    val clamped = fraction.coerceIn(0f, 1f)
-                    isSliding = true
-                    pendingCommitMs = null
-                    sliderFraction = clamped
-                    onScrubChange((clamped * safeDurationMs).roundToLong())
-                },
-                onValueChangeFinished = {
-                    val targetMs = (sliderFraction * safeDurationMs).roundToLong()
-                    isSliding = false
-                    pendingCommitMs = targetMs
-                    onScrubCommit(targetMs)
-                },
-                modifier = Modifier.fillMaxWidth(),
-                interactionSource = thumbInteractionSource,
-                colors = SliderDefaults.colors(
-                    thumbColor = MoodColors.TextPrimary,
-                    activeTrackColor = accentColor,
-                    inactiveTrackColor = MoodColors.TextPrimary.copy(alpha = 0.22f),
-                ),
-                track = { sliderState ->
-                    SliderDefaults.Track(
-                        modifier = Modifier.height(4.dp),
-                        sliderState = sliderState,
-                        colors = SliderDefaults.colors(
-                            activeTrackColor = accentColor,
-                            inactiveTrackColor = MoodColors.TextPrimary.copy(alpha = 0.22f),
-                        ),
-                        thumbTrackGapSize = 0.dp,
-                        drawTick = { _, _ -> },
-                        drawStopIndicator = null,
-                    )
-                },
-                thumb = {
-                    SliderDefaults.Thumb(
-                        modifier = Modifier
-                            .height(22.dp)
-                            .width(12.dp)
-                            .padding(vertical = 5.dp),
-                        thumbSize = DpSize(12.dp, 12.dp),
-                        interactionSource = thumbInteractionSource,
-                        colors = SliderDefaults.colors(thumbColor = MoodColors.TextPrimary),
-                    )
-                },
-            )
-        }
+        Slider(
+            value = sliderFraction,
+            onValueChange = { fraction ->
+                val clamped = fraction.coerceIn(0f, 1f)
+                isSliding = true
+                pendingCommitMs = null
+                sliderFraction = clamped
+                onScrubChange((clamped * safeDurationMs).roundToLong())
+            },
+            onValueChangeFinished = {
+                val targetMs = (sliderFraction * safeDurationMs).roundToLong()
+                isSliding = false
+                pendingCommitMs = targetMs
+                onScrubCommit(targetMs)
+            },
+            modifier = Modifier.fillMaxWidth(),
+            interactionSource = thumbInteractionSource,
+            colors = SliderDefaults.colors(
+                thumbColor = MoodColors.TextPrimary,
+                activeTrackColor = accentColor,
+                inactiveTrackColor = MoodColors.TextPrimary.copy(alpha = 0.22f),
+            ),
+            track = { sliderState ->
+                SliderDefaults.Track(
+                    modifier = Modifier.height(4.dp),
+                    sliderState = sliderState,
+                    colors = SliderDefaults.colors(
+                        activeTrackColor = accentColor,
+                        inactiveTrackColor = MoodColors.TextPrimary.copy(alpha = 0.22f),
+                    ),
+                    thumbTrackGapSize = 0.dp,
+                    drawTick = { _, _ -> },
+                    drawStopIndicator = null,
+                )
+            },
+            thumb = {
+                SliderDefaults.Thumb(
+                    modifier = Modifier
+                        .height(22.dp)
+                        .width(12.dp)
+                        .padding(vertical = 5.dp),
+                    thumbSize = DpSize(12.dp, 12.dp),
+                    interactionSource = thumbInteractionSource,
+                    colors = SliderDefaults.colors(thumbColor = MoodColors.TextPrimary),
+                )
+            },
+        )
 
         Spacer(modifier = Modifier.height(2.dp))
 

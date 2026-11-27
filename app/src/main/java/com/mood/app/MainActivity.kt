@@ -173,9 +173,10 @@ private fun AuthGate(
                             launchSingleTop = true
                         }
                     },
-                    nowPlayingContent = { onBack ->
+                    nowPlayingContent = { contentPadding, onBack ->
                         NowPlayingScreen(
                             viewModel = playerViewModel,
+                            contentPadding = contentPadding,
                             onBack = onBack,
                         )
                     },
