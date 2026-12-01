@@ -276,6 +276,7 @@ class MusicRepositoryImplTest {
                 limit: Int,
                 offset: Int,
                 order: String,
+                nameSearch: String?,
             ) = error("unused")
 
             override suspend fun getPlaylistTracks(
@@ -338,8 +339,171 @@ class MusicRepositoryImplTest {
 
         val requestUrl = mockWebServer.takeRequest().requestUrl!!
         assertEquals("/playlists/", requestUrl.encodedPath)
+        assertEquals("creationdate_desc", requestUrl.queryParameter("order"))
         assertEquals("10", requestUrl.queryParameter("limit"))
         assertEquals("10", requestUrl.queryParameter("offset"))
+    }
+
+    @Test
+    fun getTracksByMood_whenPrimaryTracksEmpty_fallsBackToMoodPlaylistsTracks() = runTest {
+        mockWebServer.enqueue(
+            MockResponse()
+                .setResponseCode(200)
+                .setBody("""{"headers":{"status":"success","code":0,"results_count":0},"results":[]}"""),
+        )
+        mockWebServer.enqueue(
+            MockResponse()
+                .setResponseCode(200)
+                .setBody(
+                    """
+                    {
+                      "headers": {"status": "success", "code": 0, "results_count": 1},
+                      "results": [
+                        {"id": "19208", "name": "Chille", "description": ""}
+                      ]
+                    }
+                    """.trimIndent(),
+                ),
+        )
+        mockWebServer.enqueue(
+            MockResponse()
+                .setResponseCode(200)
+                .setBody(
+                    """
+                    {
+                      "headers": {"status": "success", "code": 0, "results_count": 1},
+                      "results": [
+                        {
+                          "id": "19208",
+                          "name": "Chille",
+                          "tracks": [
+                            {
+                              "id": "4644",
+                              "name": "la belle histoire",
+                              "duration": "154",
+                              "artist_name": "Sylvain Piron",
+                              "album_id": "720",
+                              "album_image": "https://usercontent.jamendo.com?type=album&id=720",
+                              "image": "",
+                              "audio": "https://prod-1.storage.jamendo.com/?trackid=4644",
+                              "audiodownload": "https://prod-1.storage.jamendo.com/download/track/4644/mp32/",
+                              "audiodownload_allowed": true
+                            }
+                          ]
+                        }
+                      ]
+                    }
+                    """.trimIndent(),
+                ),
+        )
+        val repository = createRepository()
+
+        val tracks = repository.getTracksByMood(MoodCategory.CHILL, page = 0, pageSize = 20).getOrThrow()
+
+        assertEquals(1, tracks.size)
+        assertEquals("4644", tracks.first().id)
+        assertEquals(154, tracks.first().durationSec)
+        assertEquals("la belle histoire", tracks.first().title)
+
+        mockWebServer.takeRequest()
+        val playlistReq = mockWebServer.takeRequest().requestUrl!!
+        assertEquals("/playlists/", playlistReq.encodedPath)
+        assertEquals("chill", playlistReq.queryParameter("namesearch"))
+        assertEquals("creationdate_desc", playlistReq.queryParameter("order"))
+    }
+
+    @Test
+    fun searchTracks_whenPrimaryTracksEmpty_fallsBackToPlaylistNameSearch() = runTest {
+        mockWebServer.enqueue(
+            MockResponse()
+                .setResponseCode(200)
+                .setBody("""{"headers":{"status":"success","code":0,"results_count":0},"results":[]}"""),
+        )
+        mockWebServer.enqueue(
+            MockResponse()
+                .setResponseCode(200)
+                .setBody(
+                    """
+                    {
+                      "headers": {"status": "success", "code": 0, "results_count": 1},
+                      "results": [{"id": "555", "name": "Focus Ambient"}]
+                    }
+                    """.trimIndent(),
+                ),
+        )
+        mockWebServer.enqueue(
+            MockResponse()
+                .setResponseCode(200)
+                .setBody(
+                    """
+                    {
+                      "headers": {"status": "success", "code": 0, "results_count": 1},
+                      "results": [
+                        {
+                          "id": "555",
+                          "name": "Focus Ambient",
+                          "tracks": [
+                            {
+                              "id": "901",
+                              "name": "Deep Work",
+                              "duration": 180,
+                              "artist_name": "Calm Node",
+                              "audio": "https://prod-1.storage.jamendo.com/?trackid=901",
+                              "audiodownload_allowed": false
+                            }
+                          ]
+                        }
+                      ]
+                    }
+                    """.trimIndent(),
+                ),
+        )
+        val repository = createRepository()
+
+        val tracks = repository.searchTracks(query = "focus", mood = null, page = 0, pageSize = 20).getOrThrow()
+
+        assertEquals(1, tracks.size)
+        assertEquals("901", tracks.first().id)
+    }
+
+    @Test
+    fun getTrendingTracks_whenPopularityWeekEmpty_fallsBackToOrderIdDesc() = runTest {
+        mockWebServer.enqueue(
+            MockResponse()
+                .setResponseCode(200)
+                .setBody("""{"headers":{"status":"success","code":0,"results_count":0},"results":[]}"""),
+        )
+        mockWebServer.enqueue(
+            MockResponse()
+                .setResponseCode(200)
+                .setBody(
+                    """
+                    {
+                      "headers": {"status": "success", "code": 0, "results_count": 1},
+                      "results": [
+                        {
+                          "id": "777",
+                          "name": "Latest Jam",
+                          "duration": 120,
+                          "artist_name": "Artist Z",
+                          "audio": "https://prod-1.storage.jamendo.com/?trackid=777",
+                          "audiodownload_allowed": true,
+                          "audiodownload": "https://prod-1.storage.jamendo.com/download/track/777/mp32/"
+                        }
+                      ]
+                    }
+                    """.trimIndent(),
+                ),
+        )
+        val repository = createRepository()
+
+        val tracks = repository.getTrendingTracks(page = 0, pageSize = 20).getOrThrow()
+
+        assertEquals(1, tracks.size)
+        assertEquals("777", tracks.first().id)
+        mockWebServer.takeRequest()
+        val fallbackReq = mockWebServer.takeRequest().requestUrl!!
+        assertEquals("id_desc", fallbackReq.queryParameter("order"))
     }
 
     @Test

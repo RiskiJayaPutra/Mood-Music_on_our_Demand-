@@ -24,6 +24,7 @@ interface JamendoApiService {
         @Query("limit") limit: Int,
         @Query("offset") offset: Int,
         @Query("order") order: String = DEFAULT_PLAYLIST_ORDER,
+        @Query("namesearch") nameSearch: String? = null,
     ): JamendoResponse<JamendoPlaylistDto>
 
     @GET("playlists/tracks/")
@@ -38,7 +39,7 @@ interface JamendoApiService {
         const val BASE_URL = "https://api.jamendo.com/v3.0/"
         const val DEFAULT_AUDIO_FORMAT = "mp32"
         const val DEFAULT_TRACK_INCLUDE = "musicinfo"
-        const val DEFAULT_PLAYLIST_ORDER = "popularity_total"
+        const val DEFAULT_PLAYLIST_ORDER = "creationdate_desc"
         const val DEFAULT_PLAYLIST_TRACKS_LIMIT = 50
     }
 }

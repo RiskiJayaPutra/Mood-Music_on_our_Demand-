@@ -26,25 +26,50 @@ class MusicRepositoryImpl @Inject constructor(
         page: Int,
         pageSize: Int,
     ): Result<List<Track>> = safeApiCall {
-        val response = apiService.getTracks(
+        val offset = page.coerceAtLeast(0) * pageSize.coerceAtLeast(1)
+        val primary = apiService.getTracks(
             limit = pageSize,
-            offset = page * pageSize,
+            offset = offset,
             fuzzyTags = mood.jamendoTag,
             order = ORDER_POPULARITY_TOTAL,
-        )
-        response.requireSuccessResults().map(mapper::toTrack)
+        ).requireSuccessResults().map(mapper::toTrack)
+
+        if (primary.isNotEmpty()) {
+            primary
+        } else {
+            val playlistTracks = fetchTracksFromMatchingPlaylists(
+                nameSearch = mood.jamendoTag,
+                page = page,
+                pageSize = pageSize,
+            )
+            playlistTracks.ifEmpty {
+                apiService.getTracks(
+                    limit = pageSize,
+                    offset = offset,
+                    order = ORDER_ID_DESC,
+                ).requireSuccessResults().map(mapper::toTrack)
+            }
+        }
     }
 
     override suspend fun getTrendingTracks(
         page: Int,
         pageSize: Int,
     ): Result<List<Track>> = safeApiCall {
-        val response = apiService.getTracks(
+        val offset = page.coerceAtLeast(0) * pageSize.coerceAtLeast(1)
+        val primary = apiService.getTracks(
             limit = pageSize,
-            offset = page * pageSize,
+            offset = offset,
             order = ORDER_POPULARITY_WEEK,
-        )
-        response.requireSuccessResults().map(mapper::toTrack)
+        ).requireSuccessResults().map(mapper::toTrack)
+
+        primary.ifEmpty {
+            apiService.getTracks(
+                limit = pageSize,
+                offset = offset,
+                order = ORDER_ID_DESC,
+            ).requireSuccessResults().map(mapper::toTrack)
+        }
     }
 
     override suspend fun searchTracks(
@@ -53,14 +78,40 @@ class MusicRepositoryImpl @Inject constructor(
         page: Int,
         pageSize: Int,
     ): Result<List<Track>> = safeApiCall {
-        val response = apiService.getTracks(
+        val trimmedQuery = query.trim().takeIf { it.isNotBlank() }
+        val offset = page.coerceAtLeast(0) * pageSize.coerceAtLeast(1)
+        val primary = apiService.getTracks(
             limit = pageSize,
-            offset = page * pageSize,
+            offset = offset,
             fuzzyTags = mood?.jamendoTag,
-            order = ORDER_POPULARITY_TOTAL,
-            search = query.trim().takeIf { it.isNotBlank() },
-        )
-        response.requireSuccessResults().map(mapper::toTrack)
+            order = if (trimmedQuery != null) ORDER_RELEVANCE else ORDER_POPULARITY_TOTAL,
+            search = trimmedQuery,
+        ).requireSuccessResults().map(mapper::toTrack)
+
+        if (primary.isNotEmpty()) {
+            primary
+        } else {
+            val searchTerm = trimmedQuery ?: mood?.jamendoTag
+            val playlistTracks = if (searchTerm != null) {
+                fetchTracksFromMatchingPlaylists(
+                    nameSearch = searchTerm,
+                    page = page,
+                    pageSize = pageSize,
+                    queryFilter = trimmedQuery,
+                )
+            } else {
+                emptyList()
+            }
+            if (playlistTracks.isNotEmpty() || trimmedQuery != null || mood == null) {
+                playlistTracks
+            } else {
+                apiService.getTracks(
+                    limit = pageSize,
+                    offset = offset,
+                    order = ORDER_ID_DESC,
+                ).requireSuccessResults().map(mapper::toTrack)
+            }
+        }
     }
 
     override suspend fun getCuratedPlaylists(
@@ -69,10 +120,55 @@ class MusicRepositoryImpl @Inject constructor(
     ): Result<List<Playlist>> = safeApiCall {
         val response = apiService.getPlaylists(
             limit = pageSize,
-            offset = page * pageSize,
-            order = ORDER_POPULARITY_TOTAL,
+            offset = page.coerceAtLeast(0) * pageSize.coerceAtLeast(1),
+            order = ORDER_CREATION_DATE_DESC,
         )
         response.requireSuccessResults().map(mapper::toPlaylist)
+    }
+
+    private suspend fun fetchTracksFromMatchingPlaylists(
+        nameSearch: String,
+        page: Int,
+        pageSize: Int,
+        queryFilter: String? = null,
+    ): List<Track> {
+        val playlists = apiService.getPlaylists(
+            limit = FALLBACK_PLAYLIST_FETCH_LIMIT,
+            offset = page.coerceAtLeast(0) * FALLBACK_PLAYLIST_FETCH_LIMIT,
+            order = ORDER_CREATION_DATE_DESC,
+            nameSearch = nameSearch,
+        ).requireSuccessResults()
+
+        val collected = LinkedHashMap<String, Track>()
+        for (playlist in playlists) {
+            if (collected.size >= pageSize) break
+            val detail = try {
+                apiService.getPlaylistTracks(id = playlist.id)
+                    .requireSuccessResults()
+                    .firstOrNull()
+            } catch (ce: CancellationException) {
+                throw ce
+            } catch (_: Throwable) {
+                null
+            } ?: continue
+
+            val playlistMatchesQuery = queryFilter == null ||
+                playlist.name.contains(queryFilter, ignoreCase = true) ||
+                detail.name.contains(queryFilter, ignoreCase = true)
+
+            for (trackDto in detail.tracks) {
+                val track = mapper.toTrack(trackDto)
+                val matches = playlistMatchesQuery ||
+                    track.title.contains(queryFilter.orEmpty(), ignoreCase = true) ||
+                    track.artistName.contains(queryFilter.orEmpty(), ignoreCase = true) ||
+                    track.albumName.contains(queryFilter.orEmpty(), ignoreCase = true)
+                if (matches && track.streamUrl.isNotBlank()) {
+                    collected.putIfAbsent(track.id, track)
+                    if (collected.size >= pageSize) break
+                }
+            }
+        }
+        return collected.values.toList()
     }
 
     override suspend fun getCuratedPlaylistDetail(playlistId: String): Result<Playlist> = safeApiCall {
@@ -104,5 +200,9 @@ class MusicRepositoryImpl @Inject constructor(
     private companion object {
         const val ORDER_POPULARITY_TOTAL = "popularity_total"
         const val ORDER_POPULARITY_WEEK = "popularity_week"
+        const val ORDER_CREATION_DATE_DESC = "creationdate_desc"
+        const val ORDER_ID_DESC = "id_desc"
+        const val ORDER_RELEVANCE = "relevance"
+        const val FALLBACK_PLAYLIST_FETCH_LIMIT = 4
     }
 }
