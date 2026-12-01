@@ -17,6 +17,7 @@ import com.mood.app.di.ApplicationScope
 import com.mood.app.domain.model.PlaybackState
 import com.mood.app.domain.model.RepeatMode
 import com.mood.app.domain.model.Track
+import com.mood.app.domain.model.TrackAffinity
 import com.mood.app.domain.recommendation.RecommendationContext
 import com.mood.app.domain.recommendation.SpotifyStyleTrackRecommender
 import com.mood.app.domain.repository.AuthRepository
@@ -627,10 +628,16 @@ class PlayerControllerManager internal constructor(
                         trackedAccumulatedPlayMs >= SpotifyStyleTrackRecommender.POSITIVE_LISTEN_THRESHOLD_MS
                     ) {
                         trackedFeedbackSubmitted = true
-                        recommender.recordPlaybackOutcome(
+                        val outcome = recommender.recordPlaybackOutcome(
                             track = activeTrack,
                             playedDurationMs = trackedAccumulatedPlayMs,
                             wasManualSkip = false,
+                        )
+                        persistOutcomeAsync(
+                            track = activeTrack,
+                            playedDurationMs = trackedAccumulatedPlayMs,
+                            isPositivePlay = outcome.isPositivePlay,
+                            isEarlySkip = outcome.isEarlySkip,
                         )
                     }
                 }
@@ -700,11 +707,38 @@ class PlayerControllerManager internal constructor(
     ) {
         if (trackedFeedbackSubmitted) return
         trackedFeedbackSubmitted = true
-        recommender.recordPlaybackOutcome(
+        val outcome = recommender.recordPlaybackOutcome(
             track = track,
             playedDurationMs = playedDurationMs,
             wasManualSkip = wasManualSkip,
         )
+        persistOutcomeAsync(
+            track = track,
+            playedDurationMs = playedDurationMs,
+            isPositivePlay = outcome.isPositivePlay,
+            isEarlySkip = outcome.isEarlySkip,
+        )
+    }
+
+    private fun persistOutcomeAsync(
+        track: Track,
+        playedDurationMs: Long,
+        isPositivePlay: Boolean,
+        isEarlySkip: Boolean,
+    ) {
+        if (!isPositivePlay && !isEarlySkip) return
+        val uid = activeUserId ?: authRepository.currentUser.value?.uid ?: return
+        scope.launch(Dispatchers.IO) {
+            runCatching {
+                libraryRepository.recordTrackOutcome(
+                    userId = uid,
+                    track = track,
+                    playedDurationMs = playedDurationMs,
+                    isPositivePlay = isPositivePlay,
+                    isEarlySkip = isEarlySkip,
+                )
+            }
+        }
     }
 
     private fun shouldAutoRecommendLocked(): Boolean {
@@ -907,6 +941,24 @@ class PlayerControllerManager internal constructor(
                 } else {
                     emptyList()
                 }
+                val persistedAffinities = if (!userId.isNullOrBlank()) {
+                    runCatching {
+                        libraryDao.observeTrackAffinities(userId, limit = 80).first()
+                            .mapNotNull { entity ->
+                                runCatching { entity.trackSnapshotJson.toTrack(json) }.getOrNull()?.let { track ->
+                                    TrackAffinity(
+                                        track = track,
+                                        positivePlayCount = entity.positivePlayCount,
+                                        earlySkipCount = entity.earlySkipCount,
+                                        totalListenMs = entity.totalListenMs,
+                                        lastPlayedAt = entity.lastPlayedAt,
+                                    )
+                                }
+                            }
+                    }.getOrDefault(emptyList())
+                } else {
+                    emptyList()
+                }
 
                 recommender.recommendNext(
                     context = RecommendationContext(
@@ -914,6 +966,7 @@ class PlayerControllerManager internal constructor(
                         queueTracks = queueSnapshot,
                         likedTracks = likedTracks,
                         historyTracks = historyTracks,
+                        persistedAffinities = persistedAffinities,
                         limit = RecommendationContext.DEFAULT_RECOMMEND_LIMIT,
                     ),
                     candidates = candidates,

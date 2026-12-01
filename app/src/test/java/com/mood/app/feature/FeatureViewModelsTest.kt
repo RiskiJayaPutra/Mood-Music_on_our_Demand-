@@ -7,6 +7,7 @@ import com.mood.app.domain.model.MoodCategory
 import com.mood.app.domain.model.Playlist
 import com.mood.app.domain.model.PlaylistSource
 import com.mood.app.domain.model.Track
+import com.mood.app.domain.model.TrackAffinity
 import com.mood.app.domain.model.UserProfile
 import com.mood.app.domain.repository.AuthRepository
 import com.mood.app.domain.repository.DownloadRepository
@@ -92,6 +93,9 @@ class FeatureViewModelsTest {
         )
         every { authRepository.currentUser } returns currentUserFlow
         every { libraryRepository.observeLikedTrackIds("user-1") } returns flowOf(emptySet())
+        every { libraryRepository.observeLikedTracks("user-1") } returns flowOf(emptyList())
+        every { libraryRepository.observeHistory("user-1") } returns flowOf(emptyList())
+        every { libraryRepository.observeTrackAffinities("user-1") } returns flowOf(emptyList())
         every { libraryRepository.observePlaylists("user-1") } returns flowOf(emptyList())
         every { downloadRepository.observeDownloadStates("user-1") } returns flowOf(emptyMap())
 
@@ -413,6 +417,59 @@ class FeatureViewModelsTest {
         assertEquals("focus", viewModel.uiState.value.query)
         assertEquals(focusPage0, viewModel.uiState.value.results)
         assertFalse(viewModel.uiState.value.isLoadingMore)
+    }
+
+    @Test
+    fun homeViewModel_buildsFrequentlyPlayedAndRecommendedShelvesFromAffinitiesAndLikes() = runTest {
+        val now = System.currentTimeMillis()
+        val repeatedTrack = sampleTrack(id = "rep-1", title = "Pump It").copy(artistName = "Black Eyed Peas")
+        val skippedOnlyTrack = sampleTrack(id = "skip-only", title = "Skip Me").copy(artistName = "Skip Artist")
+        val discoveryTrack = sampleTrack(id = "rec-1", title = "Hey Mama").copy(artistName = "David Guetta")
+
+        every { libraryRepository.observeTrackAffinities("user-1") } returns flowOf(
+            listOf(
+                TrackAffinity(
+                    track = repeatedTrack,
+                    positivePlayCount = 4,
+                    earlySkipCount = 0,
+                    totalListenMs = 600_000L,
+                    lastPlayedAt = now - 5_000L,
+                ),
+                TrackAffinity(
+                    track = skippedOnlyTrack,
+                    positivePlayCount = 0,
+                    earlySkipCount = 2,
+                    totalListenMs = 8_000L,
+                    lastPlayedAt = now - 1_000L,
+                ),
+            ),
+        )
+        coEvery { musicRepository.getTracksByMood(MoodCategory.CHILL, 0, any()) } returns Result.success(emptyList())
+        coEvery { musicRepository.getCuratedPlaylists(0, any()) } returns Result.success(emptyList())
+        coEvery { musicRepository.getRelatedTracks(repeatedTrack, any()) } returns Result.success(
+            listOf(repeatedTrack, discoveryTrack),
+        )
+
+        val viewModel = HomeViewModel(
+            getTracksByMoodUseCase = getTracksByMoodUseCase,
+            musicRepository = musicRepository,
+            authRepository = authRepository,
+            libraryRepository = libraryRepository,
+            downloadRepository = downloadRepository,
+            playerRepository = playerRepository,
+            toggleLikeTrackUseCase = toggleLikeTrackUseCase,
+            downloadTrackUseCase = downloadTrackUseCase,
+        )
+
+        advanceUntilIdle()
+
+        val state = viewModel.uiState.value
+        assertEquals(listOf(repeatedTrack.id), state.frequentlyPlayedTracks.map { it.track.id })
+        assertEquals(listOf(discoveryTrack.id), state.recommendedTracks.map { it.id })
+
+        viewModel.playRecommendedTrack(discoveryTrack)
+        advanceUntilIdle()
+        coVerify(exactly = 1) { playerRepository.playQueue(listOf(discoveryTrack), 0) }
     }
 
     private fun sampleTrack(

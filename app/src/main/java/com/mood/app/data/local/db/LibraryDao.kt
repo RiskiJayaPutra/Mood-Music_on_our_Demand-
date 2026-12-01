@@ -72,4 +72,45 @@ interface LibraryDao {
 
     @Upsert
     suspend fun upsertHistory(entity: HistoryEntity)
+
+    @Query(
+        "SELECT * FROM track_affinities WHERE userId = :userId " +
+            "ORDER BY positivePlayCount DESC, lastPlayedAt DESC LIMIT :limit",
+    )
+    fun observeTrackAffinities(userId: String, limit: Int = 100): Flow<List<TrackAffinityEntity>>
+
+    @Query("SELECT * FROM track_affinities WHERE userId = :userId AND trackId = :trackId LIMIT 1")
+    suspend fun getTrackAffinity(userId: String, trackId: String): TrackAffinityEntity?
+
+    @Upsert
+    suspend fun upsertTrackAffinity(entity: TrackAffinityEntity)
+
+    @Transaction
+    suspend fun recordAffinitySignal(
+        userId: String,
+        trackId: String,
+        artistKey: String,
+        trackSnapshotJson: String,
+        isPositivePlay: Boolean,
+        isEarlySkip: Boolean,
+        playedDurationMs: Long,
+        timestampMs: Long,
+    ) {
+        val existing = getTrackAffinity(userId, trackId)
+        val nextPositive = (existing?.positivePlayCount ?: 0) + if (isPositivePlay) 1 else 0
+        val nextSkip = (existing?.earlySkipCount ?: 0) + if (isEarlySkip) 1 else 0
+        val nextListenMs = (existing?.totalListenMs ?: 0L) + playedDurationMs.coerceAtLeast(0L)
+        upsertTrackAffinity(
+            TrackAffinityEntity(
+                userId = userId,
+                trackId = trackId,
+                artistKey = artistKey,
+                trackSnapshotJson = trackSnapshotJson,
+                positivePlayCount = nextPositive,
+                earlySkipCount = nextSkip,
+                totalListenMs = nextListenMs,
+                lastPlayedAt = maxOf(existing?.lastPlayedAt ?: 0L, timestampMs),
+            ),
+        )
+    }
 }

@@ -2,9 +2,11 @@ package com.mood.app.data.local.db
 
 import androidx.room.Database
 import androidx.room.RoomDatabase
+import androidx.room.migration.Migration
+import androidx.sqlite.db.SupportSQLiteDatabase
 
 /**
- * Local Room database storing uid-partitioned library, history, and download ownership records.
+ * Local Room database storing uid-partitioned library, history, affinity, and download ownership records.
  */
 @Database(
     entities = [
@@ -12,8 +14,9 @@ import androidx.room.RoomDatabase
         UserPlaylistEntity::class,
         HistoryEntity::class,
         UserDownloadEntity::class,
+        TrackAffinityEntity::class,
     ],
-    version = 1,
+    version = 2,
     exportSchema = false,
 )
 abstract class MoodDatabase : RoomDatabase() {
@@ -22,5 +25,25 @@ abstract class MoodDatabase : RoomDatabase() {
 
     companion object {
         const val DATABASE_NAME = "mood_app.db"
+
+        val MIGRATION_1_2 = object : Migration(1, 2) {
+            override fun migrate(db: SupportSQLiteDatabase) {
+                db.execSQL(
+                    """
+                    CREATE TABLE IF NOT EXISTS `track_affinities` (
+                        `userId` TEXT NOT NULL,
+                        `trackId` TEXT NOT NULL,
+                        `artistKey` TEXT NOT NULL,
+                        `trackSnapshotJson` TEXT NOT NULL,
+                        `positivePlayCount` INTEGER NOT NULL,
+                        `earlySkipCount` INTEGER NOT NULL,
+                        `totalListenMs` INTEGER NOT NULL,
+                        `lastPlayedAt` INTEGER NOT NULL,
+                        PRIMARY KEY(`userId`, `trackId`)
+                    )
+                    """.trimIndent(),
+                )
+            }
+        }
     }
 }

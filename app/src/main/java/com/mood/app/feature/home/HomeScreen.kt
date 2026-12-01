@@ -1,6 +1,7 @@
 package com.mood.app.feature.home
 
 import androidx.compose.foundation.background
+import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -12,16 +13,21 @@ import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.LazyRow
 import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.lazy.rememberLazyListState
+import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.rounded.Favorite
+import androidx.compose.material.icons.rounded.FavoriteBorder
 import androidx.compose.material.icons.rounded.Refresh
 import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
@@ -32,7 +38,9 @@ import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Brush
+import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.hilt.navigation.compose.hiltViewModel
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
@@ -46,6 +54,7 @@ import com.mood.app.ui.components.MoodChipRow
 import com.mood.app.ui.components.MoodEmptyState
 import com.mood.app.ui.components.MoodErrorState
 import com.mood.app.ui.components.PlaylistCarouselSkeleton
+import com.mood.app.ui.components.TrackArtwork
 import com.mood.app.ui.components.TrackListSkeleton
 import com.mood.app.ui.components.TrackRow
 import com.mood.app.ui.theme.MoodColors
@@ -145,6 +154,69 @@ fun HomeScreen(
                 )
             }
 
+            if (uiState.frequentlyPlayedTracks.isNotEmpty()) {
+                item(key = "home-frequent-header") {
+                    HomeSectionHeader(
+                        title = "Sering Kamu Putar",
+                        subtitle = "Lagu favorit yang sering kamu dengarkan",
+                    )
+                }
+
+                item(key = "home-frequent-carousel") {
+                    LazyRow(
+                        contentPadding = PaddingValues(horizontal = 16.dp),
+                        horizontalArrangement = Arrangement.spacedBy(12.dp),
+                    ) {
+                        items(
+                            items = uiState.frequentlyPlayedTracks,
+                            key = { affinity -> "freq-${affinity.track.id}" },
+                        ) { affinity ->
+                            HomeTrackCarouselCard(
+                                track = affinity.track,
+                                badgeText = if (affinity.positivePlayCount > 1) "${affinity.positivePlayCount}x" else null,
+                                isLiked = affinity.track.id in uiState.likedTrackIds,
+                                onClick = { viewModel.playFrequentTrack(affinity.track) },
+                                onToggleLike = { viewModel.toggleLike(affinity.track) },
+                            )
+                        }
+                    }
+                }
+            }
+
+            if (uiState.recommendedTracks.isNotEmpty() || uiState.isLoadingRecommendations) {
+                item(key = "home-recommended-header") {
+                    HomeSectionHeader(
+                        title = "Mungkin Kamu Suka",
+                        subtitle = uiState.recommendedSubtitle
+                            ?: "Dipilih dari kebiasaan dengar dan lagu favoritmu",
+                    )
+                }
+
+                item(key = "home-recommended-carousel") {
+                    if (uiState.recommendedTracks.isEmpty() && uiState.isLoadingRecommendations) {
+                        PlaylistCarouselSkeleton()
+                    } else {
+                        LazyRow(
+                            contentPadding = PaddingValues(horizontal = 16.dp),
+                            horizontalArrangement = Arrangement.spacedBy(12.dp),
+                        ) {
+                            items(
+                                items = uiState.recommendedTracks,
+                                key = { track -> "rec-${track.id}" },
+                            ) { track ->
+                                HomeTrackCarouselCard(
+                                    track = track,
+                                    badgeText = null,
+                                    isLiked = track.id in uiState.likedTrackIds,
+                                    onClick = { viewModel.playRecommendedTrack(track) },
+                                    onToggleLike = { viewModel.toggleLike(track) },
+                                )
+                            }
+                        }
+                    }
+                }
+            }
+
             item(key = "home-curated-header") {
                 Text(
                     text = "Curated Playlists",
@@ -159,7 +231,7 @@ fun HomeScreen(
                     PlaylistCarouselSkeleton()
                 } else if (uiState.curatedPlaylists.isEmpty()) {
                     Text(
-                        text = "Curated playlists will appear when Jamendo is reachable.",
+                        text = "Curated playlists will appear when YouTube Music is reachable.",
                         style = MaterialTheme.typography.bodyMedium,
                         color = MaterialTheme.colorScheme.onSurfaceVariant,
                         modifier = Modifier.padding(horizontal = 16.dp, vertical = 8.dp),
@@ -259,5 +331,107 @@ fun HomeScreen(
             onSelectPlaylist = { playlist -> viewModel.addToPlaylist(playlist.id, target) },
             onDismiss = { playlistTargetTrack = null },
         )
+    }
+}
+
+@Composable
+private fun HomeSectionHeader(
+    title: String,
+    subtitle: String,
+) {
+    Column(
+        modifier = Modifier.padding(start = 16.dp, end = 16.dp, top = 18.dp, bottom = 10.dp),
+    ) {
+        Text(
+            text = title,
+            style = MaterialTheme.typography.titleLarge,
+            color = MaterialTheme.colorScheme.onBackground,
+        )
+        Text(
+            text = subtitle,
+            style = MaterialTheme.typography.bodySmall,
+            color = MaterialTheme.colorScheme.onSurfaceVariant,
+            maxLines = 1,
+            overflow = TextOverflow.Ellipsis,
+        )
+    }
+}
+
+@Composable
+private fun HomeTrackCarouselCard(
+    track: Track,
+    badgeText: String?,
+    isLiked: Boolean,
+    onClick: () -> Unit,
+    onToggleLike: () -> Unit,
+) {
+    val cardShape = RoundedCornerShape(14.dp)
+    Surface(
+        modifier = Modifier
+            .width(148.dp)
+            .clip(cardShape)
+            .clickable(onClick = onClick),
+        shape = cardShape,
+        color = MaterialTheme.colorScheme.surface,
+    ) {
+        Column(modifier = Modifier.padding(10.dp)) {
+            Box {
+                TrackArtwork(
+                    artworkUrl = track.artworkUrl,
+                    contentDescription = "${track.title} cover",
+                    sizeDp = 128,
+                    cornerDp = 10,
+                )
+                if (!badgeText.isNullOrBlank()) {
+                    Surface(
+                        color = MaterialTheme.colorScheme.primary.copy(alpha = 0.9f),
+                        shape = RoundedCornerShape(8.dp),
+                        modifier = Modifier
+                            .align(Alignment.TopStart)
+                            .padding(6.dp),
+                    ) {
+                        Text(
+                            text = badgeText,
+                            style = MaterialTheme.typography.labelSmall,
+                            color = MaterialTheme.colorScheme.onPrimary,
+                            modifier = Modifier.padding(horizontal = 6.dp, vertical = 2.dp),
+                        )
+                    }
+                }
+            }
+            Spacer(modifier = Modifier.height(8.dp))
+            Row(
+                verticalAlignment = Alignment.CenterVertically,
+                modifier = Modifier.fillMaxWidth(),
+            ) {
+                Column(modifier = Modifier.weight(1f)) {
+                    Text(
+                        text = track.title,
+                        style = MaterialTheme.typography.titleSmall,
+                        color = MaterialTheme.colorScheme.onSurface,
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis,
+                    )
+                    Text(
+                        text = track.artistName,
+                        style = MaterialTheme.typography.bodySmall,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis,
+                    )
+                }
+                IconButton(
+                    onClick = onToggleLike,
+                    modifier = Modifier.size(28.dp),
+                ) {
+                    Icon(
+                        imageVector = if (isLiked) Icons.Rounded.Favorite else Icons.Rounded.FavoriteBorder,
+                        contentDescription = if (isLiked) "Unlike ${track.title}" else "Like ${track.title}",
+                        tint = if (isLiked) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.onSurfaceVariant,
+                        modifier = Modifier.size(16.dp),
+                    )
+                }
+            }
+        }
     }
 }

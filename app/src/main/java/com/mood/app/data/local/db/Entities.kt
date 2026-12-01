@@ -51,6 +51,21 @@ data class UserDownloadEntity(
     val createdAt: Long,
 )
 
+@Entity(
+    tableName = "track_affinities",
+    primaryKeys = ["userId", "trackId"],
+)
+data class TrackAffinityEntity(
+    val userId: String,
+    val trackId: String,
+    val artistKey: String,
+    val trackSnapshotJson: String,
+    val positivePlayCount: Int,
+    val earlySkipCount: Int,
+    val totalListenMs: Long,
+    val lastPlayedAt: Long,
+)
+
 /**
  * Serializable snapshot of [Track] stored inside Room JSON columns for offline rendering.
  */

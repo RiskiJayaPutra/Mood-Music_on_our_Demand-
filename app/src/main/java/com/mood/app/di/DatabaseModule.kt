@@ -34,7 +34,9 @@ object DatabaseModule {
         context,
         MoodDatabase::class.java,
         MoodDatabase.DATABASE_NAME,
-    ).build()
+    )
+        .addMigrations(MoodDatabase.MIGRATION_1_2)
+        .build()
 
     @Provides
     @Singleton

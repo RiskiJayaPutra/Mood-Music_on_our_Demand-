@@ -6,6 +6,7 @@ import com.google.firebase.firestore.FirebaseFirestoreException
 import com.mood.app.data.local.db.HistoryEntity
 import com.mood.app.data.local.db.LibraryDao
 import com.mood.app.data.local.db.LikedTrackEntity
+import com.mood.app.data.local.db.TrackAffinityEntity
 import com.mood.app.data.local.db.UserPlaylistEntity
 import com.mood.app.data.local.db.toSnapshotJson
 import com.mood.app.data.local.db.toTrack
@@ -16,8 +17,10 @@ import com.mood.app.domain.model.AppError
 import com.mood.app.domain.model.Playlist
 import com.mood.app.domain.model.PlaylistSource
 import com.mood.app.domain.model.Track
+import com.mood.app.domain.model.TrackAffinity
 import com.mood.app.domain.repository.LibraryRepository
 import java.io.IOException
+import java.util.Locale
 import java.util.UUID
 import java.util.concurrent.atomic.AtomicLong
 import javax.inject.Inject
@@ -275,6 +278,35 @@ class LibraryRepositoryImpl @Inject constructor(
         )
     }
 
+    override fun observeTrackAffinities(userId: String): Flow<List<TrackAffinity>> =
+        libraryDao.observeTrackAffinities(userId).map { rows ->
+            rows.mapNotNull { entity -> entity.toDomainOrNull() }
+        }
+
+    override suspend fun recordTrackOutcome(
+        userId: String,
+        track: Track,
+        playedDurationMs: Long,
+        isPositivePlay: Boolean,
+        isEarlySkip: Boolean,
+    ) {
+        if (!isPositivePlay && !isEarlySkip) return
+        val artistKey = track.artistName.lowercase(Locale.ROOT)
+            .replace(Regex("\\s*-\\s*topic$", RegexOption.IGNORE_CASE), "")
+            .replace(Regex("[^a-z0-9]+"), " ")
+            .trim()
+        libraryDao.recordAffinitySignal(
+            userId = userId,
+            trackId = track.id,
+            artistKey = artistKey,
+            trackSnapshotJson = track.toSnapshotJson(json),
+            isPositivePlay = isPositivePlay,
+            isEarlySkip = isEarlySkip,
+            playedDurationMs = playedDurationMs,
+            timestampMs = System.currentTimeMillis(),
+        )
+    }
+
     override suspend fun syncFromRemote(userId: String): Result<Unit> {
         val likedReady = CompletableDeferred<Unit>()
         val playlistsReady = CompletableDeferred<Unit>()
@@ -455,6 +487,17 @@ class LibraryRepositoryImpl @Inject constructor(
             source = PlaylistSource.USER_LIBRARY,
             tracks = tracks,
             trackCount = tracks.size,
+        )
+    }
+
+    private fun TrackAffinityEntity.toDomainOrNull(): TrackAffinity? {
+        val track = runCatching { trackSnapshotJson.toTrack(json) }.getOrNull() ?: return null
+        return TrackAffinity(
+            track = track,
+            positivePlayCount = positivePlayCount,
+            earlySkipCount = earlySkipCount,
+            totalListenMs = totalListenMs,
+            lastPlayedAt = lastPlayedAt,
         )
     }
 

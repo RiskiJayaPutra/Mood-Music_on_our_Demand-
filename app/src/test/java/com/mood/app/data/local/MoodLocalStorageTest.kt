@@ -293,6 +293,63 @@ class MoodLocalStorageTest {
         assertEquals(listOf("h-2"), history.map { it.trackId })
     }
 
+    @Test
+    fun recordAffinitySignal_tracksPositiveAndEarlySkipCountsScopedByUserId() = runTest {
+        val favTrack = sampleTrack("fav-1", "Midnight Vibes")
+        val skippedTrack = sampleTrack("skip-1", "Quick Skip")
+
+        libraryDao.recordAffinitySignal(
+            userId = "user-a",
+            trackId = favTrack.id,
+            artistKey = "artist fav 1",
+            trackSnapshotJson = favTrack.toSnapshotJson(json),
+            isPositivePlay = true,
+            isEarlySkip = false,
+            playedDurationMs = 95_000L,
+            timestampMs = 1_000L,
+        )
+        libraryDao.recordAffinitySignal(
+            userId = "user-a",
+            trackId = favTrack.id,
+            artistKey = "artist fav 1",
+            trackSnapshotJson = favTrack.toSnapshotJson(json),
+            isPositivePlay = true,
+            isEarlySkip = false,
+            playedDurationMs = 120_000L,
+            timestampMs = 2_000L,
+        )
+        libraryDao.recordAffinitySignal(
+            userId = "user-a",
+            trackId = skippedTrack.id,
+            artistKey = "artist skip 1",
+            trackSnapshotJson = skippedTrack.toSnapshotJson(json),
+            isPositivePlay = false,
+            isEarlySkip = true,
+            playedDurationMs = 4_000L,
+            timestampMs = 3_000L,
+        )
+        libraryDao.recordAffinitySignal(
+            userId = "user-b",
+            trackId = favTrack.id,
+            artistKey = "artist fav 1",
+            trackSnapshotJson = favTrack.toSnapshotJson(json),
+            isPositivePlay = true,
+            isEarlySkip = false,
+            playedDurationMs = 40_000L,
+            timestampMs = 4_000L,
+        )
+
+        val userAAffinities = libraryDao.observeTrackAffinities("user-a").first()
+        val userBAffinities = libraryDao.observeTrackAffinities("user-b").first()
+        assertEquals(2, userAAffinities.size)
+        assertEquals(favTrack.id, userAAffinities.first().trackId)
+        assertEquals(2, userAAffinities.first().positivePlayCount)
+        assertEquals(215_000L, userAAffinities.first().totalListenMs)
+        assertEquals(1, userAAffinities.last().earlySkipCount)
+        assertEquals(1, userBAffinities.size)
+        assertEquals(1, userBAffinities.first().positivePlayCount)
+    }
+
     private fun sampleTrack(id: String, title: String) = Track(
         id = id,
         title = title,

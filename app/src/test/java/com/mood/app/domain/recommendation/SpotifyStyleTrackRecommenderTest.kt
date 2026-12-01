@@ -1,6 +1,7 @@
 package com.mood.app.domain.recommendation
 
 import com.mood.app.domain.model.Track
+import com.mood.app.domain.model.TrackAffinity
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
 import org.junit.Assert.assertTrue
@@ -118,6 +119,72 @@ class SpotifyStyleTrackRecommenderTest {
             candidates = listOf(skipped),
         )
         assertEquals(listOf("skip-id"), afterReset.map { it.id })
+    }
+
+    @Test
+    fun rankFrequentlyPlayed_filtersEarlySkippedOnlyTracksAndPrefersHigherPositivePlays() {
+        val now = 10_000_000_000L
+        val highFreq = TrackAffinity(
+            track = sampleTrack(id = "freq-top", title = "Top Repeat", artist = "Artist 1", durationSec = 210),
+            positivePlayCount = 6,
+            earlySkipCount = 0,
+            totalListenMs = 900_000L,
+            lastPlayedAt = now - 60_000L,
+        )
+        val moderateFreq = TrackAffinity(
+            track = sampleTrack(id = "freq-mid", title = "Good Track", artist = "Artist 2", durationSec = 200),
+            positivePlayCount = 2,
+            earlySkipCount = 0,
+            totalListenMs = 240_000L,
+            lastPlayedAt = now - 60_000L,
+        )
+        val quickSkipOnly = TrackAffinity(
+            track = sampleTrack(id = "skip-only", title = "Skipped Track", artist = "Artist 3", durationSec = 200),
+            positivePlayCount = 0,
+            earlySkipCount = 3,
+            totalListenMs = 12_000L,
+            lastPlayedAt = now - 10_000L,
+        )
+
+        val ranked = recommender.rankFrequentlyPlayed(
+            affinities = listOf(quickSkipOnly, moderateFreq, highFreq),
+            nowMs = now,
+            limit = 5,
+        )
+
+        assertEquals(listOf("freq-top", "freq-mid"), ranked.map { it.track.id })
+    }
+
+    @Test
+    fun recommendForHomeDiscovery_excludesFrequentTracksAndPersistedSkippedArtists() {
+        val seedTrack = sampleTrack(id = "seed", title = "Get Lucky", artist = "Daft Punk", durationSec = 240)
+        val frequentTrack = sampleTrack(id = "freq-1", title = "One More Time", artist = "Daft Punk", durationSec = 320)
+        val skippedArtistAffinity = TrackAffinity(
+            track = sampleTrack(id = "skipped-seed", title = "Nope", artist = "Hated Artist", durationSec = 200),
+            positivePlayCount = 0,
+            earlySkipCount = 2,
+            totalListenMs = 8_000L,
+            lastPlayedAt = 1_000L,
+        )
+
+        val candidates = listOf(
+            frequentTrack,
+            sampleTrack(id = "hated-new", title = "New Hated", artist = "Hated Artist", durationSec = 210),
+            sampleTrack(id = "fresh-discovery", title = "Music Sounds Better With You", artist = "Stardust", durationSec = 260),
+        )
+
+        val homeDiscovery = recommender.recommendForHomeDiscovery(
+            seeds = listOf(seedTrack),
+            candidates = candidates,
+            affinities = listOf(skippedArtistAffinity),
+            likedTracks = listOf(seedTrack),
+            historyTracks = emptyList(),
+            frequentTracks = listOf(frequentTrack),
+            limit = 5,
+        )
+
+        assertFalse(homeDiscovery.any { it.id == frequentTrack.id })
+        assertEquals("fresh-discovery", homeDiscovery.first().id)
     }
 
     private fun sampleTrack(

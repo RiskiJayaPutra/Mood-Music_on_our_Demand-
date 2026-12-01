@@ -1,6 +1,7 @@
 package com.mood.app.domain.recommendation
 
 import com.mood.app.domain.model.Track
+import com.mood.app.domain.model.TrackAffinity
 import java.util.Locale
 import javax.inject.Inject
 import javax.inject.Singleton
@@ -14,12 +15,21 @@ data class RecommendationContext(
     val queueTracks: List<Track> = emptyList(),
     val likedTracks: List<Track> = emptyList(),
     val historyTracks: List<Track> = emptyList(),
+    val persistedAffinities: List<TrackAffinity> = emptyList(),
     val limit: Int = DEFAULT_RECOMMEND_LIMIT,
 ) {
     companion object {
         const val DEFAULT_RECOMMEND_LIMIT = 5
     }
 }
+
+/**
+ * Classification result of a single playback listening interval.
+ */
+data class PlaybackOutcomeEvaluation(
+    val isPositivePlay: Boolean,
+    val isEarlySkip: Boolean,
+)
 
 /**
  * Spotify-inspired hybrid on-device track recommender combining:
@@ -64,16 +74,19 @@ class SpotifyStyleTrackRecommender @Inject constructor() {
         track: Track,
         playedDurationMs: Long,
         wasManualSkip: Boolean,
-    ) {
+    ): PlaybackOutcomeEvaluation {
         val safePlayedMs = playedDurationMs.coerceAtLeast(0L)
         val durationMs = track.durationSec.coerceAtLeast(0) * 1000L
         val artistKey = normalizeArtist(track.artistName)
 
+        val reachedPositiveThreshold = safePlayedMs >= POSITIVE_LISTEN_THRESHOLD_MS ||
+            (durationMs in 1L until SHORT_TRACK_DURATION_MS && safePlayedMs >= (durationMs * 0.6).toLong())
+        val isEarlySkip = !reachedPositiveThreshold &&
+            wasManualSkip &&
+            (durationMs == 0L || (durationMs > MIN_SKIP_PENALTY_DURATION_MS && safePlayedMs < durationMs / 2))
+
         synchronized(lock) {
             recordTrackImpression(track)
-
-            val reachedPositiveThreshold = safePlayedMs >= POSITIVE_LISTEN_THRESHOLD_MS ||
-                (durationMs in 1L until SHORT_TRACK_DURATION_MS && safePlayedMs >= (durationMs * 0.6).toLong())
 
             if (reachedPositiveThreshold) {
                 positivePlayCounter += 1
@@ -92,9 +105,7 @@ class SpotifyStyleTrackRecommender @Inject constructor() {
                         earlySkippedArtistCounts[artistKey] = count - 1
                     }
                 }
-            } else if (wasManualSkip &&
-                (durationMs == 0L || (durationMs > MIN_SKIP_PENALTY_DURATION_MS && safePlayedMs < durationMs / 2))
-            ) {
+            } else if (isEarlySkip) {
                 earlySkippedTrackIds += track.id
                 if (artistKey.isNotEmpty()) {
                     earlySkippedArtistCounts[artistKey] =
@@ -107,6 +118,10 @@ class SpotifyStyleTrackRecommender @Inject constructor() {
                 }
             }
         }
+        return PlaybackOutcomeEvaluation(
+            isPositivePlay = reachedPositiveThreshold,
+            isEarlySkip = isEarlySkip,
+        )
     }
 
     /**
@@ -143,11 +158,34 @@ class SpotifyStyleTrackRecommender @Inject constructor() {
             )
         }
 
+        val persistedPositiveArtists = mutableMapOf<String, Int>()
+        val persistedSkippedArtists = mutableMapOf<String, Int>()
+        val persistedDislikedTrackIds = mutableSetOf<String>()
+        context.persistedAffinities.forEach { affinity ->
+            val artistKey = normalizeArtist(affinity.track.artistName)
+            val netPositive = (affinity.positivePlayCount - affinity.earlySkipCount).coerceAtLeast(0)
+            val netSkips = (affinity.earlySkipCount - affinity.positivePlayCount).coerceAtLeast(0)
+            if (artistKey.isNotEmpty()) {
+                if (netPositive > 0) {
+                    persistedPositiveArtists[artistKey] =
+                        ((persistedPositiveArtists[artistKey] ?: 0) + netPositive).coerceAtMost(6)
+                }
+                if (netSkips > 0) {
+                    persistedSkippedArtists[artistKey] =
+                        ((persistedSkippedArtists[artistKey] ?: 0) + netSkips).coerceAtMost(MAX_SKIP_COUNT)
+                }
+            }
+            if (affinity.earlySkipCount > affinity.positivePlayCount * 2) {
+                persistedDislikedTrackIds += affinity.track.id
+            }
+        }
+
         val excludedIds = buildSet {
             add(context.seedTrack.id)
             context.queueTracks.forEach { add(it.id) }
             stateSnapshot.recentTracks.forEach { add(it.id) }
             addAll(stateSnapshot.skippedIds)
+            addAll(persistedDislikedTrackIds)
         }
         val excludedNormalizedTitles = buildSet {
             add(normalizeSongSignature(context.seedTrack))
@@ -215,22 +253,27 @@ class SpotifyStyleTrackRecommender @Inject constructor() {
                 stateSnapshot.positiveTokens[token] ?: 0.0
             }.coerceAtMost(1.2)
 
-            // 3. Long-term taste profile: Likes & Room History (0.0 .. 3.5)
+            // 3. Long-term taste profile: Likes, History & Persistent Positive Affinities
             val likedTrackBonus = if (candidate.id in likedIds) 0.9 else 0.0
             val likedArtistBonus = ((likedArtistCounts[artistKey] ?: 0) * 1.1).coerceAtMost(2.2)
             val historyArtistBonus = ((historyArtistCounts[artistKey] ?: 0) * 0.85).coerceAtMost(1.7)
+            val persistedAffinityBonus = ((persistedPositiveArtists[artistKey] ?: 0) * 0.45).coerceAtMost(1.8)
 
-            // 4. Multi-armed bandit / RL real-time feedback (-4.5 .. +2.0)
+            // 4. Multi-armed bandit / RL real-time + persistent skip feedback
             val sessionPositiveArtistBonus = (stateSnapshot.positiveArtists[artistKey] ?: 0.0) * 0.7
-            val earlySkipPenalty = (stateSnapshot.skippedArtists[artistKey] ?: 0) * 2.2
+            val combinedSkips = maxOf(
+                stateSnapshot.skippedArtists[artistKey] ?: 0,
+                persistedSkippedArtists[artistKey] ?: 0,
+            )
+            val earlySkipPenalty = combinedSkips * 2.2
 
-            // 5. Anti-fatigue & Explore/Exploit (-2.8 .. +0.75)
+            // 5. Anti-fatigue & Explore/Exploit
             val sameAsSeedPenalty = if (artistKey.isNotEmpty() && artistKey == seedArtist) 1.3 else 0.0
             val recentRepeatPenalty = ((recentArtistTail[artistKey] ?: 0) * 0.75).coerceAtMost(2.0)
             val isFreshArtist = artistKey.isNotEmpty() &&
                 artistKey != seedArtist &&
                 artistKey !in recentArtistTail &&
-                artistKey !in stateSnapshot.skippedArtists
+                combinedSkips == 0
             val exploreBonus = if (exploreRound && isFreshArtist) 0.75 else if (isFreshArtist) 0.25 else 0.0
 
             val totalScore = coOccurrenceScore +
@@ -240,6 +283,7 @@ class SpotifyStyleTrackRecommender @Inject constructor() {
                 likedTrackBonus +
                 likedArtistBonus +
                 historyArtistBonus +
+                persistedAffinityBonus +
                 sessionPositiveArtistBonus -
                 earlySkipPenalty -
                 sameAsSeedPenalty -
@@ -251,6 +295,89 @@ class SpotifyStyleTrackRecommender @Inject constructor() {
 
         val sorted = scored.sortedByDescending { it.second }.map { it.first }
         return spaceByArtist(sorted = sorted, limit = context.limit, seedArtist = seedArtist)
+    }
+
+    /**
+     * Ranks a user's "Sering Kamu Putar" (Heavy Rotation / On Repeat) tracks using only tracks
+     * that reached positive listen engagement (>= 30s), weighted by frequency and recency decay.
+     */
+    fun rankFrequentlyPlayed(
+        affinities: List<TrackAffinity>,
+        nowMs: Long = System.currentTimeMillis(),
+        limit: Int = HOME_FREQUENT_LIMIT,
+    ): List<TrackAffinity> {
+        if (affinities.isEmpty() || limit <= 0) return emptyList()
+        return affinities
+            .asSequence()
+            .filter { it.positivePlayCount >= 1 && it.earlySkipCount <= it.positivePlayCount * 2 }
+            .sortedByDescending { affinity ->
+                val ageDays = ((nowMs - affinity.lastPlayedAt).coerceAtLeast(0L) / MILLIS_PER_DAY.toDouble())
+                val recencyDecay = 1.0 / (1.0 + ageDays / 14.0)
+                val listenDepthBonus = (affinity.totalListenMs / 180_000.0).coerceAtMost(4.0)
+                val base = (affinity.positivePlayCount * 2.0 + listenDepthBonus - affinity.earlySkipCount * 1.5)
+                    .coerceAtLeast(0.1)
+                base * recencyDecay
+            }
+            .take(limit)
+            .toList()
+    }
+
+    /**
+     * Selects up to [limit] distinct-artist seed tracks from positive plays and liked tracks to power
+     * "Mungkin Kamu Suka" Home discovery.
+     */
+    fun selectHomeSeedTracks(
+        affinities: List<TrackAffinity>,
+        likedTracks: List<Track>,
+        historyTracks: List<Track> = emptyList(),
+        limit: Int = HOME_SEED_LIMIT,
+    ): List<Track> {
+        if (limit <= 0) return emptyList()
+        val chosen = mutableListOf<Track>()
+        val seenArtists = mutableSetOf<String>()
+        val seenIds = mutableSetOf<String>()
+
+        val orderedPool = buildList {
+            addAll(rankFrequentlyPlayed(affinities, limit = 10).map { it.track })
+            addAll(likedTracks)
+            addAll(historyTracks)
+        }
+
+        for (track in orderedPool) {
+            if (!seenIds.add(track.id)) continue
+            val artistKey = normalizeArtist(track.artistName)
+            if (artistKey.isNotEmpty() && !seenArtists.add(artistKey)) continue
+            chosen += track
+            if (chosen.size >= limit) break
+        }
+        return chosen
+    }
+
+    /**
+     * Ranks "Mungkin Kamu Suka" candidates gathered from [seeds], excluding tracks already in
+     * [frequentTracks] or [seeds] so Home discovery surfaces fresh tracks tailored to user taste.
+     */
+    fun recommendForHomeDiscovery(
+        seeds: List<Track>,
+        candidates: List<Track>,
+        affinities: List<TrackAffinity>,
+        likedTracks: List<Track>,
+        historyTracks: List<Track>,
+        frequentTracks: List<Track> = emptyList(),
+        limit: Int = HOME_DISCOVERY_LIMIT,
+    ): List<Track> {
+        val primarySeed = seeds.firstOrNull() ?: return emptyList()
+        return recommendNext(
+            context = RecommendationContext(
+                seedTrack = primarySeed,
+                queueTracks = seeds + frequentTracks,
+                likedTracks = likedTracks,
+                historyTracks = historyTracks,
+                persistedAffinities = affinities,
+                limit = limit,
+            ),
+            candidates = candidates,
+        )
     }
 
     private fun spaceByArtist(
@@ -323,6 +450,10 @@ class SpotifyStyleTrackRecommender @Inject constructor() {
         private const val MAX_POSITIVE_ARTIST_WEIGHT = 4.0
         private const val MAX_POSITIVE_TOKEN_WEIGHT = 2.0
         private const val MAX_SKIP_COUNT = 3
+        private const val HOME_FREQUENT_LIMIT = 10
+        private const val HOME_SEED_LIMIT = 3
+        private const val HOME_DISCOVERY_LIMIT = 10
+        private const val MILLIS_PER_DAY = 86_400_000L
 
         private val TOPIC_SUFFIX_REGEX = Regex("\\s*-\\s*topic$", RegexOption.IGNORE_CASE)
         private val BRACKETED_NOISE_REGEX = Regex("\\([^)]*\\)|\\[[^\\]]*\\]")
