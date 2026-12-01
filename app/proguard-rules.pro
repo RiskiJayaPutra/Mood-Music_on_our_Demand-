@@ -1,4 +1,5 @@
-# Add project specific ProGuard rules here.
--keepclassmembers class * {
-    @dagger.hilt.android.lifecycle.HiltViewModel <init>(...);
-}
+# NewPipeExtractor / Rhino rules
+-keep class org.mozilla.javascript.** { *; }
+-keep class org.mozilla.classfile.ClassFileWriter
+-dontwarn org.mozilla.javascript.tools.**
+-dontwarn org.jsoup.**

@@ -13,6 +13,7 @@ import androidx.media3.datasource.cache.LeastRecentlyUsedCacheEvictor
 import androidx.media3.datasource.cache.NoOpCacheEvictor
 import androidx.media3.datasource.cache.SimpleCache
 import androidx.media3.datasource.okhttp.OkHttpDataSource
+import com.mood.app.data.remote.youtube.OkHttpDownloaderImpl
 import com.mood.app.di.MediaOkHttpClient
 import dagger.hilt.android.qualifiers.ApplicationContext
 import java.io.File
@@ -24,13 +25,14 @@ import okhttp3.OkHttpClient
  * Provides Media3 [SimpleCache] instances and layered [CacheDataSource.Factory] pipelines:
  * 1) Persistent offline [downloadCache] (read-only during playback via null write sink)
  * 2) LRU [streamCache] for streamed audio segments
- * 3) Clean [OkHttpDataSource.Factory] backed by `@MediaOkHttpClient`
+ * 3) [YouTubeStreamResolvingDataSourceFactory] + [OkHttpDataSource.Factory] backed by `@MediaOkHttpClient`
  */
 @OptIn(UnstableApi::class)
 @Singleton
 class MediaCacheProvider @Inject constructor(
     @param:ApplicationContext private val context: Context,
     @param:MediaOkHttpClient private val mediaOkHttpClient: OkHttpClient,
+    private val streamResolvingFactory: YouTubeStreamResolvingDataSourceFactory,
 ) {
 
     val databaseProvider: DatabaseProvider by lazy {
@@ -68,11 +70,15 @@ class MediaCacheProvider @Inject constructor(
 
     val upstreamHttpDataSourceFactory: OkHttpDataSource.Factory by lazy {
         OkHttpDataSource.Factory(mediaOkHttpClient)
-            .setUserAgent(USER_AGENT)
+            .setUserAgent(OkHttpDownloaderImpl.USER_AGENT)
+    }
+
+    val resolvingUpstreamDataSourceFactory: DataSource.Factory by lazy {
+        streamResolvingFactory.wrap(upstreamHttpDataSourceFactory)
     }
 
     val upstreamDataSourceFactory: DataSource.Factory by lazy {
-        DefaultDataSource.Factory(context, upstreamHttpDataSourceFactory)
+        DefaultDataSource.Factory(context, resolvingUpstreamDataSourceFactory)
     }
 
     val streamCacheDataSourceFactory: CacheDataSource.Factory by lazy {
@@ -107,6 +113,5 @@ class MediaCacheProvider @Inject constructor(
         private const val FALLBACK_MUSIC_DIR_NAME = "Music"
         private const val STREAM_CACHE_DIR_NAME = "media_stream_cache"
         private const val STREAM_CACHE_MAX_BYTES = 150L * 1024L * 1024L
-        private const val USER_AGENT = "MOOD-Android/1.0"
     }
 }

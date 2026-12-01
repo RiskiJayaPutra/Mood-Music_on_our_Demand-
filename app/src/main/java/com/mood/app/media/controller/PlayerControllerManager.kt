@@ -87,6 +87,7 @@ class PlayerControllerManager internal constructor(
     private var mediaControllerConnector: (suspend () -> Player)? = null
 
     private val commandMutex = Mutex()
+    private val snapshotMutex = Mutex()
     private val _playbackState = MutableStateFlow(PlaybackState())
     val playbackState: StateFlow<PlaybackState> = _playbackState.asStateFlow()
 
@@ -368,13 +369,15 @@ class PlayerControllerManager internal constructor(
 
             if (previousUserId != null && currentState.currentTrack != null) {
                 runCatching {
-                    preferencesDataSource.savePlaybackSnapshot(
-                        userId = previousUserId,
-                        trackId = currentState.currentTrack.id,
-                        positionMs = positionSnapshot,
-                        shuffleEnabled = currentState.shuffleEnabled,
-                        repeatMode = currentState.repeatMode,
-                    )
+                    snapshotMutex.withLock {
+                        preferencesDataSource.savePlaybackSnapshot(
+                            userId = previousUserId,
+                            trackId = currentState.currentTrack.id,
+                            positionMs = positionSnapshot,
+                            shuffleEnabled = currentState.shuffleEnabled,
+                            repeatMode = currentState.repeatMode,
+                        )
+                    }
                 }
             }
 
@@ -532,18 +535,27 @@ class PlayerControllerManager internal constructor(
     private fun saveCurrentSnapshotAsync(overridePositionMs: Long? = null) {
         if (isQueueRebuilding || isRestoring) return
         val uid = activeUserId ?: authRepository.currentUser.value?.uid ?: return
-        val state = _playbackState.value
-        val trackId = state.currentTrack?.id ?: return
-        val positionMs = (overridePositionMs ?: activePlayer?.currentPosition ?: state.positionMs).coerceAtLeast(0L)
+        val fallbackTrackId = _playbackState.value.currentTrack?.id ?: return
+        val capturedPosition = (overridePositionMs ?: activePlayer?.currentPosition ?: _playbackState.value.positionMs)
+            .coerceAtLeast(0L)
         scope.launch {
             runCatching {
-                preferencesDataSource.savePlaybackSnapshot(
-                    userId = uid,
-                    trackId = trackId,
-                    positionMs = positionMs,
-                    shuffleEnabled = state.shuffleEnabled,
-                    repeatMode = state.repeatMode,
-                )
+                snapshotMutex.withLock {
+                    val latestState = _playbackState.value
+                    val latestTrackId = latestState.currentTrack?.id ?: fallbackTrackId
+                    val latestPosition = if (overridePositionMs != null && latestTrackId == fallbackTrackId) {
+                        capturedPosition
+                    } else {
+                        latestState.positionMs.coerceAtLeast(0L)
+                    }
+                    preferencesDataSource.savePlaybackSnapshot(
+                        userId = uid,
+                        trackId = latestTrackId,
+                        positionMs = latestPosition,
+                        shuffleEnabled = latestState.shuffleEnabled,
+                        repeatMode = latestState.repeatMode,
+                    )
+                }
             }
         }
     }

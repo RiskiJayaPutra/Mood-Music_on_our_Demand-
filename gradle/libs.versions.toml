@@ -22,12 +22,13 @@ room = "2.7.1"
 datastore = "1.1.4"
 work = "2.10.1"
 
-firebaseBom = "33.12.0"
+firebaseBom = "35.2.0"
 credentials = "1.5.0"
 googleid = "1.1.1"
 
 coil = "3.1.0"
 palette = "1.0.0"
+newpipeExtractor = "v0.27.1"
 
 junit = "4.13.2"
 mockk = "1.13.17"
@@ -102,6 +103,9 @@ googleid = { module = "com.google.android.libraries.identity.googleid:googleid",
 coil-compose = { module = "io.coil-kt.coil3:coil-compose", version.ref = "coil" }
 coil-network-okhttp = { module = "io.coil-kt.coil3:coil-network-okhttp", version.ref = "coil" }
 androidx-palette-ktx = { module = "androidx.palette:palette-ktx", version.ref = "palette" }
+
+# YouTube Music Extraction
+newpipe-extractor = { module = "com.github.TeamNewPipe:NewPipeExtractor", version.ref = "newpipeExtractor" }
 
 # Testing
 junit = { module = "junit:junit", version.ref = "junit" }

@@ -1,0 +1,236 @@
+package com.mood.app.data.remote.youtube
+
+import com.mood.app.domain.model.MoodCategory
+import com.mood.app.domain.model.Playlist
+import com.mood.app.domain.model.Track
+import java.util.concurrent.ConcurrentHashMap
+import javax.inject.Inject
+import javax.inject.Singleton
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.withContext
+import org.schabi.newpipe.extractor.InfoItem
+import org.schabi.newpipe.extractor.Page
+import org.schabi.newpipe.extractor.ServiceList
+import org.schabi.newpipe.extractor.playlist.PlaylistInfo
+import org.schabi.newpipe.extractor.playlist.PlaylistInfoItem
+import org.schabi.newpipe.extractor.search.SearchInfo
+import org.schabi.newpipe.extractor.services.youtube.linkHandler.YoutubeSearchQueryHandlerFactory
+import org.schabi.newpipe.extractor.stream.StreamInfoItem
+
+/**
+ * Abstraction over YouTube / YouTube Music discovery, search, and playlist extraction.
+ */
+interface YouTubeMusicClient {
+    suspend fun getTracksByMood(mood: MoodCategory, page: Int, pageSize: Int): List<Track>
+    suspend fun getTrendingTracks(page: Int, pageSize: Int): List<Track>
+    suspend fun searchTracks(query: String, mood: MoodCategory?, page: Int, pageSize: Int): List<Track>
+    suspend fun getCuratedPlaylists(page: Int, pageSize: Int): List<Playlist>
+    suspend fun getCuratedPlaylistDetail(playlistId: String): Playlist
+}
+
+/**
+ * [YouTubeMusicClient] powered by NewPipeExtractor targeting YouTube Music songs and playlists,
+ * with automatic fallback to general YouTube video search for remixes and unofficial uploads.
+ */
+@Singleton
+class NewPipeYouTubeMusicClient @Inject constructor(
+    private val initializer: NewPipeInitializer,
+) : YouTubeMusicClient {
+
+    private data class PaginationKey(
+        val query: String,
+        val filter: String,
+        val page: Int,
+    )
+
+    private val nextPages = ConcurrentHashMap<PaginationKey, Page>()
+    private val activeSearchFilter = ConcurrentHashMap<String, String>()
+
+    override suspend fun getTracksByMood(
+        mood: MoodCategory,
+        page: Int,
+        pageSize: Int,
+    ): List<Track> = withContext(Dispatchers.IO) {
+        val query = moodQuery(mood)
+        val songs = executeTrackSearch(
+            query = query,
+            filter = YoutubeSearchQueryHandlerFactory.MUSIC_SONGS,
+            page = page,
+            pageSize = pageSize,
+        )
+        if (songs.isNotEmpty() || page > 0) {
+            songs
+        } else {
+            executeTrackSearch(
+                query = query,
+                filter = YoutubeSearchQueryHandlerFactory.VIDEOS,
+                page = page,
+                pageSize = pageSize,
+            )
+        }
+    }
+
+    override suspend fun getTrendingTracks(
+        page: Int,
+        pageSize: Int,
+    ): List<Track> = withContext(Dispatchers.IO) {
+        executeTrackSearch(
+            query = TRENDING_MUSIC_QUERY,
+            filter = YoutubeSearchQueryHandlerFactory.MUSIC_SONGS,
+            page = page,
+            pageSize = pageSize,
+        )
+    }
+
+    override suspend fun searchTracks(
+        query: String,
+        mood: MoodCategory?,
+        page: Int,
+        pageSize: Int,
+    ): List<Track> = withContext(Dispatchers.IO) {
+        val trimmed = query.trim()
+        val combinedQuery = listOfNotNull(
+            trimmed.takeIf { it.isNotEmpty() },
+            mood?.label?.lowercase(),
+        ).joinToString(" ")
+        if (combinedQuery.isBlank()) return@withContext emptyList()
+
+        val rememberedFilter = if (page > 0) activeSearchFilter[combinedQuery] else null
+        if (rememberedFilter != null) {
+            return@withContext executeTrackSearch(
+                query = combinedQuery,
+                filter = rememberedFilter,
+                page = page,
+                pageSize = pageSize,
+            )
+        }
+
+        val musicSongs = executeTrackSearch(
+            query = combinedQuery,
+            filter = YoutubeSearchQueryHandlerFactory.MUSIC_SONGS,
+            page = page,
+            pageSize = pageSize,
+        )
+        if (musicSongs.isNotEmpty()) {
+            activeSearchFilter[combinedQuery] = YoutubeSearchQueryHandlerFactory.MUSIC_SONGS
+            return@withContext musicSongs
+        }
+
+        val videoSongs = executeTrackSearch(
+            query = combinedQuery,
+            filter = YoutubeSearchQueryHandlerFactory.VIDEOS,
+            page = page,
+            pageSize = pageSize,
+        )
+        if (videoSongs.isNotEmpty()) {
+            activeSearchFilter[combinedQuery] = YoutubeSearchQueryHandlerFactory.VIDEOS
+        }
+        videoSongs
+    }
+
+    override suspend fun getCuratedPlaylists(
+        page: Int,
+        pageSize: Int,
+    ): List<Playlist> = withContext(Dispatchers.IO) {
+        val musicPlaylists = executePlaylistSearch(
+            query = CURATED_PLAYLIST_QUERY,
+            filter = YoutubeSearchQueryHandlerFactory.MUSIC_PLAYLISTS,
+            page = page,
+            pageSize = pageSize,
+        )
+        if (musicPlaylists.isNotEmpty() || page > 0) {
+            musicPlaylists
+        } else {
+            executePlaylistSearch(
+                query = CURATED_PLAYLIST_QUERY,
+                filter = YoutubeSearchQueryHandlerFactory.PLAYLISTS,
+                page = page,
+                pageSize = pageSize,
+            )
+        }
+    }
+
+    override suspend fun getCuratedPlaylistDetail(playlistId: String): Playlist =
+        withContext(Dispatchers.IO) {
+            initializer.ensureInitialized()
+            val url = YouTubeMapper.canonicalPlaylistUrl(playlistId)
+            val info = PlaylistInfo.getInfo(ServiceList.YouTube, url)
+            YouTubeMapper.toPlaylistDetail(playlistId = playlistId, info = info)
+        }
+
+    private fun executeTrackSearch(
+        query: String,
+        filter: String,
+        page: Int,
+        pageSize: Int,
+    ): List<Track> {
+        val items = fetchSearchPageItems(query = query, filter = filter, page = page)
+        return items.asSequence()
+            .filterIsInstance<StreamInfoItem>()
+            .mapNotNull { item -> YouTubeMapper.toTrack(item) }
+            .distinctBy { it.id }
+            .take(pageSize.coerceAtLeast(1))
+            .toList()
+    }
+
+    private fun executePlaylistSearch(
+        query: String,
+        filter: String,
+        page: Int,
+        pageSize: Int,
+    ): List<Playlist> {
+        val items = fetchSearchPageItems(query = query, filter = filter, page = page)
+        return items.asSequence()
+            .filterIsInstance<PlaylistInfoItem>()
+            .mapNotNull { item -> YouTubeMapper.toPlaylist(item) }
+            .distinctBy { it.id }
+            .take(pageSize.coerceAtLeast(1))
+            .toList()
+    }
+
+    private fun fetchSearchPageItems(
+        query: String,
+        filter: String,
+        page: Int,
+    ): List<InfoItem> {
+        initializer.ensureInitialized()
+        val normalizedPage = page.coerceAtLeast(0)
+        val qh = ServiceList.YouTube.searchQHFactory.fromQuery(query, listOf(filter), "")
+        return if (normalizedPage == 0) {
+            val info = SearchInfo.getInfo(ServiceList.YouTube, qh)
+            val next = info.nextPage
+            if (next != null && Page.isValid(next)) {
+                nextPages[PaginationKey(query, filter, 0)] = next
+            } else {
+                nextPages.remove(PaginationKey(query, filter, 0))
+            }
+            info.relatedItems
+        } else {
+            val previousPage = nextPages[PaginationKey(query, filter, normalizedPage - 1)]
+                ?: return emptyList()
+            if (!Page.isValid(previousPage)) return emptyList()
+            val more = SearchInfo.getMoreItems(ServiceList.YouTube, qh, previousPage)
+            val next = more.nextPage
+            if (next != null && Page.isValid(next)) {
+                nextPages[PaginationKey(query, filter, normalizedPage)] = next
+            } else {
+                nextPages.remove(PaginationKey(query, filter, normalizedPage))
+            }
+            more.items
+        }
+    }
+
+    private fun moodQuery(mood: MoodCategory): String = when (mood) {
+        MoodCategory.CHILL -> "chill lofi relax vibes music"
+        MoodCategory.FOCUS -> "deep focus study instrumental music"
+        MoodCategory.HAPPY -> "feel good upbeat pop hits music"
+        MoodCategory.SAD -> "sad acoustic emotional songs"
+        MoodCategory.ENERGETIC -> "energetic workout dance hits"
+        MoodCategory.ROMANTIC -> "romantic love songs acoustic"
+    }
+
+    private companion object {
+        const val TRENDING_MUSIC_QUERY = "top hits music 2025 2026"
+        const val CURATED_PLAYLIST_QUERY = "mood hits music mix playlist"
+    }
+}

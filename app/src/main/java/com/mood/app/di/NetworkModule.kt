@@ -3,6 +3,10 @@ package com.mood.app.di
 import com.mood.app.BuildConfig
 import com.mood.app.data.remote.jamendo.JamendoApiService
 import com.mood.app.data.remote.jamendo.JamendoAuthInterceptor
+import com.mood.app.data.remote.youtube.NewPipeYouTubeAudioStreamResolver
+import com.mood.app.data.remote.youtube.NewPipeYouTubeMusicClient
+import com.mood.app.data.remote.youtube.YouTubeAudioStreamResolver
+import com.mood.app.data.remote.youtube.YouTubeMusicClient
 import com.mood.app.data.repository.MusicRepositoryImpl
 import com.mood.app.domain.repository.MusicRepository
 import dagger.Binds
@@ -20,7 +24,7 @@ import retrofit2.Retrofit
 import retrofit2.converter.kotlinx.serialization.asConverterFactory
 
 /**
- * Hilt module wiring Jamendo networking dependencies and binding [MusicRepository].
+ * Hilt module wiring serialization, YouTube Music extraction, and binding [MusicRepository].
  */
 @Module
 @InstallIn(SingletonComponent::class)
@@ -29,6 +33,16 @@ abstract class NetworkModule {
     @Binds
     @Singleton
     abstract fun bindMusicRepository(impl: MusicRepositoryImpl): MusicRepository
+
+    @Binds
+    @Singleton
+    abstract fun bindYouTubeMusicClient(impl: NewPipeYouTubeMusicClient): YouTubeMusicClient
+
+    @Binds
+    @Singleton
+    abstract fun bindYouTubeAudioStreamResolver(
+        impl: NewPipeYouTubeAudioStreamResolver,
+    ): YouTubeAudioStreamResolver
 
     companion object {
         private const val TIMEOUT_SECONDS = 20L

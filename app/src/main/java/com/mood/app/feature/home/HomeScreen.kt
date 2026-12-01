@@ -122,7 +122,7 @@ fun HomeScreen(
                             color = MaterialTheme.colorScheme.onBackground,
                         )
                         Text(
-                            text = "Curated Jamendo tracks for ${uiState.selectedMood.label.lowercase()}",
+                            text = "Curated mood tracks for ${uiState.selectedMood.label.lowercase()}",
                             style = MaterialTheme.typography.bodyMedium,
                             color = MaterialTheme.colorScheme.onSurfaceVariant,
                         )

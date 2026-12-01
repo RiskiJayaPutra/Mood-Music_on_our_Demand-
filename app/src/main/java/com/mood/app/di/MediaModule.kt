@@ -83,7 +83,7 @@ abstract class MediaModule {
             context,
             mediaCacheProvider.databaseProvider,
             mediaCacheProvider.downloadCache,
-            mediaCacheProvider.upstreamHttpDataSourceFactory,
+            mediaCacheProvider.resolvingUpstreamDataSourceFactory,
             Executors.newFixedThreadPool(DOWNLOAD_THREAD_POOL_SIZE),
         ).apply {
             maxParallelDownloads = MAX_PARALLEL_DOWNLOADS

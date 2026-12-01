@@ -15,6 +15,7 @@ import com.mood.app.data.local.db.LibraryDao
 import com.mood.app.data.local.db.MoodDatabase
 import com.mood.app.data.local.db.toSnapshotJson
 import com.mood.app.data.local.prefs.PlaybackPreferencesDataSource
+import com.mood.app.data.local.prefs.PlaybackSnapshot
 import com.mood.app.data.repository.PlayerRepositoryImpl
 import com.mood.app.domain.model.PlaybackState
 import com.mood.app.domain.model.RepeatMode
@@ -38,9 +39,12 @@ import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.async
 import kotlinx.coroutines.cancel
+import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.test.runTest
+import kotlinx.coroutines.withContext
+import kotlinx.coroutines.withTimeout
 import kotlinx.serialization.json.Json
 import org.junit.After
 import org.junit.Assert.assertEquals
@@ -88,7 +92,7 @@ class PlayerControllerAndRestoreTest {
         dataStoreScope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
         dataStore = PreferenceDataStoreFactory.create(
             scope = dataStoreScope,
-            produceFile = { File(tempFolder.root, "player_restore_test.preferences_pb") },
+            produceFile = { File(tempFolder.root, "player_restore_test_${System.nanoTime()}.preferences_pb") },
         )
         playbackPreferences = PlaybackPreferencesDataSource(dataStore)
     }
@@ -356,7 +360,7 @@ class PlayerControllerAndRestoreTest {
             libraryRepository = libraryRepository,
             json = json,
             scope = managerScope,
-            mainDispatcher = Dispatchers.Main.immediate,
+            mainDispatcher = Dispatchers.Unconfined,
             playerConnector = { fakePlayer },
         )
         val repository = PlayerRepositoryImpl(controllerManager)
@@ -384,7 +388,7 @@ class PlayerControllerAndRestoreTest {
             verify { fakePlayer.repeatMode = Player.REPEAT_MODE_ALL }
 
             coVerify(timeout = 2_000L) { libraryRepository.recordHistory("user-b", tracks[1]) }
-            val saved = playbackPreferences.readPlaybackSnapshot("user-b").first {
+            val saved = awaitPlaybackSnapshot("user-b") {
                 it.trackId == "track-2" && it.shuffleEnabled && it.repeatMode == RepeatMode.ALL
             }
             assertEquals("track-2", saved.trackId)
@@ -524,7 +528,7 @@ class PlayerControllerAndRestoreTest {
             libraryRepository = libraryRepository,
             json = json,
             scope = managerScope,
-            mainDispatcher = Dispatchers.Main.immediate,
+            mainDispatcher = Dispatchers.Unconfined,
             playerConnector = { fakePlayer },
         )
         val repository = PlayerRepositoryImpl(controllerManager)
@@ -540,7 +544,7 @@ class PlayerControllerAndRestoreTest {
             )
 
             // Yield briefly on real dispatcher to ensure no async history/snapshot overwrite was queued.
-            kotlinx.coroutines.withContext(Dispatchers.IO) { kotlinx.coroutines.delay(50L) }
+            withContext(Dispatchers.IO) { delay(50L) }
             coVerify(exactly = 0) { libraryRepository.recordHistory(any(), any()) }
             val snapshot = playbackPreferences.readPlaybackSnapshot("user-restore").first()
             assertEquals(65_000L, snapshot.positionMs)
@@ -554,7 +558,7 @@ class PlayerControllerAndRestoreTest {
                 Player.MEDIA_ITEM_TRANSITION_REASON_AUTO,
             )
             coVerify(timeout = 2_000L, exactly = 1) { libraryRepository.recordHistory("user-restore", track1) }
-            val updatedSnapshot = playbackPreferences.readPlaybackSnapshot("user-restore").first {
+            val updatedSnapshot = awaitPlaybackSnapshot("user-restore") {
                 it.trackId == track1.id
             }
             assertEquals(0L, updatedSnapshot.positionMs)
@@ -696,7 +700,7 @@ class PlayerControllerAndRestoreTest {
             restoreJob.await()
 
             // Allow queued mainDispatcher coroutines to finish and persist snapshot.
-            val saved = playbackPreferences.readPlaybackSnapshot("user-d").first {
+            val saved = awaitPlaybackSnapshot("user-d") {
                 it.shuffleEnabled && it.repeatMode == RepeatMode.ALL
             }
             assertTrue(repository.playbackState.value.shuffleEnabled)
@@ -708,6 +712,24 @@ class PlayerControllerAndRestoreTest {
         } finally {
             repository.stopAndClearOnLogout()
             managerScope.cancel()
+        }
+    }
+
+    private suspend fun awaitPlaybackSnapshot(
+        userId: String,
+        timeoutMs: Long = 5_000L,
+        predicate: (PlaybackSnapshot) -> Boolean,
+    ): PlaybackSnapshot = withContext(Dispatchers.IO) {
+        withTimeout(timeoutMs) {
+            while (true) {
+                val snapshot = playbackPreferences.readPlaybackSnapshot(userId).first()
+                if (predicate(snapshot)) {
+                    return@withTimeout snapshot
+                }
+                delay(15L)
+            }
+            @Suppress("UNREACHABLE_CODE")
+            error("Unreachable")
         }
     }
 
