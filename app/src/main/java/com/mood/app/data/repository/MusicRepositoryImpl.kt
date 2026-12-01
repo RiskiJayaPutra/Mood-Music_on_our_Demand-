@@ -71,6 +71,13 @@ class MusicRepositoryImpl @Inject constructor(
         youTubeMusicClient.getCuratedPlaylistDetail(playlistId = playlistId)
     }
 
+    override suspend fun getRelatedTracks(track: Track, limit: Int): Result<List<Track>> = safeCall {
+        youTubeMusicClient.getRelatedTracks(
+            track = track,
+            limit = limit.coerceAtLeast(1),
+        )
+    }
+
     private inline fun <T> safeCall(block: () -> T): Result<T> {
         return try {
             Result.success(block())

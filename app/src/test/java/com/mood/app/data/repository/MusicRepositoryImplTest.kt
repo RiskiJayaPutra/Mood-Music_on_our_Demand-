@@ -156,4 +156,26 @@ class MusicRepositoryImplTest {
         val playlists = repo.getCuratedPlaylists(0, 10).getOrThrow()
         assertEquals(listOf(expected), playlists)
     }
+
+    @Test
+    fun getRelatedTracks_delegatesAndClampsLimit() = runTest {
+        val seed = sampleTrack("seed-1")
+        val related = listOf(sampleTrack("rel-1"), sampleTrack("rel-2"))
+        var capturedLimit = -1
+        val repo = MusicRepositoryImpl(object : YouTubeMusicClient {
+            override suspend fun getTracksByMood(mood: MoodCategory, page: Int, pageSize: Int) = emptyList<Track>()
+            override suspend fun getTrendingTracks(page: Int, pageSize: Int) = emptyList<Track>()
+            override suspend fun searchTracks(query: String, mood: MoodCategory?, page: Int, pageSize: Int) = emptyList<Track>()
+            override suspend fun getCuratedPlaylists(page: Int, pageSize: Int) = emptyList<Playlist>()
+            override suspend fun getCuratedPlaylistDetail(playlistId: String) = throw UnsupportedOperationException()
+            override suspend fun getRelatedTracks(track: Track, limit: Int): List<Track> {
+                capturedLimit = limit
+                return related
+            }
+        })
+
+        val result = repo.getRelatedTracks(seed, limit = 0).getOrThrow()
+        assertEquals(1, capturedLimit)
+        assertEquals(related, result)
+    }
 }

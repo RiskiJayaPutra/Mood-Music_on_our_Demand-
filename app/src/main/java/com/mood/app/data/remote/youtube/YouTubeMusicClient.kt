@@ -6,6 +6,7 @@ import com.mood.app.domain.model.Track
 import java.util.concurrent.ConcurrentHashMap
 import javax.inject.Inject
 import javax.inject.Singleton
+import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
 import org.schabi.newpipe.extractor.InfoItem
@@ -15,6 +16,7 @@ import org.schabi.newpipe.extractor.playlist.PlaylistInfo
 import org.schabi.newpipe.extractor.playlist.PlaylistInfoItem
 import org.schabi.newpipe.extractor.search.SearchInfo
 import org.schabi.newpipe.extractor.services.youtube.linkHandler.YoutubeSearchQueryHandlerFactory
+import org.schabi.newpipe.extractor.stream.StreamInfo
 import org.schabi.newpipe.extractor.stream.StreamInfoItem
 
 /**
@@ -26,6 +28,7 @@ interface YouTubeMusicClient {
     suspend fun searchTracks(query: String, mood: MoodCategory?, page: Int, pageSize: Int): List<Track>
     suspend fun getCuratedPlaylists(page: Int, pageSize: Int): List<Playlist>
     suspend fun getCuratedPlaylistDetail(playlistId: String): Playlist
+    suspend fun getRelatedTracks(track: Track, limit: Int = 20): List<Track> = emptyList()
 }
 
 /**
@@ -35,6 +38,7 @@ interface YouTubeMusicClient {
 @Singleton
 class NewPipeYouTubeMusicClient @Inject constructor(
     private val initializer: NewPipeInitializer,
+    private val audioStreamResolver: YouTubeAudioStreamResolver,
 ) : YouTubeMusicClient {
 
     private data class PaginationKey(
@@ -158,6 +162,65 @@ class NewPipeYouTubeMusicClient @Inject constructor(
             YouTubeMapper.toPlaylistDetail(playlistId = playlistId, info = info)
         }
 
+    override suspend fun getRelatedTracks(
+        track: Track,
+        limit: Int,
+    ): List<Track> = withContext(Dispatchers.IO) {
+        val safeLimit = limit.coerceAtLeast(1)
+        initializer.ensureInitialized()
+
+        val cachedRelated = audioStreamResolver.getCachedRelatedTracks(track.id).orEmpty()
+        val relatedFromStream = if (cachedRelated.isNotEmpty()) {
+            cachedRelated
+        } else {
+            val watchUrl = YouTubeMapper.extractYouTubeVideoId(track.streamUrl)
+                ?.let(YouTubeMapper::canonicalWatchUrl)
+                ?: YouTubeMapper.canonicalWatchUrl(track.id)
+            runCatching {
+                val info = StreamInfo.getInfo(ServiceList.YouTube, watchUrl)
+                info.relatedItems
+                    .filterIsInstance<StreamInfoItem>()
+                    .mapNotNull { YouTubeMapper.toTrack(it) }
+            }.onFailure { throwable ->
+                if (throwable is CancellationException) throw throwable
+            }.getOrDefault(emptyList())
+        }
+
+        val combined = LinkedHashMap<String, Track>()
+        relatedFromStream.forEach { candidate ->
+            if (candidate.id != track.id) {
+                combined.putIfAbsent(candidate.id, candidate)
+            }
+        }
+
+        // Supplement with YouTube Music song results for the seed artist/title when related pool is small
+        // so the Spotify-style ranker has diverse same-vibe candidates to choose from.
+        if (combined.size < MIN_RELATED_CANDIDATE_POOL) {
+            val query = track.artistName
+                .replace(Regex("\\s*-\\s*topic$", RegexOption.IGNORE_CASE), "")
+                .trim()
+                .ifBlank { track.title }
+            val supplemental = runCatching {
+                executeTrackSearch(
+                    query = query,
+                    filter = YoutubeSearchQueryHandlerFactory.MUSIC_SONGS,
+                    page = 0,
+                    pageSize = safeLimit,
+                )
+            }.onFailure { throwable ->
+                if (throwable is CancellationException) throw throwable
+            }.getOrDefault(emptyList())
+
+            supplemental.forEach { candidate ->
+                if (candidate.id != track.id) {
+                    combined.putIfAbsent(candidate.id, candidate)
+                }
+            }
+        }
+
+        combined.values.take(safeLimit)
+    }
+
     private fun executeTrackSearch(
         query: String,
         filter: String,
@@ -232,5 +295,6 @@ class NewPipeYouTubeMusicClient @Inject constructor(
     private companion object {
         const val TRENDING_MUSIC_QUERY = "top hits music 2025 2026"
         const val CURATED_PLAYLIST_QUERY = "mood hits music mix playlist"
+        const val MIN_RELATED_CANDIDATE_POOL = 12
     }
 }

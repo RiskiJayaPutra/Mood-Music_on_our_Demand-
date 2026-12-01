@@ -21,8 +21,10 @@ import com.mood.app.domain.model.PlaybackState
 import com.mood.app.domain.model.RepeatMode
 import com.mood.app.domain.model.Track
 import com.mood.app.domain.model.UserProfile
+import com.mood.app.domain.recommendation.SpotifyStyleTrackRecommender
 import com.mood.app.domain.repository.AuthRepository
 import com.mood.app.domain.repository.LibraryRepository
+import com.mood.app.domain.repository.MusicRepository
 import com.mood.app.media.controller.PlaybackStateMapper
 import com.mood.app.media.controller.PlayerControllerManager
 import com.mood.app.media.controller.toMediaItem
@@ -709,6 +711,191 @@ class PlayerControllerAndRestoreTest {
             assertEquals(RepeatMode.ALL, saved.repeatMode)
             verify { fakePlayer.shuffleModeEnabled = true }
             verify { fakePlayer.repeatMode = Player.REPEAT_MODE_ALL }
+        } finally {
+            repository.stopAndClearOnLogout()
+            managerScope.cancel()
+        }
+    }
+
+    @Test
+    fun skipNextAtLastTrack_fetchesRecommendationsAppendsToQueueAndAdvances() = runTest {
+        val seed = sampleTrack(id = "seed-1", title = "Pump It", artistName = "Black Eyed Peas", durationSec = 210)
+        val likedArtistTrack = sampleTrack(id = "liked-old", title = "Old Fav", artistName = "Daft Punk", durationSec = 200)
+        val genericRec = sampleTrack(id = "rec-generic", title = "Random Song", artistName = "Unknown", durationSec = 200)
+        val likedArtistRec = sampleTrack(id = "rec-daft", title = "Get Lucky", artistName = "Daft Punk", durationSec = 210)
+
+        libraryDao.upsertLikedTrack(
+            com.mood.app.data.local.db.LikedTrackEntity(
+                userId = "user-rec",
+                trackId = likedArtistTrack.id,
+                trackSnapshotJson = likedArtistTrack.toSnapshotJson(json),
+                likedAt = 1_000L,
+            ),
+        )
+
+        val fetchEntered = CompletableDeferred<Unit>()
+        val fetchGate = CompletableDeferred<Result<List<Track>>>()
+        val fakePlayer = mockk<Player>(relaxed = true)
+        every { fakePlayer.playbackState } returns Player.STATE_READY
+        every { fakePlayer.isPlaying } returns false
+        every { fakePlayer.hasNextMediaItem() } returns false
+        every { fakePlayer.currentPosition } returns 40_000L
+        every { fakePlayer.duration } returns 210_000L
+
+        val authRepository = mockk<AuthRepository>()
+        every { authRepository.currentUser } returns MutableStateFlow(
+            UserProfile(uid = "user-rec", email = "rec@mood.test", displayName = "Rec"),
+        )
+        val libraryRepository = mockk<LibraryRepository>(relaxed = true)
+        coEvery { libraryRepository.recordHistory(any(), any()) } returns Unit
+
+        val recommender = SpotifyStyleTrackRecommender()
+        val musicRepository = mockk<MusicRepository>()
+        coEvery { musicRepository.getRelatedTracks(seed, any()) } coAnswers {
+            fetchEntered.complete(Unit)
+            fetchGate.await()
+        }
+
+        val managerScope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
+        val controllerManager = PlayerControllerManager(
+            preferencesDataSource = playbackPreferences,
+            libraryDao = libraryDao,
+            downloadOwnershipDao = downloadOwnershipDao,
+            authRepository = authRepository,
+            libraryRepository = libraryRepository,
+            json = json,
+            scope = managerScope,
+            mainDispatcher = Dispatchers.Unconfined,
+            musicRepository = musicRepository,
+            recommender = recommender,
+            playerConnector = { fakePlayer },
+        )
+        val repository = PlayerRepositoryImpl(controllerManager)
+
+        try {
+            repository.playQueue(listOf(seed), startIndex = 0)
+            fetchEntered.await()
+            repository.skipNext()
+            fetchGate.complete(Result.success(listOf(genericRec, likedArtistRec)))
+
+            withContext(Dispatchers.IO) {
+                withTimeout(5_000L) {
+                    while (repository.playbackState.value.currentTrack?.id != likedArtistRec.id) {
+                        delay(15L)
+                    }
+                }
+            }
+
+            val updatedState = repository.playbackState.value
+            assertEquals(likedArtistRec.id, updatedState.currentTrack?.id)
+            assertEquals(1, updatedState.currentIndex)
+            assertEquals(listOf(seed.id, likedArtistRec.id, genericRec.id), updatedState.queue.map { it.id })
+            verify { fakePlayer.addMediaItems(any<List<androidx.media3.common.MediaItem>>()) }
+            verify { fakePlayer.seekTo(1, 0L) }
+            coVerify(timeout = 2_000L) { libraryRepository.recordHistory("user-rec", likedArtistRec) }
+        } finally {
+            repository.stopAndClearOnLogout()
+            managerScope.cancel()
+        }
+    }
+
+    @Test
+    fun earlySkipAtLastTrack_penalizesSkippedArtistOnNextRecommendation() = runTest {
+        val trackByDislikedArtist = sampleTrack(
+            id = "track-0",
+            title = "Track A",
+            artistName = "Bad Artist",
+            durationSec = 200,
+        )
+        val neutralTrack = sampleTrack(
+            id = "track-1",
+            title = "Neutral Track",
+            artistName = "Seed Artist",
+            durationSec = 200,
+        )
+        val badFollowUp = sampleTrack(
+            id = "bad-followup",
+            title = "Track B",
+            artistName = "Bad Artist",
+            durationSec = 200,
+        )
+        val freshFollowUp = sampleTrack(
+            id = "good-followup",
+            title = "Fresh Vibe",
+            artistName = "Fresh Artist",
+            durationSec = 200,
+        )
+
+        val listenerSlot = slot<Player.Listener>()
+        val fakePlayer = mockk<Player>(relaxed = true)
+        every { fakePlayer.addListener(capture(listenerSlot)) } returns Unit
+        every { fakePlayer.playbackState } returns Player.STATE_READY
+        every { fakePlayer.isPlaying } returns false
+        every { fakePlayer.currentPosition } returns 5_000L
+        every { fakePlayer.duration } returns 200_000L
+        every { fakePlayer.currentMediaItem } returns neutralTrack.toMediaItem()
+        every { fakePlayer.currentMediaItemIndex } returns 1
+        every { fakePlayer.hasNextMediaItem() } answers {
+            fakePlayer.currentMediaItemIndex == 0
+        }
+
+        val authRepository = mockk<AuthRepository>()
+        every { authRepository.currentUser } returns MutableStateFlow(
+            UserProfile(uid = "user-skip-penalty", email = "sp@mood.test", displayName = "SP"),
+        )
+        val libraryRepository = mockk<LibraryRepository>(relaxed = true)
+        coEvery { libraryRepository.recordHistory(any(), any()) } returns Unit
+
+        val recommender = SpotifyStyleTrackRecommender()
+        val musicRepository = mockk<MusicRepository>()
+        coEvery { musicRepository.getRelatedTracks(neutralTrack, any()) } returns Result.success(
+            listOf(badFollowUp, freshFollowUp),
+        )
+
+        val managerScope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
+        val controllerManager = PlayerControllerManager(
+            preferencesDataSource = playbackPreferences,
+            libraryDao = libraryDao,
+            downloadOwnershipDao = downloadOwnershipDao,
+            authRepository = authRepository,
+            libraryRepository = libraryRepository,
+            json = json,
+            scope = managerScope,
+            mainDispatcher = Dispatchers.Unconfined,
+            musicRepository = musicRepository,
+            recommender = recommender,
+            playerConnector = { fakePlayer },
+        )
+        val repository = PlayerRepositoryImpl(controllerManager)
+
+        try {
+            // Queue has [trackByDislikedArtist, neutralTrack]. Since remaining == 1 from start,
+            // wait first or test moving from index 0 -> 1 via early skip at 5s.
+            every { fakePlayer.currentMediaItem } returns trackByDislikedArtist.toMediaItem()
+            every { fakePlayer.currentMediaItemIndex } returns 0
+            repository.playQueue(listOf(trackByDislikedArtist, neutralTrack), startIndex = 0)
+
+            // Early skip track 0 ("Bad Artist") after 5s (< 30s) -> transitions to track 1 ("Seed Artist")
+            // which immediately prefetches recommendations for neutralTrack with Bad Artist penalized!
+            every { fakePlayer.currentMediaItem } returns neutralTrack.toMediaItem()
+            every { fakePlayer.currentMediaItemIndex } returns 1
+            repository.skipNext()
+            listenerSlot.captured.onMediaItemTransition(
+                neutralTrack.toMediaItem(),
+                Player.MEDIA_ITEM_TRANSITION_REASON_SEEK,
+            )
+
+            withContext(Dispatchers.IO) {
+                withTimeout(5_000L) {
+                    while (repository.playbackState.value.queue.size < 4) {
+                        delay(15L)
+                    }
+                }
+            }
+
+            // Even though badFollowUp was ranked #0 by YouTube related order, Fresh Artist must outrank Bad Artist.
+            val appended = repository.playbackState.value.queue.drop(2).map { it.id }
+            assertEquals(listOf(freshFollowUp.id, badFollowUp.id), appended)
         } finally {
             repository.stopAndClearOnLogout()
             managerScope.cancel()

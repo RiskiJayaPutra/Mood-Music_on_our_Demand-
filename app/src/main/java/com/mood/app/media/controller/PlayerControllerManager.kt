@@ -17,8 +17,11 @@ import com.mood.app.di.ApplicationScope
 import com.mood.app.domain.model.PlaybackState
 import com.mood.app.domain.model.RepeatMode
 import com.mood.app.domain.model.Track
+import com.mood.app.domain.recommendation.RecommendationContext
+import com.mood.app.domain.recommendation.SpotifyStyleTrackRecommender
 import com.mood.app.domain.repository.AuthRepository
 import com.mood.app.domain.repository.LibraryRepository
+import com.mood.app.domain.repository.MusicRepository
 import com.mood.app.media.service.MoodPlaybackService
 import dagger.hilt.android.qualifiers.ApplicationContext
 import java.util.concurrent.ExecutionException
@@ -26,10 +29,13 @@ import javax.inject.Inject
 import javax.inject.Singleton
 import kotlin.coroutines.resume
 import kotlin.coroutines.resumeWithException
+import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CoroutineDispatcher
 import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.Deferred
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
+import kotlinx.coroutines.async
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
@@ -57,6 +63,8 @@ class PlayerControllerManager internal constructor(
     private val json: Json,
     private val scope: CoroutineScope,
     private val mainDispatcher: CoroutineDispatcher = Dispatchers.Main.immediate,
+    private val musicRepository: MusicRepository? = null,
+    private val recommender: SpotifyStyleTrackRecommender = SpotifyStyleTrackRecommender(),
     private val playerConnector: suspend () -> Player,
 ) {
 
@@ -68,6 +76,8 @@ class PlayerControllerManager internal constructor(
         downloadOwnershipDao: DownloadOwnershipDao,
         authRepository: AuthRepository,
         libraryRepository: LibraryRepository,
+        musicRepository: MusicRepository,
+        recommender: SpotifyStyleTrackRecommender,
         json: Json,
         @ApplicationScope scope: CoroutineScope,
     ) : this(
@@ -79,6 +89,8 @@ class PlayerControllerManager internal constructor(
         json = json,
         scope = scope,
         mainDispatcher = Dispatchers.Main.immediate,
+        musicRepository = musicRepository,
+        recommender = recommender,
         playerConnector = { error("Replaced in init") },
     ) {
         this.mediaControllerConnector = { connectMediaController(context, ::onControllerDisconnected) }
@@ -98,6 +110,20 @@ class PlayerControllerManager internal constructor(
     private var isQueueRebuilding: Boolean = false
     private var isRestoring: Boolean = false
 
+    private var sessionEpoch: Long = 0L
+    private var trackedTrack: Track? = null
+    private var trackedAccumulatedPlayMs: Long = 0L
+    private var trackedFeedbackSubmitted: Boolean = false
+    private var lastCommandWasManualNext: Boolean = false
+    private var inFlightRecommendationKey: RecommendationRequestKey? = null
+    private var inFlightRecommendationJob: Deferred<List<Track>>? = null
+    private val autoAppendedTrackIds = mutableSetOf<String>()
+
+    private data class RecommendationRequestKey(
+        val sessionEpoch: Long,
+        val seedTrackId: String,
+    )
+
     private val playerListener = object : Player.Listener {
         override fun onIsPlayingChanged(isPlaying: Boolean) {
             syncStateFromPlayer()
@@ -114,26 +140,67 @@ class PlayerControllerManager internal constructor(
             if (playbackState == Player.STATE_ENDED || playbackState == Player.STATE_IDLE) {
                 stopPositionTicker()
             }
+            if (playbackState == Player.STATE_ENDED) {
+                val player = activeConnectedPlayerOrNull()
+                if (player != null && !player.hasNextMediaItem() && shouldAutoRecommendLocked()) {
+                    scope.launch(mainDispatcher) {
+                        advanceWithRecommendations(wasManualSkip = false)
+                    }
+                }
+            }
         }
 
         override fun onMediaItemTransition(mediaItem: androidx.media3.common.MediaItem?, reason: Int) {
+            val previousTrack = trackedTrack ?: _playbackState.value.currentTrack
+            val previousDurationMs = _playbackState.value.durationMs
+            val isManualSeekOrSkip =
+                reason == Player.MEDIA_ITEM_TRANSITION_REASON_SEEK || lastCommandWasManualNext
+            val completedNaturally = reason == Player.MEDIA_ITEM_TRANSITION_REASON_AUTO
+
             syncStateFromPlayer()
+
+            val nextTrack = _playbackState.value.currentTrack
+            if (!isQueueRebuilding && !isRestoring && previousTrack != null && previousTrack.id != nextTrack?.id) {
+                val effectivePlayedMs = if (completedNaturally) {
+                    maxOf(
+                        trackedAccumulatedPlayMs,
+                        previousDurationMs.takeIf { it > 0L }
+                            ?: SpotifyStyleTrackRecommender.POSITIVE_LISTEN_THRESHOLD_MS,
+                    )
+                } else {
+                    trackedAccumulatedPlayMs
+                }
+                flushTrackedOutcome(
+                    track = previousTrack,
+                    playedDurationMs = effectivePlayedMs,
+                    wasManualSkip = isManualSeekOrSkip,
+                )
+            }
+
+            if (nextTrack?.id != previousTrack?.id || trackedTrack == null) {
+                startTrackingTrack(nextTrack)
+            } else {
+                lastCommandWasManualNext = false
+            }
+
             if (!isQueueRebuilding &&
                 !isRestoring &&
                 reason != Player.MEDIA_ITEM_TRANSITION_REASON_PLAYLIST_CHANGED
             ) {
-                val track = _playbackState.value.currentTrack
-                if (track != null) {
-                    recordHistoryAsync(track)
+                if (nextTrack != null) {
+                    recordHistoryAsync(nextTrack)
                     saveCurrentSnapshotAsync(overridePositionMs = 0L)
                 }
             }
+
+            activeConnectedPlayerOrNull()?.let(::maybePrefetchRecommendationsLocked)
         }
 
         override fun onShuffleModeEnabledChanged(shuffleModeEnabled: Boolean) {
             syncStateFromPlayer()
             if (!isRestoring) {
                 saveCurrentSnapshotAsync()
+                activeConnectedPlayerOrNull()?.let(::maybePrefetchRecommendationsLocked)
             }
         }
 
@@ -141,6 +208,7 @@ class PlayerControllerManager internal constructor(
             syncStateFromPlayer()
             if (!isRestoring) {
                 saveCurrentSnapshotAsync()
+                activeConnectedPlayerOrNull()?.let(::maybePrefetchRecommendationsLocked)
             }
         }
 
@@ -155,6 +223,18 @@ class PlayerControllerManager internal constructor(
         val safeIndex = startIndex.coerceIn(0, tracks.lastIndex)
         commandMutex.withLock {
             withContext(mainDispatcher) {
+                trackedTrack?.let { prev ->
+                    flushTrackedOutcome(
+                        track = prev,
+                        playedDurationMs = trackedAccumulatedPlayMs,
+                        wasManualSkip = false,
+                    )
+                }
+                sessionEpoch += 1L
+                inFlightRecommendationKey = null
+                inFlightRecommendationJob = null
+                autoAppendedTrackIds.clear()
+
                 val player = ensureConnected()
                 val currentPreferences = _playbackState.value
                 activeUserId = authRepository.currentUser.value?.uid ?: activeUserId
@@ -183,11 +263,13 @@ class PlayerControllerManager internal constructor(
                     repeatMode = currentPreferences.repeatMode,
                     errorMessage = null,
                 )
+                startTrackingTrack(selectedTrack)
                 if (player.isPlaying) {
                     startPositionTicker()
                 }
                 recordHistoryAsync(selectedTrack)
                 saveCurrentSnapshotAsync(overridePositionMs = 0L)
+                maybePrefetchRecommendationsLocked(player)
             }
         }
     }
@@ -226,9 +308,21 @@ class PlayerControllerManager internal constructor(
 
     fun skipNext() {
         scope.launch(mainDispatcher) {
+            var shouldRecommendAtEnd = false
             commandMutex.withLock {
+                lastCommandWasManualNext = true
                 val (player, _) = ensureConnectedAndPrepared(autoPlay = false) ?: return@withLock
-                player.seekToNext()
+                val hasNextInQueue = player.hasNextMediaItem() ||
+                    (_playbackState.value.repeatMode == RepeatMode.ALL && activeQueue.size > 1)
+                if (hasNextInQueue || !shouldAutoRecommendLocked()) {
+                    rerankAutoAppendedTailOnSkipLocked(player)
+                    player.seekToNext()
+                    return@withLock
+                }
+                shouldRecommendAtEnd = true
+            }
+            if (shouldRecommendAtEnd) {
+                advanceWithRecommendations(wasManualSkip = true)
             }
         }
     }
@@ -303,6 +397,10 @@ class PlayerControllerManager internal constructor(
 
             withContext(mainDispatcher) {
                 stopPositionTicker()
+                sessionEpoch += 1L
+                inFlightRecommendationKey = null
+                inFlightRecommendationJob = null
+                autoAppendedTrackIds.clear()
                 activeUserId = userId
 
                 if (restoredIndex < 0) {
@@ -328,6 +426,7 @@ class PlayerControllerManager internal constructor(
                 val player = ensureConnected()
                 val restoredTrack = candidateQueue[restoredIndex]
                 activeQueue = candidateQueue
+                startTrackingTrack(restoredTrack)
                 isRestoring = true
                 try {
                     player.playWhenReady = false
@@ -383,6 +482,16 @@ class PlayerControllerManager internal constructor(
 
             withContext(mainDispatcher) {
                 stopPositionTicker()
+                sessionEpoch += 1L
+                trackedTrack = null
+                trackedAccumulatedPlayMs = 0L
+                trackedFeedbackSubmitted = false
+                lastCommandWasManualNext = false
+                inFlightRecommendationKey = null
+                inFlightRecommendationJob = null
+                autoAppendedTrackIds.clear()
+                recommender.resetSession()
+
                 activeUserId = null
                 activeQueue = emptyList()
                 activeConnectedPlayerOrNull()?.let { player ->
@@ -511,6 +620,20 @@ class PlayerControllerManager internal constructor(
                     positionMs = pos,
                     durationMs = updatedDuration,
                 )
+                val activeTrack = currentState.currentTrack
+                if (activeTrack != null && activeTrack.id == trackedTrack?.id) {
+                    trackedAccumulatedPlayMs += POSITION_TICK_INTERVAL_MS
+                    if (!trackedFeedbackSubmitted &&
+                        trackedAccumulatedPlayMs >= SpotifyStyleTrackRecommender.POSITIVE_LISTEN_THRESHOLD_MS
+                    ) {
+                        trackedFeedbackSubmitted = true
+                        recommender.recordPlaybackOutcome(
+                            track = activeTrack,
+                            playedDurationMs = trackedAccumulatedPlayMs,
+                            wasManualSkip = false,
+                        )
+                    }
+                }
                 sinceLastSaveMs += POSITION_TICK_INTERVAL_MS
                 if (sinceLastSaveMs >= SNAPSHOT_SAVE_INTERVAL_MS) {
                     sinceLastSaveMs = 0L
@@ -560,9 +683,317 @@ class PlayerControllerManager internal constructor(
         }
     }
 
+    private fun startTrackingTrack(track: Track?) {
+        trackedTrack = track
+        trackedAccumulatedPlayMs = 0L
+        trackedFeedbackSubmitted = false
+        lastCommandWasManualNext = false
+        if (track != null) {
+            recommender.recordTrackImpression(track)
+        }
+    }
+
+    private fun flushTrackedOutcome(
+        track: Track,
+        playedDurationMs: Long,
+        wasManualSkip: Boolean,
+    ) {
+        if (trackedFeedbackSubmitted) return
+        trackedFeedbackSubmitted = true
+        recommender.recordPlaybackOutcome(
+            track = track,
+            playedDurationMs = playedDurationMs,
+            wasManualSkip = wasManualSkip,
+        )
+    }
+
+    private fun shouldAutoRecommendLocked(): Boolean {
+        if (musicRepository == null) return false
+        if (isQueueRebuilding || isRestoring) return false
+        val queue = activeQueue
+        if (queue.isEmpty()) return false
+        val repeatMode = _playbackState.value.repeatMode
+        if (repeatMode == RepeatMode.ONE) return false
+        if (repeatMode == RepeatMode.ALL && queue.size > 1) return false
+        return true
+    }
+
+    private fun remainingTracksInQueue(player: Player): Int {
+        val queue = activeQueue
+        if (queue.isEmpty()) return Int.MAX_VALUE
+        if (_playbackState.value.shuffleEnabled) {
+            return if (player.hasNextMediaItem()) 2 else 0
+        }
+        val index = player.currentMediaItemIndex.takeIf { it in queue.indices }
+            ?: _playbackState.value.currentIndex
+        if (index !in queue.indices) return Int.MAX_VALUE
+        return (queue.lastIndex - index).coerceAtLeast(0)
+    }
+
+    private fun maybePrefetchRecommendationsLocked(player: Player) {
+        if (!shouldAutoRecommendLocked()) return
+        if (remainingTracksInQueue(player) > PREFETCH_REMAINING_THRESHOLD) return
+        val seedTrack = activeQueue.lastOrNull() ?: return
+        val expectedEpoch = sessionEpoch
+        val expectedUserId = activeUserId ?: authRepository.currentUser.value?.uid
+        val deferred = getOrCreateRecommendationDeferredLocked(
+            expectedEpoch = expectedEpoch,
+            seedTrack = seedTrack,
+            queueSnapshot = activeQueue.toList(),
+            userId = expectedUserId,
+        )
+        scope.launch(mainDispatcher) {
+            val recommended = deferred.await()
+            if (recommended.isEmpty()) return@launch
+            commandMutex.withLock {
+                if (sessionEpoch != expectedEpoch || activeUserId != expectedUserId) return@withLock
+                val connectedPlayer = activeConnectedPlayerOrNull() ?: return@withLock
+                appendRecommendedTracksLocked(
+                    player = connectedPlayer,
+                    newTracks = recommended,
+                    autoAdvance = false,
+                )
+            }
+        }
+    }
+
+    private fun rerankAutoAppendedTailOnSkipLocked(player: Player) {
+        val currentTrack = _playbackState.value.currentTrack ?: return
+        val playedBeforeSkip = maxOf(
+            trackedAccumulatedPlayMs,
+            if (trackedTrack?.id == currentTrack.id) player.currentPosition.coerceAtLeast(0L) else 0L,
+        )
+        if (trackedTrack?.id == currentTrack.id) {
+            flushTrackedOutcome(
+                track = currentTrack,
+                playedDurationMs = playedBeforeSkip,
+                wasManualSkip = true,
+            )
+        }
+        if (musicRepository == null || _playbackState.value.shuffleEnabled) return
+        val currentIndex = _playbackState.value.currentIndex
+        if (currentIndex !in activeQueue.indices) return
+        val tail = activeQueue.drop(currentIndex + 1)
+        if (tail.size <= 1 || tail.any { it.id !in autoAppendedTrackIds }) return
+
+        val oldSize = activeQueue.size
+        val rerankedTail = recommender.recommendNext(
+            context = RecommendationContext(
+                seedTrack = currentTrack,
+                queueTracks = activeQueue.take(currentIndex + 1),
+                limit = tail.size,
+            ),
+            candidates = tail,
+        )
+        if (rerankedTail.isEmpty() || rerankedTail.map { it.id } == tail.map { it.id }) return
+
+        val updatedQueue = activeQueue.take(currentIndex + 1) + rerankedTail
+        activeQueue = updatedQueue
+        val wasRebuilding = isQueueRebuilding
+        isQueueRebuilding = true
+        try {
+            player.replaceMediaItems(
+                currentIndex + 1,
+                oldSize,
+                rerankedTail.map { it.toMediaItem() },
+            )
+        } finally {
+            isQueueRebuilding = wasRebuilding
+        }
+        _playbackState.value = _playbackState.value.copy(queue = updatedQueue)
+    }
+
+    private suspend fun advanceWithRecommendations(wasManualSkip: Boolean) {
+        var expectedEpoch = 0L
+        var expectedUserId: String? = null
+        var deferred: Deferred<List<Track>>? = null
+
+        commandMutex.withLock {
+            val player = activeConnectedPlayerOrNull() ?: return@withLock
+            if (player.hasNextMediaItem()) {
+                player.seekToNext()
+                return@withLock
+            }
+            if (!shouldAutoRecommendLocked()) {
+                return@withLock
+            }
+            val currentOrSeed = _playbackState.value.currentTrack ?: activeQueue.lastOrNull() ?: return@withLock
+            val playedBeforeCommand = maxOf(
+                trackedAccumulatedPlayMs,
+                if (trackedTrack?.id == currentOrSeed.id) player.currentPosition.coerceAtLeast(0L) else 0L,
+            )
+            if (trackedTrack?.id == currentOrSeed.id) {
+                val effectiveDuration = if (wasManualSkip) {
+                    playedBeforeCommand
+                } else {
+                    maxOf(
+                        playedBeforeCommand,
+                        _playbackState.value.durationMs.takeIf { it > 0L }
+                            ?: SpotifyStyleTrackRecommender.POSITIVE_LISTEN_THRESHOLD_MS,
+                    )
+                }
+                flushTrackedOutcome(
+                    track = currentOrSeed,
+                    playedDurationMs = effectiveDuration,
+                    wasManualSkip = wasManualSkip,
+                )
+            }
+
+            expectedEpoch = sessionEpoch
+            expectedUserId = activeUserId ?: authRepository.currentUser.value?.uid
+            val seedTrack = activeQueue.lastOrNull() ?: currentOrSeed
+            deferred = getOrCreateRecommendationDeferredLocked(
+                expectedEpoch = expectedEpoch,
+                seedTrack = seedTrack,
+                queueSnapshot = activeQueue.toList(),
+                userId = expectedUserId,
+            )
+        }
+
+        val recommended = deferred?.await().orEmpty()
+        if (recommended.isEmpty()) return
+
+        commandMutex.withLock {
+            if (sessionEpoch != expectedEpoch || activeUserId != expectedUserId) return@withLock
+            val player = activeConnectedPlayerOrNull() ?: return@withLock
+            val currentIndex = _playbackState.value.currentIndex
+            if (currentIndex >= 0 && currentIndex + 1 in activeQueue.indices) {
+                advanceToQueueIndexLocked(player = player, targetIndex = currentIndex + 1)
+            } else {
+                appendRecommendedTracksLocked(
+                    player = player,
+                    newTracks = recommended,
+                    autoAdvance = true,
+                )
+            }
+        }
+    }
+
+    private fun getOrCreateRecommendationDeferredLocked(
+        expectedEpoch: Long,
+        seedTrack: Track,
+        queueSnapshot: List<Track>,
+        userId: String?,
+    ): Deferred<List<Track>> {
+        val requestKey = RecommendationRequestKey(
+            sessionEpoch = expectedEpoch,
+            seedTrackId = seedTrack.id,
+        )
+        val existing = inFlightRecommendationJob
+        if (inFlightRecommendationKey == requestKey && existing != null && !existing.isCancelled) {
+            return existing
+        }
+        val repo = musicRepository
+        val job = scope.async(Dispatchers.IO) {
+            if (repo == null) return@async emptyList()
+            try {
+                val candidates = repo.getRelatedTracks(seedTrack, limit = CANDIDATE_FETCH_LIMIT)
+                    .getOrDefault(emptyList())
+                if (candidates.isEmpty()) return@async emptyList()
+
+                val likedTracks = if (!userId.isNullOrBlank()) {
+                    runCatching {
+                        libraryDao.observeLikedTracks(userId).first()
+                            .mapNotNull { entity -> runCatching { entity.trackSnapshotJson.toTrack(json) }.getOrNull() }
+                    }.getOrDefault(emptyList())
+                } else {
+                    emptyList()
+                }
+                val historyTracks = if (!userId.isNullOrBlank()) {
+                    runCatching {
+                        libraryDao.observeHistory(userId, limit = 40).first()
+                            .mapNotNull { entity -> runCatching { entity.trackSnapshotJson.toTrack(json) }.getOrNull() }
+                    }.getOrDefault(emptyList())
+                } else {
+                    emptyList()
+                }
+
+                recommender.recommendNext(
+                    context = RecommendationContext(
+                        seedTrack = seedTrack,
+                        queueTracks = queueSnapshot,
+                        likedTracks = likedTracks,
+                        historyTracks = historyTracks,
+                        limit = RecommendationContext.DEFAULT_RECOMMEND_LIMIT,
+                    ),
+                    candidates = candidates,
+                )
+            } catch (ce: CancellationException) {
+                throw ce
+            } catch (_: Throwable) {
+                emptyList()
+            }
+        }
+        inFlightRecommendationKey = requestKey
+        inFlightRecommendationJob = job
+        return job
+    }
+
+    private fun appendRecommendedTracksLocked(
+        player: Player,
+        newTracks: List<Track>,
+        autoAdvance: Boolean,
+    ) {
+        val existingIds = activeQueue.map { it.id }.toSet()
+        val dedupedNewTracks = newTracks.filter { it.id !in existingIds }
+        if (dedupedNewTracks.isEmpty()) return
+
+        val insertStartIndex = activeQueue.size
+        // Append write path on purpose: extend activeQueue + Media3 timeline directly
+        // without resetting session seed or interrupting the active playing item.
+        dedupedNewTracks.forEach { autoAppendedTrackIds += it.id }
+        activeQueue = activeQueue + dedupedNewTracks
+        inFlightRecommendationKey = null
+        inFlightRecommendationJob = null
+
+        val wasRebuilding = isQueueRebuilding
+        isQueueRebuilding = true
+        try {
+            player.addMediaItems(dedupedNewTracks.map { it.toMediaItem() })
+        } finally {
+            isQueueRebuilding = wasRebuilding
+        }
+
+        val currentState = _playbackState.value
+        _playbackState.value = currentState.copy(queue = activeQueue)
+
+        if (autoAdvance) {
+            advanceToQueueIndexLocked(player = player, targetIndex = insertStartIndex)
+        }
+    }
+
+    private fun advanceToQueueIndexLocked(
+        player: Player,
+        targetIndex: Int,
+    ) {
+        val nextTrack = activeQueue.getOrNull(targetIndex) ?: return
+        startTrackingTrack(nextTrack)
+        player.seekTo(targetIndex, 0L)
+        if (player.playbackState == Player.STATE_IDLE || player.playbackState == Player.STATE_ENDED) {
+            player.prepare()
+        }
+        player.play()
+        _playbackState.value = _playbackState.value.copy(
+            queue = activeQueue,
+            currentIndex = targetIndex,
+            currentTrack = nextTrack,
+            isPlaying = player.isPlaying,
+            positionMs = 0L,
+            durationMs = nextTrack.durationSec.coerceAtLeast(0) * 1000L,
+            errorMessage = null,
+        )
+        if (player.isPlaying) {
+            startPositionTicker()
+        }
+        recordHistoryAsync(nextTrack)
+        saveCurrentSnapshotAsync(overridePositionMs = 0L)
+    }
+
     companion object {
         private const val POSITION_TICK_INTERVAL_MS = 500L
         private const val SNAPSHOT_SAVE_INTERVAL_MS = 5_000L
+        private const val PREFETCH_REMAINING_THRESHOLD = 1
+        private const val CANDIDATE_FETCH_LIMIT = 24
         private const val DEFAULT_PLAYBACK_ERROR = "Unable to play track"
 
         private suspend fun connectMediaController(

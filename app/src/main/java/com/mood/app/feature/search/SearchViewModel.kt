@@ -299,7 +299,14 @@ class SearchViewModel @Inject constructor(
     }
 
     fun playTrack(track: Track) {
-        val queue = _uiState.value.results.ifEmpty { listOf(track) }
+        val state = _uiState.value
+        // When playing a specific search query hit, seed a 1-track queue so Spotify-style Up Next
+        // fills related songs rather than playing duplicate uploads/covers from the search page.
+        val queue = if (state.query.isNotBlank()) {
+            listOf(track)
+        } else {
+            state.results.ifEmpty { listOf(track) }
+        }
         val index = queue.indexOfFirst { it.id == track.id }.let { if (it >= 0) it else 0 }
         viewModelScope.launch {
             playerRepository.playQueue(tracks = queue, startIndex = index)

@@ -1,14 +1,15 @@
 package com.mood.app.data.remote.youtube
 
+import com.mood.app.domain.model.Track
 import java.io.IOException
 import java.util.concurrent.ConcurrentHashMap
 import javax.inject.Inject
 import javax.inject.Singleton
 import kotlinx.coroutines.Dispatchers
-import kotlinx.coroutines.runBlocking
 import kotlinx.coroutines.withContext
 import org.schabi.newpipe.extractor.ServiceList
 import org.schabi.newpipe.extractor.stream.StreamInfo
+import org.schabi.newpipe.extractor.stream.StreamInfoItem
 
 /**
  * Resolves fresh playable/downloadable direct audio stream URLs for YouTube watch URLs.
@@ -16,11 +17,13 @@ import org.schabi.newpipe.extractor.stream.StreamInfo
 interface YouTubeAudioStreamResolver {
     suspend fun resolveAudioUrl(watchUrl: String): String
     fun resolveAudioUrlBlocking(watchUrl: String): String
+    fun getCachedRelatedTracks(watchUrlOrId: String): List<Track>? = null
 }
 
 /**
  * [YouTubeAudioStreamResolver] backed by NewPipeExtractor [StreamInfo] with an in-memory TTL cache
  * so repeated seeks/retries reuse the extracted stream URL while expired URLs refresh cleanly.
+ * Also caches crowdsourced `relatedItems` from [StreamInfo] for zero-roundtrip Next/Autoplay seeding.
  */
 @Singleton
 class NewPipeYouTubeAudioStreamResolver internal constructor(
@@ -32,19 +35,29 @@ class NewPipeYouTubeAudioStreamResolver internal constructor(
     @Inject
     constructor(initializer: NewPipeInitializer) : this(
         initializer = initializer,
-        fetcher = { url ->
+        fetcher = { url -> error("Replaced in init") },
+        nowMs = System::currentTimeMillis,
+    ) {
+        this.streamInfoFetcher = { url ->
             initializer.ensureInitialized()
             val info = StreamInfo.getInfo(ServiceList.YouTube, url)
             val best = YouTubeMapper.selectBestAudioStream(info.audioStreams)
                 ?: throw IOException("No progressive audio stream found for $url")
+            val related = info.relatedItems
+                .filterIsInstance<StreamInfoItem>()
+                .mapNotNull { YouTubeMapper.toTrack(it) }
+                .distinctBy { it.id }
+            cacheRelatedTracks(url, related)
             best.content
-        },
-        nowMs = System::currentTimeMillis,
-    )
+        }
+    }
 
     private data class CachedEntry(val audioUrl: String, val expiresAtMs: Long)
+    private data class CachedRelated(val tracks: List<Track>, val expiresAtMs: Long)
 
+    private var streamInfoFetcher: ((String) -> String)? = null
     private val cache = ConcurrentHashMap<String, CachedEntry>()
+    private val relatedCache = ConcurrentHashMap<String, CachedRelated>()
 
     override suspend fun resolveAudioUrl(watchUrl: String): String = withContext(Dispatchers.IO) {
         resolveAudioUrlBlocking(watchUrl)
@@ -58,13 +71,34 @@ class NewPipeYouTubeAudioStreamResolver internal constructor(
         cache[normalized]?.let { cached ->
             if (now < cached.expiresAtMs) return cached.audioUrl
         }
-        val resolved = fetcher(normalized)
+        val activeFetcher = streamInfoFetcher ?: fetcher
+        val resolved = activeFetcher(normalized)
         cache[normalized] = CachedEntry(
             audioUrl = resolved,
             expiresAtMs = now + STREAM_TTL_MILLIS,
         )
         return resolved
     }
+
+    override fun getCachedRelatedTracks(watchUrlOrId: String): List<Track>? {
+        val normalized = normalizeCacheKey(watchUrlOrId)
+        val now = nowMs()
+        val cached = relatedCache[normalized] ?: return null
+        return if (now < cached.expiresAtMs) cached.tracks else null
+    }
+
+    private fun cacheRelatedTracks(watchUrlOrId: String, tracks: List<Track>) {
+        if (tracks.isEmpty()) return
+        relatedCache[normalizeCacheKey(watchUrlOrId)] = CachedRelated(
+            tracks = tracks,
+            expiresAtMs = nowMs() + STREAM_TTL_MILLIS,
+        )
+    }
+
+    private fun normalizeCacheKey(watchUrlOrId: String): String =
+        YouTubeMapper.extractYouTubeVideoId(watchUrlOrId)
+            ?.let(YouTubeMapper::canonicalWatchUrl)
+            ?: YouTubeMapper.canonicalWatchUrl(watchUrlOrId)
 
     companion object {
         private const val STREAM_TTL_MILLIS = 90L * 60L * 1000L

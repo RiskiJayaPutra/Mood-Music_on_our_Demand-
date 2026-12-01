@@ -32,4 +32,7 @@ interface MusicRepository {
     ): Result<List<Playlist>>
 
     suspend fun getCuratedPlaylistDetail(playlistId: String): Result<Playlist>
+
+    suspend fun getRelatedTracks(track: Track, limit: Int = 20): Result<List<Track>> =
+        Result.success(emptyList())
 }
