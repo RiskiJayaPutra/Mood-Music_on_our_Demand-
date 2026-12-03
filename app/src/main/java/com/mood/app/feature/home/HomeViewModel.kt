@@ -8,6 +8,7 @@ import com.mood.app.domain.model.Playlist
 import com.mood.app.domain.model.Track
 import com.mood.app.domain.model.TrackAffinity
 import com.mood.app.domain.recommendation.SpotifyStyleTrackRecommender
+import com.mood.app.domain.recommendation.TimeOfDayRecommender
 import com.mood.app.domain.repository.AuthRepository
 import com.mood.app.domain.repository.DownloadRepository
 import com.mood.app.domain.repository.LibraryRepository
@@ -41,6 +42,9 @@ import kotlinx.coroutines.launch
 data class HomeUiState(
     val selectedMood: MoodCategory = MoodCategory.CHILL,
     val tracks: List<Track> = emptyList(),
+    val timeOfDayTitle: String = "",
+    val timeOfDaySubtitle: String = "",
+    val timeOfDayTracks: List<Track> = emptyList(),
     val frequentlyPlayedTracks: List<TrackAffinity> = emptyList(),
     val recommendedTracks: List<Track> = emptyList(),
     val recommendedSubtitle: String? = null,
@@ -68,6 +72,7 @@ class HomeViewModel @Inject constructor(
     private val toggleLikeTrackUseCase: ToggleLikeTrackUseCase,
     private val downloadTrackUseCase: DownloadTrackUseCase,
     private val recommender: SpotifyStyleTrackRecommender = SpotifyStyleTrackRecommender(),
+    private val timeOfDayRecommender: TimeOfDayRecommender = TimeOfDayRecommender(),
 ) : ViewModel() {
 
     private val _uiState = MutableStateFlow(HomeUiState(isLoading = true))
@@ -144,10 +149,18 @@ class HomeViewModel @Inject constructor(
                 }
 
                 _uiState.update { state ->
+                    val timeMix = timeOfDayRecommender.buildMix(
+                        affinities = data.affinities,
+                        likedTracks = data.likedTracks,
+                        fallbackTracks = state.tracks,
+                    )
                     state.copy(
                         likedTrackIds = data.likedIds,
                         downloadStates = data.downloadStates,
                         userPlaylists = data.userPlaylists,
+                        timeOfDayTitle = timeMix.bucket.title,
+                        timeOfDaySubtitle = timeMix.bucket.subtitle,
+                        timeOfDayTracks = timeMix.tracks,
                         frequentlyPlayedTracks = frequent,
                         recommendedTracks = if (userChanged || data.uid == null) emptyList() else state.recommendedTracks,
                         recommendedSubtitle = if (userChanged || data.uid == null) null else state.recommendedSubtitle,
@@ -312,10 +325,19 @@ class HomeViewModel @Inject constructor(
 
                 tracksResult.fold(
                     onSuccess = { tracks ->
+                        val personalData = latestPersonalInputs
+                        val timeMix = timeOfDayRecommender.buildMix(
+                            affinities = personalData?.affinities.orEmpty(),
+                            likedTracks = personalData?.likedTracks.orEmpty(),
+                            fallbackTracks = tracks,
+                        )
                         _uiState.update {
                             it.copy(
                                 tracks = tracks,
                                 curatedPlaylists = updatedPlaylists,
+                                timeOfDayTitle = timeMix.bucket.title,
+                                timeOfDaySubtitle = timeMix.bucket.subtitle,
+                                timeOfDayTracks = timeMix.tracks,
                                 isLoading = false,
                                 hasMore = tracks.size >= PAGE_SIZE,
                                 errorMessage = null,
@@ -381,6 +403,13 @@ class HomeViewModel @Inject constructor(
         playFromList(
             track = track,
             list = _uiState.value.frequentlyPlayedTracks.map { it.track },
+        )
+    }
+
+    fun playTimeOfDayTrack(track: Track) {
+        playFromList(
+            track = track,
+            list = _uiState.value.timeOfDayTracks,
         )
     }
 

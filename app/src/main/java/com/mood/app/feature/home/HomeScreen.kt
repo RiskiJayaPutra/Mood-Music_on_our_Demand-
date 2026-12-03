@@ -165,6 +165,35 @@ fun HomeScreen(
                 )
             }
 
+            if (uiState.timeOfDayTracks.isNotEmpty() && uiState.timeOfDayTitle.isNotBlank()) {
+                item(key = "home-timeofday-header") {
+                    HomeSectionHeader(
+                        title = uiState.timeOfDayTitle,
+                        subtitle = uiState.timeOfDaySubtitle,
+                    )
+                }
+
+                item(key = "home-timeofday-carousel") {
+                    LazyRow(
+                        contentPadding = PaddingValues(horizontal = 16.dp),
+                        horizontalArrangement = Arrangement.spacedBy(12.dp),
+                    ) {
+                        items(
+                            items = uiState.timeOfDayTracks,
+                            key = { track -> "tod-${track.id}" },
+                        ) { track ->
+                            HomeTrackCarouselCard(
+                                track = track,
+                                badgeText = null,
+                                isLiked = track.id in uiState.likedTrackIds,
+                                onClick = { viewModel.playTimeOfDayTrack(track) },
+                                onToggleLike = { viewModel.toggleLike(track) },
+                            )
+                        }
+                    }
+                }
+            }
+
             if (uiState.frequentlyPlayedTracks.isNotEmpty()) {
                 item(key = "home-frequent-header") {
                     HomeSectionHeader(

@@ -1,5 +1,7 @@
 package com.mood.app.feature.player
 
+import android.content.Context
+import android.content.Intent
 import androidx.compose.animation.AnimatedContent
 import androidx.compose.animation.animateColorAsState
 import androidx.compose.animation.fadeIn
@@ -48,6 +50,7 @@ import androidx.compose.material.icons.rounded.Pause
 import androidx.compose.material.icons.rounded.PlayArrow
 import androidx.compose.material.icons.rounded.Repeat
 import androidx.compose.material.icons.rounded.RepeatOne
+import androidx.compose.material.icons.rounded.Share
 import androidx.compose.material.icons.rounded.Shuffle
 import androidx.compose.material.icons.rounded.SkipNext
 import androidx.compose.material.icons.rounded.SkipPrevious
@@ -96,6 +99,8 @@ import com.mood.app.domain.model.DownloadState
 import com.mood.app.domain.model.LyricsState
 import com.mood.app.domain.model.RepeatMode
 import com.mood.app.domain.model.SleepTimerState
+import com.mood.app.domain.model.Track
+import com.mood.app.domain.model.TrackShareHelper
 import com.mood.app.ui.components.AddToPlaylistSheet
 import com.mood.app.ui.components.MoodEmptyState
 import com.mood.app.ui.theme.LocalMoodSemanticColors
@@ -120,6 +125,7 @@ fun NowPlayingScreen(
 ) {
     val uiState by viewModel.uiState.collectAsStateWithLifecycle()
     val track = uiState.currentTrack
+    val context = LocalContext.current
     val paletteColors = rememberAnimatedArtworkPalette(
         artworkUrl = track?.artworkUrl,
         fallbackAccent = MaterialTheme.colorScheme.primary,
@@ -177,6 +183,7 @@ fun NowPlayingScreen(
                         NowPlayingTopBar(
                             subtitle = track.albumName.ifBlank { "Now Playing" },
                             onBack = onBack,
+                            onShareTrack = { shareTrackLink(context, track) },
                             onOpenQueue = { showQueueSheet = true },
                         )
                         Row(
@@ -246,6 +253,7 @@ fun NowPlayingScreen(
                         NowPlayingTopBar(
                             subtitle = track.albumName.ifBlank { "Now Playing" },
                             onBack = onBack,
+                            onShareTrack = { shareTrackLink(context, track) },
                             onOpenQueue = { showQueueSheet = true },
                         )
                         Spacer(modifier = Modifier.height(8.dp))
@@ -303,6 +311,7 @@ fun NowPlayingScreen(
                         NowPlayingTopBar(
                             subtitle = track.albumName.ifBlank { "Now Playing" },
                             onBack = onBack,
+                            onShareTrack = { shareTrackLink(context, track) },
                             onOpenQueue = { showQueueSheet = true },
                         )
                         Spacer(modifier = Modifier.weight(0.5f))
@@ -484,6 +493,7 @@ private fun NowPlayingTopBar(
     subtitle: String,
     onBack: () -> Unit,
     onOpenQueue: (() -> Unit)?,
+    onShareTrack: (() -> Unit)? = null,
     modifier: Modifier = Modifier,
 ) {
     Row(
@@ -520,18 +530,39 @@ private fun NowPlayingTopBar(
             )
         }
 
-        if (onOpenQueue != null) {
-            IconButton(onClick = onOpenQueue) {
-                Icon(
-                    imageVector = Icons.AutoMirrored.Rounded.QueueMusic,
-                    contentDescription = "Open queue",
-                    tint = MoodColors.TextPrimary,
-                )
+        Row(verticalAlignment = Alignment.CenterVertically) {
+            if (onShareTrack != null) {
+                IconButton(onClick = onShareTrack) {
+                    Icon(
+                        imageVector = Icons.Rounded.Share,
+                        contentDescription = "Share track",
+                        tint = MoodColors.TextPrimary,
+                    )
+                }
             }
-        } else {
-            Spacer(modifier = Modifier.width(48.dp))
+            if (onOpenQueue != null) {
+                IconButton(onClick = onOpenQueue) {
+                    Icon(
+                        imageVector = Icons.AutoMirrored.Rounded.QueueMusic,
+                        contentDescription = "Open queue",
+                        tint = MoodColors.TextPrimary,
+                    )
+                }
+            } else if (onShareTrack == null) {
+                Spacer(modifier = Modifier.width(48.dp))
+            }
         }
     }
+}
+
+private fun shareTrackLink(context: Context, track: Track) {
+    val shareIntent = Intent(Intent.ACTION_SEND).apply {
+        type = "text/plain"
+        putExtra(Intent.EXTRA_SUBJECT, "${track.title} — ${track.artistName}")
+        putExtra(Intent.EXTRA_TEXT, TrackShareHelper.formatShareText(track))
+    }
+    val chooser = Intent.createChooser(shareIntent, "Bagikan lagu via")
+    context.startActivity(chooser)
 }
 
 @Composable

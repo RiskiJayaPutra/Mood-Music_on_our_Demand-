@@ -25,6 +25,8 @@ import com.mood.app.feature.home.HomeViewModel
 import com.mood.app.feature.library.PlaylistDetailViewModel
 import com.mood.app.feature.search.SearchNavigationCoordinator
 import com.mood.app.feature.search.SearchViewModel
+import com.mood.app.domain.recommendation.TimeOfDayBucket
+import com.mood.app.domain.recommendation.TimeOfDayRecommender
 import io.mockk.coEvery
 import io.mockk.coVerify
 import io.mockk.every
@@ -573,6 +575,34 @@ class FeatureViewModelsTest {
         }
         coVerify(exactly = 0) { downloadRepository.enqueueDownload("user-1", tDone) }
         coVerify(exactly = 1) { downloadRepository.enqueueDownload("user-1", tMissing) }
+    }
+
+    @Test
+    fun homeViewModel_buildsTimeOfDayMixAndPlaysSelectedTrack() = runTest {
+        val moodTrack = sampleTrack(id = "mood-1", title = "Afternoon Focus Beat")
+        coEvery { musicRepository.getTracksByMood(MoodCategory.CHILL, 0, any()) } returns
+            Result.success(listOf(moodTrack))
+        coEvery { musicRepository.getCuratedPlaylists(0, any()) } returns Result.success(emptyList())
+
+        val viewModel = HomeViewModel(
+            getTracksByMoodUseCase = getTracksByMoodUseCase,
+            musicRepository = musicRepository,
+            authRepository = authRepository,
+            libraryRepository = libraryRepository,
+            downloadRepository = downloadRepository,
+            playerRepository = playerRepository,
+            toggleLikeTrackUseCase = toggleLikeTrackUseCase,
+            downloadTrackUseCase = downloadTrackUseCase,
+            timeOfDayRecommender = TimeOfDayRecommender(hourProvider = { 14 }),
+        )
+        advanceUntilIdle()
+
+        assertEquals(TimeOfDayBucket.AFTERNOON.title, viewModel.uiState.value.timeOfDayTitle)
+        assertEquals(listOf(moodTrack), viewModel.uiState.value.timeOfDayTracks)
+
+        viewModel.playTimeOfDayTrack(moodTrack)
+        advanceUntilIdle()
+        coVerify(exactly = 1) { playerRepository.playQueue(listOf(moodTrack), 0) }
     }
 
     private fun sampleTrack(

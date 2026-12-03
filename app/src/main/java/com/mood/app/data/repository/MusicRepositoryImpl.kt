@@ -105,6 +105,10 @@ class MusicRepositoryImpl @Inject constructor(
         )
     }
 
+    override suspend fun getTrackById(trackId: String): Result<Track?> = safeCall {
+        youTubeMusicClient.getTrackById(trackId = trackId)
+    }
+
     private inline fun <T> safeCall(block: () -> T): Result<T> {
         return try {
             Result.success(block())

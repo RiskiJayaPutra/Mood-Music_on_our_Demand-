@@ -49,4 +49,6 @@ interface MusicRepository {
 
     suspend fun getRelatedTracks(track: Track, limit: Int = 20): Result<List<Track>> =
         Result.success(emptyList())
+
+    suspend fun getTrackById(trackId: String): Result<Track?> = Result.success(null)
 }

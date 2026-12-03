@@ -114,6 +114,30 @@ interface LibraryDao {
         )
     }
 
+    @Transaction
+    suspend fun mergeRemoteAffinities(userId: String, remoteItems: List<TrackAffinityEntity>) {
+        remoteItems.forEach { remote ->
+            val existing = getTrackAffinity(userId, remote.trackId)
+            val merged = if (existing == null) {
+                if (remote.userId == userId) remote else remote.copy(userId = userId)
+            } else {
+                existing.copy(
+                    artistKey = existing.artistKey.ifBlank { remote.artistKey },
+                    trackSnapshotJson = if (remote.lastPlayedAt >= existing.lastPlayedAt) {
+                        remote.trackSnapshotJson
+                    } else {
+                        existing.trackSnapshotJson
+                    },
+                    positivePlayCount = maxOf(existing.positivePlayCount, remote.positivePlayCount),
+                    earlySkipCount = maxOf(existing.earlySkipCount, remote.earlySkipCount),
+                    totalListenMs = maxOf(existing.totalListenMs, remote.totalListenMs),
+                    lastPlayedAt = maxOf(existing.lastPlayedAt, remote.lastPlayedAt),
+                )
+            }
+            upsertTrackAffinity(merged)
+        }
+    }
+
     @Query("SELECT * FROM recent_searches WHERE userId = :userId ORDER BY searchedAt DESC LIMIT :limit")
     fun observeRecentSearches(userId: String, limit: Int = 15): Flow<List<RecentSearchEntity>>
 

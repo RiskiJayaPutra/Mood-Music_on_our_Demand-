@@ -33,6 +33,7 @@ interface YouTubeMusicClient {
     suspend fun getCuratedPlaylists(page: Int, pageSize: Int): List<Playlist>
     suspend fun getCuratedPlaylistDetail(playlistId: String): Playlist
     suspend fun getRelatedTracks(track: Track, limit: Int = 20): List<Track> = emptyList()
+    suspend fun getTrackById(trackId: String): Track? = null
 }
 
 /**
@@ -311,6 +312,28 @@ class NewPipeYouTubeMusicClient @Inject constructor(
         }
 
         combined.values.take(safeLimit)
+    }
+
+    override suspend fun getTrackById(trackId: String): Track? = withContext(Dispatchers.IO) {
+        val cleaned = trackId.trim()
+        if (cleaned.isBlank()) return@withContext null
+        initializer.ensureInitialized()
+        val watchUrl = YouTubeMapper.canonicalWatchUrl(cleaned)
+        val info = StreamInfo.getInfo(ServiceList.YouTube, watchUrl)
+        val artwork = YouTubeMapper.selectBestThumbnailUrl(info.thumbnails)
+            .ifBlank { "https://i.ytimg.com/vi/$cleaned/hqdefault.jpg" }
+        Track(
+            id = cleaned,
+            title = info.name.trim().ifBlank { "Shared Track" },
+            artistName = info.uploaderName.orEmpty().trim().ifBlank { "Unknown Artist" },
+            albumName = "YouTube Music",
+            albumId = "",
+            durationSec = info.duration.toInt().coerceAtLeast(0),
+            artworkUrl = artwork,
+            streamUrl = watchUrl,
+            downloadUrl = watchUrl,
+            isDownloadAllowed = true,
+        )
     }
 
     private fun executeTrackSearch(

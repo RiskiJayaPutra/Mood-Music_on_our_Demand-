@@ -9,6 +9,7 @@ import com.mood.app.data.repository.LibraryRepositoryImpl
 import com.mood.app.data.repository.LyricsRepositoryImpl
 import com.mood.app.data.repository.RemoteSyncSession
 import com.mood.app.data.repository.SettingsRepositoryImpl
+import com.mood.app.domain.recommendation.TimeOfDayRecommender
 import com.mood.app.domain.repository.AuthRepository
 import com.mood.app.domain.repository.DownloadRepository
 import com.mood.app.domain.repository.LibraryRepository
@@ -90,5 +91,9 @@ abstract class RepositoryModule {
             authRepository: AuthRepository,
             downloadTrackUseCase: DownloadTrackUseCase,
         ): DownloadTrackBatchUseCase = DownloadTrackBatchUseCase(authRepository, downloadTrackUseCase)
+
+        @Provides
+        @Singleton
+        fun provideTimeOfDayRecommender(): TimeOfDayRecommender = TimeOfDayRecommender()
     }
 }
