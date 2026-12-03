@@ -3,14 +3,18 @@ package com.mood.app.feature.player
 import app.cash.turbine.test
 import com.mood.app.domain.model.AppError
 import com.mood.app.domain.model.DownloadState
+import com.mood.app.domain.model.LyricLine
+import com.mood.app.domain.model.LyricsState
 import com.mood.app.domain.model.PlaybackState
 import com.mood.app.domain.model.Playlist
 import com.mood.app.domain.model.PlaylistSource
 import com.mood.app.domain.model.Track
+import com.mood.app.domain.model.TrackLyrics
 import com.mood.app.domain.model.UserProfile
 import com.mood.app.domain.repository.AuthRepository
 import com.mood.app.domain.repository.DownloadRepository
 import com.mood.app.domain.repository.LibraryRepository
+import com.mood.app.domain.repository.LyricsRepository
 import com.mood.app.domain.repository.PlayerRepository
 import com.mood.app.domain.usecase.DownloadTrackUseCase
 import com.mood.app.domain.usecase.ToggleLikeTrackUseCase
@@ -44,6 +48,7 @@ class PlayerViewModelTest {
     private lateinit var authRepository: AuthRepository
     private lateinit var libraryRepository: LibraryRepository
     private lateinit var downloadRepository: DownloadRepository
+    private lateinit var lyricsRepository: LyricsRepository
     private lateinit var toggleLikeTrackUseCase: ToggleLikeTrackUseCase
     private lateinit var downloadTrackUseCase: DownloadTrackUseCase
 
@@ -59,6 +64,7 @@ class PlayerViewModelTest {
         authRepository = mockk(relaxed = true)
         libraryRepository = mockk(relaxed = true)
         downloadRepository = mockk(relaxed = true)
+        lyricsRepository = mockk(relaxed = true)
 
         playbackStateFlow = MutableStateFlow(PlaybackState())
         currentUserFlow = MutableStateFlow(
@@ -73,6 +79,7 @@ class PlayerViewModelTest {
         every { libraryRepository.observeLikedTrackIds("user-1") } returns likedIdsFlow
         every { downloadRepository.observeDownloadStates("user-1") } returns downloadStatesFlow
         every { libraryRepository.observePlaylists("user-1") } returns playlistsFlow
+        every { lyricsRepository.observeLyrics(any()) } returns kotlinx.coroutines.flow.flowOf(LyricsState.Unavailable)
 
         toggleLikeTrackUseCase = ToggleLikeTrackUseCase(authRepository, libraryRepository)
         downloadTrackUseCase = DownloadTrackUseCase(authRepository, downloadRepository)
@@ -264,6 +271,34 @@ class PlayerViewModelTest {
         io.mockk.verify(exactly = 1) { playerRepository.removeQueueItem(2) }
     }
 
+    @Test
+    fun playerViewModel_updatesLyricsStateAndActiveLyricIndexWithPlaybackPosition() = runTest {
+        val track = sampleTrack("t-lyric")
+        val lyrics = TrackLyrics(
+            trackId = "t-lyric",
+            syncedLines = listOf(
+                LyricLine(timestampMs = 5_000L, text = "First line"),
+                LyricLine(timestampMs = 15_000L, text = "Second line"),
+            ),
+            plainLyrics = "First line\nSecond line",
+            isInstrumental = false,
+        )
+        every { lyricsRepository.observeLyrics(track) } returns kotlinx.coroutines.flow.flowOf(
+            LyricsState.Available(lyrics),
+        )
+
+        val viewModel = createViewModel()
+        playbackStateFlow.value = PlaybackState(currentTrack = track, positionMs = 16_000L, durationMs = 180_000L)
+        advanceUntilIdle()
+
+        assertEquals(LyricsState.Available(lyrics), viewModel.uiState.value.lyricsState)
+        assertEquals(1, viewModel.uiState.value.activeLyricIndex)
+
+        viewModel.retryLyrics()
+        advanceUntilIdle()
+        io.mockk.verify(atLeast = 2) { lyricsRepository.observeLyrics(track) }
+    }
+
     private fun createViewModel() = PlayerViewModel(
         playerRepository = playerRepository,
         authRepository = authRepository,
@@ -271,6 +306,7 @@ class PlayerViewModelTest {
         downloadRepository = downloadRepository,
         toggleLikeTrackUseCase = toggleLikeTrackUseCase,
         downloadTrackUseCase = downloadTrackUseCase,
+        lyricsRepository = lyricsRepository,
     )
 
     private fun sampleTrack(

@@ -66,6 +66,16 @@ data class TrackAffinityEntity(
     val lastPlayedAt: Long,
 )
 
+@Entity(tableName = "cached_lyrics")
+data class CachedLyricsEntity(
+    @androidx.room.PrimaryKey
+    val trackId: String,
+    val syncedLrc: String?,
+    val plainLyrics: String?,
+    val isInstrumental: Boolean,
+    val fetchedAt: Long,
+)
+
 /**
  * Serializable snapshot of [Track] stored inside Room JSON columns for offline rendering.
  */

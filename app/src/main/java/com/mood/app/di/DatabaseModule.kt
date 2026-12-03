@@ -8,6 +8,7 @@ import androidx.datastore.preferences.preferencesDataStoreFile
 import androidx.room.Room
 import com.mood.app.data.local.db.DownloadOwnershipDao
 import com.mood.app.data.local.db.LibraryDao
+import com.mood.app.data.local.db.LyricsDao
 import com.mood.app.data.local.db.MoodDatabase
 import com.mood.app.data.local.prefs.PlaybackPreferencesDataSource
 import com.mood.app.data.local.prefs.UserSettingsDataSource
@@ -36,7 +37,10 @@ object DatabaseModule {
         MoodDatabase::class.java,
         MoodDatabase.DATABASE_NAME,
     )
-        .addMigrations(MoodDatabase.MIGRATION_1_2)
+        .addMigrations(
+            MoodDatabase.MIGRATION_1_2,
+            MoodDatabase.MIGRATION_2_3,
+        )
         .build()
 
     @Provides
@@ -48,6 +52,11 @@ object DatabaseModule {
     @Singleton
     fun provideDownloadOwnershipDao(database: MoodDatabase): DownloadOwnershipDao =
         database.downloadOwnershipDao()
+
+    @Provides
+    @Singleton
+    fun provideLyricsDao(database: MoodDatabase): LyricsDao =
+        database.lyricsDao()
 
     @Provides
     @Singleton

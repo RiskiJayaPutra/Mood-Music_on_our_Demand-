@@ -9,10 +9,12 @@ import androidx.datastore.preferences.core.longPreferencesKey
 import androidx.datastore.preferences.core.stringPreferencesKey
 import androidx.room.Room
 import androidx.test.core.app.ApplicationProvider
+import com.mood.app.data.local.db.CachedLyricsEntity
 import com.mood.app.data.local.db.DownloadOwnershipDao
 import com.mood.app.data.local.db.HistoryEntity
 import com.mood.app.data.local.db.LibraryDao
 import com.mood.app.data.local.db.LikedTrackEntity
+import com.mood.app.data.local.db.LyricsDao
 import com.mood.app.data.local.db.MoodDatabase
 import com.mood.app.data.local.db.UserDownloadEntity
 import com.mood.app.data.local.db.UserPlaylistEntity
@@ -53,6 +55,7 @@ class MoodLocalStorageTest {
     private lateinit var database: MoodDatabase
     private lateinit var libraryDao: LibraryDao
     private lateinit var downloadOwnershipDao: DownloadOwnershipDao
+    private lateinit var lyricsDao: LyricsDao
     private lateinit var dataStoreScope: CoroutineScope
     private lateinit var dataStore: DataStore<Preferences>
     private lateinit var playbackPreferences: PlaybackPreferencesDataSource
@@ -72,6 +75,7 @@ class MoodLocalStorageTest {
             .build()
         libraryDao = database.libraryDao()
         downloadOwnershipDao = database.downloadOwnershipDao()
+        lyricsDao = database.lyricsDao()
 
         dataStoreScope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
         dataStore = PreferenceDataStoreFactory.create(
@@ -348,6 +352,30 @@ class MoodLocalStorageTest {
         assertEquals(1, userAAffinities.last().earlySkipCount)
         assertEquals(1, userBAffinities.size)
         assertEquals(1, userBAffinities.first().positivePlayCount)
+    }
+
+    @Test
+    fun lyricsDao_roundTripsCachedLyricsAndOverwritesOnUpsert() = runTest {
+        assertNull(lyricsDao.getLyrics("yt_1"))
+
+        val initial = CachedLyricsEntity(
+            trackId = "yt_1",
+            syncedLrc = "[00:01.00] Hello",
+            plainLyrics = "Hello",
+            isInstrumental = false,
+            fetchedAt = 1_000L,
+        )
+        lyricsDao.upsertLyrics(initial)
+        assertEquals(initial, lyricsDao.getLyrics("yt_1"))
+
+        val updated = initial.copy(
+            syncedLrc = null,
+            plainLyrics = null,
+            isInstrumental = true,
+            fetchedAt = 2_000L,
+        )
+        lyricsDao.upsertLyrics(updated)
+        assertEquals(updated, lyricsDao.getLyrics("yt_1"))
     }
 
     private fun sampleTrack(id: String, title: String) = Track(

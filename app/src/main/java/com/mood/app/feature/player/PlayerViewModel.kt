@@ -2,7 +2,9 @@ package com.mood.app.feature.player
 
 import androidx.lifecycle.ViewModel
 import androidx.lifecycle.viewModelScope
+import com.mood.app.domain.lyrics.LrcParser
 import com.mood.app.domain.model.DownloadState
+import com.mood.app.domain.model.LyricsState
 import com.mood.app.domain.model.PlaybackState
 import com.mood.app.domain.model.Playlist
 import com.mood.app.domain.model.RepeatMode
@@ -10,6 +12,7 @@ import com.mood.app.domain.model.Track
 import com.mood.app.domain.repository.AuthRepository
 import com.mood.app.domain.repository.DownloadRepository
 import com.mood.app.domain.repository.LibraryRepository
+import com.mood.app.domain.repository.LyricsRepository
 import com.mood.app.domain.repository.PlayerRepository
 import com.mood.app.domain.usecase.DownloadTrackUseCase
 import com.mood.app.domain.usecase.ToggleLikeTrackUseCase
@@ -47,6 +50,8 @@ data class PlayerUiState(
     val isDraggingScrubber: Boolean = false,
     val dragPositionMs: Long = 0L,
     val pendingSeekTargetMs: Long? = null,
+    val lyricsState: LyricsState = LyricsState.Unavailable,
+    val activeLyricIndex: Int = -1,
 ) {
     val currentTrack: Track? get() = playbackState.currentTrack
     val queue: List<Track> get() = playbackState.queue
@@ -91,9 +96,11 @@ class PlayerViewModel @Inject constructor(
     private val downloadRepository: DownloadRepository,
     private val toggleLikeTrackUseCase: ToggleLikeTrackUseCase,
     private val downloadTrackUseCase: DownloadTrackUseCase,
+    private val lyricsRepository: LyricsRepository,
 ) : ViewModel() {
 
     private val scrubberState = MutableStateFlow(ScrubberState())
+    private val lyricsRetryTrigger = MutableStateFlow(0)
     private var pendingSeekClearJob: Job? = null
 
     private val _events = Channel<String>(Channel.BUFFERED)
@@ -118,15 +125,38 @@ class PlayerViewModel @Inject constructor(
             }
         }
 
+    private val lyricsFlow: Flow<LyricsState> = combine(
+        playerRepository.playbackState
+            .map { it.currentTrack }
+            .distinctUntilChanged { old, new -> old?.id == new?.id },
+        lyricsRetryTrigger,
+    ) { track, _ -> track }
+        .flatMapLatest { track ->
+            if (track == null) {
+                flowOf(LyricsState.Unavailable)
+            } else {
+                lyricsRepository.observeLyrics(track)
+            }
+        }
+
     val uiState: StateFlow<PlayerUiState> = combine(
         playerRepository.playbackState,
         userSnapshotFlow,
         scrubberState,
-    ) { playback, userSnapshot, scrubber ->
+        lyricsFlow,
+    ) { playback, userSnapshot, scrubber, lyricsState ->
         val trackId = playback.currentTrack?.id
         val hasActiveDownload = userSnapshot.downloadStates.values.any { state ->
             state is DownloadState.Queued || state is DownloadState.Downloading
         }
+        val effectivePositionMs = when {
+            scrubber.isDragging -> scrubber.dragPositionMs
+            scrubber.pendingSeekTargetMs != null -> scrubber.pendingSeekTargetMs
+            else -> playback.positionMs
+        }
+        val activeLyricIndex = (lyricsState as? LyricsState.Available)?.let { available ->
+            LrcParser.findActiveLineIndex(available.lyrics.syncedLines, effectivePositionMs)
+        } ?: -1
         PlayerUiState(
             playbackState = playback,
             isLiked = trackId != null && trackId in userSnapshot.likedTrackIds,
@@ -136,6 +166,8 @@ class PlayerViewModel @Inject constructor(
             isDraggingScrubber = scrubber.isDragging,
             dragPositionMs = scrubber.dragPositionMs,
             pendingSeekTargetMs = scrubber.pendingSeekTargetMs,
+            lyricsState = lyricsState,
+            activeLyricIndex = activeLyricIndex,
         )
     }.stateIn(
         scope = viewModelScope,
@@ -304,6 +336,10 @@ class PlayerViewModel @Inject constructor(
                 onFailure = { _events.trySend(it.toReadableMessage()) },
             )
         }
+    }
+
+    fun retryLyrics() {
+        lyricsRetryTrigger.update { it + 1 }
     }
 
     private companion object {
