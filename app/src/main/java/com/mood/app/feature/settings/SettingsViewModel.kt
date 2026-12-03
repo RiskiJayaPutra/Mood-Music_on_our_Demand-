@@ -94,6 +94,23 @@ class SettingsViewModel @Inject constructor(
         }
     }
 
+    fun setLoudnessNormalizationEnabled(enabled: Boolean) {
+        viewModelScope.launch {
+            settingsRepository.setLoudnessNormalizationEnabled(enabled)
+            _events.trySend(
+                if (enabled) "Normalisasi volume diaktifkan" else "Normalisasi volume dimatikan",
+            )
+        }
+    }
+
+    fun setCrossfadeDurationSec(seconds: Int) {
+        viewModelScope.launch {
+            settingsRepository.setCrossfadeDurationSec(seconds)
+            val label = if (seconds <= 0) "Mati" else "$seconds detik"
+            _events.trySend("Crossfade diatur ke $label")
+        }
+    }
+
     fun clearStreamCache() {
         if (_uiState.value.isClearingCache) return
         viewModelScope.launch {

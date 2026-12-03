@@ -34,6 +34,7 @@ import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.rounded.PlaylistAdd
 import androidx.compose.material.icons.automirrored.rounded.QueueMusic
+import androidx.compose.material.icons.rounded.Bedtime
 import androidx.compose.material.icons.rounded.Block
 import androidx.compose.material.icons.rounded.CheckCircle
 import androidx.compose.material.icons.rounded.Download
@@ -49,18 +50,23 @@ import androidx.compose.material.icons.rounded.RepeatOne
 import androidx.compose.material.icons.rounded.Shuffle
 import androidx.compose.material.icons.rounded.SkipNext
 import androidx.compose.material.icons.rounded.SkipPrevious
+import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.FilledIconButton
+import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.IconButtonDefaults
 import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.ModalBottomSheet
+import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.Slider
 import androidx.compose.material3.SliderDefaults
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
+import androidx.compose.material3.rememberModalBottomSheetState
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
@@ -88,6 +94,7 @@ import coil3.request.crossfade
 import com.mood.app.domain.model.DownloadState
 import com.mood.app.domain.model.LyricsState
 import com.mood.app.domain.model.RepeatMode
+import com.mood.app.domain.model.SleepTimerState
 import com.mood.app.ui.components.AddToPlaylistSheet
 import com.mood.app.ui.components.MoodEmptyState
 import com.mood.app.ui.theme.LocalMoodSemanticColors
@@ -119,6 +126,7 @@ fun NowPlayingScreen(
     var showLyrics by rememberSaveable { mutableStateOf(false) }
     var showQueueSheet by remember { mutableStateOf(false) }
     var showAddToPlaylistSheet by remember { mutableStateOf(false) }
+    var showSleepTimerSheet by remember { mutableStateOf(false) }
 
     val backgroundBrush = remember(paletteColors.backgroundTint) {
         smoothVerticalGradientBrush(
@@ -215,6 +223,7 @@ fun NowPlayingScreen(
                                     onDownloadClick = viewModel::onDownloadClick,
                                     onAddToPlaylistClick = { showAddToPlaylistSheet = true },
                                     onOpenQueueClick = { showQueueSheet = true },
+                                    onOpenSleepTimerClick = { showSleepTimerSheet = true },
                                 )
                             }
                         }
@@ -268,6 +277,7 @@ fun NowPlayingScreen(
                             onDownloadClick = viewModel::onDownloadClick,
                             onAddToPlaylistClick = { showAddToPlaylistSheet = true },
                             onOpenQueueClick = { showQueueSheet = true },
+                            onOpenSleepTimerClick = { showSleepTimerSheet = true },
                         )
                         Spacer(modifier = Modifier.height(16.dp))
                     }
@@ -328,6 +338,7 @@ fun NowPlayingScreen(
                             onDownloadClick = viewModel::onDownloadClick,
                             onAddToPlaylistClick = { showAddToPlaylistSheet = true },
                             onOpenQueueClick = { showQueueSheet = true },
+                            onOpenSleepTimerClick = { showSleepTimerSheet = true },
                         )
                         Spacer(modifier = Modifier.height(16.dp))
                     }
@@ -357,6 +368,26 @@ fun NowPlayingScreen(
             onDismiss = { showAddToPlaylistSheet = false },
         )
     }
+
+    if (showSleepTimerSheet) {
+        SleepTimerBottomSheet(
+            sleepTimerState = uiState.sleepTimer,
+            accentColor = paletteColors.accent,
+            onSelectMinutes = { minutes ->
+                viewModel.setSleepTimerMinutes(minutes)
+                showSleepTimerSheet = false
+            },
+            onSelectEndOfTrack = {
+                viewModel.setSleepTimerEndOfTrack()
+                showSleepTimerSheet = false
+            },
+            onCancelTimer = {
+                viewModel.cancelSleepTimer()
+                showSleepTimerSheet = false
+            },
+            onDismiss = { showSleepTimerSheet = false },
+        )
+    }
 }
 
 @Composable
@@ -376,6 +407,7 @@ private fun NowPlayingControlsSection(
     onDownloadClick: () -> Unit,
     onAddToPlaylistClick: () -> Unit,
     onOpenQueueClick: () -> Unit,
+    onOpenSleepTimerClick: () -> Unit,
 ) {
     val track = uiState.currentTrack ?: return
     TrackHeaderRow(
@@ -418,8 +450,10 @@ private fun NowPlayingControlsSection(
         downloadState = uiState.downloadState,
         queueCount = uiState.queue.size,
         showLyrics = showLyrics,
+        sleepTimerActive = uiState.sleepTimer !is SleepTimerState.Off,
         accentColor = accentColor,
         onToggleLyricsClick = onToggleLyricsClick,
+        onOpenSleepTimerClick = onOpenSleepTimerClick,
         onDownloadClick = onDownloadClick,
         onAddToPlaylistClick = onAddToPlaylistClick,
         onOpenQueueClick = onOpenQueueClick,
@@ -1026,8 +1060,10 @@ private fun SecondaryActionsRow(
     downloadState: DownloadState,
     queueCount: Int,
     showLyrics: Boolean,
+    sleepTimerActive: Boolean,
     accentColor: Color,
     onToggleLyricsClick: () -> Unit,
+    onOpenSleepTimerClick: () -> Unit,
     onDownloadClick: () -> Unit,
     onAddToPlaylistClick: () -> Unit,
     onOpenQueueClick: () -> Unit,
@@ -1046,6 +1082,18 @@ private fun SecondaryActionsRow(
                     "Show lyrics for $trackTitle"
                 },
                 tint = if (showLyrics) accentColor else MoodColors.TextSecondary,
+            )
+        }
+
+        IconButton(onClick = onOpenSleepTimerClick) {
+            Icon(
+                imageVector = Icons.Rounded.Bedtime,
+                contentDescription = if (sleepTimerActive) {
+                    "Manage active sleep timer"
+                } else {
+                    "Set sleep timer"
+                },
+                tint = if (sleepTimerActive) accentColor else MoodColors.TextSecondary,
             )
         }
 
@@ -1110,6 +1158,113 @@ private fun SecondaryActionsRow(
                 tint = MoodColors.TextSecondary,
             )
         }
+    }
+}
+
+@OptIn(ExperimentalMaterial3Api::class)
+@Composable
+private fun SleepTimerBottomSheet(
+    sleepTimerState: SleepTimerState,
+    accentColor: Color,
+    onSelectMinutes: (Int) -> Unit,
+    onSelectEndOfTrack: () -> Unit,
+    onCancelTimer: () -> Unit,
+    onDismiss: () -> Unit,
+) {
+    val sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true)
+    ModalBottomSheet(
+        onDismissRequest = onDismiss,
+        sheetState = sheetState,
+        containerColor = MoodColors.ElevatedSurface,
+        contentColor = MoodColors.TextPrimary,
+    ) {
+        Column(
+            modifier = Modifier
+                .fillMaxWidth()
+                .padding(horizontal = 24.dp, vertical = 8.dp),
+            verticalArrangement = Arrangement.spacedBy(8.dp),
+        ) {
+            Text(
+                text = "Sleep Timer",
+                style = MaterialTheme.typography.titleLarge,
+                color = MoodColors.TextPrimary,
+            )
+            when (sleepTimerState) {
+                is SleepTimerState.Countdown -> {
+                    Text(
+                        text = "Aktif — berhenti dalam ${formatPlaybackMillis(sleepTimerState.remainingMs)}",
+                        style = MaterialTheme.typography.bodyMedium,
+                        color = accentColor,
+                    )
+                }
+                is SleepTimerState.EndOfTrack -> {
+                    Text(
+                        text = "Aktif — berhenti setelah \"${sleepTimerState.trackTitle}\" selesai",
+                        style = MaterialTheme.typography.bodyMedium,
+                        color = accentColor,
+                    )
+                }
+                SleepTimerState.Off -> {
+                    Text(
+                        text = "Hentikan pemutaran secara otomatis dengan fade-out halus",
+                        style = MaterialTheme.typography.bodySmall,
+                        color = MoodColors.TextSecondary,
+                    )
+                }
+            }
+
+            Spacer(modifier = Modifier.height(4.dp))
+
+            listOf(15, 30, 60).forEach { minutes ->
+                SleepTimerOptionRow(
+                    label = "$minutes menit",
+                    onClick = { onSelectMinutes(minutes) },
+                )
+            }
+
+            SleepTimerOptionRow(
+                label = "Akhir lagu ini",
+                onClick = onSelectEndOfTrack,
+            )
+
+            if (sleepTimerState !is SleepTimerState.Off) {
+                HorizontalDivider(
+                    color = MoodColors.SurfaceVariant,
+                    modifier = Modifier.padding(vertical = 4.dp),
+                )
+                OutlinedButton(
+                    onClick = onCancelTimer,
+                    modifier = Modifier.fillMaxWidth(),
+                    colors = ButtonDefaults.outlinedButtonColors(contentColor = accentColor),
+                ) {
+                    Text("Batalkan Sleep Timer")
+                }
+            }
+
+            Spacer(modifier = Modifier.height(16.dp))
+        }
+    }
+}
+
+@Composable
+private fun SleepTimerOptionRow(
+    label: String,
+    onClick: () -> Unit,
+) {
+    Surface(
+        modifier = Modifier
+            .fillMaxWidth()
+            .clip(RoundedCornerShape(12.dp))
+            .clickable(onClick = onClick),
+        color = MoodColors.SurfaceVariant.copy(alpha = 0.55f),
+        shape = RoundedCornerShape(12.dp),
+    ) {
+        Text(
+            text = label,
+            style = MaterialTheme.typography.bodyLarge,
+            color = MoodColors.TextPrimary,
+            modifier = Modifier.padding(horizontal = 16.dp, vertical = 14.dp),
+        )
     }
 }
 

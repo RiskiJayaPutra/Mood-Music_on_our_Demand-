@@ -18,14 +18,18 @@ import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.rounded.ArrowBack
 import androidx.compose.material.icons.automirrored.rounded.Logout
 import androidx.compose.material.icons.automirrored.rounded.QueueMusic
+import androidx.compose.material.icons.rounded.BlurOn
 import androidx.compose.material.icons.rounded.DeleteSweep
 import androidx.compose.material.icons.rounded.DownloadDone
+import androidx.compose.material.icons.rounded.Equalizer
 import androidx.compose.material.icons.rounded.GraphicEq
 import androidx.compose.material.icons.rounded.Wifi
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Button
 import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.CircularProgressIndicator
+import androidx.compose.material3.FilterChip
+import androidx.compose.material3.FilterChipDefaults
 import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
@@ -50,6 +54,7 @@ import androidx.compose.ui.unit.dp
 import androidx.hilt.navigation.compose.hiltViewModel
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import com.mood.app.domain.model.AudioQualityPreference
+import com.mood.app.domain.model.UserSettings
 import java.util.Locale
 
 /**
@@ -150,7 +155,7 @@ fun SettingsScreen(
         }
 
         item(key = "settings-playback") {
-            SettingsSectionLabel(title = "Pemutaran & Rekomendasi")
+            SettingsSectionLabel(title = "Pemutaran & Audio Engine")
             Surface(
                 shape = RoundedCornerShape(16.dp),
                 color = MaterialTheme.colorScheme.surface,
@@ -158,13 +163,38 @@ fun SettingsScreen(
                     .fillMaxWidth()
                     .padding(horizontal = 16.dp),
             ) {
-                SettingsToggleRow(
-                    icon = Icons.AutoMirrored.Rounded.QueueMusic,
-                    title = "Autoplay Next Music",
-                    subtitle = "Putar lagu rekomendasi mirip secara otomatis setelah antrean habis",
-                    checked = uiState.settings.autoplayEnabled,
-                    onCheckedChange = viewModel::setAutoplayEnabled,
-                )
+                Column(modifier = Modifier.fillMaxWidth()) {
+                    SettingsToggleRow(
+                        icon = Icons.AutoMirrored.Rounded.QueueMusic,
+                        title = "Autoplay Next Music",
+                        subtitle = "Putar lagu rekomendasi mirip secara otomatis setelah antrean habis",
+                        checked = uiState.settings.autoplayEnabled,
+                        onCheckedChange = viewModel::setAutoplayEnabled,
+                    )
+
+                    HorizontalDivider(
+                        color = MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.4f),
+                        modifier = Modifier.padding(horizontal = 16.dp, vertical = 4.dp),
+                    )
+
+                    SettingsToggleRow(
+                        icon = Icons.Rounded.Equalizer,
+                        title = "Normalisasi Volume",
+                        subtitle = "Seimbangkan kenyaringan audio antar lagu dari upload berbeda",
+                        checked = uiState.settings.loudnessNormalizationEnabled,
+                        onCheckedChange = viewModel::setLoudnessNormalizationEnabled,
+                    )
+
+                    HorizontalDivider(
+                        color = MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.4f),
+                        modifier = Modifier.padding(horizontal = 16.dp, vertical = 4.dp),
+                    )
+
+                    CrossfadeSelectorRow(
+                        selectedSeconds = uiState.settings.crossfadeDurationSec,
+                        onSelectSeconds = viewModel::setCrossfadeDurationSec,
+                    )
+                }
             }
         }
 
@@ -405,6 +435,63 @@ private fun SettingsToggleRow(
             checked = checked,
             onCheckedChange = onCheckedChange,
         )
+    }
+}
+
+@Composable
+private fun CrossfadeSelectorRow(
+    selectedSeconds: Int,
+    onSelectSeconds: (Int) -> Unit,
+) {
+    Column(
+        modifier = Modifier
+            .fillMaxWidth()
+            .padding(horizontal = 16.dp, vertical = 14.dp),
+    ) {
+        Row(verticalAlignment = Alignment.CenterVertically) {
+            Icon(
+                imageVector = Icons.Rounded.BlurOn,
+                contentDescription = null,
+                tint = MaterialTheme.colorScheme.primary,
+                modifier = Modifier.size(20.dp),
+            )
+            Spacer(modifier = Modifier.width(12.dp))
+            Column(modifier = Modifier.weight(1f)) {
+                Text(
+                    text = "Crossfade Antar Lagu",
+                    style = MaterialTheme.typography.bodyLarge,
+                    color = MaterialTheme.colorScheme.onSurface,
+                )
+                Text(
+                    text = if (selectedSeconds <= 0) {
+                        "Mati — transisi standar antar lagu"
+                    } else {
+                        "Padukan akhir dan awal lagu selama $selectedSeconds detik"
+                    },
+                    style = MaterialTheme.typography.bodySmall,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                )
+            }
+        }
+        Spacer(modifier = Modifier.height(10.dp))
+        Row(
+            modifier = Modifier.fillMaxWidth(),
+            horizontalArrangement = Arrangement.spacedBy(8.dp),
+        ) {
+            UserSettings.CROSSFADE_OPTIONS_SEC.forEach { seconds ->
+                val selected = seconds == selectedSeconds
+                val label = if (seconds == 0) "Mati" else "${seconds}s"
+                FilterChip(
+                    selected = selected,
+                    onClick = { onSelectSeconds(seconds) },
+                    label = { Text(label) },
+                    colors = FilterChipDefaults.filterChipColors(
+                        selectedContainerColor = MaterialTheme.colorScheme.primaryContainer,
+                        selectedLabelColor = MaterialTheme.colorScheme.onPrimaryContainer,
+                    ),
+                )
+            }
+        }
     }
 }
 

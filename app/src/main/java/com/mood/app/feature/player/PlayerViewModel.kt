@@ -8,6 +8,7 @@ import com.mood.app.domain.model.LyricsState
 import com.mood.app.domain.model.PlaybackState
 import com.mood.app.domain.model.Playlist
 import com.mood.app.domain.model.RepeatMode
+import com.mood.app.domain.model.SleepTimerState
 import com.mood.app.domain.model.Track
 import com.mood.app.domain.repository.AuthRepository
 import com.mood.app.domain.repository.DownloadRepository
@@ -69,6 +70,7 @@ data class PlayerUiState(
         }
     val shuffleEnabled: Boolean get() = playbackState.shuffleEnabled
     val repeatMode: RepeatMode get() = playbackState.repeatMode
+    val sleepTimer: SleepTimerState get() = playbackState.sleepTimer
 }
 
 private data class ScrubberState(
@@ -340,6 +342,23 @@ class PlayerViewModel @Inject constructor(
 
     fun retryLyrics() {
         lyricsRetryTrigger.update { it + 1 }
+    }
+
+    fun setSleepTimerMinutes(minutes: Int) {
+        playerRepository.setSleepTimerMinutes(minutes)
+        if (minutes > 0) {
+            _events.trySend("Sleep timer diatur ke $minutes menit")
+        }
+    }
+
+    fun setSleepTimerEndOfTrack() {
+        playerRepository.setSleepTimerEndOfTrack()
+        _events.trySend("Musik akan berhenti setelah lagu ini selesai")
+    }
+
+    fun cancelSleepTimer() {
+        playerRepository.cancelSleepTimer()
+        _events.trySend("Sleep timer dibatalkan")
     }
 
     private companion object {

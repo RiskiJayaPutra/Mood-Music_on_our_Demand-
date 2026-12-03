@@ -63,6 +63,14 @@ class SettingsRepositoryImpl @Inject constructor(
         }
     }
 
+    override suspend fun setLoudnessNormalizationEnabled(enabled: Boolean) {
+        settingsDataSource.setLoudnessNormalizationEnabled(enabled)
+    }
+
+    override suspend fun setCrossfadeDurationSec(seconds: Int) {
+        settingsDataSource.setCrossfadeDurationSec(seconds)
+    }
+
     override suspend fun getStorageUsage(): StorageUsageSummary = withContext(Dispatchers.IO) {
         StorageUsageSummary(
             streamCacheBytes = mediaCacheProvider.streamCacheSizeBytes(),

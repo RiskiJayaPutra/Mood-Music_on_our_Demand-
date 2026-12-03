@@ -19,6 +19,7 @@ import com.mood.app.data.local.prefs.PlaybackSnapshot
 import com.mood.app.data.repository.PlayerRepositoryImpl
 import com.mood.app.domain.model.PlaybackState
 import com.mood.app.domain.model.RepeatMode
+import com.mood.app.domain.model.SleepTimerState
 import com.mood.app.domain.model.Track
 import com.mood.app.domain.model.UserProfile
 import com.mood.app.domain.model.UserSettings
@@ -27,6 +28,7 @@ import com.mood.app.domain.repository.AuthRepository
 import com.mood.app.domain.repository.LibraryRepository
 import com.mood.app.domain.repository.MusicRepository
 import com.mood.app.domain.repository.SettingsRepository
+import com.mood.app.media.audio.PlaybackAudioCoordinator
 import com.mood.app.media.controller.PlaybackStateMapper
 import com.mood.app.media.controller.PlayerControllerManager
 import com.mood.app.media.controller.toMediaItem
@@ -1049,6 +1051,76 @@ class PlayerControllerAndRestoreTest {
             assertEquals(1, repository.playbackState.value.currentIndex)
             assertEquals("t2", repository.playbackState.value.currentTrack?.id)
             verify { fakePlayer.removeMediaItem(0) }
+        } finally {
+            repository.stopAndClearOnLogout()
+            managerScope.cancel()
+        }
+    }
+
+    @Test
+    fun sleepTimer_countdownAndEndOfTrack_updateStateSuppressCrossfadeAndRestoreFadeGain() = runTest {
+        val t1 = sampleTrack(id = "t1", title = "Song One")
+        val t2 = sampleTrack(id = "t2", title = "Song Two")
+        val t3 = sampleTrack(id = "t3", title = "Song Three")
+        val listenerSlot = slot<Player.Listener>()
+        val fakePlayer = mockk<Player>(relaxed = true)
+        every { fakePlayer.addListener(capture(listenerSlot)) } returns Unit
+        every { fakePlayer.playbackState } returns Player.STATE_READY
+        every { fakePlayer.isPlaying } returns true
+        every { fakePlayer.hasNextMediaItem() } returns false
+
+        val authRepository = mockk<AuthRepository>()
+        every { authRepository.currentUser } returns MutableStateFlow(
+            UserProfile(uid = "user-s", email = "s@mood.test", displayName = "Sleep"),
+        )
+        val libraryRepository = mockk<LibraryRepository>(relaxed = true)
+        val musicRepository = mockk<MusicRepository>(relaxed = true)
+        val audioCoordinator = PlaybackAudioCoordinator(
+            loudnessNormalizationEnabled = MutableStateFlow(true),
+            crossfadeDurationSec = MutableStateFlow(5),
+        )
+
+        val managerScope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
+        val controllerManager = PlayerControllerManager(
+            preferencesDataSource = playbackPreferences,
+            libraryDao = libraryDao,
+            downloadOwnershipDao = downloadOwnershipDao,
+            authRepository = authRepository,
+            libraryRepository = libraryRepository,
+            json = json,
+            scope = managerScope,
+            mainDispatcher = Dispatchers.Unconfined,
+            musicRepository = musicRepository,
+            audioCoordinator = audioCoordinator,
+            playerConnector = { fakePlayer },
+        )
+        val repository = PlayerRepositoryImpl(controllerManager)
+
+        try {
+            repository.playQueue(listOf(t1, t2, t3), startIndex = 0)
+
+            // 1. Minutes timer activates countdown state and cancels cleanly back to gain 1f
+            repository.setSleepTimerMinutes(15)
+            val countdown = repository.playbackState.value.sleepTimer as? SleepTimerState.Countdown
+            assertTrue(countdown != null && countdown.remainingMs > 0L)
+            assertFalse(audioCoordinator.suppressCrossfadeForSleepTimer)
+
+            audioCoordinator.setSleepFadeGain(0.3f)
+            repository.cancelSleepTimer()
+            assertEquals(SleepTimerState.Off, repository.playbackState.value.sleepTimer)
+            assertEquals(1f, audioCoordinator.sleepFadeGain, 1e-5f)
+
+            // 2. EndOfTrack timer sets trackId, suppresses crossfade, and blocks Autoplay on STATE_ENDED
+            repository.setSleepTimerEndOfTrack()
+            val eot = repository.playbackState.value.sleepTimer as? SleepTimerState.EndOfTrack
+            assertEquals("t1", eot?.trackId)
+            assertTrue(audioCoordinator.suppressCrossfadeForSleepTimer)
+
+            listenerSlot.captured.onPlaybackStateChanged(Player.STATE_ENDED)
+            assertEquals(SleepTimerState.Off, repository.playbackState.value.sleepTimer)
+            assertFalse(audioCoordinator.suppressCrossfadeForSleepTimer)
+            coVerify(exactly = 0) { musicRepository.getRelatedTracks(any(), any()) }
+            coVerify(exactly = 0) { musicRepository.searchTracks(any(), any(), any(), any()) }
         } finally {
             repository.stopAndClearOnLogout()
             managerScope.cancel()

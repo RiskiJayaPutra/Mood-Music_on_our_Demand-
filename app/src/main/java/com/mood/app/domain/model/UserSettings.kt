@@ -24,7 +24,13 @@ data class UserSettings(
     val autoplayEnabled: Boolean = true,
     val audioQuality: AudioQualityPreference = AudioQualityPreference.HIGH,
     val downloadOverWifiOnly: Boolean = false,
-)
+    val loudnessNormalizationEnabled: Boolean = true,
+    val crossfadeDurationSec: Int = 0,
+) {
+    companion object {
+        val CROSSFADE_OPTIONS_SEC = listOf(0, 3, 5, 8, 12)
+    }
+}
 
 /**
  * Snapshot of local disk usage in bytes for cached streams and permanent offline downloads.

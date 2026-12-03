@@ -72,20 +72,30 @@ class SettingsViewModelAndPrefsTest {
     }
 
     @Test
-    fun userSettingsDataSource_persistsAutoplayQualityAndWifiOnly() = runTest {
+    fun userSettingsDataSource_persistsAutoplayQualityWifiLoudnessAndCrossfade() = runTest {
         val initial = dataSource.settings.first()
         assertTrue(initial.autoplayEnabled)
         assertEquals(AudioQualityPreference.HIGH, initial.audioQuality)
         assertFalse(initial.downloadOverWifiOnly)
+        assertTrue(initial.loudnessNormalizationEnabled)
+        assertEquals(0, initial.crossfadeDurationSec)
 
         dataSource.setAutoplayEnabled(false)
         dataSource.setAudioQuality(AudioQualityPreference.DATA_SAVER)
         dataSource.setDownloadOverWifiOnly(true)
+        dataSource.setLoudnessNormalizationEnabled(false)
+        dataSource.setCrossfadeDurationSec(8)
 
         val updated = dataSource.settings.first()
         assertFalse(updated.autoplayEnabled)
         assertEquals(AudioQualityPreference.DATA_SAVER, updated.audioQuality)
         assertTrue(updated.downloadOverWifiOnly)
+        assertFalse(updated.loudnessNormalizationEnabled)
+        assertEquals(8, updated.crossfadeDurationSec)
+
+        // Unsupported crossfade seconds are sanitized to 0 (Off)
+        dataSource.setCrossfadeDurationSec(99)
+        assertEquals(0, dataSource.settings.first().crossfadeDurationSec)
     }
 
     @Test
@@ -110,6 +120,12 @@ class SettingsViewModelAndPrefsTest {
         coEvery { settingsRepository.setDownloadOverWifiOnly(any()) } coAnswers {
             settingsFlow.value = settingsFlow.value.copy(downloadOverWifiOnly = firstArg())
         }
+        coEvery { settingsRepository.setLoudnessNormalizationEnabled(any()) } coAnswers {
+            settingsFlow.value = settingsFlow.value.copy(loudnessNormalizationEnabled = firstArg())
+        }
+        coEvery { settingsRepository.setCrossfadeDurationSec(any()) } coAnswers {
+            settingsFlow.value = settingsFlow.value.copy(crossfadeDurationSec = firstArg())
+        }
 
         val authRepository = mockk<AuthRepository>(relaxed = true)
         every { authRepository.currentUser } returns MutableStateFlow(
@@ -128,6 +144,8 @@ class SettingsViewModelAndPrefsTest {
         viewModel.setAutoplayEnabled(false)
         viewModel.setAudioQuality(AudioQualityPreference.DATA_SAVER)
         viewModel.setDownloadOverWifiOnly(true)
+        viewModel.setLoudnessNormalizationEnabled(false)
+        viewModel.setCrossfadeDurationSec(5)
         viewModel.clearStreamCache()
         viewModel.signOut()
         advanceUntilIdle()
@@ -135,6 +153,8 @@ class SettingsViewModelAndPrefsTest {
         assertFalse(viewModel.uiState.value.settings.autoplayEnabled)
         assertEquals(AudioQualityPreference.DATA_SAVER, viewModel.uiState.value.settings.audioQuality)
         assertTrue(viewModel.uiState.value.settings.downloadOverWifiOnly)
+        assertFalse(viewModel.uiState.value.settings.loudnessNormalizationEnabled)
+        assertEquals(5, viewModel.uiState.value.settings.crossfadeDurationSec)
         assertEquals(0L, viewModel.uiState.value.storageUsage.streamCacheBytes)
         coVerify(exactly = 1) { authRepository.signOut() }
 

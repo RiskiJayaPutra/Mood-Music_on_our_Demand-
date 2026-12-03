@@ -299,6 +299,20 @@ class PlayerViewModelTest {
         io.mockk.verify(atLeast = 2) { lyricsRepository.observeLyrics(track) }
     }
 
+    @Test
+    fun playerViewModel_sleepTimerActionsDelegateToPlayerRepository() = runTest {
+        val viewModel = createViewModel()
+        advanceUntilIdle()
+
+        viewModel.setSleepTimerMinutes(30)
+        viewModel.setSleepTimerEndOfTrack()
+        viewModel.cancelSleepTimer()
+
+        verify(exactly = 1) { playerRepository.setSleepTimerMinutes(30) }
+        verify(exactly = 1) { playerRepository.setSleepTimerEndOfTrack() }
+        verify(exactly = 1) { playerRepository.cancelSleepTimer() }
+    }
+
     private fun createViewModel() = PlayerViewModel(
         playerRepository = playerRepository,
         authRepository = authRepository,

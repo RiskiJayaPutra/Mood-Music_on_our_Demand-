@@ -1,35 +1,78 @@
 package com.mood.app.media.service
 
 import android.app.PendingIntent
+import android.content.Context
 import android.content.Intent
 import androidx.annotation.OptIn
 import androidx.media3.common.AudioAttributes
 import androidx.media3.common.C
+import androidx.media3.common.MediaItem
 import androidx.media3.common.Player
 import androidx.media3.common.util.UnstableApi
+import androidx.media3.exoplayer.DefaultRenderersFactory
 import androidx.media3.exoplayer.ExoPlayer
+import androidx.media3.exoplayer.audio.AudioSink
+import androidx.media3.exoplayer.audio.DefaultAudioSink
 import androidx.media3.exoplayer.source.DefaultMediaSourceFactory
 import androidx.media3.session.MediaSession
 import androidx.media3.session.MediaSessionService
 import com.mood.app.MainActivity
+import com.mood.app.domain.model.RepeatMode
+import com.mood.app.media.audio.MoodLoudnessNormalizer
+import com.mood.app.media.audio.PlaybackAudioCoordinator
+import com.mood.app.media.audio.CrossfadePolicy
 import com.mood.app.media.cache.MediaCacheProvider
 import dagger.hilt.android.AndroidEntryPoint
 import javax.inject.Inject
+import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.Job
+import kotlinx.coroutines.SupervisorJob
+import kotlinx.coroutines.cancel
+import kotlinx.coroutines.delay
+import kotlinx.coroutines.flow.launchIn
+import kotlinx.coroutines.flow.onEach
+import kotlinx.coroutines.isActive
+import kotlinx.coroutines.launch
 
 /**
- * Background [MediaSessionService] owning the single app [ExoPlayer] instance and system [MediaSession].
+ * Background [MediaSessionService] owning the audio pipeline ([ExoPlayer] dual-slot crossfade,
+ * per-session [MoodLoudnessNormalizer], and sleep-timer fade audio processor) and system [MediaSession].
  */
+@OptIn(UnstableApi::class)
 @AndroidEntryPoint
 class MoodPlaybackService : MediaSessionService() {
 
     @Inject
     lateinit var mediaCacheProvider: MediaCacheProvider
 
-    private var player: ExoPlayer? = null
+    @Inject
+    lateinit var audioCoordinator: PlaybackAudioCoordinator
+
+    private class ManagedPlayerSlot(
+        val player: ExoPlayer,
+        val normalizer: MoodLoudnessNormalizer,
+    )
+
+    private val serviceScope = CoroutineScope(SupervisorJob() + Dispatchers.Main.immediate)
+
+    private var activeSlot: ManagedPlayerSlot? = null
+    private var spareSlot: ManagedPlayerSlot? = null
     private var mediaSession: MediaSession? = null
 
+    private var crossfadeWatcherJob: Job? = null
+    private var crossfadeRampJob: Job? = null
+    private var isCrossfading: Boolean = false
+    private var crossfadeTargetMediaId: String? = null
+    private var preloadedForNextIndex: Int = C.INDEX_UNSET
+    private var preloadedForNextId: String? = null
+
+    private val musicAudioAttributes: AudioAttributes = AudioAttributes.Builder()
+        .setUsage(C.USAGE_MEDIA)
+        .setContentType(C.AUDIO_CONTENT_TYPE_MUSIC)
+        .build()
+
     private val sessionCallback = object : MediaSession.Callback {
-        @OptIn(UnstableApi::class)
         override fun onConnect(
             session: MediaSession,
             controller: MediaSession.ControllerInfo,
@@ -50,28 +93,85 @@ class MoodPlaybackService : MediaSessionService() {
         }
     }
 
-    @OptIn(UnstableApi::class)
+    private val activePlayerListener = object : Player.Listener {
+        override fun onAudioSessionIdChanged(audioSessionId: Int) {
+            applyLoudnessToSlot(activeSlot)
+        }
+
+        override fun onMediaItemTransition(mediaItem: MediaItem?, reason: Int) {
+            applyLoudnessToSlot(activeSlot)
+            if (isCrossfading && mediaItem?.mediaId != crossfadeTargetMediaId) {
+                cancelCrossfadeAndResetSpare()
+            } else if (!isCrossfading) {
+                clearPreloadState()
+            }
+        }
+
+        override fun onTimelineChanged(timeline: androidx.media3.common.Timeline, reason: Int) {
+            if (!isCrossfading) {
+                clearPreloadState()
+            }
+        }
+
+        override fun onPlayWhenReadyChanged(playWhenReady: Boolean, reason: Int) {
+            if (!playWhenReady && isCrossfading) {
+                cancelCrossfadeAndResetSpare()
+            }
+        }
+
+        override fun onPositionDiscontinuity(
+            oldPosition: Player.PositionInfo,
+            newPosition: Player.PositionInfo,
+            reason: Int,
+        ) {
+            if (isCrossfading && reason == Player.DISCONTINUITY_REASON_SEEK) {
+                cancelCrossfadeAndResetSpare()
+            }
+        }
+
+        override fun onIsPlayingChanged(isPlaying: Boolean) {
+            if (isPlaying) {
+                ensureCrossfadeWatcherRunning()
+            } else {
+                stopCrossfadeWatcher()
+            }
+        }
+    }
+
     override fun onCreate() {
         super.onCreate()
-        val audioAttributes = AudioAttributes.Builder()
-            .setUsage(C.USAGE_MEDIA)
-            .setContentType(C.AUDIO_CONTENT_TYPE_MUSIC)
-            .build()
+        val initialSlot = createPlayerSlot(handleAudioFocus = true)
+        initialSlot.player.addListener(activePlayerListener)
+        activeSlot = initialSlot
+        applyLoudnessToSlot(initialSlot)
 
-        val mediaSourceFactory = DefaultMediaSourceFactory(this)
-            .setDataSourceFactory(mediaCacheProvider.playbackDataSourceFactory)
-
-        val exoPlayer = ExoPlayer.Builder(this)
-            .setMediaSourceFactory(mediaSourceFactory)
-            .setAudioAttributes(audioAttributes, true)
-            .setHandleAudioBecomingNoisy(true)
-            .build()
-
-        player = exoPlayer
-        mediaSession = MediaSession.Builder(this, exoPlayer)
+        mediaSession = MediaSession.Builder(this, initialSlot.player)
             .setCallback(sessionCallback)
             .setSessionActivity(createMainActivityPendingIntent())
             .build()
+
+        audioCoordinator.loudnessNormalizationEnabled
+            .onEach { enabled ->
+                applyLoudnessToSlot(activeSlot)
+                if (!enabled) {
+                    spareSlot?.normalizer?.release()
+                } else if (isCrossfading) {
+                    applyLoudnessToSlot(spareSlot)
+                }
+            }
+            .launchIn(serviceScope)
+
+        audioCoordinator.crossfadeDurationSec
+            .onEach { seconds ->
+                if (seconds <= 0) {
+                    cancelCrossfadeAndResetSpare()
+                    releaseSpareSlot()
+                    stopCrossfadeWatcher()
+                } else if (activeSlot?.player?.isPlaying == true) {
+                    ensureCrossfadeWatcherRunning()
+                }
+            }
+            .launchIn(serviceScope)
     }
 
     override fun onGetSession(controllerInfo: MediaSession.ControllerInfo): MediaSession? = mediaSession
@@ -88,13 +188,221 @@ class MoodPlaybackService : MediaSessionService() {
     }
 
     override fun onDestroy() {
+        stopCrossfadeWatcher()
+        crossfadeRampJob?.cancel()
+        crossfadeRampJob = null
+        serviceScope.cancel()
+
+        val currentActive = activeSlot
+        val currentSpare = spareSlot
+        activeSlot = null
+        spareSlot = null
+
+        currentActive?.player?.removeListener(activePlayerListener)
+        currentActive?.normalizer?.release()
+        currentSpare?.normalizer?.release()
+
         mediaSession?.run {
-            player.release()
             release()
             mediaSession = null
         }
-        player = null
+        runCatching { currentActive?.player?.release() }
+        runCatching { currentSpare?.player?.release() }
         super.onDestroy()
+    }
+
+    private fun createPlayerSlot(handleAudioFocus: Boolean): ManagedPlayerSlot {
+        val renderersFactory = object : DefaultRenderersFactory(this) {
+            override fun buildAudioSink(
+                context: Context,
+                enableFloatOutput: Boolean,
+                enableAudioTrackPlaybackParams: Boolean,
+            ): AudioSink = DefaultAudioSink.Builder(context)
+                .setEnableFloatOutput(enableFloatOutput)
+                .setAudioProcessors(arrayOf(audioCoordinator.createFadeAudioProcessor()))
+                .build()
+        }
+        val mediaSourceFactory = DefaultMediaSourceFactory(this)
+            .setDataSourceFactory(mediaCacheProvider.playbackDataSourceFactory)
+
+        val exoPlayer = ExoPlayer.Builder(this, renderersFactory)
+            .setMediaSourceFactory(mediaSourceFactory)
+            .setAudioAttributes(musicAudioAttributes, handleAudioFocus)
+            .setHandleAudioBecomingNoisy(handleAudioFocus)
+            .build()
+
+        return ManagedPlayerSlot(
+            player = exoPlayer,
+            normalizer = MoodLoudnessNormalizer(),
+        )
+    }
+
+    private fun applyLoudnessToSlot(slot: ManagedPlayerSlot?) {
+        slot ?: return
+        slot.normalizer.apply(
+            enabled = audioCoordinator.loudnessNormalizationEnabled.value,
+            audioSessionId = slot.player.audioSessionId,
+        )
+    }
+
+    private fun ensureCrossfadeWatcherRunning() {
+        if (audioCoordinator.crossfadeDurationSec.value <= 0) return
+        if (crossfadeWatcherJob?.isActive == true) return
+        crossfadeWatcherJob = serviceScope.launch {
+            while (isActive) {
+                delay(CROSSFADE_POLL_INTERVAL_MS)
+                evaluateCrossfadeStep()
+            }
+        }
+    }
+
+    private fun stopCrossfadeWatcher() {
+        crossfadeWatcherJob?.cancel()
+        crossfadeWatcherJob = null
+    }
+
+    private fun evaluateCrossfadeStep() {
+        if (isCrossfading) return
+        val slot = activeSlot ?: return
+        val player = slot.player
+        if (!player.isPlaying) return
+
+        val crossfadeSec = audioCoordinator.crossfadeDurationSec.value
+        val nextIndex = player.nextMediaItemIndex
+        val hasNext = nextIndex != C.INDEX_UNSET && nextIndex in 0 until player.mediaItemCount
+        val repeatMode = when (player.repeatMode) {
+            Player.REPEAT_MODE_ONE -> RepeatMode.ONE
+            Player.REPEAT_MODE_ALL -> RepeatMode.ALL
+            else -> RepeatMode.OFF
+        }
+        val durationMs = player.duration
+        if (!CrossfadePolicy.shouldCrossfade(
+                crossfadeDurationSec = crossfadeSec,
+                repeatMode = repeatMode,
+                hasNextMediaItem = hasNext,
+                trackDurationMs = durationMs,
+                suppressCrossfade = audioCoordinator.suppressCrossfadeForSleepTimer,
+            )
+        ) {
+            return
+        }
+
+        val fadeMs = CrossfadePolicy.computeFadeWindowMs(crossfadeSec)
+        val remainingWallMs = CrossfadePolicy.computeWallClockRemainingMs(
+            durationMs = durationMs,
+            positionMs = player.currentPosition,
+            playbackSpeed = player.playbackParameters.speed,
+        )
+
+        if (remainingWallMs > fadeMs + PRELOAD_HEADROOM_MS) return
+
+        val nextMediaItem = player.getMediaItemAt(nextIndex)
+        val nextId = nextMediaItem.mediaId
+        if (preloadedForNextIndex != nextIndex || preloadedForNextId != nextId) {
+            prepareSpareSlot(source = player, startIndex = nextIndex, targetMediaId = nextId)
+        }
+
+        val readySpare = spareSlot ?: return
+        if (remainingWallMs <= fadeMs &&
+            readySpare.player.playbackState == Player.STATE_READY &&
+            readySpare.player.currentMediaItem?.mediaId == nextId
+        ) {
+            startCrossfadeTransition(fadeMs = fadeMs, targetMediaId = nextId)
+        }
+    }
+
+    private fun prepareSpareSlot(
+        source: ExoPlayer,
+        startIndex: Int,
+        targetMediaId: String,
+    ) {
+        val spare = spareSlot ?: createPlayerSlot(handleAudioFocus = false).also { spareSlot = it }
+        val items = ArrayList<MediaItem>(source.mediaItemCount)
+        for (index in 0 until source.mediaItemCount) {
+            items += source.getMediaItemAt(index)
+        }
+        spare.player.setAudioAttributes(musicAudioAttributes, false)
+        spare.player.volume = 0f
+        spare.player.shuffleModeEnabled = source.shuffleModeEnabled
+        spare.player.repeatMode = source.repeatMode
+        spare.player.playbackParameters = source.playbackParameters
+        spare.player.setMediaItems(items, startIndex, 0L)
+        spare.player.prepare()
+        preloadedForNextIndex = startIndex
+        preloadedForNextId = targetMediaId
+    }
+
+    private fun startCrossfadeTransition(fadeMs: Long, targetMediaId: String) {
+        val outgoing = activeSlot ?: return
+        val incoming = spareSlot ?: return
+        isCrossfading = true
+        crossfadeTargetMediaId = targetMediaId
+
+        incoming.player.volume = 0f
+        incoming.player.setAudioAttributes(musicAudioAttributes, true)
+        incoming.player.play()
+        applyLoudnessToSlot(incoming)
+
+        outgoing.player.removeListener(activePlayerListener)
+        incoming.player.addListener(activePlayerListener)
+        mediaSession?.setPlayer(incoming.player)
+        activeSlot = incoming
+        spareSlot = outgoing
+
+        crossfadeRampJob?.cancel()
+        crossfadeRampJob = serviceScope.launch {
+            try {
+                val steps = (fadeMs / CROSSFADE_RAMP_STEP_MS).toInt().coerceAtLeast(1)
+                val stepDelayMs = (fadeMs / steps).coerceAtLeast(1L)
+                for (step in 1..steps) {
+                    val progress = step.toFloat() / steps.toFloat()
+                    val (outGain, inGain) = CrossfadePolicy.computeEqualPowerGains(progress)
+                    outgoing.player.volume = outGain
+                    incoming.player.volume = inGain
+                    delay(stepDelayMs)
+                }
+            } finally {
+                incoming.player.volume = 1f
+                outgoing.player.setAudioAttributes(musicAudioAttributes, false)
+                outgoing.player.pause()
+                outgoing.player.clearMediaItems()
+                outgoing.player.volume = 1f
+                outgoing.normalizer.release()
+                isCrossfading = false
+                crossfadeTargetMediaId = null
+                clearPreloadState()
+            }
+        }
+    }
+
+    private fun cancelCrossfadeAndResetSpare() {
+        crossfadeRampJob?.cancel()
+        crossfadeRampJob = null
+        activeSlot?.player?.volume = 1f
+        spareSlot?.let { slot ->
+            slot.player.setAudioAttributes(musicAudioAttributes, false)
+            slot.player.pause()
+            slot.player.clearMediaItems()
+            slot.player.volume = 1f
+            slot.normalizer.release()
+        }
+        isCrossfading = false
+        crossfadeTargetMediaId = null
+        clearPreloadState()
+    }
+
+    private fun releaseSpareSlot() {
+        val spare = spareSlot ?: return
+        spareSlot = null
+        runCatching {
+            spare.normalizer.release()
+            spare.player.release()
+        }
+    }
+
+    private fun clearPreloadState() {
+        preloadedForNextIndex = C.INDEX_UNSET
+        preloadedForNextId = null
     }
 
     private fun createMainActivityPendingIntent(): PendingIntent {
@@ -107,5 +415,11 @@ class MoodPlaybackService : MediaSessionService() {
             intent,
             PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE,
         )
+    }
+
+    private companion object {
+        const val CROSSFADE_POLL_INTERVAL_MS = 200L
+        const val CROSSFADE_RAMP_STEP_MS = 25L
+        const val PRELOAD_HEADROOM_MS = 2_500L
     }
 }

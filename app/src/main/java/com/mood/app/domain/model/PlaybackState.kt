@@ -10,6 +10,23 @@ enum class RepeatMode {
 }
 
 /**
+ * Sleep timer state controlling scheduled playback fade-out and pause.
+ */
+sealed interface SleepTimerState {
+    data object Off : SleepTimerState
+
+    data class Countdown(
+        val remainingMs: Long,
+        val totalDurationMs: Long,
+    ) : SleepTimerState
+
+    data class EndOfTrack(
+        val trackId: String,
+        val trackTitle: String,
+    ) : SleepTimerState
+}
+
+/**
  * Immutable snapshot of the active audio playback session.
  */
 data class PlaybackState(
@@ -22,5 +39,6 @@ data class PlaybackState(
     val durationMs: Long = 0L,
     val shuffleEnabled: Boolean = false,
     val repeatMode: RepeatMode = RepeatMode.OFF,
+    val sleepTimer: SleepTimerState = SleepTimerState.Off,
     val errorMessage: String? = null,
 )

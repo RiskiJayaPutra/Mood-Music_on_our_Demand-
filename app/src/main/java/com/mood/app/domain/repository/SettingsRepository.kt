@@ -17,6 +17,10 @@ interface SettingsRepository {
 
     suspend fun setDownloadOverWifiOnly(wifiOnly: Boolean)
 
+    suspend fun setLoudnessNormalizationEnabled(enabled: Boolean) {}
+
+    suspend fun setCrossfadeDurationSec(seconds: Int) {}
+
     suspend fun getStorageUsage(): StorageUsageSummary
 
     suspend fun clearStreamCache(): StorageUsageSummary

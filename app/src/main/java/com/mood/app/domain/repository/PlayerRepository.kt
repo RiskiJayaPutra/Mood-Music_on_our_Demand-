@@ -32,6 +32,12 @@ interface PlayerRepository {
 
     fun removeQueueItem(index: Int) {}
 
+    fun setSleepTimerMinutes(minutes: Int) {}
+
+    fun setSleepTimerEndOfTrack() {}
+
+    fun cancelSleepTimer() {}
+
     suspend fun restoreForUser(userId: String)
 
     suspend fun stopAndClearOnLogout()
