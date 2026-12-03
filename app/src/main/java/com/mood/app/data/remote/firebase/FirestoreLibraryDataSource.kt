@@ -1,0 +1,196 @@
+package com.mood.app.data.remote.firebase
+
+import com.google.firebase.firestore.FirebaseFirestore
+import com.mood.app.domain.model.Playlist
+import com.mood.app.domain.model.PlaylistSource
+import com.mood.app.domain.model.Track
+import javax.inject.Inject
+import javax.inject.Singleton
+import kotlinx.coroutines.channels.awaitClose
+import kotlinx.coroutines.flow.Flow
+import kotlinx.coroutines.flow.callbackFlow
+
+/**
+ * [LibraryRemoteDataSource] backed by Cloud Firestore with persistent offline local cache.
+ *
+ * Writes intentionally fire against the local Firestore cache without awaiting server ACK so
+ * offline mutations complete immediately while Firestore queues and reconciles them on reconnect.
+ */
+@Singleton
+class FirestoreLibraryDataSource @Inject constructor(
+    private val firestore: FirebaseFirestore,
+) : LibraryRemoteDataSource {
+
+    override fun observeLikedTracks(userId: String): Flow<List<Pair<Track, Long>>> = callbackFlow {
+        val registration = firestore
+            .collection(COLLECTION_USERS)
+            .document(userId)
+            .collection(COLLECTION_LIKED_TRACKS)
+            .addSnapshotListener { snapshot, error ->
+                if (error != null) {
+                    close(error)
+                    return@addSnapshotListener
+                }
+                val items = snapshot?.documents.orEmpty().mapNotNull { doc ->
+                    val data = doc.data ?: return@mapNotNull null
+                    val track = data.toTrackOrNull() ?: return@mapNotNull null
+                    val likedAt = (data[FIELD_LIKED_AT] as? Number)?.toLong() ?: 0L
+                    track to likedAt
+                }.sortedByDescending { it.second }
+                trySend(items)
+            }
+        awaitClose { registration.remove() }
+    }
+
+    override fun observePlaylists(userId: String): Flow<List<Playlist>> = callbackFlow {
+        val registration = firestore
+            .collection(COLLECTION_USERS)
+            .document(userId)
+            .collection(COLLECTION_PLAYLISTS)
+            .addSnapshotListener { snapshot, error ->
+                if (error != null) {
+                    close(error)
+                    return@addSnapshotListener
+                }
+                val items = snapshot?.documents.orEmpty().mapNotNull { doc ->
+                    val data = doc.data ?: return@mapNotNull null
+                    val id = (data[FIELD_ID] as? String)?.takeIf { it.isNotBlank() } ?: doc.id
+                    val name = (data[FIELD_NAME] as? String)?.takeIf { it.isNotBlank() }
+                        ?: return@mapNotNull null
+                    val description = (data[FIELD_DESCRIPTION] as? String).orEmpty()
+                    val rawTracks = data[FIELD_TRACKS] as? List<*>
+                    val tracks = rawTracks.orEmpty().mapNotNull { entry ->
+                        (entry as? Map<*, *>)?.toTrackOrNull()
+                    }
+                    val artworkUrl = (data[FIELD_ARTWORK_URL] as? String)?.takeIf { it.isNotBlank() }
+                        ?: tracks.firstOrNull { it.artworkUrl.isNotBlank() }?.artworkUrl
+                    val updatedAt = (data[FIELD_UPDATED_AT] as? Number)?.toLong() ?: 0L
+                    updatedAt to Playlist(
+                        id = id,
+                        name = name,
+                        description = description,
+                        artworkUrl = artworkUrl,
+                        source = PlaylistSource.USER_LIBRARY,
+                        tracks = tracks,
+                        trackCount = tracks.size,
+                    )
+                }.sortedByDescending { it.first }
+                    .map { it.second }
+                trySend(items)
+            }
+        awaitClose { registration.remove() }
+    }
+
+    override suspend fun setTrackLiked(
+        userId: String,
+        track: Track,
+        liked: Boolean,
+        likedAt: Long,
+    ) {
+        val docRef = firestore
+            .collection(COLLECTION_USERS)
+            .document(userId)
+            .collection(COLLECTION_LIKED_TRACKS)
+            .document(track.id)
+
+        if (liked) {
+            docRef.set(track.toFirestoreMap() + (FIELD_LIKED_AT to likedAt))
+        } else {
+            docRef.delete()
+        }
+    }
+
+    override suspend fun upsertPlaylist(
+        userId: String,
+        playlist: Playlist,
+        updatedAt: Long,
+    ) {
+        val docRef = firestore
+            .collection(COLLECTION_USERS)
+            .document(userId)
+            .collection(COLLECTION_PLAYLISTS)
+            .document(playlist.id)
+
+        val payload = mapOf(
+            FIELD_ID to playlist.id,
+            FIELD_NAME to playlist.name,
+            FIELD_DESCRIPTION to playlist.description,
+            FIELD_ARTWORK_URL to playlist.artworkUrl,
+            FIELD_TRACKS to playlist.tracks.map { it.toFirestoreMap() },
+            FIELD_TRACK_COUNT to playlist.tracks.size,
+            FIELD_UPDATED_AT to updatedAt,
+        )
+        docRef.set(payload)
+    }
+
+    override suspend fun deletePlaylist(userId: String, playlistId: String) {
+        firestore
+            .collection(COLLECTION_USERS)
+            .document(userId)
+            .collection(COLLECTION_PLAYLISTS)
+            .document(playlistId)
+            .delete()
+    }
+
+    private companion object {
+        const val COLLECTION_USERS = "users"
+        const val COLLECTION_LIKED_TRACKS = "liked_tracks"
+        const val COLLECTION_PLAYLISTS = "playlists"
+
+        const val FIELD_ID = "id"
+        const val FIELD_TITLE = "title"
+        const val FIELD_ARTIST_NAME = "artistName"
+        const val FIELD_ALBUM_NAME = "albumName"
+        const val FIELD_ALBUM_ID = "albumId"
+        const val FIELD_DURATION_SEC = "durationSec"
+        const val FIELD_ARTWORK_URL = "artworkUrl"
+        const val FIELD_STREAM_URL = "streamUrl"
+        const val FIELD_DOWNLOAD_URL = "downloadUrl"
+        const val FIELD_IS_DOWNLOAD_ALLOWED = "isDownloadAllowed"
+        const val FIELD_LIKED_AT = "likedAt"
+
+        const val FIELD_NAME = "name"
+        const val FIELD_DESCRIPTION = "description"
+        const val FIELD_TRACKS = "tracks"
+        const val FIELD_TRACK_COUNT = "trackCount"
+        const val FIELD_UPDATED_AT = "updatedAt"
+
+        fun Track.toFirestoreMap(): Map<String, Any?> = mapOf(
+            FIELD_ID to id,
+            FIELD_TITLE to title,
+            FIELD_ARTIST_NAME to artistName,
+            FIELD_ALBUM_NAME to albumName,
+            FIELD_ALBUM_ID to albumId,
+            FIELD_DURATION_SEC to durationSec,
+            FIELD_ARTWORK_URL to artworkUrl,
+            FIELD_STREAM_URL to streamUrl,
+            FIELD_DOWNLOAD_URL to downloadUrl,
+            FIELD_IS_DOWNLOAD_ALLOWED to isDownloadAllowed,
+        )
+
+        fun Map<*, *>.toTrackOrNull(): Track? {
+            val id = (this[FIELD_ID] as? String)?.takeIf { it.isNotBlank() } ?: return null
+            val title = (this[FIELD_TITLE] as? String).orEmpty()
+            val artistName = (this[FIELD_ARTIST_NAME] as? String).orEmpty()
+            val albumName = (this[FIELD_ALBUM_NAME] as? String).orEmpty()
+            val albumId = (this[FIELD_ALBUM_ID] as? String).orEmpty()
+            val durationSec = (this[FIELD_DURATION_SEC] as? Number)?.toInt() ?: 0
+            val artworkUrl = (this[FIELD_ARTWORK_URL] as? String).orEmpty()
+            val streamUrl = (this[FIELD_STREAM_URL] as? String).orEmpty()
+            val downloadUrl = (this[FIELD_DOWNLOAD_URL] as? String)?.takeIf { it.isNotBlank() }
+            val isDownloadAllowed = (this[FIELD_IS_DOWNLOAD_ALLOWED] as? Boolean) ?: false
+            return Track(
+                id = id,
+                title = title,
+                artistName = artistName,
+                albumName = albumName,
+                albumId = albumId,
+                durationSec = durationSec,
+                artworkUrl = artworkUrl,
+                streamUrl = streamUrl,
+                downloadUrl = downloadUrl,
+                isDownloadAllowed = isDownloadAllowed,
+            )
+        }
+    }
+}

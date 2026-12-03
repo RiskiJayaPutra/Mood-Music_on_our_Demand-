@@ -1,0 +1,64 @@
+package com.mood.app.domain.repository
+
+import com.mood.app.domain.model.Playlist
+import com.mood.app.domain.model.Track
+import com.mood.app.domain.model.TrackAffinity
+import kotlinx.coroutines.flow.Flow
+import kotlinx.coroutines.flow.flowOf
+
+/**
+ * Contract for user-scoped library data: liked tracks, custom playlists, and playback history.
+ */
+interface LibraryRepository {
+    fun observeLikedTracks(userId: String): Flow<List<Track>>
+
+    fun observeLikedTrackIds(userId: String): Flow<Set<String>>
+
+    fun observePlaylists(userId: String): Flow<List<Playlist>>
+
+    fun observePlaylistDetail(userId: String, playlistId: String): Flow<Playlist?>
+
+    fun observeHistory(userId: String): Flow<List<Track>>
+
+    suspend fun toggleLike(userId: String, track: Track): Result<Boolean>
+
+    suspend fun createPlaylist(
+        userId: String,
+        name: String,
+        description: String = "",
+    ): Result<Playlist>
+
+    suspend fun renamePlaylist(
+        userId: String,
+        playlistId: String,
+        newName: String,
+    ): Result<Unit>
+
+    suspend fun deletePlaylist(userId: String, playlistId: String): Result<Unit>
+
+    suspend fun addTrackToPlaylist(
+        userId: String,
+        playlistId: String,
+        track: Track,
+    ): Result<Unit>
+
+    suspend fun removeTrackFromPlaylist(
+        userId: String,
+        playlistId: String,
+        trackId: String,
+    ): Result<Unit>
+
+    suspend fun recordHistory(userId: String, track: Track)
+
+    fun observeTrackAffinities(userId: String): Flow<List<TrackAffinity>> = flowOf(emptyList())
+
+    suspend fun recordTrackOutcome(
+        userId: String,
+        track: Track,
+        playedDurationMs: Long,
+        isPositivePlay: Boolean,
+        isEarlySkip: Boolean,
+    ) = Unit
+
+    suspend fun syncFromRemote(userId: String): Result<Unit>
+}

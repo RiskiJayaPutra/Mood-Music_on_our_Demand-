@@ -1,0 +1,507 @@
+package com.mood.app.data.repository
+
+import android.util.Log
+import com.google.firebase.FirebaseNetworkException
+import com.google.firebase.firestore.FirebaseFirestoreException
+import com.mood.app.data.local.db.HistoryEntity
+import com.mood.app.data.local.db.LibraryDao
+import com.mood.app.data.local.db.LikedTrackEntity
+import com.mood.app.data.local.db.TrackAffinityEntity
+import com.mood.app.data.local.db.UserPlaylistEntity
+import com.mood.app.data.local.db.toSnapshotJson
+import com.mood.app.data.local.db.toTrack
+import com.mood.app.data.local.db.toTrackList
+import com.mood.app.data.remote.firebase.LibraryRemoteDataSource
+import com.mood.app.di.ApplicationScope
+import com.mood.app.domain.model.AppError
+import com.mood.app.domain.model.Playlist
+import com.mood.app.domain.model.PlaylistSource
+import com.mood.app.domain.model.Track
+import com.mood.app.domain.model.TrackAffinity
+import com.mood.app.domain.repository.LibraryRepository
+import java.io.IOException
+import java.util.Locale
+import java.util.UUID
+import java.util.concurrent.atomic.AtomicLong
+import javax.inject.Inject
+import javax.inject.Singleton
+import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.CompletableDeferred
+import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.Job
+import kotlinx.coroutines.awaitAll
+import kotlinx.coroutines.cancelAndJoin
+import kotlinx.coroutines.currentCoroutineContext
+import kotlinx.coroutines.ensureActive
+import kotlinx.coroutines.flow.Flow
+import kotlinx.coroutines.flow.first
+import kotlinx.coroutines.flow.map
+import kotlinx.coroutines.launch
+import kotlinx.coroutines.sync.Mutex
+import kotlinx.coroutines.sync.withLock
+import kotlinx.serialization.json.Json
+
+/**
+ * Offline-first [LibraryRepository] backed by uid-partitioned Room tables ([LibraryDao]) as the
+ * single source of truth for UI reads, synchronized with [LibraryRemoteDataSource].
+ */
+@Singleton
+class LibraryRepositoryImpl @Inject constructor(
+    private val libraryDao: LibraryDao,
+    private val remoteDataSource: LibraryRemoteDataSource,
+    private val json: Json,
+    @param:ApplicationScope private val applicationScope: CoroutineScope,
+) : LibraryRepository, RemoteSyncSession {
+
+    // Lock order invariant: never acquire syncMutex while holding writeMutex.
+    private val syncMutex = Mutex()
+    private val writeMutex = Mutex()
+    private var syncJob: Job? = null
+    private val syncGeneration = AtomicLong(0L)
+
+    override fun observeLikedTracks(userId: String): Flow<List<Track>> =
+        libraryDao.observeLikedTracks(userId).map { entities ->
+            entities.map { it.trackSnapshotJson.toTrack(json) }
+        }
+
+    override fun observeLikedTrackIds(userId: String): Flow<Set<String>> =
+        libraryDao.observeLikedTrackIds(userId).map { it.toSet() }
+
+    override fun observePlaylists(userId: String): Flow<List<Playlist>> =
+        libraryDao.observePlaylists(userId).map { entities ->
+            entities.map { it.toDomain() }
+        }
+
+    override fun observePlaylistDetail(userId: String, playlistId: String): Flow<Playlist?> =
+        libraryDao.observePlaylist(userId, playlistId).map { entity ->
+            entity?.toDomain()
+        }
+
+    override fun observeHistory(userId: String): Flow<List<Track>> =
+        libraryDao.observeHistory(userId).map { entities ->
+            entities.map { it.trackSnapshotJson.toTrack(json) }
+        }
+
+    override suspend fun toggleLike(userId: String, track: Track): Result<Boolean> =
+        writeMutex.withLock {
+            val previousEntity = libraryDao.observeLikedTracks(userId)
+                .first()
+                .firstOrNull { it.trackId == track.id }
+            val newLikedState = previousEntity == null
+            val now = System.currentTimeMillis()
+            executeLockedWithRollback(
+                writeOptimistic = {
+                    if (newLikedState) {
+                        libraryDao.upsertLikedTrack(
+                            LikedTrackEntity(
+                                userId = userId,
+                                trackId = track.id,
+                                trackSnapshotJson = track.toSnapshotJson(json),
+                                likedAt = now,
+                            ),
+                        )
+                    } else {
+                        libraryDao.deleteLikedTrack(userId, track.id)
+                    }
+                    newLikedState
+                },
+                remoteCall = { liked ->
+                    remoteDataSource.setTrackLiked(userId, track, liked, now)
+                },
+                rollback = {
+                    if (previousEntity != null) {
+                        libraryDao.upsertLikedTrack(previousEntity)
+                    } else {
+                        libraryDao.deleteLikedTrack(userId, track.id)
+                    }
+                },
+            )
+        }
+
+    override suspend fun createPlaylist(
+        userId: String,
+        name: String,
+        description: String,
+    ): Result<Playlist> {
+        val trimmedName = name.trim()
+        if (trimmedName.isEmpty()) {
+            return Result.failure(
+                AppError.UnknownError(IllegalArgumentException("Playlist name cannot be blank")),
+            )
+        }
+        return writeMutex.withLock {
+            val now = System.currentTimeMillis()
+            val entity = UserPlaylistEntity(
+                playlistId = UUID.randomUUID().toString(),
+                userId = userId,
+                name = trimmedName,
+                description = description.trim(),
+                tracksJson = emptyList<Track>().toSnapshotJson(json),
+                updatedAt = now,
+            )
+            executeLockedWithRollback(
+                writeOptimistic = {
+                    libraryDao.upsertPlaylist(entity)
+                    entity.toDomain()
+                },
+                remoteCall = { playlist ->
+                    remoteDataSource.upsertPlaylist(userId, playlist, now)
+                },
+                rollback = {
+                    libraryDao.deletePlaylist(userId, entity.playlistId)
+                },
+            )
+        }
+    }
+
+    override suspend fun renamePlaylist(
+        userId: String,
+        playlistId: String,
+        newName: String,
+    ): Result<Unit> {
+        val trimmedName = newName.trim()
+        if (trimmedName.isEmpty()) {
+            return Result.failure(
+                AppError.UnknownError(IllegalArgumentException("Playlist name cannot be blank")),
+            )
+        }
+        return writeMutex.withLock {
+            val previous = libraryDao.observePlaylist(userId, playlistId).first()
+                ?: return@withLock Result.failure(
+                    AppError.UnknownError(NoSuchElementException("Playlist $playlistId not found")),
+                )
+            val now = System.currentTimeMillis()
+            val updated = previous.copy(name = trimmedName, updatedAt = now)
+            executeLockedWithRollback(
+                writeOptimistic = {
+                    libraryDao.upsertPlaylist(updated)
+                },
+                remoteCall = {
+                    remoteDataSource.upsertPlaylist(userId, updated.toDomain(), now)
+                },
+                rollback = {
+                    libraryDao.upsertPlaylist(previous)
+                },
+            )
+        }
+    }
+
+    override suspend fun deletePlaylist(userId: String, playlistId: String): Result<Unit> =
+        writeMutex.withLock {
+            val previous = libraryDao.observePlaylist(userId, playlistId).first()
+            executeLockedWithRollback(
+                writeOptimistic = {
+                    libraryDao.deletePlaylist(userId, playlistId)
+                },
+                remoteCall = {
+                    remoteDataSource.deletePlaylist(userId, playlistId)
+                },
+                rollback = {
+                    if (previous != null) {
+                        libraryDao.upsertPlaylist(previous)
+                    }
+                },
+            )
+        }
+
+    override suspend fun addTrackToPlaylist(
+        userId: String,
+        playlistId: String,
+        track: Track,
+    ): Result<Unit> = writeMutex.withLock {
+        val previous = libraryDao.observePlaylist(userId, playlistId).first()
+            ?: return@withLock Result.failure(
+                AppError.UnknownError(NoSuchElementException("Playlist $playlistId not found")),
+            )
+        val currentTracks = previous.tracksJson.toTrackList(json)
+        if (currentTracks.any { it.id == track.id }) {
+            return@withLock Result.success(Unit)
+        }
+        val now = System.currentTimeMillis()
+        val updated = previous.copy(
+            tracksJson = (currentTracks + track).toSnapshotJson(json),
+            updatedAt = now,
+        )
+        executeLockedWithRollback(
+            writeOptimistic = {
+                libraryDao.upsertPlaylist(updated)
+            },
+            remoteCall = {
+                remoteDataSource.upsertPlaylist(userId, updated.toDomain(), now)
+            },
+            rollback = {
+                libraryDao.upsertPlaylist(previous)
+            },
+        )
+    }
+
+    override suspend fun removeTrackFromPlaylist(
+        userId: String,
+        playlistId: String,
+        trackId: String,
+    ): Result<Unit> = writeMutex.withLock {
+        val previous = libraryDao.observePlaylist(userId, playlistId).first()
+            ?: return@withLock Result.failure(
+                AppError.UnknownError(NoSuchElementException("Playlist $playlistId not found")),
+            )
+        val currentTracks = previous.tracksJson.toTrackList(json)
+        val updatedTracks = currentTracks.filterNot { it.id == trackId }
+        if (updatedTracks.size == currentTracks.size) {
+            return@withLock Result.success(Unit)
+        }
+        val now = System.currentTimeMillis()
+        val updated = previous.copy(
+            tracksJson = updatedTracks.toSnapshotJson(json),
+            updatedAt = now,
+        )
+        executeLockedWithRollback(
+            writeOptimistic = {
+                libraryDao.upsertPlaylist(updated)
+            },
+            remoteCall = {
+                remoteDataSource.upsertPlaylist(userId, updated.toDomain(), now)
+            },
+            rollback = {
+                libraryDao.upsertPlaylist(previous)
+            },
+        )
+    }
+
+    override suspend fun recordHistory(userId: String, track: Track) {
+        libraryDao.upsertHistory(
+            HistoryEntity(
+                userId = userId,
+                trackId = track.id,
+                trackSnapshotJson = track.toSnapshotJson(json),
+                playedAt = System.currentTimeMillis(),
+            ),
+        )
+    }
+
+    override fun observeTrackAffinities(userId: String): Flow<List<TrackAffinity>> =
+        libraryDao.observeTrackAffinities(userId).map { rows ->
+            rows.mapNotNull { entity -> entity.toDomainOrNull() }
+        }
+
+    override suspend fun recordTrackOutcome(
+        userId: String,
+        track: Track,
+        playedDurationMs: Long,
+        isPositivePlay: Boolean,
+        isEarlySkip: Boolean,
+    ) {
+        if (!isPositivePlay && !isEarlySkip) return
+        val artistKey = track.artistName.lowercase(Locale.ROOT)
+            .replace(Regex("\\s*-\\s*topic$", RegexOption.IGNORE_CASE), "")
+            .replace(Regex("[^a-z0-9]+"), " ")
+            .trim()
+        libraryDao.recordAffinitySignal(
+            userId = userId,
+            trackId = track.id,
+            artistKey = artistKey,
+            trackSnapshotJson = track.toSnapshotJson(json),
+            isPositivePlay = isPositivePlay,
+            isEarlySkip = isEarlySkip,
+            playedDurationMs = playedDurationMs,
+            timestampMs = System.currentTimeMillis(),
+        )
+    }
+
+    override suspend fun syncFromRemote(userId: String): Result<Unit> {
+        val likedReady = CompletableDeferred<Unit>()
+        val playlistsReady = CompletableDeferred<Unit>()
+        val generation: Long
+
+        syncMutex.withLock {
+            syncJob?.cancelAndJoin()
+            generation = syncGeneration.incrementAndGet()
+            syncJob = applicationScope.launch {
+                launch {
+                    collectStreamIntoRoom(
+                        flow = remoteDataSource.observeLikedTracks(userId),
+                        readySignal = likedReady,
+                    ) { items ->
+                        projectLikedTracks(userId, items, generation)
+                    }
+                }
+                launch {
+                    collectStreamIntoRoom(
+                        flow = remoteDataSource.observePlaylists(userId),
+                        readySignal = playlistsReady,
+                    ) { items ->
+                        projectPlaylists(userId, items, generation)
+                    }
+                }
+            }
+        }
+
+        return try {
+            awaitAll(likedReady, playlistsReady)
+            Result.success(Unit)
+        } catch (ce: CancellationException) {
+            currentCoroutineContext().ensureActive()
+            Result.failure(AppError.UnknownError(ce))
+        } catch (t: Throwable) {
+            Result.failure(mapError(t))
+        }
+    }
+
+    override suspend fun detachRemoteListeners() {
+        syncMutex.withLock {
+            syncGeneration.incrementAndGet()
+            syncJob?.cancelAndJoin()
+            syncJob = null
+        }
+    }
+
+    private suspend fun <T> collectStreamIntoRoom(
+        flow: Flow<T>,
+        readySignal: CompletableDeferred<Unit>,
+        project: suspend (T) -> Unit,
+    ) {
+        try {
+            flow.collect { item ->
+                project(item)
+                if (!readySignal.isCompleted) {
+                    readySignal.complete(Unit)
+                }
+            }
+            if (!readySignal.isCompleted) {
+                readySignal.complete(Unit)
+            }
+        } catch (ce: CancellationException) {
+            readySignal.cancel(ce)
+            throw ce
+        } catch (t: Throwable) {
+            if (!readySignal.isCompleted) {
+                readySignal.completeExceptionally(t)
+            } else {
+                Log.w(TAG, "Firestore sync stream failed after initial sync", t)
+            }
+        }
+    }
+
+    private suspend fun projectLikedTracks(
+        userId: String,
+        items: List<Pair<Track, Long>>,
+        expectedGeneration: Long,
+    ) {
+        writeMutex.withLock {
+            if (syncGeneration.get() != expectedGeneration) return
+            val entities = items.map { (track, likedAt) ->
+                LikedTrackEntity(
+                    userId = userId,
+                    trackId = track.id,
+                    trackSnapshotJson = track.toSnapshotJson(json),
+                    likedAt = likedAt,
+                )
+            }
+            libraryDao.replaceLikedTracksForUser(userId, entities)
+        }
+    }
+
+    private suspend fun projectPlaylists(
+        userId: String,
+        playlists: List<Playlist>,
+        expectedGeneration: Long,
+    ) {
+        writeMutex.withLock {
+            if (syncGeneration.get() != expectedGeneration) return
+            val baseTime = System.currentTimeMillis()
+            val entities = playlists.mapIndexed { index, playlist ->
+                UserPlaylistEntity(
+                    playlistId = playlist.id,
+                    userId = userId,
+                    name = playlist.name,
+                    description = playlist.description,
+                    tracksJson = playlist.tracks.toSnapshotJson(json),
+                    updatedAt = baseTime - index,
+                )
+            }
+            libraryDao.replacePlaylistsForUser(userId, entities)
+        }
+    }
+
+    private suspend inline fun <T> executeLockedWithRollback(
+        crossinline writeOptimistic: suspend () -> T,
+        crossinline remoteCall: suspend (T) -> Unit,
+        crossinline rollback: suspend () -> Unit,
+    ): Result<T> {
+        return try {
+            val resultValue = writeOptimistic()
+            try {
+                remoteCall(resultValue)
+            } catch (ce: CancellationException) {
+                throw ce
+            } catch (t: Throwable) {
+                if (!isOfflineOrTransient(t)) {
+                    rollback()
+                    return Result.failure(mapError(t))
+                }
+            }
+            Result.success(resultValue)
+        } catch (ce: CancellationException) {
+            throw ce
+        } catch (t: Throwable) {
+            Result.failure(mapError(t))
+        }
+    }
+
+    private fun isOfflineOrTransient(throwable: Throwable): Boolean {
+        return when (throwable) {
+            is IOException,
+            is FirebaseNetworkException,
+            is AppError.NetworkError,
+            -> true
+            is FirebaseFirestoreException -> throwable.code == FirebaseFirestoreException.Code.UNAVAILABLE ||
+                throwable.code == FirebaseFirestoreException.Code.DEADLINE_EXCEEDED
+            else -> false
+        }
+    }
+
+    private fun mapError(throwable: Throwable): AppError {
+        return when (throwable) {
+            is AppError -> throwable
+            is IOException, is FirebaseNetworkException -> AppError.NetworkError(throwable)
+            is FirebaseFirestoreException -> {
+                if (throwable.code == FirebaseFirestoreException.Code.UNAVAILABLE ||
+                    throwable.code == FirebaseFirestoreException.Code.DEADLINE_EXCEEDED
+                ) {
+                    AppError.NetworkError(throwable)
+                } else {
+                    AppError.UnknownError(throwable)
+                }
+            }
+            else -> AppError.UnknownError(throwable)
+        }
+    }
+
+    private fun UserPlaylistEntity.toDomain(): Playlist {
+        val tracks = tracksJson.toTrackList(json)
+        val artworkUrl = tracks.firstOrNull { it.artworkUrl.isNotBlank() }?.artworkUrl
+        return Playlist(
+            id = playlistId,
+            name = name,
+            description = description,
+            artworkUrl = artworkUrl,
+            source = PlaylistSource.USER_LIBRARY,
+            tracks = tracks,
+            trackCount = tracks.size,
+        )
+    }
+
+    private fun TrackAffinityEntity.toDomainOrNull(): TrackAffinity? {
+        val track = runCatching { trackSnapshotJson.toTrack(json) }.getOrNull() ?: return null
+        return TrackAffinity(
+            track = track,
+            positivePlayCount = positivePlayCount,
+            earlySkipCount = earlySkipCount,
+            totalListenMs = totalListenMs,
+            lastPlayedAt = lastPlayedAt,
+        )
+    }
+
+    private companion object {
+        const val TAG = "LibraryRepositoryImpl"
+    }
+}

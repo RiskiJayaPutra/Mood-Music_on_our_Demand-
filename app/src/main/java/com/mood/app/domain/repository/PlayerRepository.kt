@@ -1,0 +1,30 @@
+package com.mood.app.domain.repository
+
+import com.mood.app.domain.model.PlaybackState
+import com.mood.app.domain.model.Track
+import kotlinx.coroutines.flow.StateFlow
+
+/**
+ * Contract for controlling audio playback and persisting per-user playback sessions.
+ */
+interface PlayerRepository {
+    val playbackState: StateFlow<PlaybackState>
+
+    suspend fun playQueue(tracks: List<Track>, startIndex: Int = 0)
+
+    fun togglePlayPause()
+
+    fun seekTo(positionMs: Long)
+
+    fun skipNext()
+
+    fun skipPrevious()
+
+    fun toggleShuffle()
+
+    fun cycleRepeatMode()
+
+    suspend fun restoreForUser(userId: String)
+
+    suspend fun stopAndClearOnLogout()
+}

@@ -1,0 +1,124 @@
+package com.mood.app.data.local.db
+
+import androidx.room.Entity
+import com.mood.app.domain.model.Track
+import kotlinx.serialization.Serializable
+import kotlinx.serialization.json.Json
+
+@Entity(
+    tableName = "liked_tracks",
+    primaryKeys = ["userId", "trackId"],
+)
+data class LikedTrackEntity(
+    val userId: String,
+    val trackId: String,
+    val trackSnapshotJson: String,
+    val likedAt: Long,
+)
+
+@Entity(
+    tableName = "user_playlists",
+    primaryKeys = ["userId", "playlistId"],
+)
+data class UserPlaylistEntity(
+    val playlistId: String,
+    val userId: String,
+    val name: String,
+    val description: String,
+    val tracksJson: String,
+    val updatedAt: Long,
+)
+
+@Entity(
+    tableName = "playback_history",
+    primaryKeys = ["userId", "trackId"],
+)
+data class HistoryEntity(
+    val userId: String,
+    val trackId: String,
+    val trackSnapshotJson: String,
+    val playedAt: Long,
+)
+
+@Entity(
+    tableName = "user_downloads",
+    primaryKeys = ["userId", "trackId"],
+)
+data class UserDownloadEntity(
+    val userId: String,
+    val trackId: String,
+    val trackSnapshotJson: String,
+    val createdAt: Long,
+)
+
+@Entity(
+    tableName = "track_affinities",
+    primaryKeys = ["userId", "trackId"],
+)
+data class TrackAffinityEntity(
+    val userId: String,
+    val trackId: String,
+    val artistKey: String,
+    val trackSnapshotJson: String,
+    val positivePlayCount: Int,
+    val earlySkipCount: Int,
+    val totalListenMs: Long,
+    val lastPlayedAt: Long,
+)
+
+/**
+ * Serializable snapshot of [Track] stored inside Room JSON columns for offline rendering.
+ */
+@Serializable
+data class TrackSnapshotDto(
+    val id: String,
+    val title: String,
+    val artistName: String,
+    val albumName: String = "",
+    val albumId: String = "",
+    val durationSec: Int = 0,
+    val artworkUrl: String = "",
+    val streamUrl: String = "",
+    val downloadUrl: String? = null,
+    val isDownloadAllowed: Boolean = false,
+)
+
+fun Track.toSnapshotDto(): TrackSnapshotDto = TrackSnapshotDto(
+    id = id,
+    title = title,
+    artistName = artistName,
+    albumName = albumName,
+    albumId = albumId,
+    durationSec = durationSec,
+    artworkUrl = artworkUrl,
+    streamUrl = streamUrl,
+    downloadUrl = downloadUrl,
+    isDownloadAllowed = isDownloadAllowed,
+)
+
+fun TrackSnapshotDto.toDomain(): Track = Track(
+    id = id,
+    title = title,
+    artistName = artistName,
+    albumName = albumName,
+    albumId = albumId,
+    durationSec = durationSec,
+    artworkUrl = artworkUrl,
+    streamUrl = streamUrl,
+    downloadUrl = downloadUrl,
+    isDownloadAllowed = isDownloadAllowed,
+)
+
+fun Track.toSnapshotJson(json: Json): String =
+    json.encodeToString(TrackSnapshotDto.serializer(), toSnapshotDto())
+
+fun String.toTrack(json: Json): Track =
+    json.decodeFromString(TrackSnapshotDto.serializer(), this).toDomain()
+
+fun List<Track>.toSnapshotJson(json: Json): String =
+    json.encodeToString(map { it.toSnapshotDto() })
+
+fun String.toTrackList(json: Json): List<Track> {
+    if (isBlank()) return emptyList()
+    return json.decodeFromString<List<TrackSnapshotDto>>(this).map { it.toDomain() }
+}

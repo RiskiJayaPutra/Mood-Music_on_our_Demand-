@@ -1,0 +1,145 @@
+package com.mood.app.ui.navigation
+
+import androidx.compose.animation.core.tween
+import androidx.compose.animation.fadeIn
+import androidx.compose.animation.fadeOut
+import androidx.compose.animation.slideInVertically
+import androidx.compose.animation.slideOutVertically
+import androidx.compose.foundation.layout.PaddingValues
+import androidx.compose.foundation.layout.consumeWindowInsets
+import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.material3.SnackbarHostState
+import androidx.compose.runtime.Composable
+import androidx.compose.runtime.rememberCoroutineScope
+import androidx.compose.ui.Modifier
+import androidx.hilt.navigation.compose.hiltViewModel
+import androidx.navigation.NavGraph.Companion.findStartDestination
+import androidx.navigation.NavHostController
+import androidx.navigation.compose.NavHost
+import androidx.navigation.compose.composable
+import androidx.navigation.toRoute
+import com.mood.app.domain.model.MoodCategory
+import com.mood.app.feature.home.HomeScreen
+import com.mood.app.feature.library.LibraryScreen
+import com.mood.app.feature.library.PlaylistDetailScreen
+import com.mood.app.feature.player.NowPlayingScreen
+import com.mood.app.feature.search.SearchScreen
+import kotlinx.coroutines.launch
+
+/** Top-level authenticated navigation graph for MOOD. */
+@Composable
+fun MoodNavHost(
+    navController: NavHostController,
+    innerPadding: PaddingValues,
+    snackbarHostState: SnackbarHostState,
+    onMoodChanged: (MoodCategory) -> Unit,
+    onOpenNowPlaying: () -> Unit = { navController.navigate(MoodRoute.NowPlaying) },
+    nowPlayingContent: (@Composable (contentPadding: PaddingValues, onBack: () -> Unit) -> Unit)? = null,
+) {
+    val scope = rememberCoroutineScope()
+    val showSnackbar: (String) -> Unit = { message ->
+        scope.launch {
+            snackbarHostState.currentSnackbarData?.dismiss()
+            snackbarHostState.showSnackbar(message)
+        }
+    }
+
+    NavHost(
+        navController = navController,
+        startDestination = MoodRoute.Home,
+        modifier = Modifier
+            .fillMaxSize()
+            .consumeWindowInsets(innerPadding),
+        enterTransition = { fadeIn(animationSpec = tween(220)) },
+        exitTransition = { fadeOut(animationSpec = tween(180)) },
+        popEnterTransition = { fadeIn(animationSpec = tween(220)) },
+        popExitTransition = { fadeOut(animationSpec = tween(180)) },
+    ) {
+        composable<MoodRoute.Home> {
+            HomeScreen(
+                contentPadding = innerPadding,
+                onPlaylistClick = { playlistId, source ->
+                    navController.navigate(
+                        MoodRoute.PlaylistDetail(
+                            playlistId = playlistId,
+                            source = source.name,
+                        ),
+                    )
+                },
+                onMoodChanged = onMoodChanged,
+                onShowMessage = showSnackbar,
+            )
+        }
+
+        composable<MoodRoute.Search> {
+            SearchScreen(
+                contentPadding = innerPadding,
+                onShowMessage = showSnackbar,
+            )
+        }
+
+        composable<MoodRoute.Library> {
+            LibraryScreen(
+                contentPadding = innerPadding,
+                onPlaylistClick = { playlistId, source ->
+                    navController.navigate(
+                        MoodRoute.PlaylistDetail(
+                            playlistId = playlistId,
+                            source = source.name,
+                        ),
+                    )
+                },
+                onShowMessage = showSnackbar,
+            )
+        }
+
+        composable<MoodRoute.PlaylistDetail> {
+            // Arguments are read by PlaylistDetailViewModel via SavedStateHandle.
+            it.toRoute<MoodRoute.PlaylistDetail>()
+            PlaylistDetailScreen(
+                contentPadding = innerPadding,
+                onBack = { navController.popBackStack() },
+                onShowMessage = showSnackbar,
+            )
+        }
+
+        composable<MoodRoute.NowPlaying>(
+            enterTransition = {
+                slideInVertically(
+                    animationSpec = tween(280),
+                    initialOffsetY = { it },
+                ) + fadeIn(animationSpec = tween(200))
+            },
+            exitTransition = { fadeOut(animationSpec = tween(180)) },
+            popEnterTransition = { fadeIn(animationSpec = tween(180)) },
+            popExitTransition = {
+                slideOutVertically(
+                    animationSpec = tween(240),
+                    targetOffsetY = { it },
+                ) + fadeOut(animationSpec = tween(200))
+            },
+        ) {
+            val onBack: () -> Unit = { navController.popBackStack() }
+            if (nowPlayingContent != null) {
+                nowPlayingContent(innerPadding, onBack)
+            } else {
+                NowPlayingScreen(
+                    viewModel = hiltViewModel(),
+                    contentPadding = innerPadding,
+                    onBack = onBack,
+                )
+            }
+        }
+    }
+}
+
+/** Navigates between bottom-bar destinations preserving each tab's saved state. */
+fun NavHostController.navigateToBottomTab(route: MoodRoute) {
+    navigate(route) {
+        popUpTo(graph.findStartDestination().id) {
+            saveState = true
+        }
+        launchSingleTop = true
+        restoreState = true
+    }
+}

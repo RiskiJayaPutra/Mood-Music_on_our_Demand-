@@ -1,0 +1,4 @@
+<resources>
+    <string name="app_name">MOOD</string>
+    <string name="download_notification_channel_name">Offline Downloads</string>
+</resources>

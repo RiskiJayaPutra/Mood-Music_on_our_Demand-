@@ -1,0 +1,476 @@
+package com.mood.app.feature.home
+
+import androidx.lifecycle.ViewModel
+import androidx.lifecycle.viewModelScope
+import com.mood.app.domain.model.DownloadState
+import com.mood.app.domain.model.MoodCategory
+import com.mood.app.domain.model.Playlist
+import com.mood.app.domain.model.Track
+import com.mood.app.domain.model.TrackAffinity
+import com.mood.app.domain.recommendation.SpotifyStyleTrackRecommender
+import com.mood.app.domain.repository.AuthRepository
+import com.mood.app.domain.repository.DownloadRepository
+import com.mood.app.domain.repository.LibraryRepository
+import com.mood.app.domain.repository.MusicRepository
+import com.mood.app.domain.repository.PlayerRepository
+import com.mood.app.domain.usecase.DownloadTrackUseCase
+import com.mood.app.domain.usecase.GetTracksByMoodUseCase
+import com.mood.app.domain.usecase.ToggleLikeTrackUseCase
+import com.mood.app.ui.components.toReadableMessage
+import dagger.hilt.android.lifecycle.HiltViewModel
+import javax.inject.Inject
+import kotlinx.coroutines.ExperimentalCoroutinesApi
+import kotlinx.coroutines.Job
+import kotlinx.coroutines.async
+import kotlinx.coroutines.awaitAll
+import kotlinx.coroutines.channels.Channel
+import kotlinx.coroutines.coroutineScope
+import kotlinx.coroutines.flow.Flow
+import kotlinx.coroutines.flow.MutableStateFlow
+import kotlinx.coroutines.flow.StateFlow
+import kotlinx.coroutines.flow.asStateFlow
+import kotlinx.coroutines.flow.combine
+import kotlinx.coroutines.flow.flatMapLatest
+import kotlinx.coroutines.flow.flowOf
+import kotlinx.coroutines.flow.launchIn
+import kotlinx.coroutines.flow.onEach
+import kotlinx.coroutines.flow.receiveAsFlow
+import kotlinx.coroutines.flow.update
+import kotlinx.coroutines.launch
+
+data class HomeUiState(
+    val selectedMood: MoodCategory = MoodCategory.CHILL,
+    val tracks: List<Track> = emptyList(),
+    val frequentlyPlayedTracks: List<TrackAffinity> = emptyList(),
+    val recommendedTracks: List<Track> = emptyList(),
+    val recommendedSubtitle: String? = null,
+    val isLoadingRecommendations: Boolean = false,
+    val curatedPlaylists: List<Playlist> = emptyList(),
+    val likedTrackIds: Set<String> = emptySet(),
+    val downloadStates: Map<String, DownloadState> = emptyMap(),
+    val userPlaylists: List<Playlist> = emptyList(),
+    val isLoading: Boolean = false,
+    val isLoadingMore: Boolean = false,
+    val hasMore: Boolean = true,
+    val errorMessage: String? = null,
+)
+
+/** Drives the Home screen mood selector, personalized shelves, curated playlists, and mood feed. */
+@OptIn(ExperimentalCoroutinesApi::class)
+@HiltViewModel
+class HomeViewModel @Inject constructor(
+    private val getTracksByMoodUseCase: GetTracksByMoodUseCase,
+    private val musicRepository: MusicRepository,
+    private val authRepository: AuthRepository,
+    private val libraryRepository: LibraryRepository,
+    private val downloadRepository: DownloadRepository,
+    private val playerRepository: PlayerRepository,
+    private val toggleLikeTrackUseCase: ToggleLikeTrackUseCase,
+    private val downloadTrackUseCase: DownloadTrackUseCase,
+    private val recommender: SpotifyStyleTrackRecommender = SpotifyStyleTrackRecommender(),
+) : ViewModel() {
+
+    private val _uiState = MutableStateFlow(HomeUiState(isLoading = true))
+    val uiState: StateFlow<HomeUiState> = _uiState.asStateFlow()
+
+    private val _events = Channel<String>(Channel.BUFFERED)
+    val events: Flow<String> = _events.receiveAsFlow()
+
+    private var currentPage = 0
+    private var loadJob: Job? = null
+    private var loadMoreJob: Job? = null
+    private var personalRecJob: Job? = null
+
+    private var latestPersonalInputs: UserHomeData? = null
+    private var lastPersonalUserId: String? = null
+    private var lastPersonalSeedSignature: List<String> = emptyList()
+    private var lastPersonalFetchAtMs: Long = 0L
+
+    init {
+        observeUserScopedState()
+        loadMoodContent(mood = _uiState.value.selectedMood, refreshPlaylists = true)
+    }
+
+    private fun observeUserScopedState() {
+        authRepository.currentUser
+            .flatMapLatest { user ->
+                if (user == null) {
+                    flowOf(
+                        UserHomeData(
+                            uid = null,
+                            likedIds = emptySet(),
+                            likedTracks = emptyList(),
+                            historyTracks = emptyList(),
+                            affinities = emptyList(),
+                            downloadStates = emptyMap(),
+                            userPlaylists = emptyList(),
+                        ),
+                    )
+                } else {
+                    val libraryCombined = combine(
+                        libraryRepository.observeLikedTrackIds(user.uid),
+                        libraryRepository.observeLikedTracks(user.uid),
+                        libraryRepository.observeHistory(user.uid),
+                        libraryRepository.observeTrackAffinities(user.uid),
+                        libraryRepository.observePlaylists(user.uid),
+                    ) { likedIds, likedTracks, historyTracks, affinities, playlists ->
+                        UserLibrarySnapshot(likedIds, likedTracks, historyTracks, affinities, playlists)
+                    }
+                    combine(
+                        libraryCombined,
+                        downloadRepository.observeDownloadStates(user.uid),
+                    ) { lib, downloads ->
+                        UserHomeData(
+                            uid = user.uid,
+                            likedIds = lib.likedIds,
+                            likedTracks = lib.likedTracks,
+                            historyTracks = lib.historyTracks,
+                            affinities = lib.affinities,
+                            downloadStates = downloads,
+                            userPlaylists = lib.playlists,
+                        )
+                    }
+                }
+            }
+            .onEach { data ->
+                latestPersonalInputs = data
+                val frequent = recommender.rankFrequentlyPlayed(data.affinities)
+                val userChanged = data.uid != lastPersonalUserId
+                if (userChanged) {
+                    personalRecJob?.cancel()
+                    lastPersonalUserId = data.uid
+                    lastPersonalSeedSignature = emptyList()
+                    lastPersonalFetchAtMs = 0L
+                }
+
+                _uiState.update { state ->
+                    state.copy(
+                        likedTrackIds = data.likedIds,
+                        downloadStates = data.downloadStates,
+                        userPlaylists = data.userPlaylists,
+                        frequentlyPlayedTracks = frequent,
+                        recommendedTracks = if (userChanged || data.uid == null) emptyList() else state.recommendedTracks,
+                        recommendedSubtitle = if (userChanged || data.uid == null) null else state.recommendedSubtitle,
+                        isLoadingRecommendations = if (data.uid == null) false else state.isLoadingRecommendations,
+                    )
+                }
+
+                if (data.uid != null) {
+                    maybeLoadPersonalRecommendations(data = data, frequent = frequent, force = false)
+                }
+            }
+            .launchIn(viewModelScope)
+    }
+
+    private fun maybeLoadPersonalRecommendations(
+        data: UserHomeData,
+        frequent: List<TrackAffinity>,
+        force: Boolean,
+    ) {
+        val uid = data.uid ?: return
+        val seeds = recommender.selectHomeSeedTracks(
+            affinities = data.affinities,
+            likedTracks = data.likedTracks,
+            historyTracks = data.historyTracks,
+        )
+        if (seeds.isEmpty()) {
+            personalRecJob?.cancel()
+            _uiState.update {
+                it.copy(
+                    recommendedTracks = emptyList(),
+                    recommendedSubtitle = null,
+                    isLoadingRecommendations = false,
+                )
+            }
+            return
+        }
+
+        val seedSignature = seeds.map { it.id }
+        val now = System.currentTimeMillis()
+        val isCacheFresh = !force &&
+            uid == lastPersonalUserId &&
+            seedSignature == lastPersonalSeedSignature &&
+            (now - lastPersonalFetchAtMs) < PERSONAL_REC_CACHE_TTL_MS &&
+            _uiState.value.recommendedTracks.isNotEmpty()
+        if (isCacheFresh) return
+
+        personalRecJob?.cancel()
+        lastPersonalSeedSignature = seedSignature
+        lastPersonalFetchAtMs = now
+
+        val subtitle = when {
+            seeds.size >= 2 -> "Inspired by ${seeds[0].artistName} & ${seeds[1].artistName}"
+            else -> "Mirip dengan ${seeds.first().title}"
+        }
+
+        personalRecJob = viewModelScope.launch {
+            _uiState.update { it.copy(isLoadingRecommendations = true) }
+            val perSeedLists = coroutineScope {
+                seeds.map { seed ->
+                    async {
+                        musicRepository.getRelatedTracks(seed, limit = PERSONAL_CANDIDATES_PER_SEED)
+                            .getOrDefault(emptyList())
+                    }
+                }.awaitAll()
+            }
+            if (authRepository.currentUser.value?.uid != uid) return@launch
+
+            val interleavedCandidates = interleaveLists(perSeedLists)
+            val recommended = recommender.recommendForHomeDiscovery(
+                seeds = seeds,
+                candidates = interleavedCandidates,
+                affinities = data.affinities,
+                likedTracks = data.likedTracks,
+                historyTracks = data.historyTracks,
+                frequentTracks = frequent.map { it.track },
+                limit = PERSONAL_REC_LIMIT,
+            )
+
+            _uiState.update { state ->
+                val resolvedTracks = if (recommended.isNotEmpty()) recommended else state.recommendedTracks
+                state.copy(
+                    recommendedTracks = resolvedTracks,
+                    recommendedSubtitle = if (resolvedTracks.isNotEmpty()) subtitle else null,
+                    isLoadingRecommendations = false,
+                )
+            }
+        }
+    }
+
+    private fun interleaveLists(lists: List<List<Track>>): List<Track> {
+        val maxLen = lists.maxOfOrNull { it.size } ?: 0
+        val seen = HashSet<String>()
+        val result = ArrayList<Track>()
+        for (i in 0 until maxLen) {
+            for (list in lists) {
+                val item = list.getOrNull(i) ?: continue
+                if (seen.add(item.id)) {
+                    result += item
+                }
+            }
+        }
+        return result
+    }
+
+    fun selectMood(mood: MoodCategory) {
+        if (mood == _uiState.value.selectedMood &&
+            _uiState.value.tracks.isNotEmpty() &&
+            _uiState.value.errorMessage == null
+        ) {
+            return
+        }
+        _uiState.update { it.copy(selectedMood = mood, errorMessage = null) }
+        loadMoodContent(
+            mood = mood,
+            refreshPlaylists = _uiState.value.curatedPlaylists.isEmpty(),
+        )
+    }
+
+    fun refresh() {
+        loadMoodContent(
+            mood = _uiState.value.selectedMood,
+            refreshPlaylists = true,
+        )
+        latestPersonalInputs?.let { data ->
+            if (data.uid != null) {
+                maybeLoadPersonalRecommendations(
+                    data = data,
+                    frequent = _uiState.value.frequentlyPlayedTracks,
+                    force = true,
+                )
+            }
+        }
+    }
+
+    private fun loadMoodContent(mood: MoodCategory, refreshPlaylists: Boolean) {
+        loadJob?.cancel()
+        loadMoreJob?.cancel()
+        loadMoreJob = null
+        currentPage = 0
+        loadJob = viewModelScope.launch {
+            _uiState.update {
+                it.copy(
+                    isLoading = true,
+                    isLoadingMore = false,
+                    errorMessage = null,
+                )
+            }
+            coroutineScope {
+                val tracksDeferred = async {
+                    getTracksByMoodUseCase(mood = mood, page = 0, pageSize = PAGE_SIZE)
+                }
+                val playlistsDeferred = if (refreshPlaylists) {
+                    async { musicRepository.getCuratedPlaylists(page = 0, pageSize = PLAYLIST_PAGE_SIZE) }
+                } else {
+                    null
+                }
+
+                val tracksResult = tracksDeferred.await()
+                val playlistsResult = playlistsDeferred?.await()
+
+                val updatedPlaylists = playlistsResult?.getOrNull() ?: _uiState.value.curatedPlaylists
+
+                tracksResult.fold(
+                    onSuccess = { tracks ->
+                        _uiState.update {
+                            it.copy(
+                                tracks = tracks,
+                                curatedPlaylists = updatedPlaylists,
+                                isLoading = false,
+                                hasMore = tracks.size >= PAGE_SIZE,
+                                errorMessage = null,
+                            )
+                        }
+                    },
+                    onFailure = { error ->
+                        _uiState.update {
+                            it.copy(
+                                tracks = emptyList(),
+                                curatedPlaylists = updatedPlaylists,
+                                isLoading = false,
+                                hasMore = false,
+                                errorMessage = error.toReadableMessage(),
+                            )
+                        }
+                    },
+                )
+            }
+        }
+    }
+
+    fun loadMore() {
+        val current = _uiState.value
+        if (current.isLoading || current.isLoadingMore || !current.hasMore) return
+
+        val requestedMood = current.selectedMood
+        val nextPage = currentPage + 1
+        loadMoreJob?.cancel()
+        loadMoreJob = viewModelScope.launch {
+            _uiState.update { it.copy(isLoadingMore = true) }
+            getTracksByMoodUseCase(
+                mood = requestedMood,
+                page = nextPage,
+                pageSize = PAGE_SIZE,
+            ).fold(
+                onSuccess = { moreTracks ->
+                    if (_uiState.value.selectedMood != requestedMood) return@launch
+                    currentPage = nextPage
+                    val merged = (_uiState.value.tracks + moreTracks).distinctBy { it.id }
+                    _uiState.update {
+                        it.copy(
+                            tracks = merged,
+                            isLoadingMore = false,
+                            hasMore = moreTracks.size >= PAGE_SIZE,
+                        )
+                    }
+                },
+                onFailure = { error ->
+                    if (_uiState.value.selectedMood != requestedMood) return@launch
+                    _uiState.update { it.copy(isLoadingMore = false) }
+                    _events.trySend(error.toReadableMessage())
+                },
+            )
+        }
+    }
+
+    fun playTrack(track: Track) {
+        playFromList(track = track, list = _uiState.value.tracks)
+    }
+
+    fun playFrequentTrack(track: Track) {
+        playFromList(
+            track = track,
+            list = _uiState.value.frequentlyPlayedTracks.map { it.track },
+        )
+    }
+
+    fun playRecommendedTrack(track: Track) {
+        playFromList(track = track, list = _uiState.value.recommendedTracks)
+    }
+
+    private fun playFromList(track: Track, list: List<Track>) {
+        val queue = list.ifEmpty { listOf(track) }
+        val index = queue.indexOfFirst { it.id == track.id }.let { if (it >= 0) it else 0 }
+        viewModelScope.launch {
+            playerRepository.playQueue(tracks = queue, startIndex = index)
+        }
+    }
+
+    fun toggleLike(track: Track) {
+        viewModelScope.launch {
+            toggleLikeTrackUseCase(track).onFailure { error ->
+                _events.trySend(error.toReadableMessage())
+            }
+        }
+    }
+
+    fun downloadOrRemove(track: Track) {
+        val user = authRepository.currentUser.value
+        if (user == null) {
+            _events.trySend("Please sign in to manage downloads.")
+            return
+        }
+        val state = _uiState.value.downloadStates[track.id] ?: DownloadState.NotDownloaded
+        viewModelScope.launch {
+            when (state) {
+                is DownloadState.Completed,
+                is DownloadState.Queued,
+                is DownloadState.Downloading,
+                -> {
+                    downloadRepository.removeDownload(user.uid, track.id).fold(
+                        onSuccess = { _events.trySend("Removed offline download") },
+                        onFailure = { _events.trySend(it.toReadableMessage()) },
+                    )
+                }
+                is DownloadState.NotDownloaded,
+                is DownloadState.Failed,
+                -> {
+                    downloadTrackUseCase(track).fold(
+                        onSuccess = { _events.trySend("Downloading ${track.title}") },
+                        onFailure = { _events.trySend(it.toReadableMessage()) },
+                    )
+                }
+            }
+        }
+    }
+
+    fun addToPlaylist(playlistId: String, track: Track) {
+        val user = authRepository.currentUser.value
+        if (user == null) {
+            _events.trySend("Please sign in to edit playlists.")
+            return
+        }
+        viewModelScope.launch {
+            libraryRepository.addTrackToPlaylist(user.uid, playlistId, track).fold(
+                onSuccess = { _events.trySend("Added \"${track.title}\" to playlist") },
+                onFailure = { _events.trySend(it.toReadableMessage()) },
+            )
+        }
+    }
+
+    private data class UserLibrarySnapshot(
+        val likedIds: Set<String>,
+        val likedTracks: List<Track>,
+        val historyTracks: List<Track>,
+        val affinities: List<TrackAffinity>,
+        val playlists: List<Playlist>,
+    )
+
+    private data class UserHomeData(
+        val uid: String?,
+        val likedIds: Set<String>,
+        val likedTracks: List<Track>,
+        val historyTracks: List<Track>,
+        val affinities: List<TrackAffinity>,
+        val downloadStates: Map<String, DownloadState>,
+        val userPlaylists: List<Playlist>,
+    )
+
+    private companion object {
+        const val PAGE_SIZE = 20
+        const val PLAYLIST_PAGE_SIZE = 12
+        const val PERSONAL_CANDIDATES_PER_SEED = 14
+        const val PERSONAL_REC_LIMIT = 10
+        const val PERSONAL_REC_CACHE_TTL_MS = 2L * 60L * 60L * 1000L
+    }
+}

@@ -1,0 +1,282 @@
+package com.mood.app.feature.player
+
+import app.cash.turbine.test
+import com.mood.app.domain.model.AppError
+import com.mood.app.domain.model.DownloadState
+import com.mood.app.domain.model.PlaybackState
+import com.mood.app.domain.model.Playlist
+import com.mood.app.domain.model.PlaylistSource
+import com.mood.app.domain.model.Track
+import com.mood.app.domain.model.UserProfile
+import com.mood.app.domain.repository.AuthRepository
+import com.mood.app.domain.repository.DownloadRepository
+import com.mood.app.domain.repository.LibraryRepository
+import com.mood.app.domain.repository.PlayerRepository
+import com.mood.app.domain.usecase.DownloadTrackUseCase
+import com.mood.app.domain.usecase.ToggleLikeTrackUseCase
+import com.mood.app.feature.MainDispatcherRule
+import io.mockk.coEvery
+import io.mockk.coVerify
+import io.mockk.every
+import io.mockk.mockk
+import io.mockk.verify
+import kotlinx.coroutines.ExperimentalCoroutinesApi
+import kotlinx.coroutines.flow.MutableStateFlow
+import kotlinx.coroutines.test.advanceTimeBy
+import kotlinx.coroutines.test.advanceUntilIdle
+import kotlinx.coroutines.test.runCurrent
+import kotlinx.coroutines.test.runTest
+import org.junit.Assert.assertEquals
+import org.junit.Assert.assertFalse
+import org.junit.Assert.assertNull
+import org.junit.Assert.assertTrue
+import org.junit.Before
+import org.junit.Rule
+import org.junit.Test
+
+@OptIn(ExperimentalCoroutinesApi::class)
+class PlayerViewModelTest {
+
+    @get:Rule
+    val mainDispatcherRule = MainDispatcherRule()
+
+    private lateinit var playerRepository: PlayerRepository
+    private lateinit var authRepository: AuthRepository
+    private lateinit var libraryRepository: LibraryRepository
+    private lateinit var downloadRepository: DownloadRepository
+    private lateinit var toggleLikeTrackUseCase: ToggleLikeTrackUseCase
+    private lateinit var downloadTrackUseCase: DownloadTrackUseCase
+
+    private lateinit var playbackStateFlow: MutableStateFlow<PlaybackState>
+    private lateinit var currentUserFlow: MutableStateFlow<UserProfile?>
+    private lateinit var likedIdsFlow: MutableStateFlow<Set<String>>
+    private lateinit var downloadStatesFlow: MutableStateFlow<Map<String, DownloadState>>
+    private lateinit var playlistsFlow: MutableStateFlow<List<Playlist>>
+
+    @Before
+    fun setUp() {
+        playerRepository = mockk(relaxed = true)
+        authRepository = mockk(relaxed = true)
+        libraryRepository = mockk(relaxed = true)
+        downloadRepository = mockk(relaxed = true)
+
+        playbackStateFlow = MutableStateFlow(PlaybackState())
+        currentUserFlow = MutableStateFlow(
+            UserProfile(uid = "user-1", email = "listener@mood.app", displayName = "Listener"),
+        )
+        likedIdsFlow = MutableStateFlow(emptySet())
+        downloadStatesFlow = MutableStateFlow(emptyMap())
+        playlistsFlow = MutableStateFlow(emptyList())
+
+        every { playerRepository.playbackState } returns playbackStateFlow
+        every { authRepository.currentUser } returns currentUserFlow
+        every { libraryRepository.observeLikedTrackIds("user-1") } returns likedIdsFlow
+        every { downloadRepository.observeDownloadStates("user-1") } returns downloadStatesFlow
+        every { libraryRepository.observePlaylists("user-1") } returns playlistsFlow
+
+        toggleLikeTrackUseCase = ToggleLikeTrackUseCase(authRepository, libraryRepository)
+        downloadTrackUseCase = DownloadTrackUseCase(authRepository, downloadRepository)
+    }
+
+    @Test
+    fun playerViewModel_combinesPlaybackLikeAndDownloadStateIntoUiState() = runTest {
+        val track1 = sampleTrack(id = "track-1", title = "Night Drive", durationSec = 200)
+        val track2 = sampleTrack(id = "track-2", title = "Dawn Echo", durationSec = 180)
+        val playlist = Playlist(
+            id = "pl-1",
+            name = "Late Night",
+            description = "",
+            artworkUrl = "",
+            source = PlaylistSource.USER_LIBRARY,
+            tracks = listOf(track1),
+            trackCount = 1,
+        )
+
+        val viewModel = createViewModel()
+        advanceUntilIdle()
+
+        playbackStateFlow.value = PlaybackState(
+            queue = listOf(track1, track2),
+            currentIndex = 0,
+            currentTrack = track1,
+            isPlaying = true,
+            positionMs = 45_000L,
+            durationMs = 200_000L,
+        )
+        likedIdsFlow.value = setOf("track-1")
+        downloadStatesFlow.value = mapOf("track-1" to DownloadState.Downloading(0.6f))
+        playlistsFlow.value = listOf(playlist)
+        advanceUntilIdle()
+
+        val state = viewModel.uiState.value
+        assertEquals(track1, state.currentTrack)
+        assertTrue(state.isPlaying)
+        assertTrue(state.isLiked)
+        assertEquals(DownloadState.Downloading(0.6f), state.downloadState)
+        assertEquals(listOf(playlist), state.userPlaylists)
+        assertEquals(45_000L, state.displayPositionMs)
+        assertEquals(200_000L, state.durationMs)
+    }
+
+    @Test
+    fun playerViewModel_seekPreviewDoesNotSnapBackWhileDraggingSlider() = runTest {
+        val track = sampleTrack(id = "track-1", durationSec = 180)
+        playbackStateFlow.value = PlaybackState(
+            queue = listOf(track),
+            currentIndex = 0,
+            currentTrack = track,
+            isPlaying = true,
+            positionMs = 20_000L,
+            durationMs = 180_000L,
+        )
+
+        val viewModel = createViewModel()
+        advanceUntilIdle()
+
+        // Start dragging scrubber to 95s
+        viewModel.onScrubChange(95_000L)
+        advanceUntilIdle()
+        assertTrue(viewModel.uiState.value.isDraggingScrubber)
+        assertEquals(95_000L, viewModel.uiState.value.displayPositionMs)
+        verify(exactly = 0) { playerRepository.seekTo(any()) }
+
+        // Simulate periodic 500ms playback position tick arriving while finger is still down
+        playbackStateFlow.value = playbackStateFlow.value.copy(positionMs = 20_500L)
+        advanceUntilIdle()
+        assertTrue(viewModel.uiState.value.isDraggingScrubber)
+        assertEquals(95_000L, viewModel.uiState.value.displayPositionMs)
+
+        // Release finger -> commit seekTo(95_000L)
+        viewModel.onScrubCommit()
+        advanceUntilIdle()
+        assertFalse(viewModel.uiState.value.isDraggingScrubber)
+        verify(exactly = 1) { playerRepository.seekTo(95_000L) }
+    }
+
+    @Test
+    fun playerViewModel_postReleaseSeekRetention_holdsCommittedPositionUntilPlayerCatchesUp() = runTest {
+        val track = sampleTrack(id = "track-1", durationSec = 180)
+        playbackStateFlow.value = PlaybackState(
+            queue = listOf(track),
+            currentIndex = 0,
+            currentTrack = track,
+            isPlaying = true,
+            positionMs = 20_000L,
+            durationMs = 180_000L,
+        )
+
+        val viewModel = createViewModel()
+        runCurrent()
+
+        viewModel.onScrubChange(95_000L)
+        runCurrent()
+        assertEquals(95_000L, viewModel.uiState.value.displayPositionMs)
+
+        // Release finger before playerRepository asynchronously finishes seekTo
+        viewModel.onScrubCommit()
+        runCurrent()
+
+        assertFalse(viewModel.uiState.value.isDraggingScrubber)
+        assertEquals(95_000L, viewModel.uiState.value.pendingSeekTargetMs)
+        assertEquals(95_000L, viewModel.uiState.value.displayPositionMs)
+        verify(exactly = 1) { playerRepository.seekTo(95_000L) }
+
+        // Stale pre-seek tick arrives 300ms later; displayPositionMs must NOT snap back to 20_500L
+        advanceTimeBy(300L)
+        playbackStateFlow.value = playbackStateFlow.value.copy(positionMs = 20_500L)
+        runCurrent()
+        assertEquals(95_000L, viewModel.uiState.value.pendingSeekTargetMs)
+        assertEquals(95_000L, viewModel.uiState.value.displayPositionMs)
+
+        // Player catches up to seeked position -> pendingSeekTargetMs clears cleanly
+        playbackStateFlow.value = playbackStateFlow.value.copy(positionMs = 95_150L)
+        runCurrent()
+        assertNull(viewModel.uiState.value.pendingSeekTargetMs)
+        assertEquals(95_150L, viewModel.uiState.value.displayPositionMs)
+    }
+
+    @Test
+    fun playerViewModel_onDownloadClick_whenNotAllowed_emitsSnackbarMessage() = runTest {
+        val lockedTrack = sampleTrack(
+            id = "locked-1",
+            title = "Stream Only Track",
+            isDownloadAllowed = false,
+            downloadUrl = null,
+        )
+        playbackStateFlow.value = PlaybackState(
+            queue = listOf(lockedTrack),
+            currentIndex = 0,
+            currentTrack = lockedTrack,
+        )
+
+        val viewModel = createViewModel()
+        advanceUntilIdle()
+
+        viewModel.events.test {
+            viewModel.onDownloadClick()
+            advanceUntilIdle()
+
+            val message = awaitItem()
+            assertTrue(
+                "Expected licensing/download-not-allowed message, got: $message",
+                message.contains("cannot be downloaded", ignoreCase = true) ||
+                    message.contains("licensing", ignoreCase = true),
+            )
+            cancelAndIgnoreRemainingEvents()
+        }
+
+        coVerify(exactly = 0) { downloadRepository.enqueueDownload(any(), any()) }
+    }
+
+    @Test
+    fun playerViewModel_onJumpToQueueIndex_playsQueueAtSelectedIndex() = runTest {
+        val track1 = sampleTrack(id = "track-1")
+        val track2 = sampleTrack(id = "track-2")
+        val track3 = sampleTrack(id = "track-3")
+        val queue = listOf(track1, track2, track3)
+
+        playbackStateFlow.value = PlaybackState(
+            queue = queue,
+            currentIndex = 0,
+            currentTrack = track1,
+            isPlaying = true,
+        )
+        coEvery { playerRepository.playQueue(queue, 2) } returns Unit
+
+        val viewModel = createViewModel()
+        advanceUntilIdle()
+
+        viewModel.onJumpToQueueIndex(2)
+        advanceUntilIdle()
+
+        coVerify(exactly = 1) { playerRepository.playQueue(queue, 2) }
+    }
+
+    private fun createViewModel() = PlayerViewModel(
+        playerRepository = playerRepository,
+        authRepository = authRepository,
+        libraryRepository = libraryRepository,
+        downloadRepository = downloadRepository,
+        toggleLikeTrackUseCase = toggleLikeTrackUseCase,
+        downloadTrackUseCase = downloadTrackUseCase,
+    )
+
+    private fun sampleTrack(
+        id: String,
+        title: String = "Track $id",
+        durationSec: Int = 180,
+        isDownloadAllowed: Boolean = true,
+        downloadUrl: String? = "https://cdn.jamendo.com/dl/$id.mp3",
+    ) = Track(
+        id = id,
+        title = title,
+        artistName = "Artist",
+        albumName = "Album",
+        albumId = "album-$id",
+        durationSec = durationSec,
+        artworkUrl = "https://cdn.jamendo.com/art/$id.jpg",
+        streamUrl = "https://cdn.jamendo.com/stream/$id.mp3",
+        downloadUrl = downloadUrl,
+        isDownloadAllowed = isDownloadAllowed,
+    )
+}

@@ -1,0 +1,284 @@
+package com.mood.app.feature.library
+
+import androidx.lifecycle.SavedStateHandle
+import androidx.lifecycle.ViewModel
+import androidx.lifecycle.viewModelScope
+import com.mood.app.domain.model.DownloadState
+import com.mood.app.domain.model.Playlist
+import com.mood.app.domain.model.PlaylistSource
+import com.mood.app.domain.model.Track
+import com.mood.app.domain.repository.AuthRepository
+import com.mood.app.domain.repository.DownloadRepository
+import com.mood.app.domain.repository.LibraryRepository
+import com.mood.app.domain.repository.MusicRepository
+import com.mood.app.domain.repository.PlayerRepository
+import com.mood.app.domain.usecase.DownloadTrackUseCase
+import com.mood.app.domain.usecase.ToggleLikeTrackUseCase
+import com.mood.app.ui.components.toReadableMessage
+import dagger.hilt.android.lifecycle.HiltViewModel
+import javax.inject.Inject
+import kotlinx.coroutines.ExperimentalCoroutinesApi
+import kotlinx.coroutines.channels.Channel
+import kotlinx.coroutines.flow.Flow
+import kotlinx.coroutines.flow.MutableStateFlow
+import kotlinx.coroutines.flow.StateFlow
+import kotlinx.coroutines.flow.asStateFlow
+import kotlinx.coroutines.flow.combine
+import kotlinx.coroutines.flow.flatMapLatest
+import kotlinx.coroutines.flow.flowOf
+import kotlinx.coroutines.flow.launchIn
+import kotlinx.coroutines.flow.onEach
+import kotlinx.coroutines.flow.receiveAsFlow
+import kotlinx.coroutines.flow.update
+import kotlinx.coroutines.launch
+
+data class PlaylistDetailUiState(
+    val playlist: Playlist? = null,
+    val isEditable: Boolean = false,
+    val likedTrackIds: Set<String> = emptySet(),
+    val downloadStates: Map<String, DownloadState> = emptyMap(),
+    val userPlaylists: List<Playlist> = emptyList(),
+    val isLoading: Boolean = true,
+    val errorMessage: String? = null,
+    val playlistDeleted: Boolean = false,
+)
+
+/**
+ * Shared PlaylistDetail ViewModel supporting read-only [PlaylistSource.REMOTE_JAMENDO]
+ * playlists and editable [PlaylistSource.USER_LIBRARY] playlists.
+ */
+@OptIn(ExperimentalCoroutinesApi::class)
+@HiltViewModel
+class PlaylistDetailViewModel @Inject constructor(
+    savedStateHandle: SavedStateHandle,
+    private val musicRepository: MusicRepository,
+    private val libraryRepository: LibraryRepository,
+    private val downloadRepository: DownloadRepository,
+    private val authRepository: AuthRepository,
+    private val playerRepository: PlayerRepository,
+    private val toggleLikeTrackUseCase: ToggleLikeTrackUseCase,
+    private val downloadTrackUseCase: DownloadTrackUseCase,
+) : ViewModel() {
+
+    private val playlistId: String = checkNotNull(savedStateHandle["playlistId"]) {
+        "PlaylistDetailViewModel requires playlistId in SavedStateHandle"
+    }
+
+    val source: PlaylistSource = savedStateHandle.get<String>("source")
+        ?.let { raw -> PlaylistSource.entries.firstOrNull { it.name == raw } }
+        ?: PlaylistSource.REMOTE_JAMENDO
+
+    val isEditable: Boolean = source == PlaylistSource.USER_LIBRARY
+
+    private val _uiState = MutableStateFlow(
+        PlaylistDetailUiState(
+            isEditable = isEditable,
+            isLoading = true,
+        ),
+    )
+    val uiState: StateFlow<PlaylistDetailUiState> = _uiState.asStateFlow()
+
+    private val _events = Channel<String>(Channel.BUFFERED)
+    val events: Flow<String> = _events.receiveAsFlow()
+    private var isDeletingPlaylist: Boolean = false
+
+    init {
+        observeUserScopedState()
+        loadPlaylist()
+    }
+
+    private fun observeUserScopedState() {
+        authRepository.currentUser
+            .flatMapLatest { user ->
+                if (user == null) {
+                    flowOf(Triple(emptySet(), emptyMap(), emptyList()))
+                } else {
+                    combine(
+                        libraryRepository.observeLikedTrackIds(user.uid),
+                        downloadRepository.observeDownloadStates(user.uid),
+                        libraryRepository.observePlaylists(user.uid),
+                    ) { likedIds, downloads, playlists ->
+                        Triple(likedIds, downloads, playlists)
+                    }
+                }
+            }
+            .onEach { (likedIds, downloads, playlists) ->
+                _uiState.update {
+                    it.copy(
+                        likedTrackIds = likedIds,
+                        downloadStates = downloads,
+                        userPlaylists = playlists,
+                    )
+                }
+            }
+            .launchIn(viewModelScope)
+    }
+
+    fun retry() {
+        loadPlaylist()
+    }
+
+    private fun loadPlaylist() {
+        when (source) {
+            PlaylistSource.REMOTE_JAMENDO -> loadRemoteCuratedPlaylist()
+            PlaylistSource.USER_LIBRARY -> observeUserLibraryPlaylist()
+        }
+    }
+
+    private fun loadRemoteCuratedPlaylist() {
+        viewModelScope.launch {
+            _uiState.update { it.copy(isLoading = true, errorMessage = null) }
+            musicRepository.getCuratedPlaylistDetail(playlistId).fold(
+                onSuccess = { playlist ->
+                    _uiState.update {
+                        it.copy(
+                            playlist = playlist,
+                            isLoading = false,
+                            errorMessage = null,
+                        )
+                    }
+                },
+                onFailure = { error ->
+                    _uiState.update {
+                        it.copy(
+                            isLoading = false,
+                            errorMessage = error.toReadableMessage(),
+                        )
+                    }
+                },
+            )
+        }
+    }
+
+    private fun observeUserLibraryPlaylist() {
+        authRepository.currentUser
+            .flatMapLatest { user ->
+                if (user == null) {
+                    flowOf(null)
+                } else {
+                    libraryRepository.observePlaylistDetail(user.uid, playlistId)
+                }
+            }
+            .onEach { playlist ->
+                _uiState.update {
+                    it.copy(
+                        playlist = playlist,
+                        isLoading = false,
+                        errorMessage = if (playlist == null && !it.playlistDeleted && !isDeletingPlaylist) {
+                            "Playlist not found."
+                        } else {
+                            null
+                        },
+                    )
+                }
+            }
+            .launchIn(viewModelScope)
+    }
+
+    fun playAll() {
+        val tracks = _uiState.value.playlist?.tracks.orEmpty()
+        if (tracks.isEmpty()) return
+        viewModelScope.launch {
+            playerRepository.playQueue(tracks = tracks, startIndex = 0)
+        }
+    }
+
+    fun playFrom(index: Int) {
+        val tracks = _uiState.value.playlist?.tracks.orEmpty()
+        if (tracks.isEmpty()) return
+        val safeIndex = index.coerceIn(0, tracks.lastIndex)
+        viewModelScope.launch {
+            playerRepository.playQueue(tracks = tracks, startIndex = safeIndex)
+        }
+    }
+
+    fun renamePlaylist(newName: String) {
+        if (!isEditable) return
+        val user = authRepository.currentUser.value ?: return
+        val trimmed = newName.trim()
+        if (trimmed.isEmpty()) {
+            _events.trySend("Playlist name cannot be empty.")
+            return
+        }
+        viewModelScope.launch {
+            libraryRepository.renamePlaylist(user.uid, playlistId, trimmed).fold(
+                onSuccess = { _events.trySend("Renamed playlist to \"$trimmed\"") },
+                onFailure = { _events.trySend(it.toReadableMessage()) },
+            )
+        }
+    }
+
+    fun removeTrack(trackId: String) {
+        if (!isEditable) return
+        val user = authRepository.currentUser.value ?: return
+        viewModelScope.launch {
+            libraryRepository.removeTrackFromPlaylist(user.uid, playlistId, trackId).fold(
+                onSuccess = { _events.trySend("Removed track from playlist") },
+                onFailure = { _events.trySend(it.toReadableMessage()) },
+            )
+        }
+    }
+
+    fun deletePlaylist() {
+        if (!isEditable) return
+        val user = authRepository.currentUser.value ?: return
+        isDeletingPlaylist = true
+        viewModelScope.launch {
+            libraryRepository.deletePlaylist(user.uid, playlistId).fold(
+                onSuccess = { _uiState.update { it.copy(playlistDeleted = true, errorMessage = null) } },
+                onFailure = {
+                    isDeletingPlaylist = false
+                    _events.trySend(it.toReadableMessage())
+                },
+            )
+        }
+    }
+
+    fun toggleLike(track: Track) {
+        viewModelScope.launch {
+            toggleLikeTrackUseCase(track).onFailure { error ->
+                _events.trySend(error.toReadableMessage())
+            }
+        }
+    }
+
+    fun downloadOrRemove(track: Track) {
+        val user = authRepository.currentUser.value
+        if (user == null) {
+            _events.trySend("Please sign in to manage downloads.")
+            return
+        }
+        val state = _uiState.value.downloadStates[track.id] ?: DownloadState.NotDownloaded
+        viewModelScope.launch {
+            when (state) {
+                is DownloadState.Completed,
+                is DownloadState.Queued,
+                is DownloadState.Downloading,
+                -> {
+                    downloadRepository.removeDownload(user.uid, track.id).fold(
+                        onSuccess = { _events.trySend("Removed offline download") },
+                        onFailure = { _events.trySend(it.toReadableMessage()) },
+                    )
+                }
+                is DownloadState.NotDownloaded,
+                is DownloadState.Failed,
+                -> {
+                    downloadTrackUseCase(track).fold(
+                        onSuccess = { _events.trySend("Downloading ${track.title}") },
+                        onFailure = { _events.trySend(it.toReadableMessage()) },
+                    )
+                }
+            }
+        }
+    }
+
+    fun addToPlaylist(targetPlaylistId: String, track: Track) {
+        val user = authRepository.currentUser.value ?: return
+        viewModelScope.launch {
+            libraryRepository.addTrackToPlaylist(user.uid, targetPlaylistId, track).fold(
+                onSuccess = { _events.trySend("Added \"${track.title}\" to playlist") },
+                onFailure = { _events.trySend(it.toReadableMessage()) },
+            )
+        }
+    }
+}

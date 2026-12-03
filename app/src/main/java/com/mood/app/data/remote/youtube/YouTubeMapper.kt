@@ -1,0 +1,152 @@
+package com.mood.app.data.remote.youtube
+
+import com.mood.app.domain.model.Playlist
+import com.mood.app.domain.model.PlaylistSource
+import com.mood.app.domain.model.Track
+import java.net.URI
+import java.net.URLDecoder
+import java.nio.charset.StandardCharsets
+import org.schabi.newpipe.extractor.Image
+import org.schabi.newpipe.extractor.MediaFormat
+import org.schabi.newpipe.extractor.playlist.PlaylistInfo
+import org.schabi.newpipe.extractor.playlist.PlaylistInfoItem
+import org.schabi.newpipe.extractor.stream.AudioStream
+import org.schabi.newpipe.extractor.stream.DeliveryMethod
+import org.schabi.newpipe.extractor.stream.StreamInfoItem
+import org.schabi.newpipe.extractor.stream.StreamType
+
+/**
+ * Pure mapping and URL parsing helpers between NewPipeExtractor YouTube models and MOOD domain models.
+ */
+object YouTubeMapper {
+
+    private val VIDEO_ID_REGEX = Regex("^[A-Za-z0-9_-]{6,}$")
+
+    fun isYouTubeWatchUrl(url: String): Boolean {
+        val host = runCatching { URI(url).host?.lowercase() }.getOrNull().orEmpty()
+        return host == "youtube.com" ||
+            host.endsWith(".youtube.com") ||
+            host == "youtu.be"
+    }
+
+    fun canonicalWatchUrl(videoId: String): String =
+        "https://www.youtube.com/watch?v=$videoId"
+
+    fun canonicalPlaylistUrl(playlistId: String): String =
+        "https://www.youtube.com/playlist?list=$playlistId"
+
+    fun extractYouTubeVideoId(url: String): String? {
+        val uri = runCatching { URI(url.trim()) }.getOrNull() ?: return null
+        val host = uri.host?.lowercase().orEmpty()
+        if (host == "youtu.be") {
+            return uri.path.trim('/').split('/').firstOrNull()?.takeIf { VIDEO_ID_REGEX.matches(it) }
+        }
+        val queryId = parseQueryParam(uri.rawQuery, "v")
+        if (!queryId.isNullOrBlank() && VIDEO_ID_REGEX.matches(queryId)) {
+            return queryId
+        }
+        val segments = uri.path.trim('/').split('/').filter { it.isNotBlank() }
+        val markerIdx = segments.indexOfFirst { it == "shorts" || it == "embed" || it == "live" }
+        if (markerIdx >= 0 && markerIdx + 1 < segments.size) {
+            return segments[markerIdx + 1].takeIf { VIDEO_ID_REGEX.matches(it) }
+        }
+        return null
+    }
+
+    fun extractYouTubePlaylistId(url: String): String? {
+        val uri = runCatching { URI(url.trim()) }.getOrNull() ?: return null
+        return parseQueryParam(uri.rawQuery, "list")?.takeIf { it.isNotBlank() }
+    }
+
+    fun selectBestThumbnailUrl(thumbnails: List<Image>): String {
+        val sorted = thumbnails
+            .filter { it.url.isNotBlank() }
+            .sortedWith(
+                compareByDescending<Image> { it.estimatedResolutionLevel.ordinal }
+                    .thenByDescending { it.width * it.height },
+            )
+        return sorted.firstOrNull()?.url.orEmpty()
+    }
+
+    fun selectBestAudioStream(audioStreams: List<AudioStream>): AudioStream? {
+        val candidates = audioStreams.filter { stream ->
+            stream.isUrl &&
+                stream.deliveryMethod == DeliveryMethod.PROGRESSIVE_HTTP &&
+                stream.content.isNotBlank()
+        }
+        if (candidates.isEmpty()) return null
+
+        val m4a = candidates.filter { it.format == MediaFormat.M4A }
+        val pool = m4a.ifEmpty { candidates }
+        return pool.maxWithOrNull(
+            compareBy<AudioStream> { it.averageBitrate.coerceAtLeast(0) }
+                .thenBy { it.bitrate.coerceAtLeast(0) },
+        )
+    }
+
+    fun toTrack(item: StreamInfoItem, fallbackAlbum: String = "YouTube Music"): Track? {
+        if (item.streamType == StreamType.LIVE_STREAM || item.streamType == StreamType.AUDIO_LIVE_STREAM) {
+            return null
+        }
+        val videoId = extractYouTubeVideoId(item.url) ?: return null
+        val watchUrl = canonicalWatchUrl(videoId)
+        val artwork = selectBestThumbnailUrl(item.thumbnails)
+            .ifBlank { "https://i.ytimg.com/vi/$videoId/hqdefault.jpg" }
+        return Track(
+            id = videoId,
+            title = item.name.trim().ifBlank { "Unknown Track" },
+            artistName = item.uploaderName.orEmpty().trim().ifBlank { "Unknown Artist" },
+            albumName = fallbackAlbum,
+            albumId = "",
+            durationSec = item.duration.toInt().coerceAtLeast(0),
+            artworkUrl = artwork,
+            streamUrl = watchUrl,
+            downloadUrl = watchUrl,
+            isDownloadAllowed = true,
+        )
+    }
+
+    fun toPlaylist(item: PlaylistInfoItem): Playlist? {
+        val playlistId = extractYouTubePlaylistId(item.url) ?: return null
+        return Playlist(
+            id = playlistId,
+            name = item.name.trim().ifBlank { "Mood Playlist" },
+            description = item.uploaderName.orEmpty().trim(),
+            artworkUrl = selectBestThumbnailUrl(item.thumbnails).ifBlank { null },
+            source = PlaylistSource.REMOTE_JAMENDO,
+            tracks = emptyList(),
+            trackCount = item.streamCount.toInt().coerceAtLeast(0),
+        )
+    }
+
+    fun toPlaylistDetail(playlistId: String, info: PlaylistInfo): Playlist {
+        val tracks = info.relatedItems.mapNotNull { item ->
+            toTrack(item, fallbackAlbum = info.name.trim().ifBlank { "Playlist" })
+        }
+        return Playlist(
+            id = playlistId,
+            name = info.name.trim().ifBlank { "Mood Playlist" },
+            description = info.uploaderName.orEmpty().trim(),
+            artworkUrl = selectBestThumbnailUrl(info.thumbnails).ifBlank {
+                tracks.firstOrNull()?.artworkUrl
+            },
+            source = PlaylistSource.REMOTE_JAMENDO,
+            tracks = tracks,
+            trackCount = tracks.size.coerceAtLeast(info.streamCount.toInt().coerceAtLeast(0)),
+        )
+    }
+
+    private fun parseQueryParam(rawQuery: String?, key: String): String? {
+        if (rawQuery.isNullOrBlank()) return null
+        for (pair in rawQuery.split('&')) {
+            val idx = pair.indexOf('=')
+            val rawName = if (idx >= 0) pair.substring(0, idx) else pair
+            val name = URLDecoder.decode(rawName, StandardCharsets.UTF_8.name())
+            if (name == key) {
+                val rawValue = if (idx >= 0) pair.substring(idx + 1) else ""
+                return URLDecoder.decode(rawValue, StandardCharsets.UTF_8.name())
+            }
+        }
+        return null
+    }
+}

@@ -1,0 +1,305 @@
+package com.mood.app.feature.player
+
+import androidx.lifecycle.ViewModel
+import androidx.lifecycle.viewModelScope
+import com.mood.app.domain.model.DownloadState
+import com.mood.app.domain.model.PlaybackState
+import com.mood.app.domain.model.Playlist
+import com.mood.app.domain.model.RepeatMode
+import com.mood.app.domain.model.Track
+import com.mood.app.domain.repository.AuthRepository
+import com.mood.app.domain.repository.DownloadRepository
+import com.mood.app.domain.repository.LibraryRepository
+import com.mood.app.domain.repository.PlayerRepository
+import com.mood.app.domain.usecase.DownloadTrackUseCase
+import com.mood.app.domain.usecase.ToggleLikeTrackUseCase
+import com.mood.app.ui.components.toReadableMessage
+import dagger.hilt.android.lifecycle.HiltViewModel
+import javax.inject.Inject
+import kotlinx.coroutines.ExperimentalCoroutinesApi
+import kotlinx.coroutines.Job
+import kotlinx.coroutines.channels.Channel
+import kotlinx.coroutines.delay
+import kotlinx.coroutines.flow.Flow
+import kotlinx.coroutines.flow.MutableStateFlow
+import kotlinx.coroutines.flow.SharingStarted
+import kotlinx.coroutines.flow.StateFlow
+import kotlinx.coroutines.flow.combine
+import kotlinx.coroutines.flow.distinctUntilChanged
+import kotlinx.coroutines.flow.filterNotNull
+import kotlinx.coroutines.flow.flatMapLatest
+import kotlinx.coroutines.flow.flowOf
+import kotlinx.coroutines.flow.launchIn
+import kotlinx.coroutines.flow.map
+import kotlinx.coroutines.flow.onEach
+import kotlinx.coroutines.flow.receiveAsFlow
+import kotlinx.coroutines.flow.stateIn
+import kotlinx.coroutines.flow.update
+import kotlinx.coroutines.launch
+import kotlin.math.abs
+
+data class PlayerUiState(
+    val playbackState: PlaybackState = PlaybackState(),
+    val isLiked: Boolean = false,
+    val downloadState: DownloadState = DownloadState.NotDownloaded,
+    val hasActiveDownload: Boolean = false,
+    val userPlaylists: List<Playlist> = emptyList(),
+    val isDraggingScrubber: Boolean = false,
+    val dragPositionMs: Long = 0L,
+    val pendingSeekTargetMs: Long? = null,
+) {
+    val currentTrack: Track? get() = playbackState.currentTrack
+    val queue: List<Track> get() = playbackState.queue
+    val currentIndex: Int get() = playbackState.currentIndex
+    val isPlaying: Boolean get() = playbackState.isPlaying
+    val isBuffering: Boolean get() = playbackState.isBuffering
+    val durationMs: Long
+        get() = playbackState.durationMs.takeIf { it > 0L }
+            ?: ((playbackState.currentTrack?.durationSec ?: 0) * 1000L)
+    val displayPositionMs: Long
+        get() = when {
+            isDraggingScrubber -> dragPositionMs
+            pendingSeekTargetMs != null -> pendingSeekTargetMs
+            else -> playbackState.positionMs
+        }
+    val shuffleEnabled: Boolean get() = playbackState.shuffleEnabled
+    val repeatMode: RepeatMode get() = playbackState.repeatMode
+}
+
+private data class ScrubberState(
+    val isDragging: Boolean = false,
+    val dragPositionMs: Long = 0L,
+    val pendingSeekTargetMs: Long? = null,
+)
+
+private data class UserLibrarySnapshot(
+    val likedTrackIds: Set<String> = emptySet(),
+    val downloadStates: Map<String, DownloadState> = emptyMap(),
+    val playlists: List<Playlist> = emptyList(),
+)
+
+/**
+ * Coordinates playback controls, scrubber drag gating, like/download/playlist actions,
+ * and one-shot snackbar error messages for MiniPlayer and NowPlaying.
+ */
+@OptIn(ExperimentalCoroutinesApi::class)
+@HiltViewModel
+class PlayerViewModel @Inject constructor(
+    private val playerRepository: PlayerRepository,
+    private val authRepository: AuthRepository,
+    private val libraryRepository: LibraryRepository,
+    private val downloadRepository: DownloadRepository,
+    private val toggleLikeTrackUseCase: ToggleLikeTrackUseCase,
+    private val downloadTrackUseCase: DownloadTrackUseCase,
+) : ViewModel() {
+
+    private val scrubberState = MutableStateFlow(ScrubberState())
+    private var pendingSeekClearJob: Job? = null
+
+    private val _events = Channel<String>(Channel.BUFFERED)
+    val events: Flow<String> = _events.receiveAsFlow()
+
+    private val userSnapshotFlow: Flow<UserLibrarySnapshot> = authRepository.currentUser
+        .flatMapLatest { user ->
+            if (user == null) {
+                flowOf(UserLibrarySnapshot())
+            } else {
+                combine(
+                    libraryRepository.observeLikedTrackIds(user.uid),
+                    downloadRepository.observeDownloadStates(user.uid),
+                    libraryRepository.observePlaylists(user.uid),
+                ) { likedIds, downloadStates, playlists ->
+                    UserLibrarySnapshot(
+                        likedTrackIds = likedIds,
+                        downloadStates = downloadStates,
+                        playlists = playlists,
+                    )
+                }
+            }
+        }
+
+    val uiState: StateFlow<PlayerUiState> = combine(
+        playerRepository.playbackState,
+        userSnapshotFlow,
+        scrubberState,
+    ) { playback, userSnapshot, scrubber ->
+        val trackId = playback.currentTrack?.id
+        val hasActiveDownload = userSnapshot.downloadStates.values.any { state ->
+            state is DownloadState.Queued || state is DownloadState.Downloading
+        }
+        PlayerUiState(
+            playbackState = playback,
+            isLiked = trackId != null && trackId in userSnapshot.likedTrackIds,
+            downloadState = trackId?.let { userSnapshot.downloadStates[it] } ?: DownloadState.NotDownloaded,
+            hasActiveDownload = hasActiveDownload,
+            userPlaylists = userSnapshot.playlists,
+            isDraggingScrubber = scrubber.isDragging,
+            dragPositionMs = scrubber.dragPositionMs,
+            pendingSeekTargetMs = scrubber.pendingSeekTargetMs,
+        )
+    }.stateIn(
+        scope = viewModelScope,
+        started = SharingStarted.Eagerly,
+        initialValue = PlayerUiState(),
+    )
+
+    init {
+        playerRepository.playbackState
+            .map { it.currentTrack?.id }
+            .distinctUntilChanged()
+            .onEach {
+                pendingSeekClearJob?.cancel()
+                scrubberState.value = ScrubberState()
+            }
+            .launchIn(viewModelScope)
+
+        playerRepository.playbackState
+            .onEach { playback ->
+                val current = scrubberState.value
+                val pendingTarget = current.pendingSeekTargetMs
+                if (!current.isDragging &&
+                    pendingTarget != null &&
+                    abs(playback.positionMs - pendingTarget) <= SEEK_CATCHUP_TOLERANCE_MS
+                ) {
+                    pendingSeekClearJob?.cancel()
+                    scrubberState.update {
+                        if (it.pendingSeekTargetMs == pendingTarget) {
+                            it.copy(pendingSeekTargetMs = null)
+                        } else {
+                            it
+                        }
+                    }
+                }
+            }
+            .launchIn(viewModelScope)
+
+        playerRepository.playbackState
+            .map { it.errorMessage }
+            .distinctUntilChanged()
+            .filterNotNull()
+            .onEach { error -> _events.trySend(error) }
+            .launchIn(viewModelScope)
+    }
+
+    fun togglePlayPause() {
+        playerRepository.togglePlayPause()
+    }
+
+    fun skipNext() {
+        playerRepository.skipNext()
+    }
+
+    fun skipPrevious() {
+        playerRepository.skipPrevious()
+    }
+
+    fun toggleShuffle() {
+        playerRepository.toggleShuffle()
+    }
+
+    fun cycleRepeatMode() {
+        playerRepository.cycleRepeatMode()
+    }
+
+    fun onScrubChange(positionMs: Long) {
+        pendingSeekClearJob?.cancel()
+        val maxDuration = uiState.value.durationMs.coerceAtLeast(0L)
+        scrubberState.value = ScrubberState(
+            isDragging = true,
+            dragPositionMs = positionMs.coerceIn(0L, maxDuration),
+            pendingSeekTargetMs = null,
+        )
+    }
+
+    fun onScrubCommit(positionMs: Long? = null) {
+        val currentScrubber = scrubberState.value
+        val rawTarget = positionMs ?: if (currentScrubber.isDragging) currentScrubber.dragPositionMs else return
+        val maxDuration = uiState.value.durationMs.coerceAtLeast(0L)
+        val clampedTarget = rawTarget.coerceIn(0L, maxDuration)
+        scrubberState.value = ScrubberState(
+            isDragging = false,
+            dragPositionMs = 0L,
+            pendingSeekTargetMs = clampedTarget,
+        )
+        pendingSeekClearJob?.cancel()
+        pendingSeekClearJob = viewModelScope.launch {
+            delay(PENDING_SEEK_TIMEOUT_MS)
+            scrubberState.update {
+                if (it.pendingSeekTargetMs == clampedTarget) {
+                    it.copy(pendingSeekTargetMs = null)
+                } else {
+                    it
+                }
+            }
+        }
+        playerRepository.seekTo(clampedTarget)
+    }
+
+    fun onJumpToQueueIndex(index: Int) {
+        val queue = uiState.value.queue
+        if (index !in queue.indices) return
+        viewModelScope.launch {
+            playerRepository.playQueue(queue, index)
+        }
+    }
+
+    fun onToggleLike() {
+        val track = uiState.value.currentTrack ?: return
+        viewModelScope.launch {
+            toggleLikeTrackUseCase(track).onFailure { error ->
+                _events.trySend(error.toReadableMessage())
+            }
+        }
+    }
+
+    fun onDownloadClick() {
+        val track = uiState.value.currentTrack ?: return
+        val user = authRepository.currentUser.value
+        if (user == null) {
+            _events.trySend("Please sign in to manage downloads.")
+            return
+        }
+        val state = uiState.value.downloadState
+        viewModelScope.launch {
+            when (state) {
+                is DownloadState.Completed,
+                is DownloadState.Queued,
+                is DownloadState.Downloading,
+                -> {
+                    downloadRepository.removeDownload(user.uid, track.id).fold(
+                        onSuccess = { _events.trySend("Removed offline download") },
+                        onFailure = { _events.trySend(it.toReadableMessage()) },
+                    )
+                }
+                is DownloadState.NotDownloaded,
+                is DownloadState.Failed,
+                -> {
+                    downloadTrackUseCase(track).fold(
+                        onSuccess = { _events.trySend("Downloading ${track.title}") },
+                        onFailure = { _events.trySend(it.toReadableMessage()) },
+                    )
+                }
+            }
+        }
+    }
+
+    fun onAddToPlaylist(playlistId: String) {
+        val track = uiState.value.currentTrack ?: return
+        val user = authRepository.currentUser.value
+        if (user == null) {
+            _events.trySend("Please sign in to edit playlists.")
+            return
+        }
+        viewModelScope.launch {
+            libraryRepository.addTrackToPlaylist(user.uid, playlistId, track).fold(
+                onSuccess = { _events.trySend("Added \"${track.title}\" to playlist") },
+                onFailure = { _events.trySend(it.toReadableMessage()) },
+            )
+        }
+    }
+
+    private companion object {
+        const val SEEK_CATCHUP_TOLERANCE_MS = 1_500L
+        const val PENDING_SEEK_TIMEOUT_MS = 1_500L
+    }
+}

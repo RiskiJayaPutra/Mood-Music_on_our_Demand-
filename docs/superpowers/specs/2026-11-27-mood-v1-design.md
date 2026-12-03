@@ -1,5 +1,11 @@
 # MOOD (Music On Our Demand) V1 — Design Document
 
+> **As-Built V1 Update (Shipped on `feat/mood-v1` → `main`):**
+> Selama implementasi & pengujian perangkat fisik V1, beberapa komponen inti di-upgrade melampaui draf awal di bawah:
+> - **Sumber Musik**: Bermigrasi dari Jamendo API v3.0 ke **YouTube Music / YouTube via `NewPipeExtractor v0.27.1`** (`data/remote/youtube/*`, `YouTubeStreamResolvingDataSourceFactory`) sehingga lagu berlisensi mainstream tersedia tanpa API key dan stream URL ter-resolve secara lazy saat playback/download.
+> - **Firebase Compatibility**: `firebase-bom` di-upgrade ke `35.2.0` agar `protolite-well-known-types` kompatibel dengan `protobuf-javalite` milik `NewPipeExtractor`.
+> - **Smart Autoplay & Personalisasi Home**: Ditambahkan `SpotifyStyleTrackRecommender` (30s positive play / early-skip bandit feedback, artist spacing, like & history affinity) serta tabel Room v2 `track_affinities` (`MIGRATION_1_2`) untuk menyalakan section **Sering Kamu Putar** dan **Mungkin Kamu Suka** di `HomeScreen`.
+
 ## 1. Intent & Why
 **MOOD** adalah aplikasi streaming musik Android mirip Spotify yang berfokus pada pengalaman memilih dan mendengarkan musik berdasarkan suasana hati (*mood*), dengan dukungan penuh pemutaran di latar belakang dan pengunduhan lagu untuk diputar secara offline.
 

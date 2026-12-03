@@ -1,0 +1,97 @@
+package com.mood.app.data.repository
+
+import com.mood.app.data.remote.youtube.YouTubeMusicClient
+import com.mood.app.domain.model.AppError
+import com.mood.app.domain.model.MoodCategory
+import com.mood.app.domain.model.Playlist
+import com.mood.app.domain.model.Track
+import com.mood.app.domain.repository.MusicRepository
+import java.io.IOException
+import javax.inject.Inject
+import javax.inject.Singleton
+import kotlinx.coroutines.CancellationException
+import org.schabi.newpipe.extractor.exceptions.ExtractionException
+import org.schabi.newpipe.extractor.exceptions.ReCaptchaException
+
+/**
+ * [MusicRepository] backed by YouTube / YouTube Music extraction via [YouTubeMusicClient].
+ */
+@Singleton
+class MusicRepositoryImpl @Inject constructor(
+    private val youTubeMusicClient: YouTubeMusicClient,
+) : MusicRepository {
+
+    override suspend fun getTracksByMood(
+        mood: MoodCategory,
+        page: Int,
+        pageSize: Int,
+    ): Result<List<Track>> = safeCall {
+        youTubeMusicClient.getTracksByMood(
+            mood = mood,
+            page = page.coerceAtLeast(0),
+            pageSize = pageSize.coerceAtLeast(1),
+        )
+    }
+
+    override suspend fun getTrendingTracks(
+        page: Int,
+        pageSize: Int,
+    ): Result<List<Track>> = safeCall {
+        youTubeMusicClient.getTrendingTracks(
+            page = page.coerceAtLeast(0),
+            pageSize = pageSize.coerceAtLeast(1),
+        )
+    }
+
+    override suspend fun searchTracks(
+        query: String,
+        mood: MoodCategory?,
+        page: Int,
+        pageSize: Int,
+    ): Result<List<Track>> = safeCall {
+        youTubeMusicClient.searchTracks(
+            query = query,
+            mood = mood,
+            page = page.coerceAtLeast(0),
+            pageSize = pageSize.coerceAtLeast(1),
+        )
+    }
+
+    override suspend fun getCuratedPlaylists(
+        page: Int,
+        pageSize: Int,
+    ): Result<List<Playlist>> = safeCall {
+        youTubeMusicClient.getCuratedPlaylists(
+            page = page.coerceAtLeast(0),
+            pageSize = pageSize.coerceAtLeast(1),
+        )
+    }
+
+    override suspend fun getCuratedPlaylistDetail(playlistId: String): Result<Playlist> = safeCall {
+        youTubeMusicClient.getCuratedPlaylistDetail(playlistId = playlistId)
+    }
+
+    override suspend fun getRelatedTracks(track: Track, limit: Int): Result<List<Track>> = safeCall {
+        youTubeMusicClient.getRelatedTracks(
+            track = track,
+            limit = limit.coerceAtLeast(1),
+        )
+    }
+
+    private inline fun <T> safeCall(block: () -> T): Result<T> {
+        return try {
+            Result.success(block())
+        } catch (ce: CancellationException) {
+            throw ce
+        } catch (t: Throwable) {
+            Result.failure(mapError(t))
+        }
+    }
+
+    private fun mapError(throwable: Throwable): AppError = when (throwable) {
+        is AppError -> throwable
+        is ReCaptchaException, is IOException -> AppError.NetworkError(throwable)
+        is ExtractionException -> AppError.UnknownError(throwable)
+        else -> AppError.UnknownError(throwable)
+    }
+}
