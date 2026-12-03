@@ -47,6 +47,22 @@ class PlayerRepositoryImpl @Inject constructor(
         playerControllerManager.cycleRepeatMode()
     }
 
+    override fun playNext(track: Track) {
+        playerControllerManager.playNext(track)
+    }
+
+    override fun addToQueue(track: Track) {
+        playerControllerManager.addToQueue(track)
+    }
+
+    override fun moveQueueItem(fromIndex: Int, toIndex: Int) {
+        playerControllerManager.moveQueueItem(fromIndex, toIndex)
+    }
+
+    override fun removeQueueItem(index: Int) {
+        playerControllerManager.removeQueueItem(index)
+    }
+
     override suspend fun restoreForUser(userId: String) {
         playerControllerManager.restoreForUser(userId)
     }

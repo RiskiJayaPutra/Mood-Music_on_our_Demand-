@@ -313,6 +313,16 @@ class SearchViewModel @Inject constructor(
         }
     }
 
+    fun playNext(track: Track) {
+        playerRepository.playNext(track)
+        _events.trySend("Diputar berikutnya: ${track.title}")
+    }
+
+    fun addToQueue(track: Track) {
+        playerRepository.addToQueue(track)
+        _events.trySend("Ditambahkan ke antrean: ${track.title}")
+    }
+
     fun toggleLike(track: Track) {
         viewModelScope.launch {
             toggleLikeTrackUseCase(track).onFailure { error ->

@@ -185,6 +185,8 @@ fun SearchScreen(
                                 onClick = { viewModel.playTrack(track) },
                                 onToggleLike = { viewModel.toggleLike(track) },
                                 onDownloadClick = { viewModel.downloadOrRemove(track) },
+                                onPlayNextClick = { viewModel.playNext(track) },
+                                onAddToQueueClick = { viewModel.addToQueue(track) },
                                 onAddToPlaylistClick = { playlistTargetTrack = track },
                             )
                         }

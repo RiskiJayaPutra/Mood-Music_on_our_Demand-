@@ -950,6 +950,111 @@ class PlayerControllerAndRestoreTest {
         }
     }
 
+    @Test
+    fun playNext_andAddToQueue_insertAfterCurrentOrAppendAndStartWhenEmpty() = runTest {
+        val t1 = sampleTrack(id = "t1")
+        val t2 = sampleTrack(id = "t2")
+        val nextTrack = sampleTrack(id = "next")
+        val tailTrack = sampleTrack(id = "tail")
+
+        val fakePlayer = mockk<Player>(relaxed = true)
+        every { fakePlayer.playbackState } returns Player.STATE_READY
+        every { fakePlayer.isPlaying } returns false
+
+        val authRepository = mockk<AuthRepository>()
+        every { authRepository.currentUser } returns MutableStateFlow(
+            UserProfile(uid = "user-q", email = "q@mood.test", displayName = "Q"),
+        )
+        val libraryRepository = mockk<LibraryRepository>(relaxed = true)
+
+        val managerScope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
+        val controllerManager = PlayerControllerManager(
+            preferencesDataSource = playbackPreferences,
+            libraryDao = libraryDao,
+            downloadOwnershipDao = downloadOwnershipDao,
+            authRepository = authRepository,
+            libraryRepository = libraryRepository,
+            json = json,
+            scope = managerScope,
+            mainDispatcher = Dispatchers.Unconfined,
+            playerConnector = { fakePlayer },
+        )
+        val repository = PlayerRepositoryImpl(controllerManager)
+
+        try {
+            // Queue is empty -> playNext starts playback immediately.
+            repository.playNext(t1)
+            assertEquals(listOf("t1"), repository.playbackState.value.queue.map { it.id })
+
+            // Play [t1, t2] at index 0 -> playNext(nextTrack) inserts at index 1; addToQueue(tailTrack) appends.
+            repository.playQueue(listOf(t1, t2), startIndex = 0)
+            repository.playNext(nextTrack)
+            repository.addToQueue(tailTrack)
+
+            assertEquals(
+                listOf("t1", "next", "t2", "tail"),
+                repository.playbackState.value.queue.map { it.id },
+            )
+            verify { fakePlayer.addMediaItem(1, any()) }
+            verify { fakePlayer.addMediaItem(any()) }
+        } finally {
+            repository.stopAndClearOnLogout()
+            managerScope.cancel()
+        }
+    }
+
+    @Test
+    fun moveQueueItem_andRemoveQueueItem_syncEngineAndTrackCurrentIndexAcrossShifts() = runTest {
+        val t1 = sampleTrack(id = "t1")
+        val t2 = sampleTrack(id = "t2")
+        val t3 = sampleTrack(id = "t3")
+
+        val fakePlayer = mockk<Player>(relaxed = true)
+        every { fakePlayer.playbackState } returns Player.STATE_READY
+        every { fakePlayer.isPlaying } returns false
+
+        val authRepository = mockk<AuthRepository>()
+        every { authRepository.currentUser } returns MutableStateFlow(
+            UserProfile(uid = "user-qr", email = "qr@mood.test", displayName = "QR"),
+        )
+        val libraryRepository = mockk<LibraryRepository>(relaxed = true)
+
+        val managerScope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
+        val controllerManager = PlayerControllerManager(
+            preferencesDataSource = playbackPreferences,
+            libraryDao = libraryDao,
+            downloadOwnershipDao = downloadOwnershipDao,
+            authRepository = authRepository,
+            libraryRepository = libraryRepository,
+            json = json,
+            scope = managerScope,
+            mainDispatcher = Dispatchers.Unconfined,
+            playerConnector = { fakePlayer },
+        )
+        val repository = PlayerRepositoryImpl(controllerManager)
+
+        try {
+            repository.playQueue(listOf(t1, t2, t3), startIndex = 1) // current = t2 (index 1)
+
+            // Move t3 (index 2) before current t2 (to index 0) -> current shifts to index 2!
+            repository.moveQueueItem(fromIndex = 2, toIndex = 0)
+            assertEquals(listOf("t3", "t1", "t2"), repository.playbackState.value.queue.map { it.id })
+            assertEquals(2, repository.playbackState.value.currentIndex)
+            assertEquals("t2", repository.playbackState.value.currentTrack?.id)
+            verify { fakePlayer.moveMediaItem(2, 0) }
+
+            // Remove t3 (index 0, before current) -> current shifts back to index 1!
+            repository.removeQueueItem(index = 0)
+            assertEquals(listOf("t1", "t2"), repository.playbackState.value.queue.map { it.id })
+            assertEquals(1, repository.playbackState.value.currentIndex)
+            assertEquals("t2", repository.playbackState.value.currentTrack?.id)
+            verify { fakePlayer.removeMediaItem(0) }
+        } finally {
+            repository.stopAndClearOnLogout()
+            managerScope.cancel()
+        }
+    }
+
     private suspend fun awaitPlaybackSnapshot(
         userId: String,
         timeoutMs: Long = 5_000L,

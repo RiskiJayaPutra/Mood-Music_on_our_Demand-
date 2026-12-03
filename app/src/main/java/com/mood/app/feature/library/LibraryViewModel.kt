@@ -172,6 +172,16 @@ class LibraryViewModel @Inject constructor(
         }
     }
 
+    fun playNext(track: Track) {
+        playerRepository.playNext(track)
+        _events.trySend("Diputar berikutnya: ${track.title}")
+    }
+
+    fun addToQueue(track: Track) {
+        playerRepository.addToQueue(track)
+        _events.trySend("Ditambahkan ke antrean: ${track.title}")
+    }
+
     fun removeDownload(trackId: String) {
         val user = authRepository.currentUser.value ?: return
         viewModelScope.launch {

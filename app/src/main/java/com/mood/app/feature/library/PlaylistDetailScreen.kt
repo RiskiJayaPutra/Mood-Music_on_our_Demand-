@@ -232,6 +232,8 @@ fun PlaylistDetailScreen(
                                 onClick = { viewModel.playFrom(index) },
                                 onToggleLike = { viewModel.toggleLike(track) },
                                 onDownloadClick = { viewModel.downloadOrRemove(track) },
+                                onPlayNextClick = { viewModel.playNext(track) },
+                                onAddToQueueClick = { viewModel.addToQueue(track) },
                                 onAddToPlaylistClick = { playlistTargetTrack = track },
                                 onRemoveFromPlaylistClick = if (uiState.isEditable) {
                                     { viewModel.removeTrack(track.id) }

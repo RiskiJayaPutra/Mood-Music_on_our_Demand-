@@ -243,6 +243,14 @@ class PlayerViewModel @Inject constructor(
         }
     }
 
+    fun onMoveQueueItem(fromIndex: Int, toIndex: Int) {
+        playerRepository.moveQueueItem(fromIndex, toIndex)
+    }
+
+    fun onRemoveQueueItem(index: Int) {
+        playerRepository.removeQueueItem(index)
+    }
+
     fun onToggleLike() {
         val track = uiState.value.currentTrack ?: return
         viewModelScope.launch {

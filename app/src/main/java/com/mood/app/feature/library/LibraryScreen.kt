@@ -172,6 +172,8 @@ fun LibraryScreen(
                                 onClick = { viewModel.playTrackList(uiState.likedTracks, index) },
                                 onToggleLike = { viewModel.toggleLike(track) },
                                 onDownloadClick = { viewModel.downloadOrRemove(track) },
+                                onPlayNextClick = { viewModel.playNext(track) },
+                                onAddToQueueClick = { viewModel.addToQueue(track) },
                                 onAddToPlaylistClick = { playlistTargetTrack = track },
                             )
                         }
@@ -246,6 +248,8 @@ fun LibraryScreen(
                                 onClick = { viewModel.playTrackList(uiState.downloadedTracks, index) },
                                 onToggleLike = { viewModel.toggleLike(track) },
                                 onDownloadClick = { viewModel.removeDownload(track.id) },
+                                onPlayNextClick = { viewModel.playNext(track) },
+                                onAddToQueueClick = { viewModel.addToQueue(track) },
                                 onAddToPlaylistClick = { playlistTargetTrack = track },
                             )
                         }

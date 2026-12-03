@@ -24,6 +24,14 @@ interface PlayerRepository {
 
     fun cycleRepeatMode()
 
+    fun playNext(track: Track) {}
+
+    fun addToQueue(track: Track) {}
+
+    fun moveQueueItem(fromIndex: Int, toIndex: Int) {}
+
+    fun removeQueueItem(index: Int) {}
+
     suspend fun restoreForUser(userId: String)
 
     suspend fun stopAndClearOnLogout()

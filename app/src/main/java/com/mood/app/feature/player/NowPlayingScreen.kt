@@ -283,6 +283,8 @@ fun NowPlayingScreen(
             isPlaying = uiState.isPlaying,
             accentColor = paletteColors.accent,
             onSelectIndex = { index -> viewModel.onJumpToQueueIndex(index) },
+            onMoveItem = { from, to -> viewModel.onMoveQueueItem(from, to) },
+            onRemoveIndex = { index -> viewModel.onRemoveQueueItem(index) },
             onDismiss = { showQueueSheet = false },
         )
     }

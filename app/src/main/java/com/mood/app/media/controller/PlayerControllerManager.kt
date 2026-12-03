@@ -360,6 +360,172 @@ class PlayerControllerManager internal constructor(
         }
     }
 
+    fun playNext(track: Track) {
+        scope.launch(mainDispatcher) {
+            var startEmptyQueue = false
+            commandMutex.withLock {
+                if (activeQueue.isEmpty()) {
+                    startEmptyQueue = true
+                    return@withLock
+                }
+                val (player, _) = ensureConnectedAndPrepared(autoPlay = false) ?: return@withLock
+                val currentIndex = _playbackState.value.currentIndex.coerceIn(0, activeQueue.lastIndex)
+                val insertIndex = (currentIndex + 1).coerceAtMost(activeQueue.size)
+                autoAppendedTrackIds -= track.id
+                val updatedQueue = activeQueue.toMutableList().apply { add(insertIndex, track) }
+                activeQueue = updatedQueue
+                val wasRebuilding = isQueueRebuilding
+                isQueueRebuilding = true
+                try {
+                    player.addMediaItem(insertIndex, track.toMediaItem())
+                } finally {
+                    isQueueRebuilding = wasRebuilding
+                }
+                _playbackState.value = _playbackState.value.copy(queue = updatedQueue)
+            }
+            if (startEmptyQueue) {
+                playQueue(listOf(track), startIndex = 0)
+            }
+        }
+    }
+
+    fun addToQueue(track: Track) {
+        scope.launch(mainDispatcher) {
+            var startEmptyQueue = false
+            commandMutex.withLock {
+                if (activeQueue.isEmpty()) {
+                    startEmptyQueue = true
+                    return@withLock
+                }
+                val (player, _) = ensureConnectedAndPrepared(autoPlay = false) ?: return@withLock
+                autoAppendedTrackIds -= track.id
+                val updatedQueue = activeQueue + track
+                activeQueue = updatedQueue
+                val wasRebuilding = isQueueRebuilding
+                isQueueRebuilding = true
+                try {
+                    player.addMediaItem(track.toMediaItem())
+                } finally {
+                    isQueueRebuilding = wasRebuilding
+                }
+                _playbackState.value = _playbackState.value.copy(queue = updatedQueue)
+            }
+            if (startEmptyQueue) {
+                playQueue(listOf(track), startIndex = 0)
+            }
+        }
+    }
+
+    fun moveQueueItem(fromIndex: Int, toIndex: Int) {
+        scope.launch(mainDispatcher) {
+            commandMutex.withLock {
+                if (fromIndex !in activeQueue.indices || toIndex !in activeQueue.indices || fromIndex == toIndex) {
+                    return@withLock
+                }
+                val (player, _) = ensureConnectedAndPrepared(autoPlay = false) ?: return@withLock
+                val wasRebuilding = isQueueRebuilding
+                isQueueRebuilding = true
+                try {
+                    player.moveMediaItem(fromIndex, toIndex)
+                } finally {
+                    isQueueRebuilding = wasRebuilding
+                }
+
+                val updatedQueue = activeQueue.toMutableList().apply {
+                    val moved = removeAt(fromIndex)
+                    autoAppendedTrackIds -= moved.id
+                    add(toIndex, moved)
+                }
+                activeQueue = updatedQueue
+
+                val oldIndex = _playbackState.value.currentIndex
+                val newIndex = when {
+                    oldIndex == fromIndex -> toIndex
+                    fromIndex < oldIndex && toIndex >= oldIndex -> oldIndex - 1
+                    fromIndex > oldIndex && toIndex <= oldIndex -> oldIndex + 1
+                    else -> oldIndex
+                }.coerceIn(0, updatedQueue.lastIndex)
+
+                _playbackState.value = _playbackState.value.copy(
+                    queue = updatedQueue,
+                    currentIndex = newIndex,
+                    currentTrack = updatedQueue.getOrNull(newIndex),
+                )
+                maybePrefetchRecommendationsLocked(player)
+            }
+        }
+    }
+
+    fun removeQueueItem(index: Int) {
+        scope.launch(mainDispatcher) {
+            commandMutex.withLock {
+                if (index !in activeQueue.indices) return@withLock
+                val (player, _) = ensureConnectedAndPrepared(autoPlay = false) ?: return@withLock
+
+                if (activeQueue.size == 1) {
+                    stopPositionTicker()
+                    activeQueue = emptyList()
+                    autoAppendedTrackIds.clear()
+                    trackedTrack = null
+                    trackedAccumulatedPlayMs = 0L
+                    trackedFeedbackSubmitted = false
+                    val wasRebuilding = isQueueRebuilding
+                    isQueueRebuilding = true
+                    try {
+                        player.stop()
+                        player.clearMediaItems()
+                    } finally {
+                        isQueueRebuilding = wasRebuilding
+                    }
+                    _playbackState.value = PlaybackState(
+                        shuffleEnabled = _playbackState.value.shuffleEnabled,
+                        repeatMode = _playbackState.value.repeatMode,
+                    )
+                    return@withLock
+                }
+
+                val wasRebuilding = isQueueRebuilding
+                isQueueRebuilding = true
+                try {
+                    player.removeMediaItem(index)
+                } finally {
+                    isQueueRebuilding = wasRebuilding
+                }
+
+                val updatedQueue = activeQueue.toMutableList().apply { removeAt(index) }
+                activeQueue = updatedQueue
+
+                val oldIndex = _playbackState.value.currentIndex
+                val removedCurrent = index == oldIndex
+                val newIndex = when {
+                    index < oldIndex -> oldIndex - 1
+                    removedCurrent -> oldIndex.coerceAtMost(updatedQueue.lastIndex)
+                    else -> oldIndex
+                }.coerceIn(0, updatedQueue.lastIndex)
+                val nextTrack = updatedQueue[newIndex]
+                if (removedCurrent) {
+                    startTrackingTrack(nextTrack)
+                }
+                _playbackState.value = _playbackState.value.copy(
+                    queue = updatedQueue,
+                    currentIndex = newIndex,
+                    currentTrack = nextTrack,
+                    durationMs = if (removedCurrent) {
+                        nextTrack.durationSec.coerceAtLeast(0) * 1000L
+                    } else {
+                        _playbackState.value.durationMs
+                    },
+                    positionMs = if (removedCurrent) 0L else _playbackState.value.positionMs,
+                )
+                if (removedCurrent) {
+                    recordHistoryAsync(nextTrack)
+                    saveCurrentSnapshotAsync(overridePositionMs = 0L)
+                }
+                maybePrefetchRecommendationsLocked(player)
+            }
+        }
+    }
+
     private suspend fun ensureConnectedAndPrepared(autoPlay: Boolean): Pair<Player, Boolean>? {
         activeConnectedPlayerOrNull()?.let { return it to false }
         val queue = activeQueue

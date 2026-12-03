@@ -252,6 +252,18 @@ class PlayerViewModelTest {
         coVerify(exactly = 1) { playerRepository.playQueue(queue, 2) }
     }
 
+    @Test
+    fun playerViewModel_onMoveAndRemoveQueueItem_delegateToPlayerRepository() = runTest {
+        val viewModel = createViewModel()
+        advanceUntilIdle()
+
+        viewModel.onMoveQueueItem(1, 3)
+        viewModel.onRemoveQueueItem(2)
+
+        io.mockk.verify(exactly = 1) { playerRepository.moveQueueItem(1, 3) }
+        io.mockk.verify(exactly = 1) { playerRepository.removeQueueItem(2) }
+    }
+
     private fun createViewModel() = PlayerViewModel(
         playerRepository = playerRepository,
         authRepository = authRepository,

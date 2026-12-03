@@ -388,6 +388,16 @@ class HomeViewModel @Inject constructor(
         playFromList(track = track, list = _uiState.value.recommendedTracks)
     }
 
+    fun playNext(track: Track) {
+        playerRepository.playNext(track)
+        _events.trySend("Diputar berikutnya: ${track.title}")
+    }
+
+    fun addToQueue(track: Track) {
+        playerRepository.addToQueue(track)
+        _events.trySend("Ditambahkan ke antrean: ${track.title}")
+    }
+
     private fun playFromList(track: Track, list: List<Track>) {
         val queue = list.ifEmpty { listOf(track) }
         val index = queue.indexOfFirst { it.id == track.id }.let { if (it >= 0) it else 0 }
