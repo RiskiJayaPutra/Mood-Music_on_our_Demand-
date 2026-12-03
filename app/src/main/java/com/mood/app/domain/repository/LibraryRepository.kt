@@ -52,6 +52,9 @@ interface LibraryRepository {
 
     fun observeTrackAffinities(userId: String): Flow<List<TrackAffinity>> = flowOf(emptyList())
 
+    fun observeAllTrackAffinities(userId: String): Flow<List<TrackAffinity>> =
+        observeTrackAffinities(userId)
+
     suspend fun recordTrackOutcome(
         userId: String,
         track: Track,

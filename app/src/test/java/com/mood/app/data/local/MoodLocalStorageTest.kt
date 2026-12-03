@@ -418,6 +418,28 @@ class MoodLocalStorageTest {
         assertEquals(1, libraryDao.observeRecentSearches("user-b").first().size)
     }
 
+    @Test
+    fun libraryDao_observeAllTrackAffinitiesReturnsUnboundedTailWhileCappedQueryStopsAt100() = runTest {
+        for (i in 1..105) {
+            val track = sampleTrack("aff-$i", "Title $i")
+            libraryDao.recordAffinitySignal(
+                userId = "user-unbounded",
+                trackId = track.id,
+                artistKey = "artist $i",
+                trackSnapshotJson = track.toSnapshotJson(json),
+                isPositivePlay = true,
+                isEarlySkip = false,
+                playedDurationMs = 30_000L,
+                timestampMs = i * 1_000L,
+            )
+        }
+
+        val capped = libraryDao.observeTrackAffinities("user-unbounded").first()
+        val unbounded = libraryDao.observeAllTrackAffinities("user-unbounded").first()
+        assertEquals(100, capped.size)
+        assertEquals(105, unbounded.size)
+    }
+
     private fun sampleTrack(id: String, title: String) = Track(
         id = id,
         title = title,

@@ -20,6 +20,7 @@ import androidx.navigation.compose.composable
 import androidx.navigation.toRoute
 import com.mood.app.domain.model.MoodCategory
 import com.mood.app.feature.home.HomeScreen
+import com.mood.app.feature.insights.InsightsScreen
 import com.mood.app.feature.library.LibraryScreen
 import com.mood.app.feature.library.PlaylistDetailScreen
 import com.mood.app.feature.player.NowPlayingScreen
@@ -103,12 +104,28 @@ fun MoodNavHost(
                         ),
                     )
                 },
+                onOpenInsights = {
+                    navController.navigate(MoodRoute.Insights) {
+                        launchSingleTop = true
+                    }
+                },
                 onOpenSettings = {
                     navController.navigate(MoodRoute.Settings) {
                         launchSingleTop = true
                     }
                 },
                 onShowMessage = showSnackbar,
+            )
+        }
+
+        composable<MoodRoute.Insights> {
+            InsightsScreen(
+                contentPadding = innerPadding,
+                onBack = { navController.popBackStack() },
+                onOpenArtistSearch = {
+                    navController.popBackStack()
+                    navController.navigateToBottomTab(MoodRoute.Search)
+                },
             )
         }
 

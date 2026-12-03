@@ -313,6 +313,11 @@ class LibraryRepositoryImpl @Inject constructor(
             rows.mapNotNull { entity -> entity.toDomainOrNull() }
         }
 
+    override fun observeAllTrackAffinities(userId: String): Flow<List<TrackAffinity>> =
+        libraryDao.observeAllTrackAffinities(userId).map { rows ->
+            rows.mapNotNull { entity -> entity.toDomainOrNull() }
+        }
+
     override suspend fun recordTrackOutcome(
         userId: String,
         track: Track,

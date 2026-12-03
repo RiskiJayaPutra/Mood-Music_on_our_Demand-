@@ -9,6 +9,7 @@ import com.mood.app.data.repository.LibraryRepositoryImpl
 import com.mood.app.data.repository.LyricsRepositoryImpl
 import com.mood.app.data.repository.RemoteSyncSession
 import com.mood.app.data.repository.SettingsRepositoryImpl
+import com.mood.app.domain.recommendation.ListeningInsightsCalculator
 import com.mood.app.domain.recommendation.TimeOfDayRecommender
 import com.mood.app.domain.repository.AuthRepository
 import com.mood.app.domain.repository.DownloadRepository
@@ -95,5 +96,10 @@ abstract class RepositoryModule {
         @Provides
         @Singleton
         fun provideTimeOfDayRecommender(): TimeOfDayRecommender = TimeOfDayRecommender()
+
+        @Provides
+        @Singleton
+        fun provideListeningInsightsCalculator(): ListeningInsightsCalculator =
+            ListeningInsightsCalculator()
     }
 }

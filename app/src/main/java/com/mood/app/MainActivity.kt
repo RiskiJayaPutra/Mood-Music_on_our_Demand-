@@ -37,6 +37,7 @@ import com.mood.app.feature.auth.AuthScreen
 import com.mood.app.feature.player.MiniPlayerBar
 import com.mood.app.feature.player.NowPlayingScreen
 import com.mood.app.feature.player.PlayerViewModel
+import com.mood.app.feature.widget.MoodWidgetUpdater
 import com.mood.app.ui.navigation.MainScaffold
 import com.mood.app.ui.navigation.MoodNavHost
 import com.mood.app.ui.navigation.MoodRoute
@@ -64,6 +65,7 @@ class MainSessionViewModel @Inject constructor(
     private val libraryRepository: LibraryRepository,
     private val playerRepository: PlayerRepository,
     private val musicRepository: MusicRepository,
+    moodWidgetUpdater: MoodWidgetUpdater,
 ) : ViewModel() {
 
     val currentUser: StateFlow<UserProfile?> = authRepository.currentUser
@@ -78,6 +80,7 @@ class MainSessionViewModel @Inject constructor(
     private var lastSyncedUid: String? = null
 
     init {
+        moodWidgetUpdater.ensureObserving()
         viewModelScope.launch {
             authRepository.currentUser
                 .distinctUntilChangedBy { it?.uid }

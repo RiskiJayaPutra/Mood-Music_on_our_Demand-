@@ -18,6 +18,7 @@ import androidx.media3.session.MediaSession
 import androidx.media3.session.MediaSessionService
 import com.mood.app.MainActivity
 import com.mood.app.domain.model.RepeatMode
+import com.mood.app.feature.widget.MoodWidgetUpdater
 import com.mood.app.media.audio.MoodLoudnessNormalizer
 import com.mood.app.media.audio.PlaybackAudioCoordinator
 import com.mood.app.media.audio.CrossfadePolicy
@@ -48,6 +49,9 @@ class MoodPlaybackService : MediaSessionService() {
 
     @Inject
     lateinit var audioCoordinator: PlaybackAudioCoordinator
+
+    @Inject
+    lateinit var moodWidgetUpdater: MoodWidgetUpdater
 
     private class ManagedPlayerSlot(
         val player: ExoPlayer,
@@ -140,6 +144,7 @@ class MoodPlaybackService : MediaSessionService() {
 
     override fun onCreate() {
         super.onCreate()
+        moodWidgetUpdater.ensureObserving()
         val initialSlot = createPlayerSlot(handleAudioFocus = true)
         initialSlot.player.addListener(activePlayerListener)
         activeSlot = initialSlot

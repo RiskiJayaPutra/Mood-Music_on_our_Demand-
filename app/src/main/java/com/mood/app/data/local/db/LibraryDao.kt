@@ -79,6 +79,13 @@ interface LibraryDao {
     )
     fun observeTrackAffinities(userId: String, limit: Int = 100): Flow<List<TrackAffinityEntity>>
 
+    // Unbounded on purpose: Insights share percentages and totals divide by full history, never a capped head.
+    @Query(
+        "SELECT * FROM track_affinities WHERE userId = :userId " +
+            "ORDER BY positivePlayCount DESC, lastPlayedAt DESC",
+    )
+    fun observeAllTrackAffinities(userId: String): Flow<List<TrackAffinityEntity>>
+
     @Query("SELECT * FROM track_affinities WHERE userId = :userId AND trackId = :trackId LIMIT 1")
     suspend fun getTrackAffinity(userId: String, trackId: String): TrackAffinityEntity?
 
