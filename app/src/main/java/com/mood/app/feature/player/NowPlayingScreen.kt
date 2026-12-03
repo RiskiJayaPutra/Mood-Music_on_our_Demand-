@@ -32,6 +32,7 @@ import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.automirrored.rounded.KeyboardArrowRight
 import androidx.compose.material.icons.automirrored.rounded.PlaylistAdd
 import androidx.compose.material.icons.automirrored.rounded.QueueMusic
 import androidx.compose.material.icons.rounded.Bedtime
@@ -113,6 +114,7 @@ import kotlinx.coroutines.delay
 fun NowPlayingScreen(
     viewModel: PlayerViewModel,
     onBack: () -> Unit,
+    onOpenArtistSearch: () -> Unit = {},
     modifier: Modifier = Modifier,
     contentPadding: PaddingValues = PaddingValues(0.dp),
 ) {
@@ -224,6 +226,11 @@ fun NowPlayingScreen(
                                     onAddToPlaylistClick = { showAddToPlaylistSheet = true },
                                     onOpenQueueClick = { showQueueSheet = true },
                                     onOpenSleepTimerClick = { showSleepTimerSheet = true },
+                                    onArtistClick = {
+                                        if (viewModel.openArtistSearch(track.artistName)) {
+                                            onOpenArtistSearch()
+                                        }
+                                    },
                                 )
                             }
                         }
@@ -278,6 +285,11 @@ fun NowPlayingScreen(
                             onAddToPlaylistClick = { showAddToPlaylistSheet = true },
                             onOpenQueueClick = { showQueueSheet = true },
                             onOpenSleepTimerClick = { showSleepTimerSheet = true },
+                            onArtistClick = {
+                                if (viewModel.openArtistSearch(track.artistName)) {
+                                    onOpenArtistSearch()
+                                }
+                            },
                         )
                         Spacer(modifier = Modifier.height(16.dp))
                     }
@@ -339,6 +351,11 @@ fun NowPlayingScreen(
                             onAddToPlaylistClick = { showAddToPlaylistSheet = true },
                             onOpenQueueClick = { showQueueSheet = true },
                             onOpenSleepTimerClick = { showSleepTimerSheet = true },
+                            onArtistClick = {
+                                if (viewModel.openArtistSearch(track.artistName)) {
+                                    onOpenArtistSearch()
+                                }
+                            },
                         )
                         Spacer(modifier = Modifier.height(16.dp))
                     }
@@ -408,6 +425,7 @@ private fun NowPlayingControlsSection(
     onAddToPlaylistClick: () -> Unit,
     onOpenQueueClick: () -> Unit,
     onOpenSleepTimerClick: () -> Unit,
+    onArtistClick: () -> Unit,
 ) {
     val track = uiState.currentTrack ?: return
     TrackHeaderRow(
@@ -415,6 +433,7 @@ private fun NowPlayingControlsSection(
         artistName = track.artistName,
         isLiked = uiState.isLiked,
         onToggleLike = onToggleLike,
+        onArtistClick = onArtistClick,
     )
 
     Spacer(modifier = Modifier.height(16.dp))
@@ -811,6 +830,7 @@ private fun TrackHeaderRow(
     artistName: String,
     isLiked: Boolean,
     onToggleLike: () -> Unit,
+    onArtistClick: () -> Unit,
 ) {
     val semanticColors = LocalMoodSemanticColors.current
     Row(
@@ -828,13 +848,29 @@ private fun TrackHeaderRow(
                 maxLines = 1,
                 overflow = TextOverflow.Ellipsis,
             )
-            Text(
-                text = artistName,
-                style = MaterialTheme.typography.bodyLarge,
-                color = MoodColors.TextSecondary,
-                maxLines = 1,
-                overflow = TextOverflow.Ellipsis,
-            )
+            Row(
+                modifier = Modifier
+                    .clip(RoundedCornerShape(8.dp))
+                    .clickable(onClick = onArtistClick)
+                    .padding(vertical = 2.dp),
+                verticalAlignment = Alignment.CenterVertically,
+            ) {
+                Text(
+                    text = artistName,
+                    style = MaterialTheme.typography.bodyLarge,
+                    color = MoodColors.TextSecondary,
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis,
+                    modifier = Modifier.weight(1f, fill = false),
+                )
+                Spacer(modifier = Modifier.width(2.dp))
+                Icon(
+                    imageVector = Icons.AutoMirrored.Rounded.KeyboardArrowRight,
+                    contentDescription = "Search artist $artistName",
+                    tint = MoodColors.TextSecondary,
+                    modifier = Modifier.size(18.dp),
+                )
+            }
         }
 
         IconButton(onClick = onToggleLike) {

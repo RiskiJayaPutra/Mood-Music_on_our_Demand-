@@ -17,6 +17,7 @@ import com.mood.app.domain.repository.LyricsRepository
 import com.mood.app.domain.repository.PlayerRepository
 import com.mood.app.domain.usecase.DownloadTrackUseCase
 import com.mood.app.domain.usecase.ToggleLikeTrackUseCase
+import com.mood.app.feature.search.SearchNavigationCoordinator
 import com.mood.app.ui.components.toReadableMessage
 import dagger.hilt.android.lifecycle.HiltViewModel
 import javax.inject.Inject
@@ -99,6 +100,7 @@ class PlayerViewModel @Inject constructor(
     private val toggleLikeTrackUseCase: ToggleLikeTrackUseCase,
     private val downloadTrackUseCase: DownloadTrackUseCase,
     private val lyricsRepository: LyricsRepository,
+    private val searchNavigationCoordinator: SearchNavigationCoordinator = SearchNavigationCoordinator(),
 ) : ViewModel() {
 
     private val scrubberState = MutableStateFlow(ScrubberState())
@@ -359,6 +361,16 @@ class PlayerViewModel @Inject constructor(
     fun cancelSleepTimer() {
         playerRepository.cancelSleepTimer()
         _events.trySend("Sleep timer dibatalkan")
+    }
+
+    fun openArtistSearch(artistName: String): Boolean {
+        val (_, cleanedArtist) = LrcParser.cleanTrackQuery("", artistName)
+        val query = cleanedArtist.ifBlank { artistName.trim() }
+        if (query.isBlank() || query.equals("Unknown Artist", ignoreCase = true)) {
+            return false
+        }
+        searchNavigationCoordinator.requestSearch(query)
+        return true
     }
 
     private companion object {

@@ -1,5 +1,6 @@
 package com.mood.app.domain.repository
 
+import com.mood.app.domain.model.ArtistSummary
 import com.mood.app.domain.model.MoodCategory
 import com.mood.app.domain.model.Playlist
 import com.mood.app.domain.model.Track
@@ -25,6 +26,19 @@ interface MusicRepository {
         page: Int = 0,
         pageSize: Int = 20,
     ): Result<List<Track>>
+
+    suspend fun searchPlaylists(
+        query: String,
+        mood: MoodCategory? = null,
+        page: Int = 0,
+        pageSize: Int = 20,
+    ): Result<List<Playlist>> = Result.success(emptyList())
+
+    suspend fun searchArtists(
+        query: String,
+        page: Int = 0,
+        pageSize: Int = 20,
+    ): Result<List<ArtistSummary>> = Result.success(emptyList())
 
     suspend fun getCuratedPlaylists(
         page: Int = 0,

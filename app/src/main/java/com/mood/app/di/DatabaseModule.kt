@@ -40,6 +40,7 @@ object DatabaseModule {
         .addMigrations(
             MoodDatabase.MIGRATION_1_2,
             MoodDatabase.MIGRATION_2_3,
+            MoodDatabase.MIGRATION_3_4,
         )
         .build()
 

@@ -82,6 +82,35 @@ class LibraryRepositoryImpl @Inject constructor(
             entities.map { it.trackSnapshotJson.toTrack(json) }
         }
 
+    override fun observeRecentSearches(userId: String): Flow<List<String>> =
+        libraryDao.observeRecentSearches(userId).map { entities ->
+            entities.map { it.queryText }
+        }
+
+    override suspend fun recordRecentSearch(userId: String, query: String) {
+        val cleaned = query.trim()
+        if (cleaned.length < 2) return
+        val key = cleaned.lowercase(Locale.ROOT)
+        runCatching {
+            libraryDao.recordRecentSearchAndTrim(
+                userId = userId,
+                queryKey = key,
+                queryText = cleaned,
+                searchedAt = System.currentTimeMillis(),
+            )
+        }
+    }
+
+    override suspend fun deleteRecentSearch(userId: String, query: String) {
+        val key = query.trim().lowercase(Locale.ROOT)
+        if (key.isEmpty()) return
+        runCatching { libraryDao.deleteRecentSearch(userId, key) }
+    }
+
+    override suspend fun clearRecentSearches(userId: String) {
+        runCatching { libraryDao.clearRecentSearches(userId) }
+    }
+
     override suspend fun toggleLike(userId: String, track: Track): Result<Boolean> =
         writeMutex.withLock {
             val previousEntity = libraryDao.observeLikedTracks(userId)

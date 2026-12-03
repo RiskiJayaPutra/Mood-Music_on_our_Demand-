@@ -12,6 +12,7 @@ import com.mood.app.domain.repository.DownloadRepository
 import com.mood.app.domain.repository.LibraryRepository
 import com.mood.app.domain.repository.MusicRepository
 import com.mood.app.domain.repository.PlayerRepository
+import com.mood.app.domain.usecase.DownloadTrackBatchUseCase
 import com.mood.app.domain.usecase.DownloadTrackUseCase
 import com.mood.app.domain.usecase.ToggleLikeTrackUseCase
 import com.mood.app.ui.components.toReadableMessage
@@ -39,6 +40,7 @@ data class PlaylistDetailUiState(
     val downloadStates: Map<String, DownloadState> = emptyMap(),
     val userPlaylists: List<Playlist> = emptyList(),
     val isLoading: Boolean = true,
+    val isDownloadingAll: Boolean = false,
     val errorMessage: String? = null,
     val playlistDeleted: Boolean = false,
 )
@@ -58,6 +60,8 @@ class PlaylistDetailViewModel @Inject constructor(
     private val playerRepository: PlayerRepository,
     private val toggleLikeTrackUseCase: ToggleLikeTrackUseCase,
     private val downloadTrackUseCase: DownloadTrackUseCase,
+    private val downloadTrackBatchUseCase: DownloadTrackBatchUseCase =
+        DownloadTrackBatchUseCase(authRepository, downloadTrackUseCase),
 ) : ViewModel() {
 
     private val playlistId: String = checkNotNull(savedStateHandle["playlistId"]) {
@@ -278,6 +282,28 @@ class PlaylistDetailViewModel @Inject constructor(
                         onFailure = { _events.trySend(it.toReadableMessage()) },
                     )
                 }
+            }
+        }
+    }
+
+    fun downloadAll() {
+        val tracks = _uiState.value.playlist?.tracks.orEmpty()
+        if (tracks.isEmpty() || _uiState.value.isDownloadingAll) return
+        viewModelScope.launch {
+            _uiState.update { it.copy(isDownloadingAll = true) }
+            try {
+                val result = downloadTrackBatchUseCase(tracks, _uiState.value.downloadStates)
+                val message = when {
+                    result.requiresSignIn -> "Silakan login untuk mengunduh playlist."
+                    result.enqueuedCount > 0 -> "Mengunduh ${result.enqueuedCount} lagu dari playlist"
+                    result.alreadyDownloadedOrActiveCount > 0 && result.failedCount == 0 ->
+                        "Semua lagu sudah diunduh atau sedang diproses"
+                    result.failedCount > 0 -> "Sebagian unduhan gagal dijadwalkan"
+                    else -> "Tidak ada lagu yang bisa diunduh"
+                }
+                _events.trySend(message)
+            } finally {
+                _uiState.update { it.copy(isDownloadingAll = false) }
             }
         }
     }

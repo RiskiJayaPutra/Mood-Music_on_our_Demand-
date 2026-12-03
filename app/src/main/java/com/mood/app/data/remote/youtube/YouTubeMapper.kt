@@ -1,5 +1,6 @@
 package com.mood.app.data.remote.youtube
 
+import com.mood.app.domain.model.ArtistSummary
 import com.mood.app.domain.model.Playlist
 import com.mood.app.domain.model.PlaylistSource
 import com.mood.app.domain.model.Track
@@ -8,6 +9,7 @@ import java.net.URLDecoder
 import java.nio.charset.StandardCharsets
 import org.schabi.newpipe.extractor.Image
 import org.schabi.newpipe.extractor.MediaFormat
+import org.schabi.newpipe.extractor.channel.ChannelInfoItem
 import org.schabi.newpipe.extractor.playlist.PlaylistInfo
 import org.schabi.newpipe.extractor.playlist.PlaylistInfoItem
 import org.schabi.newpipe.extractor.stream.AudioStream
@@ -147,6 +149,30 @@ object YouTubeMapper {
             tracks = tracks,
             trackCount = tracks.size.coerceAtLeast(info.streamCount.toInt().coerceAtLeast(0)),
         )
+    }
+
+    fun toArtistSummary(item: ChannelInfoItem): ArtistSummary? {
+        val name = item.name.trim()
+        if (name.isBlank()) return null
+        val id = item.url.trim().ifBlank { name }
+        val subscribers = item.subscriberCount
+        val subtitle = when {
+            subscribers > 0L -> "${formatCompactCount(subscribers)} subscribers"
+            !item.description.isNullOrBlank() -> item.description.trim()
+            else -> "Artist"
+        }
+        return ArtistSummary(
+            id = id,
+            name = name,
+            subtitle = subtitle,
+            artworkUrl = selectBestThumbnailUrl(item.thumbnails).ifBlank { null },
+        )
+    }
+
+    private fun formatCompactCount(value: Long): String = when {
+        value >= 1_000_000L -> String.format(java.util.Locale.US, "%.1fM", value / 1_000_000.0)
+        value >= 1_000L -> String.format(java.util.Locale.US, "%.1fK", value / 1_000.0)
+        else -> value.toString()
     }
 
     private fun parseQueryParam(rawQuery: String?, key: String): String? {

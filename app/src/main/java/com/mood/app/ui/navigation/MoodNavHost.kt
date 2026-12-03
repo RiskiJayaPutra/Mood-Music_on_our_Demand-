@@ -80,6 +80,14 @@ fun MoodNavHost(
         composable<MoodRoute.Search> {
             SearchScreen(
                 contentPadding = innerPadding,
+                onPlaylistClick = { playlistId, source ->
+                    navController.navigate(
+                        MoodRoute.PlaylistDetail(
+                            playlistId = playlistId,
+                            source = source.name,
+                        ),
+                    )
+                },
                 onShowMessage = showSnackbar,
             )
         }

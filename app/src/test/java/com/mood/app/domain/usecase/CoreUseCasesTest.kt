@@ -1,6 +1,7 @@
 package com.mood.app.domain.usecase
 
 import com.mood.app.domain.model.AppError
+import com.mood.app.domain.model.DownloadState
 import com.mood.app.domain.model.MoodCategory
 import com.mood.app.domain.model.Track
 import com.mood.app.domain.model.UserProfile
@@ -153,6 +154,44 @@ class CoreUseCasesTest {
 
         assertEquals(Result.success(true), result)
         coVerify(exactly = 1) { libraryRepository.toggleLike("user-42", track) }
+    }
+
+    @Test
+    fun downloadTrackBatchUseCase_skipsActiveCompletedAndIneligibleAndEnqueuesPending() = runTest {
+        val batchUseCase = DownloadTrackBatchUseCase(authRepository, downloadTrackUseCase)
+        val completed = sampleTrack(id = "t-done")
+        val queued = sampleTrack(id = "t-queued")
+        val pendingA = sampleTrack(id = "t-pending-a")
+        val pendingB = sampleTrack(id = "t-pending-b")
+        val ineligible = sampleTrack(id = "t-locked", downloadUrl = null, isDownloadAllowed = false)
+
+        // Unauthenticated guard
+        currentUserFlow.value = null
+        val unauthResult = batchUseCase(
+            tracks = listOf(pendingA),
+            existingDownloadStates = emptyMap(),
+        )
+        assertTrue(unauthResult.requiresSignIn)
+        assertEquals(0, unauthResult.enqueuedCount)
+
+        currentUserFlow.value = UserProfile(uid = "user-42", email = "u@mood.app", displayName = "User")
+        coEvery { downloadRepository.enqueueDownload("user-42", any()) } returns Result.success(Unit)
+
+        val result = batchUseCase(
+            tracks = listOf(completed, queued, pendingA, pendingA, pendingB, ineligible),
+            existingDownloadStates = mapOf(
+                "t-done" to DownloadState.Completed,
+                "t-queued" to DownloadState.Queued(),
+                "t-pending-b" to DownloadState.Failed("retry"),
+            ),
+        )
+
+        assertEquals(2, result.enqueuedCount)
+        assertEquals(2, result.alreadyDownloadedOrActiveCount)
+        assertEquals(1, result.ineligibleCount)
+        assertEquals(0, result.failedCount)
+        coVerify(exactly = 1) { downloadRepository.enqueueDownload("user-42", pendingA) }
+        coVerify(exactly = 1) { downloadRepository.enqueueDownload("user-42", pendingB) }
     }
 
     private fun sampleTrack(

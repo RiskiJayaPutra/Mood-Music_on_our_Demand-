@@ -2,13 +2,16 @@ package com.mood.app.feature.search
 
 import androidx.lifecycle.ViewModel
 import androidx.lifecycle.viewModelScope
+import com.mood.app.domain.model.ArtistSummary
 import com.mood.app.domain.model.DownloadState
 import com.mood.app.domain.model.MoodCategory
 import com.mood.app.domain.model.Playlist
+import com.mood.app.domain.model.SearchFilterType
 import com.mood.app.domain.model.Track
 import com.mood.app.domain.repository.AuthRepository
 import com.mood.app.domain.repository.DownloadRepository
 import com.mood.app.domain.repository.LibraryRepository
+import com.mood.app.domain.repository.MusicRepository
 import com.mood.app.domain.repository.PlayerRepository
 import com.mood.app.domain.usecase.DownloadTrackUseCase
 import com.mood.app.domain.usecase.SearchTracksUseCase
@@ -41,7 +44,11 @@ import kotlinx.coroutines.launch
 data class SearchUiState(
     val query: String = "",
     val selectedMood: MoodCategory? = null,
+    val selectedFilter: SearchFilterType = SearchFilterType.SONGS,
     val results: List<Track> = emptyList(),
+    val playlistResults: List<Playlist> = emptyList(),
+    val artistResults: List<ArtistSummary> = emptyList(),
+    val recentSearches: List<String> = emptyList(),
     val likedTrackIds: Set<String> = emptySet(),
     val downloadStates: Map<String, DownloadState> = emptyMap(),
     val userPlaylists: List<Playlist> = emptyList(),
@@ -50,29 +57,68 @@ data class SearchUiState(
     val hasMore: Boolean = false,
     val hasSearched: Boolean = false,
     val errorMessage: String? = null,
+) {
+    val hasAnyResultsForActiveFilter: Boolean
+        get() = when (selectedFilter) {
+            SearchFilterType.SONGS -> results.isNotEmpty()
+            SearchFilterType.PLAYLISTS -> playlistResults.isNotEmpty()
+            SearchFilterType.ARTISTS -> artistResults.isNotEmpty()
+        }
+}
+
+private data class SearchQueryTuple(
+    val query: String,
+    val mood: MoodCategory?,
+    val filter: SearchFilterType,
+    val retry: Int,
 )
 
 private sealed interface SearchDispatch {
     data object Cleared : SearchDispatch
-    data object Loading : SearchDispatch
-    data class Loaded(val result: Result<List<Track>>) : SearchDispatch
+    data class Loading(val filter: SearchFilterType) : SearchDispatch
+    data class TracksLoaded(val result: Result<List<Track>>) : SearchDispatch
+    data class PlaylistsLoaded(val result: Result<List<Playlist>>) : SearchDispatch
+    data class ArtistsLoaded(val result: Result<List<ArtistSummary>>) : SearchDispatch
 }
 
-/** Handles 400ms debounced track search and optional mood filtering. */
+/** Handles debounced multi-filter search (Songs, Playlists, Artists) and per-user recent search history. */
 @OptIn(FlowPreview::class, ExperimentalCoroutinesApi::class)
 @HiltViewModel
 class SearchViewModel @Inject constructor(
     private val searchTracksUseCase: SearchTracksUseCase,
+    private val musicRepository: MusicRepository?,
     private val authRepository: AuthRepository,
     private val libraryRepository: LibraryRepository,
     private val downloadRepository: DownloadRepository,
     private val playerRepository: PlayerRepository,
     private val toggleLikeTrackUseCase: ToggleLikeTrackUseCase,
     private val downloadTrackUseCase: DownloadTrackUseCase,
+    private val searchNavigationCoordinator: SearchNavigationCoordinator?,
 ) : ViewModel() {
+
+    constructor(
+        searchTracksUseCase: SearchTracksUseCase,
+        authRepository: AuthRepository,
+        libraryRepository: LibraryRepository,
+        downloadRepository: DownloadRepository,
+        playerRepository: PlayerRepository,
+        toggleLikeTrackUseCase: ToggleLikeTrackUseCase,
+        downloadTrackUseCase: DownloadTrackUseCase,
+    ) : this(
+        searchTracksUseCase = searchTracksUseCase,
+        musicRepository = null,
+        authRepository = authRepository,
+        libraryRepository = libraryRepository,
+        downloadRepository = downloadRepository,
+        playerRepository = playerRepository,
+        toggleLikeTrackUseCase = toggleLikeTrackUseCase,
+        downloadTrackUseCase = downloadTrackUseCase,
+        searchNavigationCoordinator = null,
+    )
 
     private val _query = MutableStateFlow("")
     private val _selectedMood = MutableStateFlow<MoodCategory?>(null)
+    private val _selectedFilter = MutableStateFlow(SearchFilterType.SONGS)
     private val _retryTrigger = MutableStateFlow(0)
 
     private val _uiState = MutableStateFlow(SearchUiState())
@@ -83,33 +129,62 @@ class SearchViewModel @Inject constructor(
 
     private var currentPage = 0
     private var loadMoreJob: Job? = null
+    private var skipNextDebounce: Boolean = false
 
     init {
         observeUserScopedState()
         observeSearchPipeline()
+        observeExternalSearchRequests()
     }
+
+    private fun observeExternalSearchRequests() {
+        searchNavigationCoordinator?.pendingQuery
+            ?.onEach { pending ->
+                if (!pending.isNullOrBlank()) {
+                    val consumed = searchNavigationCoordinator.consumePendingQuery()
+                    if (!consumed.isNullOrBlank()) {
+                        selectRecentSearch(consumed)
+                    }
+                }
+            }
+            ?.launchIn(viewModelScope)
+    }
+
+    private data class UserSearchScopeSnapshot(
+        val likedIds: Set<String> = emptySet(),
+        val downloads: Map<String, DownloadState> = emptyMap(),
+        val playlists: List<Playlist> = emptyList(),
+        val recentSearches: List<String> = emptyList(),
+    )
 
     private fun observeUserScopedState() {
         authRepository.currentUser
             .flatMapLatest { user ->
                 if (user == null) {
-                    flowOf(Triple(emptySet(), emptyMap(), emptyList()))
+                    flowOf(UserSearchScopeSnapshot())
                 } else {
                     combine(
                         libraryRepository.observeLikedTrackIds(user.uid),
                         downloadRepository.observeDownloadStates(user.uid),
                         libraryRepository.observePlaylists(user.uid),
-                    ) { likedIds, downloads, playlists ->
-                        Triple(likedIds, downloads, playlists)
+                        libraryRepository.observeRecentSearches(user.uid),
+                    ) { likedIds, downloads, playlists, recent ->
+                        UserSearchScopeSnapshot(
+                            likedIds = likedIds,
+                            downloads = downloads,
+                            playlists = playlists,
+                            recentSearches = recent,
+                        )
                     }
                 }
             }
-            .onEach { (likedIds, downloads, playlists) ->
+            .onEach { snapshot ->
                 _uiState.update {
                     it.copy(
-                        likedTrackIds = likedIds,
-                        downloadStates = downloads,
-                        userPlaylists = playlists,
+                        likedTrackIds = snapshot.likedIds,
+                        downloadStates = snapshot.downloads,
+                        userPlaylists = snapshot.playlists,
+                        recentSearches = snapshot.recentSearches,
                     )
                 }
             }
@@ -117,31 +192,64 @@ class SearchViewModel @Inject constructor(
     }
 
     private fun observeSearchPipeline() {
-        combine(_query, _selectedMood, _retryTrigger) { query, mood, retry ->
-            Triple(query, mood, retry)
+        combine(_query, _selectedMood, _selectedFilter, _retryTrigger) { query, mood, filter, retry ->
+            SearchQueryTuple(query, mood, filter, retry)
         }
             .drop(1)
-            .debounce { (query, mood, _) ->
-                if (query.isBlank() && mood == null) 0L else DEBOUNCE_MILLIS
+            .debounce { tuple ->
+                when {
+                    skipNextDebounce -> {
+                        skipNextDebounce = false
+                        0L
+                    }
+                    tuple.query.isBlank() && tuple.mood == null -> 0L
+                    else -> DEBOUNCE_MILLIS
+                }
             }
-            .map { (query, mood, retry) -> Triple(query.trim(), mood, retry) }
+            .map { tuple -> tuple.copy(query = tuple.query.trim()) }
             .distinctUntilChanged()
-            .flatMapLatest { (trimmedQuery, mood, _) ->
+            .flatMapLatest { tuple ->
                 loadMoreJob?.cancel()
                 loadMoreJob = null
-                if (trimmedQuery.isEmpty() && mood == null) {
+                if (tuple.query.isEmpty() && tuple.mood == null) {
                     flowOf<SearchDispatch>(SearchDispatch.Cleared)
                 } else {
                     flow<SearchDispatch> {
                         currentPage = 0
-                        emit(SearchDispatch.Loading)
-                        val result = searchTracksUseCase(
-                            query = trimmedQuery,
-                            mood = mood,
-                            page = 0,
-                            pageSize = PAGE_SIZE,
-                        )
-                        emit(SearchDispatch.Loaded(result))
+                        emit(SearchDispatch.Loading(tuple.filter))
+                        when (tuple.filter) {
+                            SearchFilterType.SONGS -> {
+                                val result = searchTracksUseCase(
+                                    query = tuple.query,
+                                    mood = tuple.mood,
+                                    page = 0,
+                                    pageSize = PAGE_SIZE,
+                                )
+                                emit(SearchDispatch.TracksLoaded(result))
+                            }
+                            SearchFilterType.PLAYLISTS -> {
+                                val result = musicRepository?.searchPlaylists(
+                                    query = tuple.query,
+                                    mood = tuple.mood,
+                                    page = 0,
+                                    pageSize = PAGE_SIZE,
+                                ) ?: Result.success(emptyList())
+                                emit(SearchDispatch.PlaylistsLoaded(result))
+                            }
+                            SearchFilterType.ARTISTS -> {
+                                val effectiveQuery = tuple.query.ifBlank { tuple.mood?.label.orEmpty() }
+                                val result = if (effectiveQuery.isBlank()) {
+                                    Result.success(emptyList())
+                                } else {
+                                    musicRepository?.searchArtists(
+                                        query = effectiveQuery,
+                                        page = 0,
+                                        pageSize = PAGE_SIZE,
+                                    ) ?: Result.success(emptyList())
+                                }
+                                emit(SearchDispatch.ArtistsLoaded(result))
+                            }
+                        }
                     }
                 }
             }
@@ -152,6 +260,8 @@ class SearchViewModel @Inject constructor(
                         _uiState.update {
                             it.copy(
                                 results = emptyList(),
+                                playlistResults = emptyList(),
+                                artistResults = emptyList(),
                                 isLoading = false,
                                 isLoadingMore = false,
                                 hasMore = false,
@@ -160,7 +270,7 @@ class SearchViewModel @Inject constructor(
                             )
                         }
                     }
-                    SearchDispatch.Loading -> {
+                    is SearchDispatch.Loading -> {
                         _uiState.update {
                             it.copy(
                                 isLoading = true,
@@ -169,7 +279,7 @@ class SearchViewModel @Inject constructor(
                             )
                         }
                     }
-                    is SearchDispatch.Loaded -> {
+                    is SearchDispatch.TracksLoaded -> {
                         dispatch.result.fold(
                             onSuccess = { tracks ->
                                 _uiState.update {
@@ -195,6 +305,58 @@ class SearchViewModel @Inject constructor(
                             },
                         )
                     }
+                    is SearchDispatch.PlaylistsLoaded -> {
+                        dispatch.result.fold(
+                            onSuccess = { playlists ->
+                                _uiState.update {
+                                    it.copy(
+                                        playlistResults = playlists,
+                                        isLoading = false,
+                                        hasMore = playlists.size >= PAGE_SIZE,
+                                        hasSearched = true,
+                                        errorMessage = null,
+                                    )
+                                }
+                            },
+                            onFailure = { error ->
+                                _uiState.update {
+                                    it.copy(
+                                        playlistResults = emptyList(),
+                                        isLoading = false,
+                                        hasMore = false,
+                                        hasSearched = true,
+                                        errorMessage = error.toReadableMessage(),
+                                    )
+                                }
+                            },
+                        )
+                    }
+                    is SearchDispatch.ArtistsLoaded -> {
+                        dispatch.result.fold(
+                            onSuccess = { artists ->
+                                _uiState.update {
+                                    it.copy(
+                                        artistResults = artists,
+                                        isLoading = false,
+                                        hasMore = artists.size >= PAGE_SIZE,
+                                        hasSearched = true,
+                                        errorMessage = null,
+                                    )
+                                }
+                            },
+                            onFailure = { error ->
+                                _uiState.update {
+                                    it.copy(
+                                        artistResults = emptyList(),
+                                        isLoading = false,
+                                        hasMore = false,
+                                        hasSearched = true,
+                                        errorMessage = error.toReadableMessage(),
+                                    )
+                                }
+                            },
+                        )
+                    }
                 }
             }
             .launchIn(viewModelScope)
@@ -210,6 +372,8 @@ class SearchViewModel @Inject constructor(
                 state.copy(
                     query = query,
                     results = emptyList(),
+                    playlistResults = emptyList(),
+                    artistResults = emptyList(),
                     isLoading = false,
                     isLoadingMore = false,
                     hasMore = false,
@@ -219,6 +383,86 @@ class SearchViewModel @Inject constructor(
             } else {
                 state.copy(query = query, isLoadingMore = false, errorMessage = null)
             }
+        }
+    }
+
+    fun submitQuery() {
+        val trimmed = _query.value.trim()
+        if (trimmed.isEmpty() && _selectedMood.value == null) return
+        if (trimmed.length >= 2) {
+            recordSearchQueryAsync(trimmed)
+        }
+        skipNextDebounce = true
+        _retryTrigger.update { it + 1 }
+    }
+
+    fun selectRecentSearch(query: String) {
+        val trimmed = query.trim()
+        if (trimmed.isEmpty()) return
+        loadMoreJob?.cancel()
+        loadMoreJob = null
+        skipNextDebounce = true
+        _selectedMood.value = null
+        _selectedFilter.value = SearchFilterType.SONGS
+        _query.value = trimmed
+        _uiState.update {
+            it.copy(
+                query = trimmed,
+                selectedMood = null,
+                selectedFilter = SearchFilterType.SONGS,
+                isLoadingMore = false,
+                errorMessage = null,
+            )
+        }
+        recordSearchQueryAsync(trimmed)
+        _retryTrigger.update { it + 1 }
+    }
+
+    fun selectArtistResult(artist: ArtistSummary) {
+        selectRecentSearch(artist.name)
+    }
+
+    fun recordCurrentQueryIfPresent() {
+        val trimmed = _uiState.value.query.trim()
+        if (trimmed.length >= 2) {
+            recordSearchQueryAsync(trimmed)
+        }
+    }
+
+    fun deleteRecentSearch(query: String) {
+        val uid = authRepository.currentUser.value?.uid ?: return
+        viewModelScope.launch {
+            libraryRepository.deleteRecentSearch(uid, query)
+        }
+    }
+
+    fun clearRecentSearches() {
+        val uid = authRepository.currentUser.value?.uid ?: return
+        viewModelScope.launch {
+            libraryRepository.clearRecentSearches(uid)
+        }
+    }
+
+    private fun recordSearchQueryAsync(query: String) {
+        val uid = authRepository.currentUser.value?.uid ?: return
+        viewModelScope.launch {
+            libraryRepository.recordRecentSearch(uid, query)
+        }
+    }
+
+    fun onFilterSelected(filter: SearchFilterType) {
+        if (_selectedFilter.value == filter) return
+        loadMoreJob?.cancel()
+        loadMoreJob = null
+        skipNextDebounce = true
+        _selectedFilter.value = filter
+        _uiState.update { state ->
+            state.copy(
+                selectedFilter = filter,
+                isLoadingMore = false,
+                hasMore = false,
+                errorMessage = null,
+            )
         }
     }
 
@@ -233,6 +477,8 @@ class SearchViewModel @Inject constructor(
                 state.copy(
                     selectedMood = null,
                     results = emptyList(),
+                    playlistResults = emptyList(),
+                    artistResults = emptyList(),
                     isLoading = false,
                     isLoadingMore = false,
                     hasMore = false,
@@ -248,6 +494,7 @@ class SearchViewModel @Inject constructor(
     fun retry() {
         loadMoreJob?.cancel()
         loadMoreJob = null
+        skipNextDebounce = true
         _retryTrigger.update { it + 1 }
     }
 
@@ -259,46 +506,132 @@ class SearchViewModel @Inject constructor(
 
         val requestedQuery = trimmedQuery
         val requestedMood = current.selectedMood
+        val requestedFilter = current.selectedFilter
         val nextPage = currentPage + 1
         loadMoreJob?.cancel()
         loadMoreJob = viewModelScope.launch {
             _uiState.update { it.copy(isLoadingMore = true) }
-            searchTracksUseCase(
-                query = requestedQuery,
-                mood = requestedMood,
-                page = nextPage,
-                pageSize = PAGE_SIZE,
-            ).fold(
-                onSuccess = { moreTracks ->
-                    if (_uiState.value.query.trim() != requestedQuery ||
-                        _uiState.value.selectedMood != requestedMood
-                    ) {
-                        return@launch
+            when (requestedFilter) {
+                SearchFilterType.SONGS -> {
+                    searchTracksUseCase(
+                        query = requestedQuery,
+                        mood = requestedMood,
+                        page = nextPage,
+                        pageSize = PAGE_SIZE,
+                    ).fold(
+                        onSuccess = { moreTracks ->
+                            if (_uiState.value.query.trim() != requestedQuery ||
+                                _uiState.value.selectedMood != requestedMood ||
+                                _uiState.value.selectedFilter != requestedFilter
+                            ) {
+                                return@launch
+                            }
+                            currentPage = nextPage
+                            val merged = (_uiState.value.results + moreTracks).distinctBy { it.id }
+                            _uiState.update {
+                                it.copy(
+                                    results = merged,
+                                    isLoadingMore = false,
+                                    hasMore = moreTracks.size >= PAGE_SIZE,
+                                )
+                            }
+                        },
+                        onFailure = { error ->
+                            if (_uiState.value.query.trim() != requestedQuery ||
+                                _uiState.value.selectedMood != requestedMood ||
+                                _uiState.value.selectedFilter != requestedFilter
+                            ) {
+                                return@launch
+                            }
+                            _uiState.update { it.copy(isLoadingMore = false) }
+                            _events.trySend(error.toReadableMessage())
+                        },
+                    )
+                }
+                SearchFilterType.PLAYLISTS -> {
+                    val result = musicRepository?.searchPlaylists(
+                        query = requestedQuery,
+                        mood = requestedMood,
+                        page = nextPage,
+                        pageSize = PAGE_SIZE,
+                    ) ?: Result.success(emptyList())
+                    result.fold(
+                        onSuccess = { morePlaylists ->
+                            if (_uiState.value.query.trim() != requestedQuery ||
+                                _uiState.value.selectedMood != requestedMood ||
+                                _uiState.value.selectedFilter != requestedFilter
+                            ) {
+                                return@launch
+                            }
+                            currentPage = nextPage
+                            val merged = (_uiState.value.playlistResults + morePlaylists).distinctBy { it.id }
+                            _uiState.update {
+                                it.copy(
+                                    playlistResults = merged,
+                                    isLoadingMore = false,
+                                    hasMore = morePlaylists.size >= PAGE_SIZE,
+                                )
+                            }
+                        },
+                        onFailure = { error ->
+                            if (_uiState.value.query.trim() != requestedQuery ||
+                                _uiState.value.selectedMood != requestedMood ||
+                                _uiState.value.selectedFilter != requestedFilter
+                            ) {
+                                return@launch
+                            }
+                            _uiState.update { it.copy(isLoadingMore = false) }
+                            _events.trySend(error.toReadableMessage())
+                        },
+                    )
+                }
+                SearchFilterType.ARTISTS -> {
+                    val effectiveQuery = requestedQuery.ifBlank { requestedMood?.label.orEmpty() }
+                    val result = if (effectiveQuery.isBlank()) {
+                        Result.success(emptyList())
+                    } else {
+                        musicRepository?.searchArtists(
+                            query = effectiveQuery,
+                            page = nextPage,
+                            pageSize = PAGE_SIZE,
+                        ) ?: Result.success(emptyList())
                     }
-                    currentPage = nextPage
-                    val merged = (_uiState.value.results + moreTracks).distinctBy { it.id }
-                    _uiState.update {
-                        it.copy(
-                            results = merged,
-                            isLoadingMore = false,
-                            hasMore = moreTracks.size >= PAGE_SIZE,
-                        )
-                    }
-                },
-                onFailure = { error ->
-                    if (_uiState.value.query.trim() != requestedQuery ||
-                        _uiState.value.selectedMood != requestedMood
-                    ) {
-                        return@launch
-                    }
-                    _uiState.update { it.copy(isLoadingMore = false) }
-                    _events.trySend(error.toReadableMessage())
-                },
-            )
+                    result.fold(
+                        onSuccess = { moreArtists ->
+                            if (_uiState.value.query.trim() != requestedQuery ||
+                                _uiState.value.selectedMood != requestedMood ||
+                                _uiState.value.selectedFilter != requestedFilter
+                            ) {
+                                return@launch
+                            }
+                            currentPage = nextPage
+                            val merged = (_uiState.value.artistResults + moreArtists).distinctBy { it.id }
+                            _uiState.update {
+                                it.copy(
+                                    artistResults = merged,
+                                    isLoadingMore = false,
+                                    hasMore = moreArtists.size >= PAGE_SIZE,
+                                )
+                            }
+                        },
+                        onFailure = { error ->
+                            if (_uiState.value.query.trim() != requestedQuery ||
+                                _uiState.value.selectedMood != requestedMood ||
+                                _uiState.value.selectedFilter != requestedFilter
+                            ) {
+                                return@launch
+                            }
+                            _uiState.update { it.copy(isLoadingMore = false) }
+                            _events.trySend(error.toReadableMessage())
+                        },
+                    )
+                }
+            }
         }
     }
 
     fun playTrack(track: Track) {
+        recordCurrentQueryIfPresent()
         val state = _uiState.value
         // When playing a specific search query hit, seed a 1-track queue so Spotify-style Up Next
         // fills related songs rather than playing duplicate uploads/covers from the search page.

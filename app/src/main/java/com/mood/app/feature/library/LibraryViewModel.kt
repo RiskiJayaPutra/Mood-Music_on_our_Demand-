@@ -9,6 +9,7 @@ import com.mood.app.domain.repository.AuthRepository
 import com.mood.app.domain.repository.DownloadRepository
 import com.mood.app.domain.repository.LibraryRepository
 import com.mood.app.domain.repository.PlayerRepository
+import com.mood.app.domain.usecase.DownloadTrackBatchUseCase
 import com.mood.app.domain.usecase.DownloadTrackUseCase
 import com.mood.app.domain.usecase.ToggleLikeTrackUseCase
 import com.mood.app.ui.components.toReadableMessage
@@ -44,6 +45,7 @@ data class LibraryUiState(
     val playlists: List<Playlist> = emptyList(),
     val downloadedTracks: List<Track> = emptyList(),
     val downloadStates: Map<String, DownloadState> = emptyMap(),
+    val isDownloadingAllLiked: Boolean = false,
     val isLoading: Boolean = false,
     val errorMessage: String? = null,
 )
@@ -68,6 +70,8 @@ class LibraryViewModel @Inject constructor(
     private val playerRepository: PlayerRepository,
     private val toggleLikeTrackUseCase: ToggleLikeTrackUseCase,
     private val downloadTrackUseCase: DownloadTrackUseCase,
+    private val downloadTrackBatchUseCase: DownloadTrackBatchUseCase =
+        DownloadTrackBatchUseCase(authRepository, downloadTrackUseCase),
 ) : ViewModel() {
 
     private val _uiState = MutableStateFlow(LibraryUiState(isLoading = true))
@@ -214,6 +218,28 @@ class LibraryViewModel @Inject constructor(
                         onFailure = { _events.trySend(it.toReadableMessage()) },
                     )
                 }
+            }
+        }
+    }
+
+    fun downloadAllLiked() {
+        val tracks = _uiState.value.likedTracks
+        if (tracks.isEmpty() || _uiState.value.isDownloadingAllLiked) return
+        viewModelScope.launch {
+            _uiState.update { it.copy(isDownloadingAllLiked = true) }
+            try {
+                val result = downloadTrackBatchUseCase(tracks, _uiState.value.downloadStates)
+                val message = when {
+                    result.requiresSignIn -> "Silakan login untuk mengunduh Liked Songs."
+                    result.enqueuedCount > 0 -> "Mengunduh ${result.enqueuedCount} lagu favorit"
+                    result.alreadyDownloadedOrActiveCount > 0 && result.failedCount == 0 ->
+                        "Semua lagu favorit sudah tersimpan offline"
+                    result.failedCount > 0 -> "Sebagian unduhan gagal dijadwalkan"
+                    else -> "Tidak ada lagu yang bisa diunduh"
+                }
+                _events.trySend(message)
+            } finally {
+                _uiState.update { it.copy(isDownloadingAllLiked = false) }
             }
         }
     }

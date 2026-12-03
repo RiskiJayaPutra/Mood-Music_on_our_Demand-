@@ -113,4 +113,41 @@ interface LibraryDao {
             ),
         )
     }
+
+    @Query("SELECT * FROM recent_searches WHERE userId = :userId ORDER BY searchedAt DESC LIMIT :limit")
+    fun observeRecentSearches(userId: String, limit: Int = 15): Flow<List<RecentSearchEntity>>
+
+    @Upsert
+    suspend fun upsertRecentSearch(entity: RecentSearchEntity)
+
+    @Query(
+        "DELETE FROM recent_searches WHERE userId = :userId AND queryKey NOT IN " +
+            "(SELECT queryKey FROM recent_searches WHERE userId = :userId ORDER BY searchedAt DESC LIMIT :limit)",
+    )
+    suspend fun trimRecentSearches(userId: String, limit: Int = 15)
+
+    @Transaction
+    suspend fun recordRecentSearchAndTrim(
+        userId: String,
+        queryKey: String,
+        queryText: String,
+        searchedAt: Long,
+        limit: Int = 15,
+    ) {
+        upsertRecentSearch(
+            RecentSearchEntity(
+                userId = userId,
+                queryKey = queryKey,
+                queryText = queryText,
+                searchedAt = searchedAt,
+            ),
+        )
+        trimRecentSearches(userId = userId, limit = limit)
+    }
+
+    @Query("DELETE FROM recent_searches WHERE userId = :userId AND queryKey = :queryKey")
+    suspend fun deleteRecentSearch(userId: String, queryKey: String)
+
+    @Query("DELETE FROM recent_searches WHERE userId = :userId")
+    suspend fun clearRecentSearches(userId: String)
 }

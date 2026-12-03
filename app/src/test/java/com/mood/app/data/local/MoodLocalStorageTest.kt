@@ -378,6 +378,46 @@ class MoodLocalStorageTest {
         assertEquals(updated, lyricsDao.getLyrics("yt_1"))
     }
 
+    @Test
+    fun libraryDao_recentSearchesDedupesTrimsToCapAndSupportsDeleteAndClear() = runTest {
+        for (i in 1..18) {
+            libraryDao.recordRecentSearchAndTrim(
+                userId = "user-a",
+                queryKey = "query $i",
+                queryText = "Query $i",
+                searchedAt = i * 1_000L,
+                limit = 15,
+            )
+        }
+        // Duplicate with different case updates timestamp cleanly without extra row
+        libraryDao.recordRecentSearchAndTrim(
+            userId = "user-a",
+            queryKey = "query 1",
+            queryText = "Query 1 Updated",
+            searchedAt = 25_000L,
+            limit = 15,
+        )
+        libraryDao.recordRecentSearchAndTrim(
+            userId = "user-b",
+            queryKey = "other",
+            queryText = "Other",
+            searchedAt = 1_000L,
+            limit = 15,
+        )
+
+        val recentA = libraryDao.observeRecentSearches("user-a").first()
+        assertEquals(15, recentA.size)
+        assertEquals("Query 1 Updated", recentA.first().queryText)
+        assertFalse(recentA.any { it.queryKey == "query 2" })
+
+        libraryDao.deleteRecentSearch("user-a", "query 18")
+        assertEquals(14, libraryDao.observeRecentSearches("user-a").first().size)
+
+        libraryDao.clearRecentSearches("user-a")
+        assertTrue(libraryDao.observeRecentSearches("user-a").first().isEmpty())
+        assertEquals(1, libraryDao.observeRecentSearches("user-b").first().size)
+    }
+
     private fun sampleTrack(id: String, title: String) = Track(
         id = id,
         title = title,

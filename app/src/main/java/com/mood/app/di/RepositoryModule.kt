@@ -15,6 +15,7 @@ import com.mood.app.domain.repository.LibraryRepository
 import com.mood.app.domain.repository.LyricsRepository
 import com.mood.app.domain.repository.MusicRepository
 import com.mood.app.domain.repository.SettingsRepository
+import com.mood.app.domain.usecase.DownloadTrackBatchUseCase
 import com.mood.app.domain.usecase.DownloadTrackUseCase
 import com.mood.app.domain.usecase.GetTracksByMoodUseCase
 import com.mood.app.domain.usecase.SearchTracksUseCase
@@ -83,5 +84,11 @@ abstract class RepositoryModule {
             authRepository: AuthRepository,
             downloadRepository: DownloadRepository,
         ): DownloadTrackUseCase = DownloadTrackUseCase(authRepository, downloadRepository)
+
+        @Provides
+        fun provideDownloadTrackBatchUseCase(
+            authRepository: AuthRepository,
+            downloadTrackUseCase: DownloadTrackUseCase,
+        ): DownloadTrackBatchUseCase = DownloadTrackBatchUseCase(authRepository, downloadTrackUseCase)
     }
 }

@@ -178,6 +178,10 @@ private fun AuthGate(
                             viewModel = playerViewModel,
                             contentPadding = contentPadding,
                             onBack = onBack,
+                            onOpenArtistSearch = {
+                                navController.popBackStack()
+                                navController.navigateToBottomTab(MoodRoute.Search)
+                            },
                         )
                     },
                 )

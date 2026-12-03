@@ -76,6 +76,17 @@ data class CachedLyricsEntity(
     val fetchedAt: Long,
 )
 
+@Entity(
+    tableName = "recent_searches",
+    primaryKeys = ["userId", "queryKey"],
+)
+data class RecentSearchEntity(
+    val userId: String,
+    val queryKey: String,
+    val queryText: String,
+    val searchedAt: Long,
+)
+
 /**
  * Serializable snapshot of [Track] stored inside Room JSON columns for offline rendering.
  */

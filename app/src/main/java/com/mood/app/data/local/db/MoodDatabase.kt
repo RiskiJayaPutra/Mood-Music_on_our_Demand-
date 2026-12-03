@@ -16,8 +16,9 @@ import androidx.sqlite.db.SupportSQLiteDatabase
         UserDownloadEntity::class,
         TrackAffinityEntity::class,
         CachedLyricsEntity::class,
+        RecentSearchEntity::class,
     ],
-    version = 3,
+    version = 4,
     exportSchema = false,
 )
 abstract class MoodDatabase : RoomDatabase() {
@@ -59,6 +60,22 @@ abstract class MoodDatabase : RoomDatabase() {
                         `isInstrumental` INTEGER NOT NULL,
                         `fetchedAt` INTEGER NOT NULL,
                         PRIMARY KEY(`trackId`)
+                    )
+                    """.trimIndent(),
+                )
+            }
+        }
+
+        val MIGRATION_3_4 = object : Migration(3, 4) {
+            override fun migrate(db: SupportSQLiteDatabase) {
+                db.execSQL(
+                    """
+                    CREATE TABLE IF NOT EXISTS `recent_searches` (
+                        `userId` TEXT NOT NULL,
+                        `queryKey` TEXT NOT NULL,
+                        `queryText` TEXT NOT NULL,
+                        `searchedAt` INTEGER NOT NULL,
+                        PRIMARY KEY(`userId`, `queryKey`)
                     )
                     """.trimIndent(),
                 )

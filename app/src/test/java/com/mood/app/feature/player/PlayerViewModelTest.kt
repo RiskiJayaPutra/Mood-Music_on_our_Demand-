@@ -19,6 +19,7 @@ import com.mood.app.domain.repository.PlayerRepository
 import com.mood.app.domain.usecase.DownloadTrackUseCase
 import com.mood.app.domain.usecase.ToggleLikeTrackUseCase
 import com.mood.app.feature.MainDispatcherRule
+import com.mood.app.feature.search.SearchNavigationCoordinator
 import io.mockk.coEvery
 import io.mockk.coVerify
 import io.mockk.every
@@ -49,6 +50,7 @@ class PlayerViewModelTest {
     private lateinit var libraryRepository: LibraryRepository
     private lateinit var downloadRepository: DownloadRepository
     private lateinit var lyricsRepository: LyricsRepository
+    private lateinit var searchNavigationCoordinator: SearchNavigationCoordinator
     private lateinit var toggleLikeTrackUseCase: ToggleLikeTrackUseCase
     private lateinit var downloadTrackUseCase: DownloadTrackUseCase
 
@@ -65,6 +67,7 @@ class PlayerViewModelTest {
         libraryRepository = mockk(relaxed = true)
         downloadRepository = mockk(relaxed = true)
         lyricsRepository = mockk(relaxed = true)
+        searchNavigationCoordinator = SearchNavigationCoordinator()
 
         playbackStateFlow = MutableStateFlow(PlaybackState())
         currentUserFlow = MutableStateFlow(
@@ -313,6 +316,17 @@ class PlayerViewModelTest {
         verify(exactly = 1) { playerRepository.cancelSleepTimer() }
     }
 
+    @Test
+    fun playerViewModel_openArtistSearch_stripsYouTubeSuffixAndQueuesSearchRequest() = runTest {
+        val viewModel = createViewModel()
+        advanceUntilIdle()
+
+        val triggered = viewModel.openArtistSearch("Tulus - Topic")
+        assertTrue(triggered)
+        assertEquals("Tulus", searchNavigationCoordinator.consumePendingQuery())
+        assertFalse(viewModel.openArtistSearch("Unknown Artist"))
+    }
+
     private fun createViewModel() = PlayerViewModel(
         playerRepository = playerRepository,
         authRepository = authRepository,
@@ -321,6 +335,7 @@ class PlayerViewModelTest {
         toggleLikeTrackUseCase = toggleLikeTrackUseCase,
         downloadTrackUseCase = downloadTrackUseCase,
         lyricsRepository = lyricsRepository,
+        searchNavigationCoordinator = searchNavigationCoordinator,
     )
 
     private fun sampleTrack(
