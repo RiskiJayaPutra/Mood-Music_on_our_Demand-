@@ -3,8 +3,10 @@ package com.mood.app.media.download
 import android.content.Context
 import androidx.annotation.OptIn
 import androidx.media3.common.util.UnstableApi
+import androidx.media3.exoplayer.offline.DownloadManager
 import androidx.media3.exoplayer.offline.DownloadRequest
 import androidx.media3.exoplayer.offline.DownloadService
+import androidx.media3.exoplayer.scheduler.Requirements
 import com.mood.app.media.service.MoodDownloadService
 import dagger.hilt.android.qualifiers.ApplicationContext
 import javax.inject.Inject
@@ -18,12 +20,15 @@ interface DownloadCommandDispatcher {
     fun enqueueDownload(request: DownloadRequest)
 
     fun removeDownload(trackId: String)
+
+    fun updateWifiOnlyRequirement(wifiOnly: Boolean) {}
 }
 
 @OptIn(UnstableApi::class)
 @Singleton
 class Media3DownloadCommandDispatcher @Inject constructor(
     @param:ApplicationContext private val context: Context,
+    private val downloadManager: DownloadManager,
 ) : DownloadCommandDispatcher {
 
     override fun enqueueDownload(request: DownloadRequest) {
@@ -41,6 +46,12 @@ class Media3DownloadCommandDispatcher @Inject constructor(
             MoodDownloadService::class.java,
             trackId,
             false,
+        )
+    }
+
+    override fun updateWifiOnlyRequirement(wifiOnly: Boolean) {
+        downloadManager.requirements = Requirements(
+            if (wifiOnly) Requirements.NETWORK_UNMETERED else Requirements.NETWORK,
         )
     }
 }

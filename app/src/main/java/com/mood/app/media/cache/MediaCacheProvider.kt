@@ -103,6 +103,18 @@ class MediaCacheProvider @Inject constructor(
     fun isTrackDownloaded(cacheKey: String): Boolean =
         downloadCache.isCached(cacheKey, 0L, 1L)
 
+    fun streamCacheSizeBytes(): Long = runCatching { streamCache.cacheSpace }.getOrDefault(0L)
+
+    fun offlineDownloadsSizeBytes(): Long = runCatching { downloadCache.cacheSpace }.getOrDefault(0L)
+
+    fun clearStreamCache() {
+        runCatching {
+            streamCache.keys.toList().forEach { key ->
+                runCatching { streamCache.removeResource(key) }
+            }
+        }
+    }
+
     fun release() {
         runCatching { streamCache.release() }
         runCatching { downloadCache.release() }

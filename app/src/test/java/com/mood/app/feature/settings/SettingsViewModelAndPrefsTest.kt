@@ -1,0 +1,156 @@
+package com.mood.app.feature.settings
+
+import android.content.Context
+import androidx.datastore.core.DataStore
+import androidx.datastore.preferences.core.PreferenceDataStoreFactory
+import androidx.datastore.preferences.core.Preferences
+import androidx.test.core.app.ApplicationProvider
+import app.cash.turbine.test
+import com.mood.app.data.local.prefs.UserSettingsDataSource
+import com.mood.app.domain.model.AudioQualityPreference
+import com.mood.app.domain.model.StorageUsageSummary
+import com.mood.app.domain.model.UserProfile
+import com.mood.app.domain.model.UserSettings
+import com.mood.app.domain.repository.AuthRepository
+import com.mood.app.domain.repository.SettingsRepository
+import com.mood.app.feature.MainDispatcherRule
+import io.mockk.coEvery
+import io.mockk.coVerify
+import io.mockk.every
+import io.mockk.mockk
+import java.io.File
+import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.ExperimentalCoroutinesApi
+import kotlinx.coroutines.SupervisorJob
+import kotlinx.coroutines.cancel
+import kotlinx.coroutines.flow.MutableStateFlow
+import kotlinx.coroutines.flow.first
+import kotlinx.coroutines.test.advanceUntilIdle
+import kotlinx.coroutines.test.runTest
+import org.junit.After
+import org.junit.Assert.assertEquals
+import org.junit.Assert.assertFalse
+import org.junit.Assert.assertTrue
+import org.junit.Before
+import org.junit.Rule
+import org.junit.Test
+import org.junit.rules.TemporaryFolder
+import org.junit.runner.RunWith
+import org.robolectric.RobolectricTestRunner
+import org.robolectric.annotation.Config
+
+@OptIn(ExperimentalCoroutinesApi::class)
+@RunWith(RobolectricTestRunner::class)
+@Config(sdk = [34])
+class SettingsViewModelAndPrefsTest {
+
+    @get:Rule
+    val mainDispatcherRule = MainDispatcherRule()
+
+    @get:Rule
+    val tempFolder = TemporaryFolder()
+
+    private lateinit var dataStoreScope: CoroutineScope
+    private lateinit var dataStore: DataStore<Preferences>
+    private lateinit var dataSource: UserSettingsDataSource
+
+    @Before
+    fun setUp() {
+        ApplicationProvider.getApplicationContext<Context>()
+        dataStoreScope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
+        dataStore = PreferenceDataStoreFactory.create(
+            scope = dataStoreScope,
+            produceFile = { File(tempFolder.root, "settings_test_${System.nanoTime()}.preferences_pb") },
+        )
+        dataSource = UserSettingsDataSource(dataStore)
+    }
+
+    @After
+    fun tearDown() {
+        dataStoreScope.cancel()
+    }
+
+    @Test
+    fun userSettingsDataSource_persistsAutoplayQualityAndWifiOnly() = runTest {
+        val initial = dataSource.settings.first()
+        assertTrue(initial.autoplayEnabled)
+        assertEquals(AudioQualityPreference.HIGH, initial.audioQuality)
+        assertFalse(initial.downloadOverWifiOnly)
+
+        dataSource.setAutoplayEnabled(false)
+        dataSource.setAudioQuality(AudioQualityPreference.DATA_SAVER)
+        dataSource.setDownloadOverWifiOnly(true)
+
+        val updated = dataSource.settings.first()
+        assertFalse(updated.autoplayEnabled)
+        assertEquals(AudioQualityPreference.DATA_SAVER, updated.audioQuality)
+        assertTrue(updated.downloadOverWifiOnly)
+    }
+
+    @Test
+    fun settingsViewModel_updatesPreferencesClearsCacheAndSignsOut() = runTest {
+        val settingsFlow = MutableStateFlow(UserSettings())
+        val settingsRepository = mockk<SettingsRepository>(relaxed = true)
+        every { settingsRepository.settings } returns settingsFlow
+        coEvery { settingsRepository.getStorageUsage() } returns StorageUsageSummary(
+            streamCacheBytes = 2_097_152L,
+            offlineDownloadsBytes = 10_485_760L,
+        )
+        coEvery { settingsRepository.clearStreamCache() } returns StorageUsageSummary(
+            streamCacheBytes = 0L,
+            offlineDownloadsBytes = 10_485_760L,
+        )
+        coEvery { settingsRepository.setAutoplayEnabled(any()) } coAnswers {
+            settingsFlow.value = settingsFlow.value.copy(autoplayEnabled = firstArg())
+        }
+        coEvery { settingsRepository.setAudioQuality(any()) } coAnswers {
+            settingsFlow.value = settingsFlow.value.copy(audioQuality = firstArg())
+        }
+        coEvery { settingsRepository.setDownloadOverWifiOnly(any()) } coAnswers {
+            settingsFlow.value = settingsFlow.value.copy(downloadOverWifiOnly = firstArg())
+        }
+
+        val authRepository = mockk<AuthRepository>(relaxed = true)
+        every { authRepository.currentUser } returns MutableStateFlow(
+            UserProfile(uid = "uid-1", email = "user@mood.app", displayName = "Riski"),
+        )
+
+        val viewModel = SettingsViewModel(
+            settingsRepository = settingsRepository,
+            authRepository = authRepository,
+        )
+        advanceUntilIdle()
+
+        assertEquals("Riski", viewModel.uiState.value.userDisplayName)
+        assertEquals(2_097_152L, viewModel.uiState.value.storageUsage.streamCacheBytes)
+
+        viewModel.setAutoplayEnabled(false)
+        viewModel.setAudioQuality(AudioQualityPreference.DATA_SAVER)
+        viewModel.setDownloadOverWifiOnly(true)
+        viewModel.clearStreamCache()
+        viewModel.signOut()
+        advanceUntilIdle()
+
+        assertFalse(viewModel.uiState.value.settings.autoplayEnabled)
+        assertEquals(AudioQualityPreference.DATA_SAVER, viewModel.uiState.value.settings.audioQuality)
+        assertTrue(viewModel.uiState.value.settings.downloadOverWifiOnly)
+        assertEquals(0L, viewModel.uiState.value.storageUsage.streamCacheBytes)
+        coVerify(exactly = 1) { authRepository.signOut() }
+
+        viewModel.events.test {
+            val firstMsg = awaitItem()
+            assertTrue(firstMsg.isNotBlank())
+            cancelAndIgnoreRemainingEvents()
+        }
+    }
+
+    @Test
+    fun formatByteSize_formatsBytesKbMbAndGbCleanly() {
+        assertEquals("0 B", formatByteSize(0L))
+        assertEquals("512 B", formatByteSize(512L))
+        assertEquals("1.5 KB", formatByteSize(1_536L))
+        assertEquals("2.0 MB", formatByteSize(2_097_152L))
+        assertEquals("1.00 GB", formatByteSize(1_073_741_824L))
+    }
+}

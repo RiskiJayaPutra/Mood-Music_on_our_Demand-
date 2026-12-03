@@ -136,6 +136,31 @@ class YouTubeMapperAndResolverTest {
     }
 
     @Test
+    fun selectBestAudioStream_whenPreferLowBitrate_picksSmallestProgressiveM4a() {
+        val lowM4a = mockk<AudioStream> {
+            every { isUrl } returns true
+            every { deliveryMethod } returns DeliveryMethod.PROGRESSIVE_HTTP
+            every { content } returns "https://cdn.example/aac-low.m4a"
+            every { format } returns MediaFormat.M4A
+            every { averageBitrate } returns 48
+            every { bitrate } returns 48_000
+        }
+        val highM4a = mockk<AudioStream> {
+            every { isUrl } returns true
+            every { deliveryMethod } returns DeliveryMethod.PROGRESSIVE_HTTP
+            every { content } returns "https://cdn.example/aac-high.m4a"
+            every { format } returns MediaFormat.M4A
+            every { averageBitrate } returns 256
+            every { bitrate } returns 256_000
+        }
+
+        val saver = YouTubeMapper.selectBestAudioStream(listOf(highM4a, lowM4a), preferLowBitrate = true)
+        val high = YouTubeMapper.selectBestAudioStream(listOf(highM4a, lowM4a), preferLowBitrate = false)
+        assertEquals("https://cdn.example/aac-low.m4a", saver?.content)
+        assertEquals("https://cdn.example/aac-high.m4a", high?.content)
+    }
+
+    @Test
     fun streamResolver_cachesWithinTtlAndRefreshesAfterExpiry() {
         var now = 1_000L
         var calls = 0

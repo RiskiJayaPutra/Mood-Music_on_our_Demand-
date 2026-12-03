@@ -10,6 +10,7 @@ import com.mood.app.data.local.db.DownloadOwnershipDao
 import com.mood.app.data.local.db.LibraryDao
 import com.mood.app.data.local.db.MoodDatabase
 import com.mood.app.data.local.prefs.PlaybackPreferencesDataSource
+import com.mood.app.data.local.prefs.UserSettingsDataSource
 import dagger.Module
 import dagger.Provides
 import dagger.hilt.InstallIn
@@ -61,4 +62,10 @@ object DatabaseModule {
     fun providePlaybackPreferencesDataSource(
         dataStore: DataStore<Preferences>,
     ): PlaybackPreferencesDataSource = PlaybackPreferencesDataSource(dataStore)
+
+    @Provides
+    @Singleton
+    fun provideUserSettingsDataSource(
+        dataStore: DataStore<Preferences>,
+    ): UserSettingsDataSource = UserSettingsDataSource(dataStore)
 }

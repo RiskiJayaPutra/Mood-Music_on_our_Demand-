@@ -7,10 +7,12 @@ import com.mood.app.data.remote.firebase.LibraryRemoteDataSource
 import com.mood.app.data.repository.AuthRepositoryImpl
 import com.mood.app.data.repository.LibraryRepositoryImpl
 import com.mood.app.data.repository.RemoteSyncSession
+import com.mood.app.data.repository.SettingsRepositoryImpl
 import com.mood.app.domain.repository.AuthRepository
 import com.mood.app.domain.repository.DownloadRepository
 import com.mood.app.domain.repository.LibraryRepository
 import com.mood.app.domain.repository.MusicRepository
+import com.mood.app.domain.repository.SettingsRepository
 import com.mood.app.domain.usecase.DownloadTrackUseCase
 import com.mood.app.domain.usecase.GetTracksByMoodUseCase
 import com.mood.app.domain.usecase.SearchTracksUseCase
@@ -48,6 +50,10 @@ abstract class RepositoryModule {
     @Binds
     @Singleton
     abstract fun bindRemoteSyncSession(impl: LibraryRepositoryImpl): RemoteSyncSession
+
+    @Binds
+    @Singleton
+    abstract fun bindSettingsRepository(impl: SettingsRepositoryImpl): SettingsRepository
 
     companion object {
         @Provides

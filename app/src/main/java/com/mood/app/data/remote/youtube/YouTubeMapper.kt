@@ -68,7 +68,10 @@ object YouTubeMapper {
         return sorted.firstOrNull()?.url.orEmpty()
     }
 
-    fun selectBestAudioStream(audioStreams: List<AudioStream>): AudioStream? {
+    fun selectBestAudioStream(
+        audioStreams: List<AudioStream>,
+        preferLowBitrate: Boolean = false,
+    ): AudioStream? {
         val candidates = audioStreams.filter { stream ->
             stream.isUrl &&
                 stream.deliveryMethod == DeliveryMethod.PROGRESSIVE_HTTP &&
@@ -78,10 +81,20 @@ object YouTubeMapper {
 
         val m4a = candidates.filter { it.format == MediaFormat.M4A }
         val pool = m4a.ifEmpty { candidates }
-        return pool.maxWithOrNull(
-            compareBy<AudioStream> { it.averageBitrate.coerceAtLeast(0) }
-                .thenBy { it.bitrate.coerceAtLeast(0) },
-        )
+        return if (preferLowBitrate) {
+            pool.minWithOrNull(
+                compareBy<AudioStream> {
+                    it.averageBitrate.takeIf { b -> b > 0 }
+                        ?: it.bitrate.takeIf { b -> b > 0 }
+                        ?: Int.MAX_VALUE
+                },
+            )
+        } else {
+            pool.maxWithOrNull(
+                compareBy<AudioStream> { it.averageBitrate.coerceAtLeast(0) }
+                    .thenBy { it.bitrate.coerceAtLeast(0) },
+            )
+        }
     }
 
     fun toTrack(item: StreamInfoItem, fallbackAlbum: String = "YouTube Music"): Track? {

@@ -21,10 +21,12 @@ import com.mood.app.domain.model.PlaybackState
 import com.mood.app.domain.model.RepeatMode
 import com.mood.app.domain.model.Track
 import com.mood.app.domain.model.UserProfile
+import com.mood.app.domain.model.UserSettings
 import com.mood.app.domain.recommendation.SpotifyStyleTrackRecommender
 import com.mood.app.domain.repository.AuthRepository
 import com.mood.app.domain.repository.LibraryRepository
 import com.mood.app.domain.repository.MusicRepository
+import com.mood.app.domain.repository.SettingsRepository
 import com.mood.app.media.controller.PlaybackStateMapper
 import com.mood.app.media.controller.PlayerControllerManager
 import com.mood.app.media.controller.toMediaItem
@@ -896,6 +898,52 @@ class PlayerControllerAndRestoreTest {
             // Even though badFollowUp was ranked #0 by YouTube related order, Fresh Artist must outrank Bad Artist.
             val appended = repository.playbackState.value.queue.drop(2).map { it.id }
             assertEquals(listOf(freshFollowUp.id, badFollowUp.id), appended)
+        } finally {
+            repository.stopAndClearOnLogout()
+            managerScope.cancel()
+        }
+    }
+
+    @Test
+    fun skipNextAtLastTrack_whenAutoplayDisabled_doesNotFetchRecommendations() = runTest {
+        val seed = sampleTrack(id = "seed-no-autoplay", title = "Solo Track", durationSec = 180)
+        val fakePlayer = mockk<Player>(relaxed = true)
+        every { fakePlayer.playbackState } returns Player.STATE_READY
+        every { fakePlayer.isPlaying } returns false
+        every { fakePlayer.hasNextMediaItem() } returns false
+
+        val authRepository = mockk<AuthRepository>()
+        every { authRepository.currentUser } returns MutableStateFlow(
+            UserProfile(uid = "user-no-autoplay", email = "na@mood.test", displayName = "NA"),
+        )
+        val libraryRepository = mockk<LibraryRepository>(relaxed = true)
+        val musicRepository = mockk<MusicRepository>(relaxed = true)
+        val settingsRepository = mockk<SettingsRepository>()
+        every { settingsRepository.settings } returns MutableStateFlow(UserSettings(autoplayEnabled = false))
+
+        val managerScope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
+        val controllerManager = PlayerControllerManager(
+            preferencesDataSource = playbackPreferences,
+            libraryDao = libraryDao,
+            downloadOwnershipDao = downloadOwnershipDao,
+            authRepository = authRepository,
+            libraryRepository = libraryRepository,
+            json = json,
+            scope = managerScope,
+            mainDispatcher = Dispatchers.Unconfined,
+            musicRepository = musicRepository,
+            settingsRepository = settingsRepository,
+            playerConnector = { fakePlayer },
+        )
+        val repository = PlayerRepositoryImpl(controllerManager)
+
+        try {
+            repository.playQueue(listOf(seed), startIndex = 0)
+            repository.skipNext()
+            withContext(Dispatchers.IO) { delay(50L) }
+
+            coVerify(exactly = 0) { musicRepository.getRelatedTracks(any(), any()) }
+            assertEquals(listOf(seed.id), repository.playbackState.value.queue.map { it.id })
         } finally {
             repository.stopAndClearOnLogout()
             managerScope.cancel()

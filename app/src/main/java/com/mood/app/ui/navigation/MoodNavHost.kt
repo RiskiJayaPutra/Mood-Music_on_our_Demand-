@@ -24,6 +24,7 @@ import com.mood.app.feature.library.LibraryScreen
 import com.mood.app.feature.library.PlaylistDetailScreen
 import com.mood.app.feature.player.NowPlayingScreen
 import com.mood.app.feature.search.SearchScreen
+import com.mood.app.feature.settings.SettingsScreen
 import kotlinx.coroutines.launch
 
 /** Top-level authenticated navigation graph for MOOD. */
@@ -67,6 +68,11 @@ fun MoodNavHost(
                     )
                 },
                 onMoodChanged = onMoodChanged,
+                onOpenSettings = {
+                    navController.navigate(MoodRoute.Settings) {
+                        launchSingleTop = true
+                    }
+                },
                 onShowMessage = showSnackbar,
             )
         }
@@ -89,6 +95,19 @@ fun MoodNavHost(
                         ),
                     )
                 },
+                onOpenSettings = {
+                    navController.navigate(MoodRoute.Settings) {
+                        launchSingleTop = true
+                    }
+                },
+                onShowMessage = showSnackbar,
+            )
+        }
+
+        composable<MoodRoute.Settings> {
+            SettingsScreen(
+                contentPadding = innerPadding,
+                onBack = { navController.popBackStack() },
                 onShowMessage = showSnackbar,
             )
         }

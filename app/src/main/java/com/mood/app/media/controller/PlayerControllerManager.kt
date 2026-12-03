@@ -23,6 +23,7 @@ import com.mood.app.domain.recommendation.SpotifyStyleTrackRecommender
 import com.mood.app.domain.repository.AuthRepository
 import com.mood.app.domain.repository.LibraryRepository
 import com.mood.app.domain.repository.MusicRepository
+import com.mood.app.domain.repository.SettingsRepository
 import com.mood.app.media.service.MoodPlaybackService
 import dagger.hilt.android.qualifiers.ApplicationContext
 import java.util.concurrent.ExecutionException
@@ -41,7 +42,11 @@ import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
+import kotlinx.coroutines.flow.distinctUntilChanged
 import kotlinx.coroutines.flow.first
+import kotlinx.coroutines.flow.launchIn
+import kotlinx.coroutines.flow.map
+import kotlinx.coroutines.flow.onEach
 import kotlinx.coroutines.isActive
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.suspendCancellableCoroutine
@@ -66,6 +71,7 @@ class PlayerControllerManager internal constructor(
     private val mainDispatcher: CoroutineDispatcher = Dispatchers.Main.immediate,
     private val musicRepository: MusicRepository? = null,
     private val recommender: SpotifyStyleTrackRecommender = SpotifyStyleTrackRecommender(),
+    private val settingsRepository: SettingsRepository? = null,
     private val playerConnector: suspend () -> Player,
 ) {
 
@@ -79,6 +85,7 @@ class PlayerControllerManager internal constructor(
         libraryRepository: LibraryRepository,
         musicRepository: MusicRepository,
         recommender: SpotifyStyleTrackRecommender,
+        settingsRepository: SettingsRepository,
         json: Json,
         @ApplicationScope scope: CoroutineScope,
     ) : this(
@@ -92,9 +99,25 @@ class PlayerControllerManager internal constructor(
         mainDispatcher = Dispatchers.Main.immediate,
         musicRepository = musicRepository,
         recommender = recommender,
+        settingsRepository = settingsRepository,
         playerConnector = { error("Replaced in init") },
     ) {
         this.mediaControllerConnector = { connectMediaController(context, ::onControllerDisconnected) }
+    }
+
+    @Volatile
+    private var autoplayEnabled: Boolean =
+        (settingsRepository?.settings as? StateFlow<com.mood.app.domain.model.UserSettings>)
+            ?.value
+            ?.autoplayEnabled
+            ?: true
+
+    init {
+        settingsRepository?.settings
+            ?.map { it.autoplayEnabled }
+            ?.distinctUntilChanged()
+            ?.onEach { autoplayEnabled = it }
+            ?.launchIn(scope)
     }
 
     private var mediaControllerConnector: (suspend () -> Player)? = null
@@ -741,8 +764,14 @@ class PlayerControllerManager internal constructor(
         }
     }
 
+    private fun isAutoplayCurrentlyEnabled(): Boolean =
+        (settingsRepository?.settings as? StateFlow<com.mood.app.domain.model.UserSettings>)
+            ?.value
+            ?.autoplayEnabled
+            ?: autoplayEnabled
+
     private fun shouldAutoRecommendLocked(): Boolean {
-        if (musicRepository == null) return false
+        if (musicRepository == null || !isAutoplayCurrentlyEnabled()) return false
         if (isQueueRebuilding || isRestoring) return false
         val queue = activeQueue
         if (queue.isEmpty()) return false
@@ -920,6 +949,9 @@ class PlayerControllerManager internal constructor(
         val repo = musicRepository
         val job = scope.async(Dispatchers.IO) {
             if (repo == null) return@async emptyList()
+            if (settingsRepository?.settings?.first()?.autoplayEnabled == false) {
+                return@async emptyList()
+            }
             try {
                 val candidates = repo.getRelatedTracks(seedTrack, limit = CANDIDATE_FETCH_LIMIT)
                     .getOrDefault(emptyList())

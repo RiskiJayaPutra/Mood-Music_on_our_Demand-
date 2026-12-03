@@ -1,11 +1,19 @@
 package com.mood.app.data.remote.youtube
 
+import com.mood.app.data.local.prefs.UserSettingsDataSource
+import com.mood.app.di.ApplicationScope
+import com.mood.app.domain.model.AudioQualityPreference
 import com.mood.app.domain.model.Track
 import java.io.IOException
 import java.util.concurrent.ConcurrentHashMap
 import javax.inject.Inject
 import javax.inject.Singleton
+import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.flow.distinctUntilChanged
+import kotlinx.coroutines.flow.launchIn
+import kotlinx.coroutines.flow.map
+import kotlinx.coroutines.flow.onEach
 import kotlinx.coroutines.withContext
 import org.schabi.newpipe.extractor.ServiceList
 import org.schabi.newpipe.extractor.stream.StreamInfo
@@ -32,17 +40,37 @@ class NewPipeYouTubeAudioStreamResolver internal constructor(
     private val nowMs: () -> Long,
 ) : YouTubeAudioStreamResolver {
 
+    @Volatile
+    private var preferLowBitrate: Boolean = false
+
     @Inject
-    constructor(initializer: NewPipeInitializer) : this(
+    constructor(
+        initializer: NewPipeInitializer,
+        userSettingsDataSource: UserSettingsDataSource,
+        @ApplicationScope scope: CoroutineScope,
+    ) : this(
         initializer = initializer,
         fetcher = { url -> error("Replaced in init") },
         nowMs = System::currentTimeMillis,
     ) {
+        userSettingsDataSource.settings
+            .map { it.audioQuality == AudioQualityPreference.DATA_SAVER }
+            .distinctUntilChanged()
+            .onEach { lowBitrate ->
+                if (preferLowBitrate != lowBitrate) {
+                    preferLowBitrate = lowBitrate
+                    cache.clear()
+                }
+            }
+            .launchIn(scope)
+
         this.streamInfoFetcher = { url ->
             initializer.ensureInitialized()
             val info = StreamInfo.getInfo(ServiceList.YouTube, url)
-            val best = YouTubeMapper.selectBestAudioStream(info.audioStreams)
-                ?: throw IOException("No progressive audio stream found for $url")
+            val best = YouTubeMapper.selectBestAudioStream(
+                audioStreams = info.audioStreams,
+                preferLowBitrate = preferLowBitrate,
+            ) ?: throw IOException("No progressive audio stream found for $url")
             val related = info.relatedItems
                 .filterIsInstance<StreamInfoItem>()
                 .mapNotNull { YouTubeMapper.toTrack(it) }
