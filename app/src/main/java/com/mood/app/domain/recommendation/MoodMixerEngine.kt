@@ -37,8 +37,18 @@ data class MoodMixSpec(
  */
 object MoodMixerEngine {
 
-    private val NON_ALNUM_REGEX = Regex("[^a-z0-9]+")
+    private val NON_ALNUM_REGEX = Regex("[^\\p{L}\\p{N}]+")
     private val TOPIC_SUFFIX_REGEX = Regex("\\s*-\\s*topic$", RegexOption.IGNORE_CASE)
+
+    private val CALM_ENERGY_TOKENS = setOf(
+        "acoustic", "lofi", "ambient", "piano", "sleep", "slow", "ballad",
+        "chill", "soft", "calm", "rain", "study", "lullaby", "unplugged", "stripped",
+    )
+    private val HIGH_ENERGY_TOKENS = setOf(
+        "remix", "phonk", "edm", "rock", "metal", "workout", "club", "hype",
+        "fast", "party", "dance", "beat", "sprint", "turbo", "hyper", "voltage",
+        "electric", "pulse", "bass", "trap", "house", "rave",
+    )
 
     fun intrinsicEnergy(mood: MoodCategory): Float = when (mood) {
         MoodCategory.SAD -> 0.20f
@@ -47,6 +57,28 @@ object MoodMixerEngine {
         MoodCategory.FOCUS -> 0.48f
         MoodCategory.HAPPY -> 0.78f
         MoodCategory.ENERGETIC -> 0.94f
+    }
+
+    /**
+     * Estimates per-track energy in `0f..1f` by blending source mood energy with track-level
+     * lexical cues and duration pacing so the Energy slider smoothly re-ranks tracks across
+     * the entire `0.0..1.0` range with zero dead-zone.
+     */
+    fun estimateTrackEnergy(track: Track, sourceMoodEnergy: Float): Float {
+        val tokens = "${track.title} ${track.albumName}"
+            .lowercase(Locale.ROOT)
+            .split(NON_ALNUM_REGEX)
+            .filter { it.isNotBlank() }
+        var delta = 0f
+        if (tokens.any { it in HIGH_ENERGY_TOKENS }) delta += 0.28f
+        if (tokens.any { it in CALM_ENERGY_TOKENS }) delta -= 0.28f
+
+        val durationCue = when {
+            track.durationSec in 90..215 -> 0.08f
+            track.durationSec >= 300 -> -0.10f
+            else -> 0f
+        }
+        return (sourceMoodEnergy + delta + durationCue).coerceIn(0f, 1f)
     }
 
     fun blendTracks(
@@ -62,6 +94,21 @@ object MoodMixerEngine {
         val primaryEnergy = intrinsicEnergy(spec.primaryMood)
         val secondaryEnergy = intrinsicEnergy(spec.secondaryMood)
 
+        // Continuous interpolation ratio across 0.0..1.0 between primary & secondary moods.
+        val energySpan = abs(primaryEnergy - secondaryEnergy)
+        val primaryMixWeight: Double
+        val secondaryMixWeight: Double
+        if (energySpan > 0.05f && secondaryCandidates.isNotEmpty()) {
+            val primaryCloseness = (1.0 - abs(targetEnergy - primaryEnergy).toDouble()).coerceIn(0.0, 1.0)
+            val secondaryCloseness = (1.0 - abs(targetEnergy - secondaryEnergy).toDouble()).coerceIn(0.0, 1.0)
+            val sum = (primaryCloseness + secondaryCloseness).coerceAtLeast(0.001)
+            primaryMixWeight = (primaryCloseness / sum) * 2.2
+            secondaryMixWeight = (secondaryCloseness / sum) * 2.2
+        } else {
+            primaryMixWeight = 0.55
+            secondaryMixWeight = 0.45
+        }
+
         data class ScoredCandidate(
             val track: Track,
             val score: Double,
@@ -69,12 +116,13 @@ object MoodMixerEngine {
 
         val deduped = LinkedHashMap<String, ScoredCandidate>()
 
-        fun ingest(tracks: List<Track>, sourceEnergy: Float, sourceBias: Double) {
-            val energyCloseness = 1.0 - abs(targetEnergy - sourceEnergy).toDouble()
+        fun ingest(tracks: List<Track>, sourceEnergy: Float, sourceMixBias: Double) {
             tracks.forEachIndexed { index, track ->
                 val dedupKey = normalizeSignature(track)
-                val rankScore = (1.0 / (1.0 + index * 0.14)) * 3.0
-                val energyScore = energyCloseness * 2.4
+                val rankScore = (1.0 / (1.0 + index * 0.14)) * 2.6
+                val trackEnergy = estimateTrackEnergy(track, sourceEnergy)
+                val trackEnergyCloseness = 1.0 - abs(targetEnergy - trackEnergy).toDouble()
+                val energyScore = trackEnergyCloseness * 3.0
                 val affinity = affinityByTrackId[track.id]
                 val tasteScore = if (affinity != null) {
                     (affinity.positivePlayCount.coerceAtMost(8) * 0.35) -
@@ -82,7 +130,7 @@ object MoodMixerEngine {
                 } else {
                     0.0
                 }
-                val totalScore = sourceBias + rankScore + energyScore + tasteScore
+                val totalScore = sourceMixBias + rankScore + energyScore + tasteScore
                 val existing = deduped[dedupKey]
                 if (existing == null || totalScore > existing.score) {
                     deduped[dedupKey] = ScoredCandidate(track, totalScore)
@@ -90,8 +138,8 @@ object MoodMixerEngine {
             }
         }
 
-        ingest(primaryCandidates, primaryEnergy, sourceBias = 0.35)
-        ingest(secondaryCandidates, secondaryEnergy, sourceBias = 0.25)
+        ingest(primaryCandidates, primaryEnergy, sourceMixBias = primaryMixWeight + 0.10)
+        ingest(secondaryCandidates, secondaryEnergy, sourceMixBias = secondaryMixWeight)
 
         val sorted = deduped.values
             .sortedByDescending { it.score }
@@ -152,7 +200,7 @@ object MoodMixerEngine {
     private fun normalizeSignature(track: Track): String {
         val cleanTitle = track.title.lowercase(Locale.ROOT).replace(NON_ALNUM_REGEX, " ").trim()
         val cleanArtist = normalizeArtist(track.artistName)
-        return "$cleanTitle|$cleanArtist"
+        return if (cleanTitle.isEmpty()) track.id else "$cleanTitle|$cleanArtist"
     }
 
     private const val DEFAULT_MIX_LIMIT = 20

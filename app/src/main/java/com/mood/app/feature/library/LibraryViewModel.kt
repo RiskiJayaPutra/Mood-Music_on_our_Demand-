@@ -332,15 +332,7 @@ class LibraryViewModel @Inject constructor(
             _uiState.update { it.copy(isDownloadingAllLiked = true) }
             try {
                 val result = downloadTrackBatchUseCase(tracks, _uiState.value.downloadStates)
-                val message = when {
-                    result.requiresSignIn -> "Silakan login untuk mengunduh Liked Songs."
-                    result.enqueuedCount > 0 -> "Mengunduh ${result.enqueuedCount} lagu favorit"
-                    result.alreadyDownloadedOrActiveCount > 0 && result.failedCount == 0 ->
-                        "Semua lagu favorit sudah tersimpan offline"
-                    result.failedCount > 0 -> "Sebagian unduhan gagal dijadwalkan"
-                    else -> "Tidak ada lagu yang bisa diunduh"
-                }
-                _events.trySend(message)
+                _events.trySend(result.formatSummaryMessage("lagu favorit"))
             } finally {
                 _uiState.update { it.copy(isDownloadingAllLiked = false) }
             }
@@ -433,13 +425,7 @@ class LibraryViewModel @Inject constructor(
         if (tracks.isEmpty()) return
         viewModelScope.launch {
             val result = downloadTrackBatchUseCase(tracks, _uiState.value.downloadStates)
-            val message = when {
-                result.requiresSignIn -> "Silakan login untuk mengunduh lagu."
-                result.enqueuedCount > 0 -> "Mengunduh ${result.enqueuedCount} lagu terpilih"
-                result.alreadyDownloadedOrActiveCount > 0 -> "Lagu terpilih sudah tersimpan offline"
-                else -> "Lagu terpilih tidak dapat diunduh"
-            }
-            _events.trySend(message)
+            _events.trySend(result.formatSummaryMessage("lagu terpilih"))
         }
     }
 

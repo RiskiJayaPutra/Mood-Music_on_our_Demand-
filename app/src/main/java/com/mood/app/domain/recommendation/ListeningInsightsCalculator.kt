@@ -22,26 +22,37 @@ data class TimeBucketShare(
 
 data class ListeningInsights(
     val totalListeningMinutes: Long = 0L,
+    val totalListenMs: Long = 0L,
     val totalTracksPlayed: Int = 0,
     val totalPositivePlays: Int = 0,
     val peakBucket: TimeOfDayBucket? = null,
     val topTracks: List<TrackAffinity> = emptyList(),
     val topArtists: List<ArtistInsight> = emptyList(),
     val timeDistribution: List<TimeBucketShare> = emptyList(),
-)
+) {
+    fun formattedMinutesValue(): String =
+        if (totalListenMs in 1L until 60_000L) "< 1" else totalListeningMinutes.toString()
+
+    fun formattedMinutesText(): String =
+        if (totalListenMs in 1L until 60_000L) "< 1 menit" else "$totalListeningMinutes menit"
+}
 
 /**
  * Computes pure Kotlin listening recap metrics from an unbounded list of [TrackAffinity] records.
- * Time-of-day bucketing runs strictly in application code via [zoneId], never in SQL.
+ * Time-of-day bucketing runs strictly in application code via [zoneIdProvider], never in SQL.
  */
 class ListeningInsightsCalculator(
-    private val zoneId: ZoneId = ZoneId.systemDefault(),
+    private val zoneIdProvider: () -> ZoneId = ZoneId::systemDefault,
 ) {
-    private val timeOfDayRecommender = TimeOfDayRecommender(zoneId = zoneId)
+    constructor(zoneId: ZoneId) : this(zoneIdProvider = { zoneId })
 
     fun compute(affinities: List<TrackAffinity>): ListeningInsights {
-        val meaningful = affinities.filter { it.positivePlayCount > 0 || it.totalListenMs > 0L }
+        // Skip-only tracks (positivePlayCount == 0) must not distort Top Tracks or Peak Hours.
+        val meaningful = affinities.filter { it.positivePlayCount > 0 }
         if (meaningful.isEmpty()) return ListeningInsights()
+
+        val activeZone = zoneIdProvider()
+        val timeOfDayRecommender = TimeOfDayRecommender(zoneId = activeZone)
 
         val totalListenMs = meaningful.sumOf { it.totalListenMs.coerceAtLeast(0L) }
         val totalPositivePlays = meaningful.sumOf { it.positivePlayCount.coerceAtLeast(0) }
@@ -56,6 +67,11 @@ class ListeningInsightsCalculator(
         // Aggregate artist shares over the ENTIRE unbounded set so denominator stays truthful.
         val artistAggregates = LinkedHashMap<String, ArtistMutable>()
         val bucketCounts = HashMap<TimeOfDayBucket, Pair<Int, Long>>()
+
+        fun addBucket(bucket: TimeOfDayBucket, durationMs: Long) {
+            val prev = bucketCounts[bucket] ?: (0 to 0L)
+            bucketCounts[bucket] = (prev.first + 1) to (prev.second + durationMs.coerceAtLeast(0L))
+        }
 
         meaningful.forEach { affinity ->
             val cleanArtist = affinity.track.artistName
@@ -72,11 +88,20 @@ class ListeningInsightsCalculator(
                 agg.artworkUrl = affinity.track.artworkUrl
             }
 
-            if (affinity.lastPlayedAt > 0L) {
-                val hour = Instant.ofEpochMilli(affinity.lastPlayedAt).atZone(zoneId).hour
+            val perBucketTotal = affinity.morningListenMs.coerceAtLeast(0L) +
+                affinity.afternoonListenMs.coerceAtLeast(0L) +
+                affinity.eveningListenMs.coerceAtLeast(0L) +
+                affinity.lateNightListenMs.coerceAtLeast(0L)
+
+            if (perBucketTotal > 0L) {
+                if (affinity.morningListenMs > 0L) addBucket(TimeOfDayBucket.MORNING, affinity.morningListenMs)
+                if (affinity.afternoonListenMs > 0L) addBucket(TimeOfDayBucket.AFTERNOON, affinity.afternoonListenMs)
+                if (affinity.eveningListenMs > 0L) addBucket(TimeOfDayBucket.EVENING, affinity.eveningListenMs)
+                if (affinity.lateNightListenMs > 0L) addBucket(TimeOfDayBucket.LATE_NIGHT, affinity.lateNightListenMs)
+            } else if (affinity.lastPlayedAt > 0L) {
+                val hour = Instant.ofEpochMilli(affinity.lastPlayedAt).atZone(activeZone).hour
                 val bucket = timeOfDayRecommender.currentBucket(hour)
-                val prev = bucketCounts[bucket] ?: (0 to 0L)
-                bucketCounts[bucket] = (prev.first + 1) to (prev.second + affinity.totalListenMs.coerceAtLeast(0L))
+                addBucket(bucket, affinity.totalListenMs.coerceAtLeast(0L))
             }
         }
 
@@ -126,6 +151,7 @@ class ListeningInsightsCalculator(
 
         return ListeningInsights(
             totalListeningMinutes = totalMinutes,
+            totalListenMs = totalListenMs,
             totalTracksPlayed = meaningful.size,
             totalPositivePlays = totalPositivePlays,
             peakBucket = peakBucket,

@@ -66,7 +66,9 @@ fun MoodNavHost(
                             playlistId = playlistId,
                             source = source.name,
                         ),
-                    )
+                    ) {
+                        launchSingleTop = true
+                    }
                 },
                 onMoodChanged = onMoodChanged,
                 onOpenSettings = {
@@ -87,7 +89,9 @@ fun MoodNavHost(
                             playlistId = playlistId,
                             source = source.name,
                         ),
-                    )
+                    ) {
+                        launchSingleTop = true
+                    }
                 },
                 onShowMessage = showSnackbar,
             )
@@ -102,7 +106,9 @@ fun MoodNavHost(
                             playlistId = playlistId,
                             source = source.name,
                         ),
-                    )
+                    ) {
+                        launchSingleTop = true
+                    }
                 },
                 onOpenInsights = {
                     navController.navigate(MoodRoute.Insights) {
@@ -123,8 +129,7 @@ fun MoodNavHost(
                 contentPadding = innerPadding,
                 onBack = { navController.popBackStack() },
                 onOpenArtistSearch = {
-                    navController.popBackStack()
-                    navController.navigateToBottomTab(MoodRoute.Search)
+                    navController.navigateToArtistSearch()
                 },
             )
         }
@@ -185,5 +190,16 @@ fun NavHostController.navigateToBottomTab(route: MoodRoute) {
         }
         launchSingleTop = true
         restoreState = true
+    }
+}
+
+/**
+ * Navigates cleanly to [MoodRoute.Search] from nested screens (NowPlaying, Insights) without
+ * stacking duplicate Search entries or leaving dangling overlays on the backstack.
+ */
+fun NavHostController.navigateToArtistSearch() {
+    if (!popBackStack(MoodRoute.Search, inclusive = false)) {
+        popBackStack()
+        navigateToBottomTab(MoodRoute.Search)
     }
 }

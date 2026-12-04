@@ -1,5 +1,6 @@
 package com.mood.app.data.local.db
 
+import androidx.room.ColumnInfo
 import androidx.room.Entity
 import androidx.room.Index
 import com.mood.app.domain.model.Track
@@ -69,6 +70,14 @@ data class TrackAffinityEntity(
     val earlySkipCount: Int,
     val totalListenMs: Long,
     val lastPlayedAt: Long,
+    @ColumnInfo(defaultValue = "0")
+    val morningListenMs: Long = 0L,
+    @ColumnInfo(defaultValue = "0")
+    val afternoonListenMs: Long = 0L,
+    @ColumnInfo(defaultValue = "0")
+    val eveningListenMs: Long = 0L,
+    @ColumnInfo(defaultValue = "0")
+    val lateNightListenMs: Long = 0L,
 )
 
 @Entity(tableName = "cached_lyrics")

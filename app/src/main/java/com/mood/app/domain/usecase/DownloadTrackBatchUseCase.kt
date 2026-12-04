@@ -29,10 +29,15 @@ class DownloadTrackBatchUseCase(
         }
         var enqueued = 0
         var skippedAlreadyPresent = 0
+        var localSkipped = 0
         var ineligible = 0
         var failed = 0
 
         tracks.distinctBy { it.id }.forEach { track ->
+            if (track.isLocalDeviceTrack) {
+                localSkipped += 1
+                return@forEach
+            }
             val currentState = existingDownloadStates[track.id] ?: DownloadState.NotDownloaded
             val isAlreadyStoredOrQueued = currentState is DownloadState.Completed ||
                 currentState is DownloadState.Queued ||
@@ -62,6 +67,7 @@ class DownloadTrackBatchUseCase(
             alreadyDownloadedOrActiveCount = skippedAlreadyPresent,
             ineligibleCount = ineligible,
             failedCount = failed,
+            localSkippedCount = localSkipped,
         )
     }
 }

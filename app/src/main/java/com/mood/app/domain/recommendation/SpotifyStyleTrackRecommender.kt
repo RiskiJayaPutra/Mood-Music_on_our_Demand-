@@ -17,6 +17,8 @@ data class RecommendationContext(
     val historyTracks: List<Track> = emptyList(),
     val persistedAffinities: List<TrackAffinity> = emptyList(),
     val limit: Int = DEFAULT_RECOMMEND_LIMIT,
+    val additionalSeeds: List<Track> = emptyList(),
+    val excludedTracks: List<Track> = emptyList(),
 ) {
     companion object {
         const val DEFAULT_RECOMMEND_LIMIT = 5
@@ -180,16 +182,19 @@ class SpotifyStyleTrackRecommender @Inject constructor() {
             }
         }
 
+        val allSeeds = listOf(context.seedTrack) + context.additionalSeeds
         val excludedIds = buildSet {
-            add(context.seedTrack.id)
+            allSeeds.forEach { add(it.id) }
             context.queueTracks.forEach { add(it.id) }
+            context.excludedTracks.forEach { add(it.id) }
             stateSnapshot.recentTracks.forEach { add(it.id) }
             addAll(stateSnapshot.skippedIds)
             addAll(persistedDislikedTrackIds)
         }
         val excludedNormalizedTitles = buildSet {
-            add(normalizeSongSignature(context.seedTrack))
+            allSeeds.forEach { add(normalizeSongSignature(it)) }
             context.queueTracks.forEach { add(normalizeSongSignature(it)) }
+            context.excludedTracks.forEach { add(normalizeSongSignature(it)) }
             stateSnapshot.recentTracks.forEach { add(normalizeSongSignature(it)) }
         }
 
@@ -213,8 +218,8 @@ class SpotifyStyleTrackRecommender @Inject constructor() {
             .groupingBy { it }
             .eachCount()
 
-        val seedTokens = extractStyleTokens(context.seedTrack)
-        val allowLongMixes = context.seedTrack.durationSec > MAX_STANDARD_SONG_SEC
+        val seedTokenSets = allSeeds.map { extractStyleTokens(it) }
+        val allowLongMixes = allSeeds.any { it.durationSec > MAX_STANDARD_SONG_SEC }
         val exploreRound = stateSnapshot.playCount > 0 && stateSnapshot.playCount % EXPLORE_CADENCE == 0
 
         val scored = mutableListOf<Pair<Track, Double>>()
@@ -236,16 +241,24 @@ class SpotifyStyleTrackRecommender @Inject constructor() {
             // 1. Crowdsourced co-occurrence / related order score (0.0 .. 2.2)
             val coOccurrenceScore = 2.2 * (1.0 - (index.toDouble() / totalCandidates.coerceAtLeast(10)))
 
-            // 2. Sequential session & content continuity (0.0 .. 2.2)
-            val seedTokenOverlap = if (seedTokens.isNotEmpty() && candidateTokens.isNotEmpty()) {
-                seedTokens.intersect(candidateTokens).size.coerceAtMost(3) * 0.45
+            // 2. Sequential session & content continuity across ALL active seeds (0.0 .. 2.2)
+            val bestSeedOverlap = if (candidateTokens.isNotEmpty()) {
+                seedTokenSets.maxOfOrNull { tokens ->
+                    if (tokens.isEmpty()) 0 else tokens.intersect(candidateTokens).size
+                } ?: 0
             } else {
-                0.0
+                0
             }
-            val durationCohesion = if (context.seedTrack.durationSec > 0 && duration > 0) {
-                val diffRatio = abs(duration - context.seedTrack.durationSec).toDouble() /
-                    context.seedTrack.durationSec.coerceAtLeast(1)
-                (1.0 - diffRatio.coerceIn(0.0, 1.0)) * 0.5
+            val seedTokenOverlap = bestSeedOverlap.coerceAtMost(3) * 0.45
+            val durationCohesion = if (duration > 0) {
+                allSeeds
+                    .filter { it.durationSec > 0 }
+                    .maxOfOrNull { seed ->
+                        val diffRatio = abs(duration - seed.durationSec).toDouble() /
+                            seed.durationSec.coerceAtLeast(1)
+                        (1.0 - diffRatio.coerceIn(0.0, 1.0)) * 0.5
+                    }
+                    ?: 0.25
             } else {
                 0.25
             }
@@ -370,7 +383,9 @@ class SpotifyStyleTrackRecommender @Inject constructor() {
         return recommendNext(
             context = RecommendationContext(
                 seedTrack = primarySeed,
-                queueTracks = seeds + frequentTracks,
+                additionalSeeds = seeds.drop(1),
+                queueTracks = emptyList(),
+                excludedTracks = seeds + frequentTracks,
                 likedTracks = likedTracks,
                 historyTracks = historyTracks,
                 persistedAffinities = affinities,
@@ -425,7 +440,7 @@ class SpotifyStyleTrackRecommender @Inject constructor() {
         return combined.split(NON_ALNUM_REGEX)
             .asSequence()
             .map { it.trim() }
-            .filter { it.length >= 3 && it !in STOP_WORDS }
+            .filter { it.length >= 2 && it !in STOP_WORDS }
             .toSet()
     }
 
@@ -457,7 +472,7 @@ class SpotifyStyleTrackRecommender @Inject constructor() {
 
         private val TOPIC_SUFFIX_REGEX = Regex("\\s*-\\s*topic$", RegexOption.IGNORE_CASE)
         private val BRACKETED_NOISE_REGEX = Regex("\\([^)]*\\)|\\[[^\\]]*\\]")
-        private val NON_ALNUM_REGEX = Regex("[^a-z0-9]+")
+        private val NON_ALNUM_REGEX = Regex("[^\\p{L}\\p{N}]+")
         private val WHITESPACE_REGEX = Regex("\\s+")
 
         private val STOP_WORDS = setOf(

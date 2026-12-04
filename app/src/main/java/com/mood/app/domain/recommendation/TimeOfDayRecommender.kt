@@ -48,9 +48,16 @@ data class TimeOfDayMix(
  * local [ZoneId] in pure Kotlin code and blending matching-hour favorites with current mood candidates.
  */
 class TimeOfDayRecommender(
-    private val zoneId: ZoneId = ZoneId.systemDefault(),
-    private val hourProvider: () -> Int = { LocalTime.now(zoneId).hour },
+    private val zoneIdProvider: () -> ZoneId = ZoneId::systemDefault,
+    private val hourProvider: () -> Int = { LocalTime.now(zoneIdProvider()).hour },
 ) {
+    constructor(
+        zoneId: ZoneId,
+        hourProvider: () -> Int = { LocalTime.now(zoneId).hour },
+    ) : this(
+        zoneIdProvider = { zoneId },
+        hourProvider = hourProvider,
+    )
 
     fun currentBucket(hour: Int = hourProvider()): TimeOfDayBucket {
         val safeHour = ((hour % 24) + 24) % 24
@@ -64,7 +71,7 @@ class TimeOfDayRecommender(
 
     fun bucketForTimestamp(timestampMs: Long): TimeOfDayBucket {
         val localHour = Instant.ofEpochMilli(timestampMs.coerceAtLeast(0L))
-            .atZone(zoneId)
+            .atZone(zoneIdProvider())
             .hour
         return currentBucket(localHour)
     }
