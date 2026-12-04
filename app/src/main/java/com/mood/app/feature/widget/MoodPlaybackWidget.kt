@@ -42,6 +42,7 @@ import androidx.glance.unit.ColorProvider
 import com.mood.app.MainActivity
 import com.mood.app.R
 import com.mood.app.domain.model.PlaybackState
+import com.mood.app.domain.repository.AuthRepository
 import com.mood.app.domain.repository.PlayerRepository
 import dagger.hilt.EntryPoint
 import dagger.hilt.InstallIn
@@ -51,6 +52,7 @@ import dagger.hilt.components.SingletonComponent
 @EntryPoint
 @InstallIn(SingletonComponent::class)
 interface MoodWidgetEntryPoint {
+    fun authRepository(): AuthRepository
     fun playerRepository(): PlayerRepository
     fun widgetUpdater(): MoodWidgetUpdater
 }
@@ -70,18 +72,36 @@ class MoodPlaybackWidget : GlanceAppWidget() {
         )
         val playerRepository = entryPoint.playerRepository()
         entryPoint.widgetUpdater().ensureObserving()
+        val cachedSnapshot = if (entryPoint.authRepository().currentUser.value != null) {
+            MoodWidgetSnapshotStore.read(context)
+        } else {
+            null
+        }
 
         provideContent {
             val playbackState by playerRepository.playbackState.collectAsState()
-            MoodWidgetContent(playbackState = playbackState)
+            MoodWidgetContent(
+                playbackState = playbackState,
+                cachedSnapshot = cachedSnapshot,
+            )
         }
     }
 }
 
 @Composable
-private fun MoodWidgetContent(playbackState: PlaybackState) {
+private fun MoodWidgetContent(
+    playbackState: PlaybackState,
+    cachedSnapshot: WidgetTrackSnapshot? = null,
+) {
     val track = playbackState.currentTrack
-    val hasTrack = track != null
+    val displayTitle = track?.title ?: cachedSnapshot?.title ?: "MOOD Music"
+    val displayArtist = when {
+        playbackState.isBuffering && track != null -> "Memuat • ${track.artistName}"
+        track != null -> track.artistName
+        cachedSnapshot != null -> cachedSnapshot.artistName
+        else -> "Ketuk untuk putar musik favoritmu"
+    }
+    val hasTrack = track != null || cachedSnapshot != null
     val primaryText = ColorProvider(Color(0xFFF3F5F8))
     val secondaryText = ColorProvider(Color(0xFFA2AAB8))
     val accentTint = ColorProvider(Color(0xFF1DB954))
@@ -132,7 +152,7 @@ private fun MoodWidgetContent(playbackState: PlaybackState) {
                 verticalAlignment = Alignment.CenterVertically,
             ) {
                 Text(
-                    text = track?.title ?: "MOOD Music",
+                    text = displayTitle,
                     style = TextStyle(
                         color = primaryText,
                         fontSize = 15.sp,
@@ -142,7 +162,7 @@ private fun MoodWidgetContent(playbackState: PlaybackState) {
                 )
                 Spacer(modifier = GlanceModifier.height(2.dp))
                 Text(
-                    text = track?.artistName ?: "Ketuk untuk putar musik favoritmu",
+                    text = displayArtist,
                     style = TextStyle(
                         color = secondaryText,
                         fontSize = 12.sp,
@@ -220,12 +240,25 @@ private fun WidgetTransportButton(
     }
 }
 
+private suspend fun resolveWidgetPlayerRepository(context: Context): PlayerRepository {
+    val entryPoint = EntryPointAccessors.fromApplication(
+        context.applicationContext,
+        MoodWidgetEntryPoint::class.java,
+    )
+    entryPoint.widgetUpdater().ensureObserving()
+    val repo = entryPoint.playerRepository()
+    if (repo.playbackState.value.currentTrack == null) {
+        val uid = entryPoint.authRepository().currentUser.value?.uid
+        if (!uid.isNullOrBlank()) {
+            runCatching { repo.restoreForUser(uid) }
+        }
+    }
+    return repo
+}
+
 class WidgetPlayPauseAction : ActionCallback {
     override suspend fun onAction(context: Context, glanceId: GlanceId, parameters: ActionParameters) {
-        val repo = EntryPointAccessors.fromApplication(
-            context.applicationContext,
-            MoodWidgetEntryPoint::class.java,
-        ).playerRepository()
+        val repo = resolveWidgetPlayerRepository(context)
         if (repo.playbackState.value.currentTrack != null) {
             repo.togglePlayPause()
         }
@@ -234,10 +267,7 @@ class WidgetPlayPauseAction : ActionCallback {
 
 class WidgetNextAction : ActionCallback {
     override suspend fun onAction(context: Context, glanceId: GlanceId, parameters: ActionParameters) {
-        val repo = EntryPointAccessors.fromApplication(
-            context.applicationContext,
-            MoodWidgetEntryPoint::class.java,
-        ).playerRepository()
+        val repo = resolveWidgetPlayerRepository(context)
         if (repo.playbackState.value.currentTrack != null) {
             repo.skipNext()
         }
@@ -246,10 +276,7 @@ class WidgetNextAction : ActionCallback {
 
 class WidgetPrevAction : ActionCallback {
     override suspend fun onAction(context: Context, glanceId: GlanceId, parameters: ActionParameters) {
-        val repo = EntryPointAccessors.fromApplication(
-            context.applicationContext,
-            MoodWidgetEntryPoint::class.java,
-        ).playerRepository()
+        val repo = resolveWidgetPlayerRepository(context)
         if (repo.playbackState.value.currentTrack != null) {
             repo.skipPrevious()
         }

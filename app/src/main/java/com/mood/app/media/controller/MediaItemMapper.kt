@@ -38,3 +38,28 @@ fun Track.toMediaItem(): MediaItem {
         .setMediaMetadata(metadataBuilder.build())
         .build()
 }
+
+/**
+ * Reconstructs a domain [Track] from a live Media3 [MediaItem] when playback is initiated by an
+ * external MediaSession client (e.g. Android Auto or Google Assistant) outside the app UI.
+ */
+@OptIn(UnstableApi::class)
+fun MediaItem.toDomainTrackOrNull(): Track? {
+    val id = mediaId.trim()
+    if (id.isEmpty()) return null
+    val resolvedUri = localConfiguration?.uri?.toString()
+        ?: requestMetadata.mediaUri?.toString().orEmpty()
+    val durationSec = ((mediaMetadata.durationMs ?: 0L) / 1000L).toInt().coerceAtLeast(0)
+    return Track(
+        id = id,
+        title = mediaMetadata.title?.toString()?.takeIf { it.isNotBlank() } ?: id,
+        artistName = mediaMetadata.artist?.toString().orEmpty(),
+        albumName = mediaMetadata.albumTitle?.toString().orEmpty(),
+        albumId = "",
+        durationSec = durationSec,
+        artworkUrl = mediaMetadata.artworkUri?.toString().orEmpty(),
+        streamUrl = resolvedUri,
+        downloadUrl = null,
+        isDownloadAllowed = false,
+    )
+}

@@ -15,5 +15,14 @@ interface LyricsDao {
 
     @Upsert
     suspend fun upsertLyrics(entity: CachedLyricsEntity)
+
+    @Query("DELETE FROM cached_lyrics WHERE fetchedAt < :cutoffMs")
+    suspend fun deleteExpiredLyrics(cutoffMs: Long)
+
+    @Query(
+        "DELETE FROM cached_lyrics WHERE trackId NOT IN " +
+            "(SELECT trackId FROM cached_lyrics ORDER BY fetchedAt DESC LIMIT :maxRows)",
+    )
+    suspend fun trimLyrics(maxRows: Int = 200)
 }
 

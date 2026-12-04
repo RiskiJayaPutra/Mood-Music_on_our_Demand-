@@ -64,7 +64,9 @@ class LibraryRepositoryImpl @Inject constructor(
 
     override fun observeLikedTracks(userId: String): Flow<List<Track>> =
         libraryDao.observeLikedTracks(userId).map { entities ->
-            entities.map { it.trackSnapshotJson.toTrack(json) }
+            entities.mapNotNull { entity ->
+                runCatching { entity.trackSnapshotJson.toTrack(json) }.getOrNull()
+            }
         }
 
     override fun observeLikedTrackIds(userId: String): Flow<Set<String>> =
@@ -82,7 +84,9 @@ class LibraryRepositoryImpl @Inject constructor(
 
     override fun observeHistory(userId: String): Flow<List<Track>> =
         libraryDao.observeHistory(userId).map { entities ->
-            entities.map { it.trackSnapshotJson.toTrack(json) }
+            entities.mapNotNull { entity ->
+                runCatching { entity.trackSnapshotJson.toTrack(json) }.getOrNull()
+            }
         }
 
     override fun observeRecentSearches(userId: String): Flow<List<String>> =
@@ -183,7 +187,7 @@ class LibraryRepositoryImpl @Inject constructor(
                 entity.toDomain()
             },
             remoteCall = { playlist ->
-                remoteDataSource.upsertPlaylist(userId, playlist, now)
+                remoteDataSource.upsertPlaylist(userId, playlist.withoutLocalDeviceTracks(), now)
             },
             rollback = {
                 libraryDao.deletePlaylist(userId, entity.playlistId)
@@ -215,7 +219,9 @@ class LibraryRepositoryImpl @Inject constructor(
                     newLikedState
                 },
                 remoteCall = { liked ->
-                    remoteDataSource.setTrackLiked(userId, track, liked, now)
+                    if (!track.isLocalDeviceTrack) {
+                        remoteDataSource.setTrackLiked(userId, track, liked, now)
+                    }
                 },
                 rollback = {
                     if (previousEntity != null) {
@@ -318,7 +324,7 @@ class LibraryRepositoryImpl @Inject constructor(
                     libraryDao.upsertPlaylist(updated)
                 },
                 remoteCall = {
-                    remoteDataSource.upsertPlaylist(userId, updated.toDomain(), now)
+                    remoteDataSource.upsertPlaylist(userId, updated.toDomain().withoutLocalDeviceTracks(), now)
                 },
                 rollback = {
                     libraryDao.upsertPlaylist(previous)
@@ -354,7 +360,7 @@ class LibraryRepositoryImpl @Inject constructor(
             ?: return@withLock Result.failure(
                 AppError.UnknownError(NoSuchElementException("Playlist $playlistId not found")),
             )
-        val currentTracks = previous.tracksJson.toTrackList(json)
+        val currentTracks = runCatching { previous.tracksJson.toTrackList(json) }.getOrDefault(emptyList())
         if (currentTracks.any { it.id == track.id }) {
             return@withLock Result.success(Unit)
         }
@@ -368,7 +374,7 @@ class LibraryRepositoryImpl @Inject constructor(
                 libraryDao.upsertPlaylist(updated)
             },
             remoteCall = {
-                remoteDataSource.upsertPlaylist(userId, updated.toDomain(), now)
+                remoteDataSource.upsertPlaylist(userId, updated.toDomain().withoutLocalDeviceTracks(), now)
             },
             rollback = {
                 libraryDao.upsertPlaylist(previous)
@@ -385,7 +391,7 @@ class LibraryRepositoryImpl @Inject constructor(
             ?: return@withLock Result.failure(
                 AppError.UnknownError(NoSuchElementException("Playlist $playlistId not found")),
             )
-        val currentTracks = previous.tracksJson.toTrackList(json)
+        val currentTracks = runCatching { previous.tracksJson.toTrackList(json) }.getOrDefault(emptyList())
         val updatedTracks = currentTracks.filterNot { it.id == trackId }
         if (updatedTracks.size == currentTracks.size) {
             return@withLock Result.success(Unit)
@@ -400,7 +406,7 @@ class LibraryRepositoryImpl @Inject constructor(
                 libraryDao.upsertPlaylist(updated)
             },
             remoteCall = {
-                remoteDataSource.upsertPlaylist(userId, updated.toDomain(), now)
+                remoteDataSource.upsertPlaylist(userId, updated.toDomain().withoutLocalDeviceTracks(), now)
             },
             rollback = {
                 libraryDao.upsertPlaylist(previous)
@@ -417,6 +423,7 @@ class LibraryRepositoryImpl @Inject constructor(
                 playedAt = System.currentTimeMillis(),
             ),
         )
+        libraryDao.trimHistory(userId = userId, maxRows = MAX_HISTORY_ROWS)
     }
 
     override fun observeTrackAffinities(userId: String): Flow<List<TrackAffinity>> =
@@ -452,6 +459,7 @@ class LibraryRepositoryImpl @Inject constructor(
             timestampMs = System.currentTimeMillis(),
         )
         val updatedLocal = libraryDao.getTrackAffinity(userId, track.id) ?: return
+        if (track.isLocalDeviceTrack) return
         runCatching {
             remoteDataSource.upsertAffinity(
                 userId = userId,
@@ -506,7 +514,7 @@ class LibraryRepositoryImpl @Inject constructor(
                 }
                 launch {
                     collectStreamIntoRoom(
-                        flow = remoteDataSource.observePlaylists(userId),
+                        flow = remoteDataSource.observePlaylistsWithTimestamps(userId),
                         readySignal = playlistsReady,
                     ) { items ->
                         projectPlaylists(userId, items, generation)
@@ -585,20 +593,33 @@ class LibraryRepositoryImpl @Inject constructor(
 
     private suspend fun projectPlaylists(
         userId: String,
-        playlists: List<Playlist>,
+        playlists: List<Pair<Playlist, Long>>,
         expectedGeneration: Long,
     ) {
         writeMutex.withLock {
             if (syncGeneration.get() != expectedGeneration) return
+            val existingById = libraryDao.getPlaylistsSnapshot(userId).associateBy { it.playlistId }
             val baseTime = System.currentTimeMillis()
-            val entities = playlists.mapIndexed { index, playlist ->
+            val entities = playlists.mapIndexed { index, (playlist, remoteUpdatedAt) ->
+                val localOnlyTracks = existingById[playlist.id]
+                    ?.let { existing ->
+                        runCatching { existing.tracksJson.toTrackList(json) }.getOrDefault(emptyList())
+                    }
+                    ?.filter { it.isLocalDeviceTrack }
+                    .orEmpty()
+                val mergedTracks = if (localOnlyTracks.isEmpty()) {
+                    playlist.tracks
+                } else {
+                    (playlist.tracks + localOnlyTracks).distinctBy { it.id }
+                }
+                val resolvedUpdatedAt = if (remoteUpdatedAt > 0L) remoteUpdatedAt else baseTime - index
                 UserPlaylistEntity(
                     playlistId = playlist.id,
                     userId = userId,
                     name = playlist.name,
                     description = playlist.description,
-                    tracksJson = playlist.tracks.toSnapshotJson(json),
-                    updatedAt = baseTime - index,
+                    tracksJson = mergedTracks.toSnapshotJson(json),
+                    updatedAt = resolvedUpdatedAt,
                 )
             }
             libraryDao.replacePlaylistsForUser(userId, entities)
@@ -658,6 +679,7 @@ class LibraryRepositoryImpl @Inject constructor(
                 local.lastPlayedAt > remote.lastPlayedAt
             if (localAhead) {
                 val track = runCatching { local.trackSnapshotJson.toTrack(json) }.getOrNull() ?: continue
+                if (track.isLocalDeviceTrack) continue
                 runCatching {
                     remoteDataSource.upsertAffinity(
                         userId = userId,
@@ -729,7 +751,7 @@ class LibraryRepositoryImpl @Inject constructor(
     }
 
     private fun UserPlaylistEntity.toDomain(): Playlist {
-        val tracks = tracksJson.toTrackList(json)
+        val tracks = runCatching { tracksJson.toTrackList(json) }.getOrDefault(emptyList())
         val artworkUrl = tracks.firstOrNull { it.artworkUrl.isNotBlank() }?.artworkUrl
         return Playlist(
             id = playlistId,
@@ -739,6 +761,17 @@ class LibraryRepositoryImpl @Inject constructor(
             source = PlaylistSource.USER_LIBRARY,
             tracks = tracks,
             trackCount = tracks.size,
+        )
+    }
+
+    private fun Playlist.withoutLocalDeviceTracks(): Playlist {
+        val cloudTracks = tracks.filterNot { it.isLocalDeviceTrack }
+        if (cloudTracks.size == tracks.size) return this
+        return copy(
+            tracks = cloudTracks,
+            trackCount = cloudTracks.size,
+            artworkUrl = artworkUrl?.takeIf { !it.startsWith("content://") }
+                ?: cloudTracks.firstOrNull { it.artworkUrl.isNotBlank() }?.artworkUrl,
         )
     }
 
@@ -755,5 +788,6 @@ class LibraryRepositoryImpl @Inject constructor(
 
     private companion object {
         const val TAG = "LibraryRepositoryImpl"
+        const val MAX_HISTORY_ROWS = 500
     }
 }

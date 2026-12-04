@@ -46,7 +46,8 @@ object CrossfadePolicy {
 
     /**
      * Evaluates whether crossfade is permitted under exclusion rules: disabled setting,
-     * [RepeatMode.ONE], missing next track, unknown duration, or track shorter than `max(20s, 3 * fade)`.
+     * [RepeatMode.ONE], active shuffle mode (dual-player reload would scramble shuffle order),
+     * missing next track, unknown duration, or track shorter than `max(20s, 3 * fade)`.
      */
     fun shouldCrossfade(
         crossfadeDurationSec: Int,
@@ -54,8 +55,10 @@ object CrossfadePolicy {
         hasNextMediaItem: Boolean,
         trackDurationMs: Long,
         suppressCrossfade: Boolean = false,
+        shuffleEnabled: Boolean = false,
     ): Boolean {
         if (suppressCrossfade) return false
+        if (shuffleEnabled) return false
         val fadeMs = computeFadeWindowMs(crossfadeDurationSec)
         if (fadeMs <= 0L) return false
         if (repeatMode == RepeatMode.ONE) return false
@@ -116,6 +119,9 @@ class PlaybackAudioCoordinator internal constructor(
     var duckGain: Float = 1f
         private set
 
+    @Volatile
+    private var pendingCrossfadeMediaId: String? = null
+
     val effectiveFadeGain: Float
         get() = (sleepFadeGain * duckGain).coerceIn(0f, 1f)
 
@@ -149,6 +155,20 @@ class PlaybackAudioCoordinator internal constructor(
 
     fun resetDuckGain() {
         duckGain = 1f
+    }
+
+    fun markCrossfadeTransition(targetMediaId: String) {
+        pendingCrossfadeMediaId = targetMediaId
+    }
+
+    fun consumeCrossfadeTransition(mediaId: String?): Boolean {
+        if (mediaId == null) return false
+        val pending = pendingCrossfadeMediaId ?: return false
+        if (pending == mediaId) {
+            pendingCrossfadeMediaId = null
+            return true
+        }
+        return false
     }
 
     /**

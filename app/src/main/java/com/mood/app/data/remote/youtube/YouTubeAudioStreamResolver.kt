@@ -5,16 +5,21 @@ import com.mood.app.di.ApplicationScope
 import com.mood.app.domain.model.AudioQualityPreference
 import com.mood.app.domain.model.Track
 import java.io.IOException
+import java.util.LinkedHashMap
 import java.util.concurrent.ConcurrentHashMap
+import java.util.concurrent.atomic.AtomicBoolean
 import javax.inject.Inject
 import javax.inject.Singleton
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.flow.distinctUntilChanged
+import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.flow.launchIn
 import kotlinx.coroutines.flow.map
 import kotlinx.coroutines.flow.onEach
+import kotlinx.coroutines.runBlocking
 import kotlinx.coroutines.withContext
+import kotlinx.coroutines.withTimeoutOrNull
 import org.schabi.newpipe.extractor.ServiceList
 import org.schabi.newpipe.extractor.stream.StreamInfo
 import org.schabi.newpipe.extractor.stream.StreamInfoItem
@@ -30,19 +35,22 @@ interface YouTubeAudioStreamResolver {
 }
 
 /**
- * [YouTubeAudioStreamResolver] backed by NewPipeExtractor [StreamInfo] with an in-memory TTL cache
- * so repeated seeks/retries reuse the extracted stream URL while expired URLs refresh cleanly.
- * Also caches crowdsourced `relatedItems` from [StreamInfo] for zero-roundtrip Next/Autoplay seeding.
+ * [YouTubeAudioStreamResolver] backed by NewPipeExtractor [StreamInfo] with a bounded LRU TTL cache
+ * and per-key single-flight deduplication so concurrent seeks/retries never trigger redundant
+ * NewPipe/Rhino extractions and long listening sessions stay bounded in memory.
  */
 @Singleton
 class NewPipeYouTubeAudioStreamResolver internal constructor(
     private val initializer: NewPipeInitializer,
     private val fetcher: (String) -> String,
     private val nowMs: () -> Long,
+    private val maxCacheEntries: Int = DEFAULT_MAX_CACHE_ENTRIES,
 ) : YouTubeAudioStreamResolver {
 
     @Volatile
     private var preferLowBitrate: Boolean = false
+    private var settingsDataSource: UserSettingsDataSource? = null
+    private val settingsHydrated = AtomicBoolean(true)
 
     @Inject
     constructor(
@@ -54,13 +62,19 @@ class NewPipeYouTubeAudioStreamResolver internal constructor(
         fetcher = { url -> error("Replaced in init") },
         nowMs = System::currentTimeMillis,
     ) {
+        this.settingsDataSource = userSettingsDataSource
+        this.settingsHydrated.set(false)
+
         userSettingsDataSource.settings
             .map { it.audioQuality == AudioQualityPreference.DATA_SAVER }
             .distinctUntilChanged()
             .onEach { lowBitrate ->
+                val wasHydrated = settingsHydrated.getAndSet(true)
                 if (preferLowBitrate != lowBitrate) {
                     preferLowBitrate = lowBitrate
-                    cache.clear()
+                    if (wasHydrated) {
+                        clearStreamCache()
+                    }
                 }
             }
             .launchIn(scope)
@@ -85,50 +99,108 @@ class NewPipeYouTubeAudioStreamResolver internal constructor(
     private data class CachedRelated(val tracks: List<Track>, val expiresAtMs: Long)
 
     private var streamInfoFetcher: ((String) -> String)? = null
-    private val cache = ConcurrentHashMap<String, CachedEntry>()
-    private val relatedCache = ConcurrentHashMap<String, CachedRelated>()
+    private val cacheLock = Any()
+    private val cache = object : LinkedHashMap<String, CachedEntry>(16, 0.75f, true) {
+        override fun removeEldestEntry(eldest: MutableMap.MutableEntry<String, CachedEntry>?): Boolean =
+            size > maxCacheEntries
+    }
+    private val relatedCacheLock = Any()
+    private val relatedCache = object : LinkedHashMap<String, CachedRelated>(16, 0.75f, true) {
+        override fun removeEldestEntry(eldest: MutableMap.MutableEntry<String, CachedRelated>?): Boolean =
+            size > maxCacheEntries
+    }
+    private val inFlightLocks = ConcurrentHashMap<String, Any>()
 
     override suspend fun resolveAudioUrl(watchUrl: String): String = withContext(Dispatchers.IO) {
         resolveAudioUrlBlocking(watchUrl)
     }
 
     override fun resolveAudioUrlBlocking(watchUrl: String): String {
+        ensureInitialQualityPreferenceHydrated()
         val normalized = YouTubeMapper.extractYouTubeVideoId(watchUrl)
             ?.let(YouTubeMapper::canonicalWatchUrl)
             ?: watchUrl
-        val now = nowMs()
-        cache[normalized]?.let { cached ->
-            if (now < cached.expiresAtMs) return cached.audioUrl
+        getValidCachedUrl(normalized, nowMs())?.let { return it }
+
+        val keyLock = inFlightLocks.computeIfAbsent(normalized) { Any() }
+        return try {
+            synchronized(keyLock) {
+                val now = nowMs()
+                getValidCachedUrl(normalized, now)?.let { return@synchronized it }
+                val activeFetcher = streamInfoFetcher ?: fetcher
+                val resolved = activeFetcher(normalized)
+                synchronized(cacheLock) {
+                    cache[normalized] = CachedEntry(
+                        audioUrl = resolved,
+                        expiresAtMs = now + STREAM_TTL_MILLIS,
+                    )
+                }
+                resolved
+            }
+        } finally {
+            inFlightLocks.remove(normalized, keyLock)
         }
-        val activeFetcher = streamInfoFetcher ?: fetcher
-        val resolved = activeFetcher(normalized)
-        cache[normalized] = CachedEntry(
-            audioUrl = resolved,
-            expiresAtMs = now + STREAM_TTL_MILLIS,
-        )
-        return resolved
     }
 
     override fun invalidate(watchUrl: String) {
         val normalized = YouTubeMapper.extractYouTubeVideoId(watchUrl)
             ?.let(YouTubeMapper::canonicalWatchUrl)
             ?: watchUrl
-        cache.remove(normalized)
+        synchronized(cacheLock) {
+            cache.remove(normalized)
+        }
     }
 
     override fun getCachedRelatedTracks(watchUrlOrId: String): List<Track>? {
         val normalized = normalizeCacheKey(watchUrlOrId)
         val now = nowMs()
-        val cached = relatedCache[normalized] ?: return null
+        val cached = synchronized(relatedCacheLock) { relatedCache[normalized] } ?: return null
         return if (now < cached.expiresAtMs) cached.tracks else null
+    }
+
+    internal fun cachedStreamCount(): Int = synchronized(cacheLock) { cache.size }
+
+    private fun getValidCachedUrl(normalizedKey: String, now: Long): String? =
+        synchronized(cacheLock) {
+            val entry = cache[normalizedKey] ?: return@synchronized null
+            if (now < entry.expiresAtMs) {
+                entry.audioUrl
+            } else {
+                cache.remove(normalizedKey)
+                null
+            }
+        }
+
+    private fun clearStreamCache() {
+        synchronized(cacheLock) {
+            cache.clear()
+        }
+    }
+
+    private fun ensureInitialQualityPreferenceHydrated() {
+        if (settingsHydrated.get()) return
+        val source = settingsDataSource ?: return
+        val settings = runCatching {
+            runBlocking {
+                withTimeoutOrNull(SETTINGS_HYDRATION_TIMEOUT_MS) {
+                    source.settings.first()
+                }
+            }
+        }.getOrNull()
+        if (settings != null) {
+            preferLowBitrate = settings.audioQuality == AudioQualityPreference.DATA_SAVER
+            settingsHydrated.set(true)
+        }
     }
 
     private fun cacheRelatedTracks(watchUrlOrId: String, tracks: List<Track>) {
         if (tracks.isEmpty()) return
-        relatedCache[normalizeCacheKey(watchUrlOrId)] = CachedRelated(
-            tracks = tracks,
-            expiresAtMs = nowMs() + STREAM_TTL_MILLIS,
-        )
+        synchronized(relatedCacheLock) {
+            relatedCache[normalizeCacheKey(watchUrlOrId)] = CachedRelated(
+                tracks = tracks,
+                expiresAtMs = nowMs() + STREAM_TTL_MILLIS,
+            )
+        }
     }
 
     private fun normalizeCacheKey(watchUrlOrId: String): String =
@@ -138,5 +210,7 @@ class NewPipeYouTubeAudioStreamResolver internal constructor(
 
     companion object {
         private const val STREAM_TTL_MILLIS = 90L * 60L * 1000L
+        private const val DEFAULT_MAX_CACHE_ENTRIES = 128
+        private const val SETTINGS_HYDRATION_TIMEOUT_MS = 500L
     }
 }

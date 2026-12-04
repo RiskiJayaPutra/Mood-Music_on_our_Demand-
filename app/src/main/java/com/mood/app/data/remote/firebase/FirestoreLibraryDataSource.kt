@@ -11,7 +11,9 @@ import javax.inject.Singleton
 import kotlinx.coroutines.channels.awaitClose
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.callbackFlow
+import kotlinx.coroutines.flow.map
 import kotlinx.coroutines.tasks.await
+import kotlinx.coroutines.withTimeoutOrNull
 
 /**
  * [LibraryRemoteDataSource] backed by Cloud Firestore with persistent offline local cache.
@@ -45,7 +47,10 @@ class FirestoreLibraryDataSource @Inject constructor(
         awaitClose { registration.remove() }
     }
 
-    override fun observePlaylists(userId: String): Flow<List<Playlist>> = callbackFlow {
+    override fun observePlaylists(userId: String): Flow<List<Playlist>> =
+        observePlaylistsWithTimestamps(userId).map { items -> items.map { it.first } }
+
+    override fun observePlaylistsWithTimestamps(userId: String): Flow<List<Pair<Playlist, Long>>> = callbackFlow {
         val registration = firestore
             .collection(COLLECTION_USERS)
             .document(userId)
@@ -68,7 +73,7 @@ class FirestoreLibraryDataSource @Inject constructor(
                     val artworkUrl = (data[FIELD_ARTWORK_URL] as? String)?.takeIf { it.isNotBlank() }
                         ?: tracks.firstOrNull { it.artworkUrl.isNotBlank() }?.artworkUrl
                     val updatedAt = (data[FIELD_UPDATED_AT] as? Number)?.toLong() ?: 0L
-                    updatedAt to Playlist(
+                    Playlist(
                         id = id,
                         name = name,
                         description = description,
@@ -76,9 +81,8 @@ class FirestoreLibraryDataSource @Inject constructor(
                         source = PlaylistSource.USER_LIBRARY,
                         tracks = tracks,
                         trackCount = tracks.size,
-                    )
-                }.sortedByDescending { it.first }
-                    .map { it.second }
+                    ) to updatedAt
+                }.sortedByDescending { it.second }
                 trySend(items)
             }
         awaitClose { registration.remove() }
@@ -90,17 +94,20 @@ class FirestoreLibraryDataSource @Inject constructor(
         liked: Boolean,
         likedAt: Long,
     ) {
+        if (track.isLocalDeviceTrack) return
         val docRef = firestore
             .collection(COLLECTION_USERS)
             .document(userId)
             .collection(COLLECTION_LIKED_TRACKS)
             .document(track.id)
 
-        if (liked) {
+        val task = if (liked) {
             docRef.set(track.toFirestoreMap() + (FIELD_LIKED_AT to likedAt))
         } else {
             docRef.delete()
         }
+        // Bounded ACK await: surfaces server rejections (PERMISSION_DENIED) online without hanging offline.
+        withTimeoutOrNull(REMOTE_WRITE_ACK_TIMEOUT_MS) { task.await() }
     }
 
     override suspend fun upsertPlaylist(
@@ -114,25 +121,28 @@ class FirestoreLibraryDataSource @Inject constructor(
             .collection(COLLECTION_PLAYLISTS)
             .document(playlist.id)
 
+        val cloudTracks = playlist.tracks.filterNot { it.isLocalDeviceTrack }
         val payload = mapOf(
             FIELD_ID to playlist.id,
             FIELD_NAME to playlist.name,
             FIELD_DESCRIPTION to playlist.description,
-            FIELD_ARTWORK_URL to playlist.artworkUrl,
-            FIELD_TRACKS to playlist.tracks.map { it.toFirestoreMap() },
-            FIELD_TRACK_COUNT to playlist.tracks.size,
+            FIELD_ARTWORK_URL to (playlist.artworkUrl?.takeIf { !it.startsWith("content://") }
+                ?: cloudTracks.firstOrNull { it.artworkUrl.isNotBlank() }?.artworkUrl),
+            FIELD_TRACKS to cloudTracks.map { it.toFirestoreMap() },
+            FIELD_TRACK_COUNT to cloudTracks.size,
             FIELD_UPDATED_AT to updatedAt,
         )
-        docRef.set(payload)
+        withTimeoutOrNull(REMOTE_WRITE_ACK_TIMEOUT_MS) { docRef.set(payload).await() }
     }
 
     override suspend fun deletePlaylist(userId: String, playlistId: String) {
-        firestore
+        val task = firestore
             .collection(COLLECTION_USERS)
             .document(userId)
             .collection(COLLECTION_PLAYLISTS)
             .document(playlistId)
             .delete()
+        withTimeoutOrNull(REMOTE_WRITE_ACK_TIMEOUT_MS) { task.await() }
     }
 
     override fun observeAffinities(userId: String): Flow<List<RemoteTrackAffinity>> = callbackFlow {
@@ -162,6 +172,7 @@ class FirestoreLibraryDataSource @Inject constructor(
     }
 
     override suspend fun upsertAffinity(userId: String, affinity: RemoteTrackAffinity) {
+        if (affinity.track.isLocalDeviceTrack) return
         val docRef = firestore
             .collection(COLLECTION_USERS)
             .document(userId)
@@ -174,7 +185,7 @@ class FirestoreLibraryDataSource @Inject constructor(
             FIELD_TOTAL_LISTEN_MS to affinity.totalListenMs,
             FIELD_LAST_PLAYED_AT to affinity.lastPlayedAt,
         )
-        docRef.set(payload)
+        withTimeoutOrNull(REMOTE_WRITE_ACK_TIMEOUT_MS) { docRef.set(payload).await() }
     }
 
     override suspend fun publishSharedPlaylist(
@@ -282,6 +293,7 @@ class FirestoreLibraryDataSource @Inject constructor(
     }
 
     private companion object {
+        const val REMOTE_WRITE_ACK_TIMEOUT_MS = 3_000L
         const val COLLECTION_USERS = "users"
         const val COLLECTION_LIKED_TRACKS = "liked_tracks"
         const val COLLECTION_PLAYLISTS = "playlists"

@@ -1,6 +1,7 @@
 package com.mood.app.data.local.db
 
 import androidx.room.Entity
+import androidx.room.Index
 import com.mood.app.domain.model.Track
 import kotlinx.serialization.Serializable
 import kotlinx.serialization.json.Json
@@ -8,6 +9,7 @@ import kotlinx.serialization.json.Json
 @Entity(
     tableName = "liked_tracks",
     primaryKeys = ["userId", "trackId"],
+    indices = [Index(name = "index_liked_tracks_userId_likedAt", value = ["userId", "likedAt"])],
 )
 data class LikedTrackEntity(
     val userId: String,
@@ -19,6 +21,7 @@ data class LikedTrackEntity(
 @Entity(
     tableName = "user_playlists",
     primaryKeys = ["userId", "playlistId"],
+    indices = [Index(name = "index_user_playlists_userId_updatedAt", value = ["userId", "updatedAt"])],
 )
 data class UserPlaylistEntity(
     val playlistId: String,
@@ -32,6 +35,7 @@ data class UserPlaylistEntity(
 @Entity(
     tableName = "playback_history",
     primaryKeys = ["userId", "trackId"],
+    indices = [Index(name = "index_playback_history_userId_playedAt", value = ["userId", "playedAt"])],
 )
 data class HistoryEntity(
     val userId: String,
@@ -43,6 +47,7 @@ data class HistoryEntity(
 @Entity(
     tableName = "user_downloads",
     primaryKeys = ["userId", "trackId"],
+    indices = [Index(name = "index_user_downloads_trackId", value = ["trackId"])],
 )
 data class UserDownloadEntity(
     val userId: String,
