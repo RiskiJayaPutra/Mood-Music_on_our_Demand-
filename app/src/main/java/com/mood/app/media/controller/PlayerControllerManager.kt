@@ -14,6 +14,8 @@ import com.mood.app.data.local.db.toTrack
 import com.mood.app.data.local.db.toTrackList
 import com.mood.app.data.local.prefs.PlaybackPreferencesDataSource
 import com.mood.app.di.ApplicationScope
+import com.mood.app.domain.diagnostics.AppDiagnosticLogger
+import com.mood.app.domain.diagnostics.DiagnosticSeverity
 import com.mood.app.domain.model.PlaybackState
 import com.mood.app.domain.model.RepeatMode
 import com.mood.app.domain.model.SleepTimerState
@@ -75,6 +77,7 @@ class PlayerControllerManager internal constructor(
     private val recommender: SpotifyStyleTrackRecommender = SpotifyStyleTrackRecommender(),
     private val settingsRepository: SettingsRepository? = null,
     private val audioCoordinator: PlaybackAudioCoordinator? = null,
+    private val diagnosticLogger: AppDiagnosticLogger? = null,
     private val playerConnector: suspend () -> Player,
 ) {
 
@@ -90,6 +93,7 @@ class PlayerControllerManager internal constructor(
         recommender: SpotifyStyleTrackRecommender,
         settingsRepository: SettingsRepository,
         audioCoordinator: PlaybackAudioCoordinator,
+        diagnosticLogger: AppDiagnosticLogger,
         json: Json,
         @ApplicationScope scope: CoroutineScope,
     ) : this(
@@ -105,6 +109,7 @@ class PlayerControllerManager internal constructor(
         recommender = recommender,
         settingsRepository = settingsRepository,
         audioCoordinator = audioCoordinator,
+        diagnosticLogger = diagnosticLogger,
         playerConnector = { error("Replaced in init") },
     ) {
         this.mediaControllerConnector = { connectMediaController(context, ::onControllerDisconnected) }
@@ -262,7 +267,13 @@ class PlayerControllerManager internal constructor(
 
         override fun onPlayerError(error: PlaybackException) {
             stopPositionTicker()
-            syncStateFromPlayer(errorMessage = error.localizedMessage ?: DEFAULT_PLAYBACK_ERROR)
+            val errorMsg = error.localizedMessage ?: DEFAULT_PLAYBACK_ERROR
+            diagnosticLogger?.record(
+                severity = DiagnosticSeverity.ERROR,
+                tag = "Player",
+                message = "code=${error.errorCodeName}: $errorMsg",
+            )
+            syncStateFromPlayer(errorMessage = errorMsg)
         }
     }
 

@@ -1,16 +1,20 @@
 package com.mood.app.di
 
+import com.mood.app.data.diagnostics.InMemoryDiagnosticLogger
 import com.mood.app.data.remote.firebase.AuthDataSource
 import com.mood.app.data.remote.firebase.FirebaseAuthDataSource
 import com.mood.app.data.remote.firebase.FirestoreLibraryDataSource
 import com.mood.app.data.remote.firebase.LibraryRemoteDataSource
+import com.mood.app.data.remote.update.OkHttpAppUpdateChecker
 import com.mood.app.data.repository.AuthRepositoryImpl
 import com.mood.app.data.repository.LibraryRepositoryImpl
 import com.mood.app.data.repository.LyricsRepositoryImpl
 import com.mood.app.data.repository.RemoteSyncSession
 import com.mood.app.data.repository.SettingsRepositoryImpl
+import com.mood.app.domain.diagnostics.AppDiagnosticLogger
 import com.mood.app.domain.recommendation.ListeningInsightsCalculator
 import com.mood.app.domain.recommendation.TimeOfDayRecommender
+import com.mood.app.domain.repository.AppUpdateChecker
 import com.mood.app.domain.repository.AuthRepository
 import com.mood.app.domain.repository.DownloadRepository
 import com.mood.app.domain.repository.LibraryRepository
@@ -63,6 +67,14 @@ abstract class RepositoryModule {
     @Binds
     @Singleton
     abstract fun bindLyricsRepository(impl: LyricsRepositoryImpl): LyricsRepository
+
+    @Binds
+    @Singleton
+    abstract fun bindAppDiagnosticLogger(impl: InMemoryDiagnosticLogger): AppDiagnosticLogger
+
+    @Binds
+    @Singleton
+    abstract fun bindAppUpdateChecker(impl: OkHttpAppUpdateChecker): AppUpdateChecker
 
     companion object {
         @Provides

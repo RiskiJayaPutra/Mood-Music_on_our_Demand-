@@ -1,10 +1,18 @@
 package com.mood.app.feature.settings
 
+import android.os.Build
 import androidx.lifecycle.ViewModel
 import androidx.lifecycle.viewModelScope
+import com.mood.app.BuildConfig
+import com.mood.app.domain.diagnostics.AppDiagnosticLogger
+import com.mood.app.domain.diagnostics.DiagnosticEntry
+import com.mood.app.domain.diagnostics.DiagnosticReportFormatter
+import com.mood.app.domain.diagnostics.DiagnosticSeverity
+import com.mood.app.domain.model.AppUpdateStatus
 import com.mood.app.domain.model.AudioQualityPreference
 import com.mood.app.domain.model.StorageUsageSummary
 import com.mood.app.domain.model.UserSettings
+import com.mood.app.domain.repository.AppUpdateChecker
 import com.mood.app.domain.repository.AuthRepository
 import com.mood.app.domain.repository.SettingsRepository
 import dagger.hilt.android.lifecycle.HiltViewModel
@@ -27,16 +35,37 @@ data class SettingsUiState(
     val settings: UserSettings = UserSettings(),
     val storageUsage: StorageUsageSummary = StorageUsageSummary(),
     val isClearingCache: Boolean = false,
+    val appVersionLabel: String = "v${BuildConfig.VERSION_NAME} (${BuildConfig.VERSION_CODE})",
+    val isCheckingUpdate: Boolean = false,
+    val availableUpdate: AppUpdateStatus.UpdateAvailable? = null,
 )
 
 /**
- * Manages playback, streaming quality, Wi-Fi download, storage inspection, and sign-out on Settings.
+ * Manages playback, streaming quality, Wi-Fi download, storage inspection, diagnostics, update checks, and sign-out on Settings.
  */
 @HiltViewModel
 class SettingsViewModel @Inject constructor(
     private val settingsRepository: SettingsRepository,
     private val authRepository: AuthRepository,
+    private val appUpdateChecker: AppUpdateChecker,
+    private val diagnosticLogger: AppDiagnosticLogger,
 ) : ViewModel() {
+
+    constructor(
+        settingsRepository: SettingsRepository,
+        authRepository: AuthRepository,
+    ) : this(
+        settingsRepository = settingsRepository,
+        authRepository = authRepository,
+        appUpdateChecker = AppUpdateChecker {
+            AppUpdateStatus.NotConfigured(BuildConfig.VERSION_NAME, BuildConfig.VERSION_CODE)
+        },
+        diagnosticLogger = object : AppDiagnosticLogger {
+            override fun record(severity: DiagnosticSeverity, tag: String, message: String) = Unit
+            override fun entriesSnapshot(): List<DiagnosticEntry> = emptyList()
+            override fun clear() = Unit
+        },
+    )
 
     private val _uiState = MutableStateFlow(SettingsUiState())
     val uiState: StateFlow<SettingsUiState> = _uiState.asStateFlow()
@@ -124,6 +153,44 @@ class SettingsViewModel @Inject constructor(
             }
             _events.trySend("Cache streaming dibersihkan")
         }
+    }
+
+    fun checkForUpdates() {
+        if (_uiState.value.isCheckingUpdate) return
+        viewModelScope.launch {
+            _uiState.update { it.copy(isCheckingUpdate = true) }
+            when (val status = appUpdateChecker.checkForUpdate()) {
+                is AppUpdateStatus.UpdateAvailable -> {
+                    _uiState.update { it.copy(availableUpdate = status) }
+                }
+                is AppUpdateStatus.UpToDate -> {
+                    _events.trySend("MOOD sudah versi terbaru (v${status.currentVersionName})")
+                }
+                is AppUpdateStatus.NotConfigured -> {
+                    _events.trySend("Versi saat ini v${status.currentVersionName} (${status.currentVersionCode})")
+                }
+                is AppUpdateStatus.Error -> {
+                    _events.trySend(status.message)
+                }
+            }
+            _uiState.update { it.copy(isCheckingUpdate = false) }
+        }
+    }
+
+    fun dismissUpdateDialog() {
+        _uiState.update { it.copy(availableUpdate = null) }
+    }
+
+    fun buildDiagnosticReport(): String {
+        val deviceSummary = "${Build.MANUFACTURER} ${Build.MODEL} (Android ${Build.VERSION.RELEASE}, API ${Build.VERSION.SDK_INT})"
+        return DiagnosticReportFormatter.formatReport(
+            appVersionName = BuildConfig.VERSION_NAME,
+            appVersionCode = BuildConfig.VERSION_CODE,
+            buildType = BuildConfig.BUILD_TYPE,
+            deviceSummary = deviceSummary,
+            settings = _uiState.value.settings,
+            entries = diagnosticLogger.entriesSnapshot(),
+        )
     }
 
     fun signOut() {

@@ -11,6 +11,7 @@ captures/
 
 # Local config & secrets (NEVER commit)
 local.properties
+keystore.properties
 app/google-services.json
 google-services*.json
 *.jks

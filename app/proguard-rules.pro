@@ -3,3 +3,20 @@
 -keep class org.mozilla.classfile.ClassFileWriter
 -dontwarn org.mozilla.javascript.tools.**
 -dontwarn org.jsoup.**
+-dontwarn org.schabi.newpipe.extractor.**
+-dontwarn java.beans.**
+-dontwarn javax.script.**
+-dontwarn jdk.dynalink.**
+
+# Keep Kotlinx Serialization generated serializers and serializable models used across network/routes
+-keepattributes *Annotation*,InnerClasses
+-if @kotlinx.serialization.Serializable class com.mood.app.**
+-keepclassmembers class <1> {
+    static <1>$Companion Companion;
+}
+-keepclassmembers class com.mood.app.**$Companion {
+    kotlinx.serialization.KSerializer serializer(...);
+}
+
+# Keep BuildConfig fields read by runtime diagnostics/config
+-keep class com.mood.app.BuildConfig { *; }

@@ -18,6 +18,18 @@ val jamendoClientId: String = providers.fileContents(localPropertiesFile).asText
     props.getProperty("JAMENDO_CLIENT_ID", "").trim().replace("\"", "\\\"")
 }.orElse("").get()
 
+val updateManifestUrl: String = providers.fileContents(localPropertiesFile).asText.map { text ->
+    val props = Properties().apply { load(text.reader()) }
+    props.getProperty("UPDATE_MANIFEST_URL", "").trim().replace("\"", "\\\"")
+}.orElse("").get()
+
+val keystorePropertiesFile = rootProject.file("keystore.properties")
+val keystoreProperties = Properties().apply {
+    if (keystorePropertiesFile.exists()) {
+        keystorePropertiesFile.inputStream().use { load(it) }
+    }
+}
+
 android {
     namespace = "com.mood.app"
     compileSdk = 36
@@ -26,16 +38,37 @@ android {
         applicationId = "com.mood.app"
         minSdk = 26
         targetSdk = 35
-        versionCode = 1
-        versionName = "1.0.0"
+        versionCode = 3
+        versionName = "3.0.0"
 
         testInstrumentationRunner = "androidx.test.runner.AndroidJUnitRunner"
         buildConfigField("String", "JAMENDO_CLIENT_ID", "\"$jamendoClientId\"")
+        buildConfigField("String", "UPDATE_MANIFEST_URL", "\"$updateManifestUrl\"")
+    }
+
+    signingConfigs {
+        val storeFilePath = keystoreProperties.getProperty("storeFile", "").trim()
+        val storePasswordValue = keystoreProperties.getProperty("storePassword", "").trim()
+        val keyAliasValue = keystoreProperties.getProperty("keyAlias", "").trim()
+        val keyPasswordValue = keystoreProperties.getProperty("keyPassword", "").trim()
+        val resolvedStoreFile = if (storeFilePath.isNotEmpty()) rootProject.file(storeFilePath) else null
+        if (resolvedStoreFile != null && resolvedStoreFile.exists() &&
+            storePasswordValue.isNotEmpty() && keyAliasValue.isNotEmpty() && keyPasswordValue.isNotEmpty()
+        ) {
+            create("release") {
+                storeFile = resolvedStoreFile
+                storePassword = storePasswordValue
+                keyAlias = keyAliasValue
+                keyPassword = keyPasswordValue
+            }
+        }
     }
 
     buildTypes {
         release {
-            isMinifyEnabled = false
+            isMinifyEnabled = true
+            isShrinkResources = true
+            signingConfig = signingConfigs.findByName("release")
             proguardFiles(
                 getDefaultProguardFile("proguard-android-optimize.txt"),
                 "proguard-rules.pro"
@@ -62,6 +95,7 @@ android {
     packaging {
         resources {
             excludes += "/META-INF/{AL2.0,LGPL2.1}"
+            excludes += "/META-INF/services/javax.script.ScriptEngineFactory"
         }
     }
 }
