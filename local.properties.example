@@ -1,2 +1,2 @@
+# Copy this file to local.properties (git-ignored) and set your Android SDK path.
 sdk.dir=C:\\Users\\<USER>\\AppData\\Local\\Android\\Sdk
-JAMENDO_CLIENT_ID=your_jamendo_client_id_here

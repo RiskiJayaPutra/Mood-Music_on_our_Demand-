@@ -1,25 +1,67 @@
-# Gradle & Android build outputs
+# ==============================================================================
+# Build & Gradle Outputs
+# ==============================================================================
 .gradle/
+.kotlin/
 build/
 */build/
 captures/
+.cxx/
+.externalNativeBuild/
 *.apk
 *.ap_
 *.aab
 *.dex
 *.class
+*.hprof
+*.log
 
-# Local config & secrets (NEVER commit)
+# ==============================================================================
+# Secrets, API Keys, Firebase & Release Signing (NEVER COMMIT)
+# ==============================================================================
 local.properties
 keystore.properties
+secrets.properties
+api-keys.properties
+.env
+.env.*
+!.env.example
 app/google-services.json
 google-services*.json
+firebase*.json
+service-account*.json
+*firebase-adminsdk*.json
 *.jks
 *.keystore
+*.p12
+*.pfx
+*.pem
+*.key
+*.crt
+*.cer
 
-# IDE & SDD scratch
+# ==============================================================================
+# AI Agent Skills, Prompts & Internal Tooling
+# ==============================================================================
+.agents/
+.agent/
+.claude/
+.cursor/
+.codex/
+.gemini/
+.windsurf/
+.superpowers/
+AGENTS.md
+CLAUDE.md
+skills-lock.json
+docs/superpowers/
+
+# ==============================================================================
+# IDE & Operating System Files
+# ==============================================================================
 .idea/
 *.iml
-.superpowers/
-.cxx/
-*.log
+.vscode/
+.DS_Store
+Thumbs.db
+desktop.ini
