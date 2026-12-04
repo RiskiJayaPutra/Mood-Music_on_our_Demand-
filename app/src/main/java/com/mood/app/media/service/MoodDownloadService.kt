@@ -9,12 +9,20 @@ import androidx.media3.exoplayer.offline.Download
 import androidx.media3.exoplayer.offline.DownloadManager
 import androidx.media3.exoplayer.offline.DownloadNotificationHelper
 import androidx.media3.exoplayer.offline.DownloadService
+import androidx.media3.exoplayer.scheduler.Requirements
 import androidx.media3.exoplayer.scheduler.Scheduler
 import androidx.media3.exoplayer.workmanager.WorkManagerScheduler
 import com.mood.app.MainActivity
 import com.mood.app.R
+import com.mood.app.data.local.prefs.UserSettingsDataSource
 import dagger.hilt.android.AndroidEntryPoint
 import javax.inject.Inject
+import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.SupervisorJob
+import kotlinx.coroutines.cancel
+import kotlinx.coroutines.flow.first
+import kotlinx.coroutines.launch
 
 /**
  * Foreground [DownloadService] backed by the singleton [DownloadManager] and [WorkManagerScheduler].
@@ -34,6 +42,29 @@ class MoodDownloadService : DownloadService(
 
     @Inject
     lateinit var downloadNotificationHelper: DownloadNotificationHelper
+
+    @Inject
+    lateinit var userSettingsDataSource: UserSettingsDataSource
+
+    private val serviceScope = CoroutineScope(SupervisorJob() + Dispatchers.Main.immediate)
+
+    override fun onCreate() {
+        super.onCreate()
+        // Re-apply persisted Wi-Fi-only requirement on cold background restarts by WorkManagerScheduler.
+        serviceScope.launch {
+            val wifiOnly = runCatching {
+                userSettingsDataSource.settings.first().downloadOverWifiOnly
+            }.getOrDefault(false)
+            injectedDownloadManager.requirements = Requirements(
+                if (wifiOnly) Requirements.NETWORK_UNMETERED else Requirements.NETWORK,
+            )
+        }
+    }
+
+    override fun onDestroy() {
+        serviceScope.cancel()
+        super.onDestroy()
+    }
 
     override fun getDownloadManager(): DownloadManager = injectedDownloadManager
 

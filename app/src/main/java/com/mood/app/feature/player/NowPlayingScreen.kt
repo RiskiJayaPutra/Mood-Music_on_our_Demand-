@@ -67,6 +67,7 @@ import androidx.compose.material.icons.rounded.Share
 import androidx.compose.material.icons.rounded.Shuffle
 import androidx.compose.material.icons.rounded.SkipNext
 import androidx.compose.material.icons.rounded.SkipPrevious
+import androidx.compose.material.icons.rounded.Smartphone
 import androidx.compose.material.icons.rounded.Tune
 import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.CircularProgressIndicator
@@ -127,6 +128,7 @@ import com.mood.app.domain.model.Track
 import com.mood.app.domain.model.TrackShareHelper
 import com.mood.app.ui.components.AddToPlaylistSheet
 import com.mood.app.ui.components.AudioEffectsBottomSheet
+import com.mood.app.ui.components.MoodConfirmDialog
 import com.mood.app.ui.components.MoodEmptyState
 import com.mood.app.ui.components.ShareCardRenderer
 import com.mood.app.ui.components.ShareCardSharer
@@ -462,6 +464,7 @@ fun NowPlayingScreen(
             onSelectIndex = { index -> viewModel.onJumpToQueueIndex(index) },
             onMoveItem = { from, to -> viewModel.onMoveQueueItem(from, to) },
             onRemoveIndex = { index -> viewModel.onRemoveQueueItem(index) },
+            onClearQueue = viewModel::onClearQueue,
             onDismiss = { showQueueSheet = false },
         )
     }
@@ -520,6 +523,7 @@ fun NowPlayingScreen(
         }
         ShareTrackBottomSheet(
             trackTitle = track.title,
+            isLocalDeviceTrack = track.isLocalDeviceTrack,
             activeLyricQuote = activeQuote,
             accentColor = paletteColors.accent,
             onShareVisualCard = {
@@ -621,6 +625,7 @@ private fun NowPlayingControlsSection(
 
     SecondaryActionsRow(
         trackTitle = track.title,
+        isLocalDeviceTrack = track.isLocalDeviceTrack,
         isDownloadAllowed = track.isDownloadAllowed,
         downloadState = uiState.downloadState,
         queueCount = uiState.queue.size,
@@ -711,7 +716,7 @@ private fun shareTrackLink(context: Context, track: Track) {
         putExtra(Intent.EXTRA_TEXT, TrackShareHelper.formatShareText(track))
     }
     val chooser = Intent.createChooser(shareIntent, "Bagikan lagu via")
-    context.startActivity(chooser)
+    runCatching { context.startActivity(chooser) }
 }
 
 @Composable
@@ -1499,6 +1504,7 @@ private fun TransportControlsRow(
 @Composable
 private fun SecondaryActionsRow(
     trackTitle: String,
+    isLocalDeviceTrack: Boolean,
     isDownloadAllowed: Boolean,
     downloadState: DownloadState,
     queueCount: Int,
@@ -1513,6 +1519,8 @@ private fun SecondaryActionsRow(
     onAddToPlaylistClick: () -> Unit,
     onOpenQueueClick: () -> Unit,
 ) {
+    var showConfirmRemoveDownload by remember { mutableStateOf(false) }
+
     Row(
         modifier = Modifier.fillMaxWidth(),
         horizontalArrangement = Arrangement.SpaceEvenly,
@@ -1550,8 +1558,27 @@ private fun SecondaryActionsRow(
             )
         }
 
-        IconButton(onClick = onDownloadClick) {
+        IconButton(
+            onClick = {
+                val isRemovable = downloadState is DownloadState.Completed ||
+                    downloadState is DownloadState.Queued ||
+                    downloadState is DownloadState.Downloading
+                if (isRemovable) {
+                    showConfirmRemoveDownload = true
+                } else {
+                    onDownloadClick()
+                }
+            },
+            enabled = !isLocalDeviceTrack && isDownloadAllowed,
+        ) {
             when {
+                isLocalDeviceTrack -> {
+                    Icon(
+                        imageVector = Icons.Rounded.Smartphone,
+                        contentDescription = "Musik lokal perangkat",
+                        tint = accentColor.copy(alpha = 0.78f),
+                    )
+                }
                 !isDownloadAllowed -> {
                     Icon(
                         imageVector = Icons.Rounded.Block,
@@ -1611,6 +1638,25 @@ private fun SecondaryActionsRow(
                 tint = MoodColors.TextSecondary,
             )
         }
+    }
+
+    if (showConfirmRemoveDownload) {
+        val isCompleted = downloadState is DownloadState.Completed
+        MoodConfirmDialog(
+            title = if (isCompleted) "Hapus Unduhan Offline?" else "Batalkan Unduhan?",
+            message = if (isCompleted) {
+                "File audio offline \"$trackTitle\" akan dihapus dari penyimpanan perangkat."
+            } else {
+                "Unduhan lagu \"$trackTitle\" yang sedang berjalan akan dibatalkan."
+            },
+            confirmLabel = if (isCompleted) "Hapus" else "Batalkan",
+            isDestructive = true,
+            onConfirm = {
+                showConfirmRemoveDownload = false
+                onDownloadClick()
+            },
+            onDismiss = { showConfirmRemoveDownload = false },
+        )
     }
 }
 
@@ -1725,6 +1771,7 @@ private fun SleepTimerOptionRow(
 @Composable
 private fun ShareTrackBottomSheet(
     trackTitle: String,
+    isLocalDeviceTrack: Boolean,
     activeLyricQuote: String?,
     accentColor: Color,
     onShareVisualCard: () -> Unit,
@@ -1760,10 +1807,17 @@ private fun ShareTrackBottomSheet(
                 },
                 onClick = onShareVisualCard,
             )
-            SleepTimerOptionRow(
-                label = "Bagikan Tautan Lagu (mood://track)",
-                onClick = onShareTextLink,
-            )
+            if (!isLocalDeviceTrack) {
+                SleepTimerOptionRow(
+                    label = "Bagikan Tautan Lagu (mood://track)",
+                    onClick = onShareTextLink,
+                )
+            } else {
+                SleepTimerOptionRow(
+                    label = "Bagikan Teks Judul & Artis",
+                    onClick = onShareTextLink,
+                )
+            }
             TextButton(
                 onClick = onDismiss,
                 modifier = Modifier.align(Alignment.End),

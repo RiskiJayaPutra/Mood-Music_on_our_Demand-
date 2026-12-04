@@ -10,6 +10,7 @@ import com.mood.app.data.local.db.toSnapshotJson
 import com.mood.app.domain.model.AppError
 import com.mood.app.domain.model.DownloadState
 import com.mood.app.domain.model.Track
+import com.mood.app.domain.model.TrackUrlSanitizer
 import com.mood.app.domain.repository.DownloadRepository
 import com.mood.app.media.download.DownloadCommandDispatcher
 import com.mood.app.media.download.DownloadTracker
@@ -49,9 +50,13 @@ class DownloadRepositoryImpl @Inject constructor(
             return Result.failure(AppError.NotAuthenticated)
         }
         val downloadUrl = track.downloadUrl
-        if (!track.isDownloadAllowed || downloadUrl.isNullOrBlank()) {
+        if (track.isLocalDeviceTrack ||
+            !track.isDownloadAllowed ||
+            !TrackUrlSanitizer.isSafeRemoteHttpsUrl(downloadUrl)
+        ) {
             return Result.failure(AppError.DownloadNotAllowed)
         }
+        val safeUrl = downloadUrl!!.trim()
 
         return mutationMutex.withLock {
             val existingEntity = try {
@@ -71,7 +76,7 @@ class DownloadRepositoryImpl @Inject constructor(
                         createdAt = System.currentTimeMillis(),
                     ),
                 )
-                val request = DownloadRequest.Builder(track.id, Uri.parse(downloadUrl))
+                val request = DownloadRequest.Builder(track.id, Uri.parse(safeUrl))
                     .setCustomCacheKey(track.id)
                     .build()
                 commandDispatcher.enqueueDownload(request)

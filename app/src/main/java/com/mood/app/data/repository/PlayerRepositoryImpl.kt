@@ -63,6 +63,10 @@ class PlayerRepositoryImpl @Inject constructor(
         playerControllerManager.removeQueueItem(index)
     }
 
+    override fun clearQueue() {
+        playerControllerManager.clearQueue()
+    }
+
     override fun setSleepTimerMinutes(minutes: Int) {
         playerControllerManager.setSleepTimerMinutes(minutes)
     }

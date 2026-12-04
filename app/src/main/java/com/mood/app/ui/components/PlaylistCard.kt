@@ -1,7 +1,9 @@
 package com.mood.app.ui.components
 
+import androidx.compose.foundation.ExperimentalFoundationApi
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
+import androidx.compose.foundation.combinedClickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -16,6 +18,7 @@ import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.rounded.QueueMusic
 import androidx.compose.material.icons.rounded.DeleteOutline
+import androidx.compose.material3.Checkbox
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
@@ -96,12 +99,16 @@ fun CuratedPlaylistCard(
     }
 }
 
-/** Row card for user-owned playlists on Library. */
+/** Row card for user-owned playlists on Library with optional multi-select mode. */
+@OptIn(ExperimentalFoundationApi::class)
 @Composable
 fun UserPlaylistRow(
     playlist: Playlist,
     onClick: () -> Unit,
     onDeleteClick: (() -> Unit)? = null,
+    selectionMode: Boolean = false,
+    isSelected: Boolean = false,
+    onLongClick: (() -> Unit)? = null,
     modifier: Modifier = Modifier,
 ) {
     val shape = RoundedCornerShape(12.dp)
@@ -109,10 +116,27 @@ fun UserPlaylistRow(
         modifier = modifier
             .fillMaxWidth()
             .clip(shape)
-            .clickable(onClick = onClick)
+            .background(
+                if (selectionMode && isSelected) {
+                    MaterialTheme.colorScheme.primary.copy(alpha = 0.14f)
+                } else {
+                    androidx.compose.ui.graphics.Color.Transparent
+                },
+            )
+            .combinedClickable(
+                onClick = onClick,
+                onLongClick = if (selectionMode) null else onLongClick,
+            )
             .padding(horizontal = 16.dp, vertical = 10.dp),
         verticalAlignment = Alignment.CenterVertically,
     ) {
+        if (selectionMode) {
+            Checkbox(
+                checked = isSelected,
+                onCheckedChange = { onClick() },
+            )
+            Spacer(modifier = Modifier.width(6.dp))
+        }
         TrackArtwork(
             artworkUrl = playlist.artworkUrl ?: playlist.tracks.firstOrNull()?.artworkUrl,
             contentDescription = "${playlist.name} artwork",
@@ -145,7 +169,7 @@ fun UserPlaylistRow(
                 overflow = TextOverflow.Ellipsis,
             )
         }
-        if (onDeleteClick != null) {
+        if (!selectionMode && onDeleteClick != null) {
             IconButton(onClick = onDeleteClick) {
                 Icon(
                     imageVector = Icons.Rounded.DeleteOutline,

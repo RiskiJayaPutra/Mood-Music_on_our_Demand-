@@ -5,6 +5,7 @@ import com.mood.app.domain.model.Playlist
 import com.mood.app.domain.model.PlaylistSource
 import com.mood.app.domain.model.RemotePlaybackSession
 import com.mood.app.domain.model.Track
+import com.mood.app.domain.model.TrackUrlSanitizer
 import javax.inject.Inject
 import javax.inject.Singleton
 import kotlinx.coroutines.channels.awaitClose
@@ -217,10 +218,15 @@ class FirestoreLibraryDataSource @Inject constructor(
             else -> ""
         }
         val rawTracks = data[FIELD_TRACKS] as? List<*>
-        val tracks = rawTracks.orEmpty().mapNotNull { entry ->
-            (entry as? Map<*, *>)?.toTrackOrNull()
-        }
-        val artworkUrl = (data[FIELD_ARTWORK_URL] as? String)?.takeIf { it.isNotBlank() }
+        val tracks = rawTracks.orEmpty()
+            .asSequence()
+            .mapNotNull { entry -> (entry as? Map<*, *>)?.toTrackOrNull() }
+            .mapNotNull(TrackUrlSanitizer::sanitizeRemoteTrack)
+            .distinctBy { it.id }
+            .take(TrackUrlSanitizer.MAX_TRACKS_PER_PLAYLIST)
+            .toList()
+        val artworkUrl = (data[FIELD_ARTWORK_URL] as? String)
+            ?.takeIf { TrackUrlSanitizer.isSafeRemoteHttpsUrl(it) }
             ?: tracks.firstOrNull { it.artworkUrl.isNotBlank() }?.artworkUrl
         return Playlist(
             id = shareId,

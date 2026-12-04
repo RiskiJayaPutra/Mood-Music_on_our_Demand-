@@ -3,9 +3,11 @@ package com.mood.app.feature.library
 import android.content.Intent
 import android.net.Uri
 import android.provider.Settings
+import androidx.activity.compose.BackHandler
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
@@ -21,9 +23,11 @@ import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.lazy.itemsIndexed
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.rounded.Logout
+import androidx.compose.material.icons.automirrored.rounded.PlaylistAdd
 import androidx.compose.material.icons.automirrored.rounded.QueueMusic
 import androidx.compose.material.icons.rounded.Add
 import androidx.compose.material.icons.rounded.BarChart
+import androidx.compose.material.icons.rounded.DeleteOutline
 import androidx.compose.material.icons.rounded.Download
 import androidx.compose.material.icons.rounded.DownloadDone
 import androidx.compose.material.icons.rounded.FavoriteBorder
@@ -63,9 +67,14 @@ import com.mood.app.domain.model.Playlist
 import com.mood.app.domain.model.PlaylistSource
 import com.mood.app.domain.model.Track
 import com.mood.app.ui.components.AddToPlaylistSheet
+import com.mood.app.ui.components.BulkActionBar
+import com.mood.app.ui.components.BulkActionSpec
+import com.mood.app.ui.components.ContextualSelectionTopBar
+import com.mood.app.ui.components.MoodConfirmDialog
 import com.mood.app.ui.components.MoodEmptyState
 import com.mood.app.ui.components.TrackRow
 import com.mood.app.ui.components.UserPlaylistRow
+import com.mood.app.ui.components.rememberSelectionModeState
 
 /** Library hub with Liked Songs, User Playlists (create/delete), Offline Downloads, and Sign Out. */
 @Composable
@@ -81,8 +90,32 @@ fun LibraryScreen(
     val context = LocalContext.current
     var showCreatePlaylistDialog by remember { mutableStateOf(false) }
     var showSignOutDialog by remember { mutableStateOf(false) }
+    var showConfirmDownloadAllLiked by remember { mutableStateOf(false) }
+    var showConfirmBulkDelete by remember { mutableStateOf(false) }
+    var showConfirmClearAllDownloads by remember { mutableStateOf(false) }
     var playlistToDelete by remember { mutableStateOf<Playlist?>(null) }
-    var playlistTargetTrack by remember { mutableStateOf<Track?>(null) }
+    var playlistTargetTracks by remember { mutableStateOf<List<Track>>(emptyList()) }
+    val selection = rememberSelectionModeState()
+
+    BackHandler(enabled = selection.isActive) {
+        selection.exit()
+    }
+
+    LaunchedEffect(uiState.selectedTab) {
+        selection.exit()
+    }
+
+    val activeSelectableIds = when (uiState.selectedTab) {
+        LibraryTab.LIKED -> uiState.likedTracks.map { it.id }
+        LibraryTab.PLAYLISTS -> uiState.playlists.map { it.id }
+        LibraryTab.DOWNLOADS -> uiState.downloadedTracks.map { it.id }
+        LibraryTab.LOCAL -> emptyList()
+    }
+    LaunchedEffect(activeSelectableIds) {
+        if (selection.isActive) {
+            selection.pruneMissing(activeSelectableIds.toSet())
+        }
+    }
 
     val audioPermissionLauncher = rememberLauncherForActivityResult(
         contract = ActivityResultContracts.RequestPermission(),
@@ -101,61 +134,79 @@ fun LibraryScreen(
         }
     }
 
-    val listBottomPadding = contentPadding.calculateBottomPadding() + 24.dp
+    val listBottomPadding = contentPadding.calculateBottomPadding() + if (selection.isActive) 92.dp else 24.dp
 
-    Column(
+    Box(
         modifier = Modifier
             .fillMaxSize()
             .padding(top = contentPadding.calculateTopPadding()),
     ) {
-        Row(
-            modifier = Modifier
-                .fillMaxWidth()
-                .padding(start = 16.dp, end = 8.dp, top = 16.dp, bottom = 10.dp),
-            verticalAlignment = Alignment.CenterVertically,
-            horizontalArrangement = Arrangement.SpaceBetween,
-        ) {
-            Column(modifier = Modifier.weight(1f)) {
-                Text(
-                    text = "Your Library",
-                    style = MaterialTheme.typography.headlineMedium,
-                    color = MaterialTheme.colorScheme.onBackground,
+        Column(modifier = Modifier.fillMaxSize()) {
+            if (selection.isActive) {
+                val allReachable = activeSelectableIds.take(selection.maxSelection)
+                val allSelected = allReachable.isNotEmpty() && allReachable.all { selection.isSelected(it) }
+                ContextualSelectionTopBar(
+                    selectedCount = selection.count,
+                    allSelected = allSelected,
+                    onClose = selection::exit,
+                    onToggleSelectAll = {
+                        val ok = selection.toggleSelectAll(activeSelectableIds)
+                        if (!ok) {
+                            onShowMessage("Maksimal ${selection.maxSelection} item dipilih sekaligus")
+                        }
+                    },
+                    modifier = Modifier.padding(horizontal = 12.dp, vertical = 10.dp),
                 )
-                val subtitle = uiState.userDisplayName?.takeIf { it.isNotBlank() }
-                    ?: uiState.userEmail
-                    ?: "Signed in"
-                Text(
-                    text = subtitle,
-                    style = MaterialTheme.typography.bodyMedium,
-                    color = MaterialTheme.colorScheme.onSurfaceVariant,
-                    maxLines = 1,
-                    overflow = TextOverflow.Ellipsis,
-                )
+            } else {
+                Row(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .padding(start = 16.dp, end = 8.dp, top = 16.dp, bottom = 10.dp),
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.SpaceBetween,
+                ) {
+                    Column(modifier = Modifier.weight(1f)) {
+                        Text(
+                            text = "Your Library",
+                            style = MaterialTheme.typography.headlineMedium,
+                            color = MaterialTheme.colorScheme.onBackground,
+                        )
+                        val subtitle = uiState.userDisplayName?.takeIf { it.isNotBlank() }
+                            ?: uiState.userEmail
+                            ?: "Signed in"
+                        Text(
+                            text = subtitle,
+                            style = MaterialTheme.typography.bodyMedium,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant,
+                            maxLines = 1,
+                            overflow = TextOverflow.Ellipsis,
+                        )
+                    }
+                    Row(verticalAlignment = Alignment.CenterVertically) {
+                        IconButton(onClick = onOpenInsights) {
+                            Icon(
+                                imageVector = Icons.Rounded.BarChart,
+                                contentDescription = "Open MOOD Insights",
+                                tint = MaterialTheme.colorScheme.primary,
+                            )
+                        }
+                        IconButton(onClick = onOpenSettings) {
+                            Icon(
+                                imageVector = Icons.Rounded.Settings,
+                                contentDescription = "Open settings",
+                                tint = MaterialTheme.colorScheme.onSurfaceVariant,
+                            )
+                        }
+                        IconButton(onClick = { showSignOutDialog = true }) {
+                            Icon(
+                                imageVector = Icons.AutoMirrored.Rounded.Logout,
+                                contentDescription = "Sign out",
+                                tint = MaterialTheme.colorScheme.onSurfaceVariant,
+                            )
+                        }
+                    }
+                }
             }
-            Row(verticalAlignment = Alignment.CenterVertically) {
-                IconButton(onClick = onOpenInsights) {
-                    Icon(
-                        imageVector = Icons.Rounded.BarChart,
-                        contentDescription = "Open MOOD Insights",
-                        tint = MaterialTheme.colorScheme.primary,
-                    )
-                }
-                IconButton(onClick = onOpenSettings) {
-                    Icon(
-                        imageVector = Icons.Rounded.Settings,
-                        contentDescription = "Open settings",
-                        tint = MaterialTheme.colorScheme.onSurfaceVariant,
-                    )
-                }
-                IconButton(onClick = { showSignOutDialog = true }) {
-                    Icon(
-                        imageVector = Icons.AutoMirrored.Rounded.Logout,
-                        contentDescription = "Sign out",
-                        tint = MaterialTheme.colorScheme.onSurfaceVariant,
-                    )
-                }
-            }
-        }
 
         SingleChoiceSegmentedButtonRow(
             modifier = Modifier
@@ -204,7 +255,7 @@ fun LibraryScreen(
                             color = MaterialTheme.colorScheme.onSurfaceVariant,
                         )
                         OutlinedButton(
-                            onClick = viewModel::downloadAllLiked,
+                            onClick = { showConfirmDownloadAllLiked = true },
                             enabled = !uiState.isDownloadingAllLiked,
                         ) {
                             if (uiState.isDownloadingAllLiked) {
@@ -236,12 +287,21 @@ fun LibraryScreen(
                                 track = track,
                                 isLiked = true,
                                 downloadState = uiState.downloadStates[track.id] ?: DownloadState.NotDownloaded,
-                                onClick = { viewModel.playTrackList(uiState.likedTracks, index) },
+                                selectionMode = selection.isActive,
+                                isSelected = selection.isSelected(track.id),
+                                onClick = {
+                                    if (selection.isActive) {
+                                        selection.toggle(track.id)
+                                    } else {
+                                        viewModel.playTrackList(uiState.likedTracks, index)
+                                    }
+                                },
+                                onLongClick = { selection.start(track.id) },
                                 onToggleLike = { viewModel.toggleLike(track) },
                                 onDownloadClick = { viewModel.downloadOrRemove(track) },
                                 onPlayNextClick = { viewModel.playNext(track) },
                                 onAddToQueueClick = { viewModel.addToQueue(track) },
-                                onAddToPlaylistClick = { playlistTargetTrack = track },
+                                onAddToPlaylistClick = { playlistTargetTracks = listOf(track) },
                             )
                         }
                     }
@@ -283,9 +343,16 @@ fun LibraryScreen(
                         ) { playlist ->
                             UserPlaylistRow(
                                 playlist = playlist,
+                                selectionMode = selection.isActive,
+                                isSelected = selection.isSelected(playlist.id),
                                 onClick = {
-                                    onPlaylistClick(playlist.id, PlaylistSource.USER_LIBRARY)
+                                    if (selection.isActive) {
+                                        selection.toggle(playlist.id)
+                                    } else {
+                                        onPlaylistClick(playlist.id, PlaylistSource.USER_LIBRARY)
+                                    }
                                 },
+                                onLongClick = { selection.start(playlist.id) },
                                 onDeleteClick = { playlistToDelete = playlist },
                             )
                         }
@@ -295,11 +362,40 @@ fun LibraryScreen(
             LibraryTab.DOWNLOADS -> {
                 if (uiState.downloadedTracks.isEmpty()) {
                     MoodEmptyState(
-                        title = "No offline downloads",
-                        subtitle = "Download licensed Jamendo tracks to listen offline.",
+                        title = "Belum ada unduhan offline",
+                        subtitle = "Unduh lagu dari Home, Search, atau Playlist untuk didengarkan tanpa internet.",
                         icon = Icons.Rounded.DownloadDone,
                     )
                 } else {
+                    if (!selection.isActive) {
+                        Row(
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .padding(horizontal = 16.dp, vertical = 4.dp),
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.SpaceBetween,
+                        ) {
+                            Text(
+                                text = "${uiState.downloadedTracks.size} lagu offline · Tahan untuk pilih banyak",
+                                style = MaterialTheme.typography.bodySmall,
+                                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                modifier = Modifier.weight(1f),
+                            )
+                            TextButton(onClick = { showConfirmClearAllDownloads = true }) {
+                                Icon(
+                                    imageVector = Icons.Rounded.DeleteOutline,
+                                    contentDescription = null,
+                                    tint = MaterialTheme.colorScheme.error,
+                                    modifier = Modifier.size(18.dp),
+                                )
+                                Spacer(modifier = Modifier.width(4.dp))
+                                Text(
+                                    text = "Hapus Semua",
+                                    color = MaterialTheme.colorScheme.error,
+                                )
+                            }
+                        }
+                    }
                     LazyColumn(
                         modifier = Modifier.fillMaxSize(),
                         contentPadding = PaddingValues(bottom = listBottomPadding),
@@ -312,12 +408,21 @@ fun LibraryScreen(
                                 track = track,
                                 isLiked = track.id in uiState.likedTrackIds,
                                 downloadState = uiState.downloadStates[track.id] ?: DownloadState.Completed,
-                                onClick = { viewModel.playTrackList(uiState.downloadedTracks, index) },
+                                selectionMode = selection.isActive,
+                                isSelected = selection.isSelected(track.id),
+                                onClick = {
+                                    if (selection.isActive) {
+                                        selection.toggle(track.id)
+                                    } else {
+                                        viewModel.playTrackList(uiState.downloadedTracks, index)
+                                    }
+                                },
+                                onLongClick = { selection.start(track.id) },
                                 onToggleLike = { viewModel.toggleLike(track) },
                                 onDownloadClick = { viewModel.removeDownload(track.id) },
                                 onPlayNextClick = { viewModel.playNext(track) },
                                 onAddToQueueClick = { viewModel.addToQueue(track) },
-                                onAddToPlaylistClick = { playlistTargetTrack = track },
+                                onAddToPlaylistClick = { playlistTargetTracks = listOf(track) },
                             )
                         }
                     }
@@ -431,13 +536,155 @@ fun LibraryScreen(
                                     onDownloadClick = {},
                                     onPlayNextClick = { viewModel.playNext(track) },
                                     onAddToQueueClick = { viewModel.addToQueue(track) },
-                                    onAddToPlaylistClick = { playlistTargetTrack = track },
+                                    onAddToPlaylistClick = { playlistTargetTracks = listOf(track) },
                                 )
                             }
                         }
                     }
                 }
             }
+        }
+        }
+
+        if (selection.isActive && selection.count > 0) {
+            val selectedIdSet = selection.selectedIds.toSet()
+            val actions = when (uiState.selectedTab) {
+                LibraryTab.DOWNLOADS -> listOf(
+                    BulkActionSpec(
+                        label = "Playlist",
+                        icon = Icons.AutoMirrored.Rounded.PlaylistAdd,
+                        onClick = {
+                            val targets = uiState.downloadedTracks.filter { it.id in selectedIdSet }
+                            if (targets.isNotEmpty()) playlistTargetTracks = targets
+                        },
+                    ),
+                    BulkActionSpec(
+                        label = "Hapus (${selection.count})",
+                        icon = Icons.Rounded.DeleteOutline,
+                        isDestructive = true,
+                        onClick = { showConfirmBulkDelete = true },
+                    ),
+                )
+                LibraryTab.LIKED -> listOf(
+                    BulkActionSpec(
+                        label = "Unduh",
+                        icon = Icons.Rounded.Download,
+                        onClick = {
+                            val targets = uiState.likedTracks.filter { it.id in selectedIdSet }
+                            viewModel.downloadSelectedTracks(targets)
+                            selection.exit()
+                        },
+                    ),
+                    BulkActionSpec(
+                        label = "Playlist",
+                        icon = Icons.AutoMirrored.Rounded.PlaylistAdd,
+                        onClick = {
+                            val targets = uiState.likedTracks.filter { it.id in selectedIdSet }
+                            if (targets.isNotEmpty()) playlistTargetTracks = targets
+                        },
+                    ),
+                    BulkActionSpec(
+                        label = "Hapus (${selection.count})",
+                        icon = Icons.Rounded.DeleteOutline,
+                        isDestructive = true,
+                        onClick = { showConfirmBulkDelete = true },
+                    ),
+                )
+                LibraryTab.PLAYLISTS -> listOf(
+                    BulkActionSpec(
+                        label = "Hapus Playlist (${selection.count})",
+                        icon = Icons.Rounded.DeleteOutline,
+                        isDestructive = true,
+                        onClick = { showConfirmBulkDelete = true },
+                    ),
+                )
+                LibraryTab.LOCAL -> emptyList()
+            }
+            if (actions.isNotEmpty()) {
+                BulkActionBar(
+                    actions = actions,
+                    modifier = Modifier
+                        .align(Alignment.BottomCenter)
+                        .padding(
+                            start = 12.dp,
+                            end = 12.dp,
+                            bottom = contentPadding.calculateBottomPadding() + 10.dp,
+                        ),
+                )
+            }
+        }
+    }
+
+    if (showConfirmDownloadAllLiked) {
+        val eligibleCount = uiState.likedTracks.count { track ->
+            val state = uiState.downloadStates[track.id] ?: DownloadState.NotDownloaded
+            !track.isLocalDeviceTrack &&
+                track.isDownloadAllowed &&
+                (state is DownloadState.NotDownloaded || state is DownloadState.Failed)
+        }
+        MoodConfirmDialog(
+            title = "Unduh Semua Lagu Favorit?",
+            message = if (eligibleCount > 0) {
+                "$eligibleCount lagu akan diunduh ke penyimpanan offline. Pastikan kuota atau jaringan Wi-Fi tersedia."
+            } else {
+                "Semua lagu favorit yang memenuhi syarat sudah tersimpan offline atau sedang diunduh."
+            },
+            confirmLabel = if (eligibleCount > 0) "Unduh ($eligibleCount)" else "Lanjutkan",
+            isDestructive = false,
+            onConfirm = {
+                showConfirmDownloadAllLiked = false
+                viewModel.downloadAllLiked()
+            },
+            onDismiss = { showConfirmDownloadAllLiked = false },
+        )
+    }
+
+    if (showConfirmClearAllDownloads) {
+        val allIds = uiState.downloadedTracks.map { it.id }
+        MoodConfirmDialog(
+            title = "Hapus Semua Unduhan Offline?",
+            message = "Seluruh ${allIds.size} file audio offline akan dihapus dari penyimpanan perangkat.",
+            confirmLabel = "Hapus Semua",
+            isDestructive = true,
+            onConfirm = {
+                showConfirmClearAllDownloads = false
+                viewModel.removeDownloadsBatch(allIds)
+            },
+            onDismiss = { showConfirmClearAllDownloads = false },
+        )
+    }
+
+    if (showConfirmBulkDelete && selection.count > 0) {
+        val selectedIdSet = selection.selectedIds.toSet()
+        val (title, message) = when (uiState.selectedTab) {
+            LibraryTab.DOWNLOADS -> "Hapus ${selection.count} Unduhan?" to
+                "${selection.count} file audio offline terpilih akan dihapus dari perangkat."
+            LibraryTab.LIKED -> "Hapus ${selection.count} Lagu Favorit?" to
+                "${selection.count} lagu terpilih akan dihapus dari daftar Lagu Disukai."
+            LibraryTab.PLAYLISTS -> "Hapus ${selection.count} Playlist?" to
+                "${selection.count} playlist terpilih akan dihapus permanen dari pustaka Anda."
+            LibraryTab.LOCAL -> "" to ""
+        }
+        if (title.isNotEmpty()) {
+            MoodConfirmDialog(
+                title = title,
+                message = message,
+                confirmLabel = "Hapus (${selection.count})",
+                isDestructive = true,
+                onConfirm = {
+                    showConfirmBulkDelete = false
+                    when (uiState.selectedTab) {
+                        LibraryTab.DOWNLOADS -> viewModel.removeDownloadsBatch(selection.selectedIds.toList())
+                        LibraryTab.LIKED -> viewModel.unlikeTracksBatch(
+                            uiState.likedTracks.filter { it.id in selectedIdSet },
+                        )
+                        LibraryTab.PLAYLISTS -> viewModel.deletePlaylistsBatch(selection.selectedIds.toList())
+                        LibraryTab.LOCAL -> Unit
+                    }
+                    selection.exit()
+                },
+                onDismiss = { showConfirmBulkDelete = false },
+            )
         }
     }
 
@@ -452,58 +699,48 @@ fun LibraryScreen(
     }
 
     playlistToDelete?.let { target ->
-        AlertDialog(
-            onDismissRequest = { playlistToDelete = null },
-            title = { Text("Delete playlist?") },
-            text = { Text("\"${target.name}\" will be removed from your library.") },
-            confirmButton = {
-                Button(
-                    onClick = {
-                        viewModel.deletePlaylist(target.id)
-                        playlistToDelete = null
-                    },
-                ) {
-                    Text("Delete")
-                }
+        MoodConfirmDialog(
+            title = "Hapus Playlist?",
+            message = "\"${target.name}\" akan dihapus permanen dari pustaka Anda.",
+            confirmLabel = "Hapus",
+            isDestructive = true,
+            onConfirm = {
+                viewModel.deletePlaylist(target.id)
+                playlistToDelete = null
             },
-            dismissButton = {
-                TextButton(onClick = { playlistToDelete = null }) {
-                    Text("Cancel")
-                }
-            },
+            onDismiss = { playlistToDelete = null },
         )
     }
 
     if (showSignOutDialog) {
-        AlertDialog(
-            onDismissRequest = { showSignOutDialog = false },
-            title = { Text("Sign out of MOOD?") },
-            text = { Text("Playback will stop. Your synced library remains linked to your account.") },
-            confirmButton = {
-                Button(
-                    onClick = {
-                        showSignOutDialog = false
-                        viewModel.signOut()
-                    },
-                ) {
-                    Text("Sign Out")
-                }
+        MoodConfirmDialog(
+            title = "Keluar dari MOOD?",
+            message = "Pemutaran akan dihentikan. Pustaka yang sudah tersinkron tetap tersimpan di akun Anda.",
+            confirmLabel = "Keluar",
+            isDestructive = true,
+            onConfirm = {
+                showSignOutDialog = false
+                viewModel.signOut()
             },
-            dismissButton = {
-                TextButton(onClick = { showSignOutDialog = false }) {
-                    Text("Cancel")
-                }
-            },
+            onDismiss = { showSignOutDialog = false },
         )
     }
 
-    playlistTargetTrack?.let { target ->
+    if (playlistTargetTracks.isNotEmpty()) {
+        val targets = playlistTargetTracks
         AddToPlaylistSheet(
-            track = target,
+            track = targets.first(),
             playlists = uiState.playlists,
-            onSelectPlaylist = { playlist -> viewModel.addToPlaylist(playlist.id, target) },
+            onSelectPlaylist = { playlist ->
+                if (targets.size == 1) {
+                    viewModel.addToPlaylist(playlist.id, targets.first())
+                } else {
+                    viewModel.addTracksToPlaylistBatch(playlist.id, targets)
+                    selection.exit()
+                }
+            },
             onCreateNewPlaylistClick = { showCreatePlaylistDialog = true },
-            onDismiss = { playlistTargetTrack = null },
+            onDismiss = { playlistTargetTracks = emptyList() },
         )
     }
 }

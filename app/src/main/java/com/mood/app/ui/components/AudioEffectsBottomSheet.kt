@@ -28,6 +28,10 @@ import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.material3.rememberModalBottomSheetState
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.Color
@@ -62,6 +66,7 @@ fun AudioEffectsBottomSheet(
     onDismiss: () -> Unit,
 ) {
     val sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true)
+    var showConfirmReset by remember { mutableStateOf(false) }
     ModalBottomSheet(
         onDismissRequest = onDismiss,
         sheetState = sheetState,
@@ -98,10 +103,7 @@ fun AudioEffectsBottomSheet(
                     )
                 }
                 TextButton(
-                    onClick = {
-                        onResetEqualizer()
-                        onResetSpeedAndPitch()
-                    },
+                    onClick = { showConfirmReset = true },
                 ) {
                     Text("Reset", color = accentColor)
                 }
@@ -280,6 +282,21 @@ fun AudioEffectsBottomSheet(
                 ),
             )
         }
+    }
+
+    if (showConfirmReset) {
+        MoodConfirmDialog(
+            title = "Reset Efek Audio?",
+            message = "Equalizer, Bass Boost, kecepatan, dan pitch akan dikembalikan ke pengaturan standar (Flat · 1.00x).",
+            confirmLabel = "Reset",
+            isDestructive = true,
+            onConfirm = {
+                showConfirmReset = false
+                onResetEqualizer()
+                onResetSpeedAndPitch()
+            },
+            onDismiss = { showConfirmReset = false },
+        )
     }
 }
 

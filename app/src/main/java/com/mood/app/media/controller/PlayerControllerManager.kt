@@ -603,6 +603,56 @@ class PlayerControllerManager internal constructor(
         }
     }
 
+    fun clearQueue() {
+        scope.launch(mainDispatcher) {
+            commandMutex.withLock {
+                stopPositionTicker()
+                cancelSleepTimerInternal(resetGain = true)
+                sessionEpoch += 1L
+                inFlightRecommendationKey = null
+                inFlightRecommendationJob = null
+                autoAppendedTrackIds.clear()
+                activeQueue = emptyList()
+                activeConnectedPlayerOrNull()?.let { player ->
+                    isQueueRebuilding = true
+                    try {
+                        player.stop()
+                        player.clearMediaItems()
+                    } finally {
+                        isQueueRebuilding = false
+                    }
+                }
+                _playbackState.value = _playbackState.value.copy(
+                    queue = emptyList(),
+                    currentIndex = -1,
+                    currentTrack = null,
+                    isPlaying = false,
+                    isBuffering = false,
+                    positionMs = 0L,
+                    durationMs = 0L,
+                    errorMessage = null,
+                )
+                val uid = activeUserId ?: authRepository.currentUser.value?.uid
+                if (uid != null) {
+                    val state = _playbackState.value
+                    scope.launch {
+                        runCatching {
+                            snapshotMutex.withLock {
+                                preferencesDataSource.savePlaybackSnapshot(
+                                    userId = uid,
+                                    trackId = null,
+                                    positionMs = 0L,
+                                    shuffleEnabled = state.shuffleEnabled,
+                                    repeatMode = state.repeatMode,
+                                )
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+
     fun setSleepTimerMinutes(minutes: Int) {
         if (minutes <= 0) {
             cancelSleepTimer()

@@ -1,7 +1,9 @@
 package com.mood.app.feature.library
 
 import android.content.Intent
+import androidx.activity.compose.BackHandler
 import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
@@ -55,11 +57,16 @@ import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import com.mood.app.domain.model.DownloadState
 import com.mood.app.domain.model.Track
 import com.mood.app.ui.components.AddToPlaylistSheet
+import com.mood.app.ui.components.BulkActionBar
+import com.mood.app.ui.components.BulkActionSpec
+import com.mood.app.ui.components.ContextualSelectionTopBar
+import com.mood.app.ui.components.MoodConfirmDialog
 import com.mood.app.ui.components.MoodEmptyState
 import com.mood.app.ui.components.MoodErrorState
 import com.mood.app.ui.components.TrackArtwork
 import com.mood.app.ui.components.TrackListSkeleton
 import com.mood.app.ui.components.TrackRow
+import com.mood.app.ui.components.rememberSelectionModeState
 
 /**
  * Shared playlist detail screen: read-only for curated Jamendo playlists and editable for user playlists.
@@ -76,7 +83,21 @@ fun PlaylistDetailScreen(
     val context = LocalContext.current
     var showRenameDialog by remember { mutableStateOf(false) }
     var showDeleteDialog by remember { mutableStateOf(false) }
+    var showConfirmDownloadAll by remember { mutableStateOf(false) }
+    var showConfirmBulkRemove by remember { mutableStateOf(false) }
     var playlistTargetTrack by remember { mutableStateOf<Track?>(null) }
+    val selection = rememberSelectionModeState()
+
+    BackHandler(enabled = selection.isActive) {
+        selection.exit()
+    }
+
+    val currentTrackIds = uiState.playlist?.tracks.orEmpty().map { it.id }
+    LaunchedEffect(currentTrackIds) {
+        if (selection.isActive) {
+            selection.pruneMissing(currentTrackIds.toSet())
+        }
+    }
 
     LaunchedEffect(viewModel) {
         viewModel.events.collect { message ->
@@ -104,8 +125,30 @@ fun PlaylistDetailScreen(
         }
     }
 
-    Column(modifier = Modifier.fillMaxSize()) {
-        TopAppBar(
+    Box(modifier = Modifier.fillMaxSize()) {
+        Column(modifier = Modifier.fillMaxSize()) {
+            if (selection.isActive && uiState.isEditable) {
+                val allReachable = currentTrackIds.take(selection.maxSelection)
+                val allSelected = allReachable.isNotEmpty() && allReachable.all { selection.isSelected(it) }
+                ContextualSelectionTopBar(
+                    selectedCount = selection.count,
+                    allSelected = allSelected,
+                    onClose = selection::exit,
+                    onToggleSelectAll = {
+                        val ok = selection.toggleSelectAll(currentTrackIds)
+                        if (!ok) {
+                            onShowMessage("Maksimal ${selection.maxSelection} lagu dipilih sekaligus")
+                        }
+                    },
+                    modifier = Modifier.padding(
+                        start = 12.dp,
+                        end = 12.dp,
+                        top = contentPadding.calculateTopPadding() + 8.dp,
+                        bottom = 6.dp,
+                    ),
+                )
+            } else {
+                TopAppBar(
             windowInsets = WindowInsets(top = contentPadding.calculateTopPadding()),
             colors = TopAppBarDefaults.topAppBarColors(
                 containerColor = MaterialTheme.colorScheme.background,
@@ -158,6 +201,7 @@ fun PlaylistDetailScreen(
                 }
             },
         )
+            }
 
         when {
             uiState.isLoading && uiState.playlist == null -> {
@@ -255,7 +299,7 @@ fun PlaylistDetailScreen(
                                 }
 
                                 OutlinedButton(
-                                    onClick = viewModel::downloadAll,
+                                    onClick = { showConfirmDownloadAll = true },
                                     enabled = !uiState.isDownloadingAll,
                                     modifier = Modifier
                                         .weight(1f)
@@ -329,7 +373,20 @@ fun PlaylistDetailScreen(
                                 track = track,
                                 isLiked = track.id in uiState.likedTrackIds,
                                 downloadState = uiState.downloadStates[track.id] ?: DownloadState.NotDownloaded,
-                                onClick = { viewModel.playFrom(index) },
+                                selectionMode = uiState.isEditable && selection.isActive,
+                                isSelected = selection.isSelected(track.id),
+                                onClick = {
+                                    if (uiState.isEditable && selection.isActive) {
+                                        selection.toggle(track.id)
+                                    } else {
+                                        viewModel.playFrom(index)
+                                    }
+                                },
+                                onLongClick = if (uiState.isEditable) {
+                                    { selection.start(track.id) }
+                                } else {
+                                    null
+                                },
                                 onToggleLike = { viewModel.toggleLike(track) },
                                 onDownloadClick = { viewModel.downloadOrRemove(track) },
                                 onPlayNextClick = { viewModel.playNext(track) },
@@ -346,6 +403,78 @@ fun PlaylistDetailScreen(
                 }
             }
         }
+        }
+
+        if (uiState.isEditable && selection.isActive && selection.count > 0) {
+            val selectedIdSet = selection.selectedIds.toSet()
+            val playlistTracks = uiState.playlist?.tracks.orEmpty()
+            BulkActionBar(
+                actions = listOf(
+                    BulkActionSpec(
+                        label = "Unduh",
+                        icon = Icons.Rounded.Download,
+                        onClick = {
+                            viewModel.downloadSelectedTracks(
+                                playlistTracks.filter { it.id in selectedIdSet },
+                            )
+                            selection.exit()
+                        },
+                    ),
+                    BulkActionSpec(
+                        label = "Hapus (${selection.count})",
+                        icon = Icons.Rounded.DeleteOutline,
+                        isDestructive = true,
+                        onClick = { showConfirmBulkRemove = true },
+                    ),
+                ),
+                modifier = Modifier
+                    .align(Alignment.BottomCenter)
+                    .padding(
+                        start = 12.dp,
+                        end = 12.dp,
+                        bottom = contentPadding.calculateBottomPadding() + 10.dp,
+                    ),
+            )
+        }
+    }
+
+    if (showConfirmDownloadAll && uiState.playlist != null) {
+        val eligibleCount = uiState.playlist!!.tracks.count { track ->
+            val state = uiState.downloadStates[track.id] ?: DownloadState.NotDownloaded
+            !track.isLocalDeviceTrack &&
+                track.isDownloadAllowed &&
+                (state is DownloadState.NotDownloaded || state is DownloadState.Failed)
+        }
+        MoodConfirmDialog(
+            title = "Unduh Semua Lagu Playlist?",
+            message = if (eligibleCount > 0) {
+                "$eligibleCount lagu akan diunduh ke penyimpanan offline. Pastikan jaringan Wi-Fi atau kuota Anda mencukupi."
+            } else {
+                "Semua lagu yang memenuhi syarat sudah tersimpan offline atau sedang diunduh."
+            },
+            confirmLabel = if (eligibleCount > 0) "Unduh ($eligibleCount)" else "Lanjutkan",
+            isDestructive = false,
+            onConfirm = {
+                showConfirmDownloadAll = false
+                viewModel.downloadAll()
+            },
+            onDismiss = { showConfirmDownloadAll = false },
+        )
+    }
+
+    if (showConfirmBulkRemove && selection.count > 0) {
+        MoodConfirmDialog(
+            title = "Hapus ${selection.count} Lagu dari Playlist?",
+            message = "${selection.count} lagu terpilih akan dikeluarkan dari \"${uiState.playlist?.name.orEmpty()}\".",
+            confirmLabel = "Hapus (${selection.count})",
+            isDestructive = true,
+            onConfirm = {
+                showConfirmBulkRemove = false
+                viewModel.removeTracksBatch(selection.selectedIds.toList())
+                selection.exit()
+            },
+            onDismiss = { showConfirmBulkRemove = false },
+        )
     }
 
     if (showRenameDialog && uiState.isEditable && uiState.playlist != null) {
@@ -384,25 +513,16 @@ fun PlaylistDetailScreen(
     }
 
     if (showDeleteDialog && uiState.isEditable && uiState.playlist != null) {
-        AlertDialog(
-            onDismissRequest = { showDeleteDialog = false },
-            title = { Text("Delete playlist?") },
-            text = { Text("\"${uiState.playlist?.name}\" will be removed from your library.") },
-            confirmButton = {
-                Button(
-                    onClick = {
-                        showDeleteDialog = false
-                        viewModel.deletePlaylist()
-                    },
-                ) {
-                    Text("Delete")
-                }
+        MoodConfirmDialog(
+            title = "Hapus Playlist?",
+            message = "\"${uiState.playlist?.name}\" akan dihapus permanen dari pustaka Anda.",
+            confirmLabel = "Hapus",
+            isDestructive = true,
+            onConfirm = {
+                showDeleteDialog = false
+                viewModel.deletePlaylist()
             },
-            dismissButton = {
-                TextButton(onClick = { showDeleteDialog = false }) {
-                    Text("Cancel")
-                }
-            },
+            onDismiss = { showDeleteDialog = false },
         )
     }
 

@@ -54,9 +54,18 @@ class Media3DownloadCommandDispatcher @Inject constructor(
     }
 
     override fun updateWifiOnlyRequirement(wifiOnly: Boolean) {
-        downloadManager.requirements = Requirements(
+        val reqs = Requirements(
             if (wifiOnly) Requirements.NETWORK_UNMETERED else Requirements.NETWORK,
         )
+        downloadManager.requirements = reqs
+        runCatching {
+            DownloadService.sendSetRequirements(
+                context,
+                MoodDownloadService::class.java,
+                reqs,
+                false,
+            )
+        }
     }
 
     override fun pauseAllDownloads() {

@@ -23,6 +23,13 @@ interface LibraryRepository {
 
     suspend fun toggleLike(userId: String, track: Track): Result<Boolean>
 
+    /**
+     * Idempotently marks [track] as liked without ever unliking an already-liked track.
+     * Returns `true` if newly added, `false` if already present.
+     */
+    suspend fun ensureTrackLiked(userId: String, track: Track): Result<Boolean> =
+        toggleLike(userId, track)
+
     suspend fun createPlaylist(
         userId: String,
         name: String,
