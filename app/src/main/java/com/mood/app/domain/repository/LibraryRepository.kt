@@ -1,6 +1,7 @@
 package com.mood.app.domain.repository
 
 import com.mood.app.domain.model.Playlist
+import com.mood.app.domain.model.RemotePlaybackSession
 import com.mood.app.domain.model.Track
 import com.mood.app.domain.model.TrackAffinity
 import kotlinx.coroutines.flow.Flow
@@ -70,6 +71,23 @@ interface LibraryRepository {
     suspend fun deleteRecentSearch(userId: String, query: String) = Unit
 
     suspend fun clearRecentSearches(userId: String) = Unit
+
+    suspend fun publishSharedPlaylist(
+        ownerUid: String,
+        ownerName: String?,
+        playlist: Playlist,
+    ): Result<String> = Result.failure(UnsupportedOperationException("Playlist sharing unavailable"))
+
+    suspend fun fetchSharedPlaylist(shareId: String): Result<Playlist?> = Result.success(null)
+
+    suspend fun importSharedPlaylist(
+        userId: String,
+        sharedPlaylist: Playlist,
+    ): Result<Playlist> = Result.failure(UnsupportedOperationException("Playlist import unavailable"))
+
+    suspend fun saveRemotePlaybackSession(userId: String, session: RemotePlaybackSession) = Unit
+
+    suspend fun fetchRemotePlaybackSession(userId: String): RemotePlaybackSession? = null
 
     suspend fun syncFromRemote(userId: String): Result<Unit>
 }

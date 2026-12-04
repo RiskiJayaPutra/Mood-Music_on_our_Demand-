@@ -5,6 +5,7 @@ import androidx.lifecycle.ViewModel
 import androidx.lifecycle.viewModelScope
 import com.mood.app.domain.model.DownloadState
 import com.mood.app.domain.model.Playlist
+import com.mood.app.domain.model.PlaylistShareHelper
 import com.mood.app.domain.model.PlaylistSource
 import com.mood.app.domain.model.Track
 import com.mood.app.domain.repository.AuthRepository
@@ -36,11 +37,15 @@ import kotlinx.coroutines.launch
 data class PlaylistDetailUiState(
     val playlist: Playlist? = null,
     val isEditable: Boolean = false,
+    val isSharedSnapshot: Boolean = false,
     val likedTrackIds: Set<String> = emptySet(),
     val downloadStates: Map<String, DownloadState> = emptyMap(),
     val userPlaylists: List<Playlist> = emptyList(),
     val isLoading: Boolean = true,
     val isDownloadingAll: Boolean = false,
+    val isSharingPlaylist: Boolean = false,
+    val isImportingPlaylist: Boolean = false,
+    val pendingShareText: String? = null,
     val errorMessage: String? = null,
     val playlistDeleted: Boolean = false,
 )
@@ -73,10 +78,12 @@ class PlaylistDetailViewModel @Inject constructor(
         ?: PlaylistSource.REMOTE_JAMENDO
 
     val isEditable: Boolean = source == PlaylistSource.USER_LIBRARY
+    val isSharedSnapshot: Boolean = source == PlaylistSource.SHARED_SNAPSHOT
 
     private val _uiState = MutableStateFlow(
         PlaylistDetailUiState(
             isEditable = isEditable,
+            isSharedSnapshot = isSharedSnapshot,
             isLoading = true,
         ),
     )
@@ -126,6 +133,32 @@ class PlaylistDetailViewModel @Inject constructor(
         when (source) {
             PlaylistSource.REMOTE_JAMENDO -> loadRemoteCuratedPlaylist()
             PlaylistSource.USER_LIBRARY -> observeUserLibraryPlaylist()
+            PlaylistSource.SHARED_SNAPSHOT -> loadSharedPlaylistSnapshot()
+        }
+    }
+
+    private fun loadSharedPlaylistSnapshot() {
+        viewModelScope.launch {
+            _uiState.update { it.copy(isLoading = true, errorMessage = null) }
+            libraryRepository.fetchSharedPlaylist(playlistId).fold(
+                onSuccess = { playlist ->
+                    _uiState.update {
+                        it.copy(
+                            playlist = playlist,
+                            isLoading = false,
+                            errorMessage = if (playlist == null) "Playlist yang dibagikan tidak ditemukan." else null,
+                        )
+                    }
+                },
+                onFailure = { error ->
+                    _uiState.update {
+                        it.copy(
+                            isLoading = false,
+                            errorMessage = error.toReadableMessage(),
+                        )
+                    }
+                },
+            )
         }
     }
 
@@ -204,6 +237,64 @@ class PlaylistDetailViewModel @Inject constructor(
     fun addToQueue(track: Track) {
         playerRepository.addToQueue(track)
         _events.trySend("Ditambahkan ke antrean: ${track.title}")
+    }
+
+    fun sharePlaylist() {
+        val user = authRepository.currentUser.value ?: run {
+            _events.trySend("Masuk akun dulu untuk membagikan playlist.")
+            return
+        }
+        val playlist = _uiState.value.playlist ?: return
+        if (_uiState.value.isSharingPlaylist) return
+        viewModelScope.launch {
+            _uiState.update { it.copy(isSharingPlaylist = true) }
+            libraryRepository.publishSharedPlaylist(
+                ownerUid = user.uid,
+                ownerName = user.displayName,
+                playlist = playlist,
+            ).fold(
+                onSuccess = { shareId ->
+                    val shareableCount = PlaylistShareHelper.filterShareableTracks(playlist.tracks).size
+                    val text = PlaylistShareHelper.formatShareText(
+                        playlistName = playlist.name,
+                        trackCount = shareableCount,
+                        shareId = shareId,
+                        sharedBy = user.displayName,
+                    )
+                    _uiState.update { it.copy(isSharingPlaylist = false, pendingShareText = text) }
+                },
+                onFailure = { error ->
+                    _uiState.update { it.copy(isSharingPlaylist = false) }
+                    _events.trySend(error.toReadableMessage())
+                },
+            )
+        }
+    }
+
+    fun consumePendingShareText() {
+        _uiState.update { it.copy(pendingShareText = null) }
+    }
+
+    fun importSharedPlaylist() {
+        val user = authRepository.currentUser.value ?: run {
+            _events.trySend("Masuk akun dulu untuk menyimpan playlist.")
+            return
+        }
+        val playlist = _uiState.value.playlist ?: return
+        if (_uiState.value.isImportingPlaylist) return
+        viewModelScope.launch {
+            _uiState.update { it.copy(isImportingPlaylist = true) }
+            libraryRepository.importSharedPlaylist(user.uid, playlist).fold(
+                onSuccess = { imported ->
+                    _uiState.update { it.copy(isImportingPlaylist = false) }
+                    _events.trySend("Playlist \"${imported.name}\" disimpan ke Library Anda")
+                },
+                onFailure = { error ->
+                    _uiState.update { it.copy(isImportingPlaylist = false) }
+                    _events.trySend(error.toReadableMessage())
+                },
+            )
+        }
     }
 
     fun renamePlaylist(newName: String) {

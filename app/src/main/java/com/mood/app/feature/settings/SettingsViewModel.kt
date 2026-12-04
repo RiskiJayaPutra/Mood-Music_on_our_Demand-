@@ -1,14 +1,25 @@
 package com.mood.app.feature.settings
 
+import android.os.Build
 import androidx.lifecycle.ViewModel
 import androidx.lifecycle.viewModelScope
+import com.mood.app.BuildConfig
+import com.mood.app.domain.diagnostics.AppDiagnosticLogger
+import com.mood.app.domain.diagnostics.DiagnosticEntry
+import com.mood.app.domain.diagnostics.DiagnosticReportFormatter
+import com.mood.app.domain.diagnostics.DiagnosticSeverity
+import com.mood.app.domain.model.AppUpdateStatus
 import com.mood.app.domain.model.AudioQualityPreference
+import com.mood.app.domain.model.EqualizerPreset
 import com.mood.app.domain.model.StorageUsageSummary
 import com.mood.app.domain.model.UserSettings
+import com.mood.app.domain.repository.AppUpdateChecker
 import com.mood.app.domain.repository.AuthRepository
 import com.mood.app.domain.repository.SettingsRepository
+import com.mood.app.domain.usecase.LibraryBackupUseCase
 import dagger.hilt.android.lifecycle.HiltViewModel
 import javax.inject.Inject
+import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.channels.Channel
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.MutableStateFlow
@@ -20,6 +31,7 @@ import kotlinx.coroutines.flow.onEach
 import kotlinx.coroutines.flow.receiveAsFlow
 import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.withContext
 
 data class SettingsUiState(
     val userDisplayName: String? = null,
@@ -27,16 +39,72 @@ data class SettingsUiState(
     val settings: UserSettings = UserSettings(),
     val storageUsage: StorageUsageSummary = StorageUsageSummary(),
     val isClearingCache: Boolean = false,
+    val appVersionLabel: String = "v${BuildConfig.VERSION_NAME} (${BuildConfig.VERSION_CODE})",
+    val isCheckingUpdate: Boolean = false,
+    val availableUpdate: AppUpdateStatus.UpdateAvailable? = null,
+    val isBackupBusy: Boolean = false,
 )
 
 /**
- * Manages playback, streaming quality, Wi-Fi download, storage inspection, and sign-out on Settings.
+ * Manages playback, streaming quality, Wi-Fi download, storage inspection, backup/sync, diagnostics, update checks, and sign-out on Settings.
  */
 @HiltViewModel
-class SettingsViewModel @Inject constructor(
+class SettingsViewModel private constructor(
     private val settingsRepository: SettingsRepository,
     private val authRepository: AuthRepository,
+    private val appUpdateChecker: AppUpdateChecker,
+    private val diagnosticLogger: AppDiagnosticLogger,
+    private val libraryBackupUseCase: LibraryBackupUseCase?,
+    @Suppress("UNUSED_PARAMETER") internalMarker: Unit,
 ) : ViewModel() {
+
+    @Inject
+    constructor(
+        settingsRepository: SettingsRepository,
+        authRepository: AuthRepository,
+        appUpdateChecker: AppUpdateChecker,
+        diagnosticLogger: AppDiagnosticLogger,
+        libraryBackupUseCase: LibraryBackupUseCase,
+    ) : this(
+        settingsRepository = settingsRepository,
+        authRepository = authRepository,
+        appUpdateChecker = appUpdateChecker,
+        diagnosticLogger = diagnosticLogger,
+        libraryBackupUseCase = libraryBackupUseCase,
+        internalMarker = Unit,
+    )
+
+    constructor(
+        settingsRepository: SettingsRepository,
+        authRepository: AuthRepository,
+        appUpdateChecker: AppUpdateChecker,
+        diagnosticLogger: AppDiagnosticLogger,
+    ) : this(
+        settingsRepository = settingsRepository,
+        authRepository = authRepository,
+        appUpdateChecker = appUpdateChecker,
+        diagnosticLogger = diagnosticLogger,
+        libraryBackupUseCase = null,
+        internalMarker = Unit,
+    )
+
+    constructor(
+        settingsRepository: SettingsRepository,
+        authRepository: AuthRepository,
+    ) : this(
+        settingsRepository = settingsRepository,
+        authRepository = authRepository,
+        appUpdateChecker = AppUpdateChecker {
+            AppUpdateStatus.NotConfigured(BuildConfig.VERSION_NAME, BuildConfig.VERSION_CODE)
+        },
+        diagnosticLogger = object : AppDiagnosticLogger {
+            override fun record(severity: DiagnosticSeverity, tag: String, message: String) = Unit
+            override fun entriesSnapshot(): List<DiagnosticEntry> = emptyList()
+            override fun clear() = Unit
+        },
+        libraryBackupUseCase = null,
+        internalMarker = Unit,
+    )
 
     private val _uiState = MutableStateFlow(SettingsUiState())
     val uiState: StateFlow<SettingsUiState> = _uiState.asStateFlow()
@@ -111,6 +179,132 @@ class SettingsViewModel @Inject constructor(
         }
     }
 
+    fun setEqualizerEnabled(enabled: Boolean) {
+        viewModelScope.launch {
+            settingsRepository.setEqualizerEnabled(enabled)
+        }
+    }
+
+    fun selectEqualizerPreset(preset: EqualizerPreset) {
+        viewModelScope.launch {
+            settingsRepository.selectEqualizerPreset(preset)
+        }
+    }
+
+    fun setEqualizerBandGain(bandIndex: Int, gainDb: Float) {
+        viewModelScope.launch {
+            settingsRepository.setEqualizerBandGain(bandIndex, gainDb)
+        }
+    }
+
+    fun setBassBoostDb(gainDb: Float) {
+        viewModelScope.launch {
+            settingsRepository.setBassBoostDb(gainDb)
+        }
+    }
+
+    fun resetEqualizer() {
+        viewModelScope.launch {
+            settingsRepository.resetEqualizer()
+            _events.trySend("Equalizer direset ke Flat")
+        }
+    }
+
+    fun setPlaybackSpeed(speed: Float) {
+        viewModelScope.launch {
+            settingsRepository.setPlaybackSpeed(speed)
+        }
+    }
+
+    fun setPlaybackPitch(pitch: Float) {
+        viewModelScope.launch {
+            settingsRepository.setPlaybackPitch(pitch)
+        }
+    }
+
+    fun resetSpeedAndPitch() {
+        viewModelScope.launch {
+            settingsRepository.resetSpeedAndPitch()
+        }
+    }
+
+    fun setCrossDeviceResumeEnabled(enabled: Boolean) {
+        viewModelScope.launch {
+            settingsRepository.setCrossDeviceResumeEnabled(enabled)
+            _events.trySend(
+                if (enabled) {
+                    "Sinkronisasi posisi lintas perangkat diaktifkan"
+                } else {
+                    "Sinkronisasi posisi lintas perangkat dimatikan"
+                },
+            )
+        }
+    }
+
+    fun exportBackup(writeContent: suspend (String) -> Result<Unit>) {
+        val useCase = libraryBackupUseCase
+        if (useCase == null) {
+            _events.trySend("Fitur backup belum tersedia")
+            return
+        }
+        val uid = authRepository.currentUser.value?.uid
+        if (uid.isNullOrBlank()) {
+            _events.trySend("Masuk terlebih dahulu untuk mengekspor backup")
+            return
+        }
+        if (_uiState.value.isBackupBusy) return
+        viewModelScope.launch {
+            _uiState.update { it.copy(isBackupBusy = true) }
+            val result = withContext(Dispatchers.IO) {
+                useCase.exportBackupJson(uid).fold(
+                    onSuccess = { json -> writeContent(json) },
+                    onFailure = { Result.failure(it) },
+                )
+            }
+            _uiState.update { it.copy(isBackupBusy = false) }
+            result.fold(
+                onSuccess = { _events.trySend("Backup .mood.json berhasil disimpan") },
+                onFailure = { err ->
+                    _events.trySend(err.message ?: "Gagal menyimpan file backup")
+                },
+            )
+        }
+    }
+
+    fun importBackup(readContent: suspend () -> Result<String>) {
+        val useCase = libraryBackupUseCase
+        if (useCase == null) {
+            _events.trySend("Fitur backup belum tersedia")
+            return
+        }
+        val uid = authRepository.currentUser.value?.uid
+        if (uid.isNullOrBlank()) {
+            _events.trySend("Masuk terlebih dahulu untuk mengimpor backup")
+            return
+        }
+        if (_uiState.value.isBackupBusy) return
+        viewModelScope.launch {
+            _uiState.update { it.copy(isBackupBusy = true) }
+            val result = withContext(Dispatchers.IO) {
+                readContent().fold(
+                    onSuccess = { raw -> useCase.importBackupJson(uid, raw) },
+                    onFailure = { Result.failure(it) },
+                )
+            }
+            _uiState.update { it.copy(isBackupBusy = false) }
+            result.fold(
+                onSuccess = { summary ->
+                    _events.trySend(
+                        "Impor selesai: +${summary.likedTracksAdded} lagu disukai, ${summary.playlistsImported} playlist",
+                    )
+                },
+                onFailure = { err ->
+                    _events.trySend(err.message ?: "File backup tidak valid")
+                },
+            )
+        }
+    }
+
     fun clearStreamCache() {
         if (_uiState.value.isClearingCache) return
         viewModelScope.launch {
@@ -124,6 +318,44 @@ class SettingsViewModel @Inject constructor(
             }
             _events.trySend("Cache streaming dibersihkan")
         }
+    }
+
+    fun checkForUpdates() {
+        if (_uiState.value.isCheckingUpdate) return
+        viewModelScope.launch {
+            _uiState.update { it.copy(isCheckingUpdate = true) }
+            when (val status = appUpdateChecker.checkForUpdate()) {
+                is AppUpdateStatus.UpdateAvailable -> {
+                    _uiState.update { it.copy(availableUpdate = status) }
+                }
+                is AppUpdateStatus.UpToDate -> {
+                    _events.trySend("MOOD sudah versi terbaru (v${status.currentVersionName})")
+                }
+                is AppUpdateStatus.NotConfigured -> {
+                    _events.trySend("Versi saat ini v${status.currentVersionName} (${status.currentVersionCode})")
+                }
+                is AppUpdateStatus.Error -> {
+                    _events.trySend(status.message)
+                }
+            }
+            _uiState.update { it.copy(isCheckingUpdate = false) }
+        }
+    }
+
+    fun dismissUpdateDialog() {
+        _uiState.update { it.copy(availableUpdate = null) }
+    }
+
+    fun buildDiagnosticReport(): String {
+        val deviceSummary = "${Build.MANUFACTURER} ${Build.MODEL} (Android ${Build.VERSION.RELEASE}, API ${Build.VERSION.SDK_INT})"
+        return DiagnosticReportFormatter.formatReport(
+            appVersionName = BuildConfig.VERSION_NAME,
+            appVersionCode = BuildConfig.VERSION_CODE,
+            buildType = BuildConfig.BUILD_TYPE,
+            deviceSummary = deviceSummary,
+            settings = _uiState.value.settings,
+            entries = diagnosticLogger.entriesSnapshot(),
+        )
     }
 
     fun signOut() {

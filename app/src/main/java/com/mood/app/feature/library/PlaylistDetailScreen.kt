@@ -1,5 +1,6 @@
 package com.mood.app.feature.library
 
+import android.content.Intent
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.PaddingValues
@@ -21,7 +22,9 @@ import androidx.compose.material.icons.automirrored.rounded.QueueMusic
 import androidx.compose.material.icons.rounded.DeleteOutline
 import androidx.compose.material.icons.rounded.Download
 import androidx.compose.material.icons.rounded.Edit
+import androidx.compose.material.icons.rounded.LibraryAdd
 import androidx.compose.material.icons.rounded.PlayArrow
+import androidx.compose.material.icons.rounded.Share
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Button
 import androidx.compose.material3.CircularProgressIndicator
@@ -44,6 +47,7 @@ import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.hilt.navigation.compose.hiltViewModel
@@ -69,6 +73,7 @@ fun PlaylistDetailScreen(
     viewModel: PlaylistDetailViewModel = hiltViewModel(),
 ) {
     val uiState by viewModel.uiState.collectAsStateWithLifecycle()
+    val context = LocalContext.current
     var showRenameDialog by remember { mutableStateOf(false) }
     var showDeleteDialog by remember { mutableStateOf(false) }
     var playlistTargetTrack by remember { mutableStateOf<Track?>(null) }
@@ -76,6 +81,20 @@ fun PlaylistDetailScreen(
     LaunchedEffect(viewModel) {
         viewModel.events.collect { message ->
             onShowMessage(message)
+        }
+    }
+
+    LaunchedEffect(uiState.pendingShareText) {
+        val shareText = uiState.pendingShareText ?: return@LaunchedEffect
+        viewModel.consumePendingShareText()
+        val intent = Intent(Intent.ACTION_SEND).apply {
+            type = "text/plain"
+            putExtra(Intent.EXTRA_TEXT, shareText)
+        }
+        runCatching {
+            context.startActivity(Intent.createChooser(intent, "Bagikan Playlist MOOD"))
+        }.onFailure {
+            onShowMessage("Gagal membuka dialog berbagi")
         }
     }
 
@@ -108,6 +127,22 @@ fun PlaylistDetailScreen(
             },
             actions = {
                 if (uiState.isEditable && uiState.playlist != null) {
+                    IconButton(
+                        onClick = viewModel::sharePlaylist,
+                        enabled = !uiState.isSharingPlaylist,
+                    ) {
+                        if (uiState.isSharingPlaylist) {
+                            CircularProgressIndicator(
+                                modifier = Modifier.size(18.dp),
+                                strokeWidth = 2.dp,
+                            )
+                        } else {
+                            Icon(
+                                imageVector = Icons.Rounded.Share,
+                                contentDescription = "Share playlist",
+                            )
+                        }
+                    }
                     IconButton(onClick = { showRenameDialog = true }) {
                         Icon(
                             imageVector = Icons.Rounded.Edit,
@@ -163,7 +198,11 @@ fun PlaylistDetailScreen(
                                     color = MaterialTheme.colorScheme.surfaceVariant,
                                 ) {
                                     Text(
-                                        text = if (uiState.isEditable) "Your Playlist" else "Curated on Jamendo",
+                                        text = when {
+                                            uiState.isEditable -> "Your Playlist"
+                                            uiState.isSharedSnapshot -> "Shared Playlist"
+                                            else -> "Curated Playlist"
+                                        },
                                         style = MaterialTheme.typography.labelSmall,
                                         color = MaterialTheme.colorScheme.primary,
                                         modifier = Modifier.padding(horizontal = 8.dp, vertical = 4.dp),
@@ -238,6 +277,33 @@ fun PlaylistDetailScreen(
                                     Spacer(modifier = Modifier.width(6.dp))
                                     Text("Download All")
                                 }
+                            }
+                        }
+
+                        if (uiState.isSharedSnapshot) {
+                            OutlinedButton(
+                                onClick = viewModel::importSharedPlaylist,
+                                enabled = !uiState.isImportingPlaylist,
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .padding(horizontal = 16.dp, vertical = 4.dp)
+                                    .height(44.dp),
+                                shape = RoundedCornerShape(22.dp),
+                            ) {
+                                if (uiState.isImportingPlaylist) {
+                                    CircularProgressIndicator(
+                                        modifier = Modifier.size(18.dp),
+                                        strokeWidth = 2.dp,
+                                    )
+                                } else {
+                                    Icon(
+                                        imageVector = Icons.Rounded.LibraryAdd,
+                                        contentDescription = null,
+                                        modifier = Modifier.size(18.dp),
+                                    )
+                                }
+                                Spacer(modifier = Modifier.width(8.dp))
+                                Text("Simpan ke Library Saya")
                             }
                         }
                     }

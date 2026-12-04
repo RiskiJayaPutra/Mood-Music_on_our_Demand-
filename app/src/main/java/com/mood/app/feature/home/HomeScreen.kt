@@ -20,16 +20,28 @@ import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.lazy.rememberLazyListState
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.rounded.AutoAwesome
 import androidx.compose.material.icons.rounded.Favorite
 import androidx.compose.material.icons.rounded.FavoriteBorder
+import androidx.compose.material.icons.rounded.PlayArrow
 import androidx.compose.material.icons.rounded.Refresh
 import androidx.compose.material.icons.rounded.Settings
+import androidx.compose.material.icons.rounded.Tune
+import androidx.compose.material3.Button
 import androidx.compose.material3.CircularProgressIndicator
+import androidx.compose.material3.ExperimentalMaterial3Api
+import androidx.compose.material3.FilterChip
+import androidx.compose.material3.FilterChipDefaults
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.ModalBottomSheet
+import androidx.compose.material3.OutlinedButton
+import androidx.compose.material3.Slider
+import androidx.compose.material3.SliderDefaults
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
+import androidx.compose.material3.rememberModalBottomSheetState
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.derivedStateOf
@@ -49,6 +61,7 @@ import com.mood.app.domain.model.DownloadState
 import com.mood.app.domain.model.MoodCategory
 import com.mood.app.domain.model.PlaylistSource
 import com.mood.app.domain.model.Track
+import com.mood.app.domain.recommendation.MoodMixSpec
 import com.mood.app.ui.components.AddToPlaylistSheet
 import com.mood.app.ui.components.CuratedPlaylistCard
 import com.mood.app.ui.components.MoodChipRow
@@ -73,6 +86,7 @@ fun HomeScreen(
     val uiState by viewModel.uiState.collectAsStateWithLifecycle()
     val listState = rememberLazyListState()
     var playlistTargetTrack by remember { mutableStateOf<Track?>(null) }
+    var showMoodMixerSheet by remember { mutableStateOf(false) }
 
     LaunchedEffect(uiState.selectedMood) {
         onMoodChanged(uiState.selectedMood)
@@ -162,6 +176,15 @@ fun HomeScreen(
                     selectedMood = uiState.selectedMood,
                     onMoodSelected = viewModel::selectMood,
                     modifier = Modifier.padding(vertical = 8.dp),
+                )
+            }
+
+            item(key = "home-mood-mixer") {
+                MoodMixerCard(
+                    spec = uiState.moodMixSpec,
+                    isMixing = uiState.isMixingMood,
+                    onCustomizeClick = { showMoodMixerSheet = true },
+                    onPlayMixClick = viewModel::playCustomMoodMix,
                 )
             }
 
@@ -345,6 +368,7 @@ fun HomeScreen(
                             onDownloadClick = { viewModel.downloadOrRemove(track) },
                             onPlayNextClick = { viewModel.playNext(track) },
                             onAddToQueueClick = { viewModel.addToQueue(track) },
+                            onStartRadioClick = { viewModel.startTrackRadio(track) },
                             onAddToPlaylistClick = { playlistTargetTrack = track },
                         )
                     }
@@ -373,6 +397,231 @@ fun HomeScreen(
             onSelectPlaylist = { playlist -> viewModel.addToPlaylist(playlist.id, target) },
             onDismiss = { playlistTargetTrack = null },
         )
+    }
+
+    if (showMoodMixerSheet) {
+        MoodMixerBottomSheet(
+            spec = uiState.moodMixSpec,
+            isMixing = uiState.isMixingMood,
+            onSelectPrimary = viewModel::updateMoodMixPrimary,
+            onSelectSecondary = viewModel::updateMoodMixSecondary,
+            onEnergyChange = viewModel::updateMoodMixEnergy,
+            onPlayMix = {
+                showMoodMixerSheet = false
+                viewModel.playCustomMoodMix()
+            },
+            onDismiss = { showMoodMixerSheet = false },
+        )
+    }
+}
+
+@Composable
+private fun MoodMixerCard(
+    spec: MoodMixSpec,
+    isMixing: Boolean,
+    onCustomizeClick: () -> Unit,
+    onPlayMixClick: () -> Unit,
+) {
+    Surface(
+        shape = RoundedCornerShape(16.dp),
+        color = MaterialTheme.colorScheme.surface,
+        modifier = Modifier
+            .fillMaxWidth()
+            .padding(horizontal = 16.dp, vertical = 6.dp),
+    ) {
+        Row(
+            modifier = Modifier
+                .fillMaxWidth()
+                .clickable(onClick = onCustomizeClick)
+                .padding(horizontal = 14.dp, vertical = 12.dp),
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.SpaceBetween,
+        ) {
+            Row(
+                modifier = Modifier.weight(1f),
+                verticalAlignment = Alignment.CenterVertically,
+            ) {
+                Icon(
+                    imageVector = Icons.Rounded.AutoAwesome,
+                    contentDescription = null,
+                    tint = MaterialTheme.colorScheme.primary,
+                    modifier = Modifier.size(22.dp),
+                )
+                Spacer(modifier = Modifier.width(12.dp))
+                Column(modifier = Modifier.weight(1f)) {
+                    Text(
+                        text = "MOOD Mixer",
+                        style = MaterialTheme.typography.titleSmall,
+                        color = MaterialTheme.colorScheme.onSurface,
+                    )
+                    Text(
+                        text = spec.displayTitle(),
+                        style = MaterialTheme.typography.bodySmall,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis,
+                    )
+                }
+            }
+            Spacer(modifier = Modifier.width(8.dp))
+            IconButton(onClick = onCustomizeClick) {
+                Icon(
+                    imageVector = Icons.Rounded.Tune,
+                    contentDescription = "Atur MOOD Mixer",
+                    tint = MaterialTheme.colorScheme.onSurfaceVariant,
+                )
+            }
+            Button(
+                onClick = onPlayMixClick,
+                enabled = !isMixing,
+                contentPadding = PaddingValues(horizontal = 14.dp, vertical = 6.dp),
+                shape = RoundedCornerShape(20.dp),
+            ) {
+                if (isMixing) {
+                    CircularProgressIndicator(
+                        modifier = Modifier.size(16.dp),
+                        strokeWidth = 2.dp,
+                        color = MaterialTheme.colorScheme.onPrimary,
+                    )
+                } else {
+                    Icon(
+                        imageVector = Icons.Rounded.PlayArrow,
+                        contentDescription = null,
+                        modifier = Modifier.size(18.dp),
+                    )
+                    Spacer(modifier = Modifier.width(4.dp))
+                    Text("Mix")
+                }
+            }
+        }
+    }
+}
+
+@OptIn(ExperimentalMaterial3Api::class)
+@Composable
+private fun MoodMixerBottomSheet(
+    spec: MoodMixSpec,
+    isMixing: Boolean,
+    onSelectPrimary: (MoodCategory) -> Unit,
+    onSelectSecondary: (MoodCategory) -> Unit,
+    onEnergyChange: (Float) -> Unit,
+    onPlayMix: () -> Unit,
+    onDismiss: () -> Unit,
+) {
+    val sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true)
+    ModalBottomSheet(
+        onDismissRequest = onDismiss,
+        sheetState = sheetState,
+        containerColor = MoodColors.ElevatedSurface,
+        contentColor = MoodColors.TextPrimary,
+    ) {
+        Column(
+            modifier = Modifier
+                .fillMaxWidth()
+                .padding(horizontal = 20.dp)
+                .padding(bottom = 28.dp),
+            verticalArrangement = Arrangement.spacedBy(12.dp),
+        ) {
+            Text(
+                text = "Custom MOOD Mixer",
+                style = MaterialTheme.typography.titleMedium,
+                color = MoodColors.TextPrimary,
+            )
+            Text(
+                text = "Gabungkan 2 suasana dan atur level energi untuk membuat antrean otomatis anti-artis berulang.",
+                style = MaterialTheme.typography.bodySmall,
+                color = MoodColors.TextSecondary,
+            )
+
+            Text(
+                text = "Mood Utama",
+                style = MaterialTheme.typography.labelLarge,
+                color = MaterialTheme.colorScheme.primary,
+            )
+            LazyRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                items(MoodCategory.entries) { mood ->
+                    FilterChip(
+                        selected = spec.primaryMood == mood,
+                        onClick = { onSelectPrimary(mood) },
+                        label = { Text(mood.label) },
+                        colors = FilterChipDefaults.filterChipColors(
+                            selectedContainerColor = MaterialTheme.colorScheme.primaryContainer,
+                            selectedLabelColor = MaterialTheme.colorScheme.onPrimaryContainer,
+                        ),
+                    )
+                }
+            }
+
+            Text(
+                text = "Mood Kedua (Blend)",
+                style = MaterialTheme.typography.labelLarge,
+                color = MaterialTheme.colorScheme.primary,
+            )
+            LazyRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                items(MoodCategory.entries) { mood ->
+                    FilterChip(
+                        selected = spec.secondaryMood == mood,
+                        onClick = { onSelectSecondary(mood) },
+                        label = { Text(mood.label) },
+                        colors = FilterChipDefaults.filterChipColors(
+                            selectedContainerColor = MaterialTheme.colorScheme.primaryContainer,
+                            selectedLabelColor = MaterialTheme.colorScheme.onPrimaryContainer,
+                        ),
+                    )
+                }
+            }
+
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                horizontalArrangement = Arrangement.SpaceBetween,
+                verticalAlignment = Alignment.CenterVertically,
+            ) {
+                Text(
+                    text = "Level Energi",
+                    style = MaterialTheme.typography.labelLarge,
+                    color = MoodColors.TextPrimary,
+                )
+                Text(
+                    text = "${spec.energyLabel()} (${(spec.sanitizedEnergy * 100).toInt()}%)",
+                    style = MaterialTheme.typography.labelMedium,
+                    color = MaterialTheme.colorScheme.primary,
+                )
+            }
+            Slider(
+                value = spec.sanitizedEnergy,
+                onValueChange = onEnergyChange,
+                valueRange = 0f..1f,
+                colors = SliderDefaults.colors(
+                    thumbColor = MaterialTheme.colorScheme.primary,
+                    activeTrackColor = MaterialTheme.colorScheme.primary,
+                ),
+            )
+
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                horizontalArrangement = Arrangement.spacedBy(10.dp),
+            ) {
+                OutlinedButton(
+                    onClick = onDismiss,
+                    modifier = Modifier.weight(1f),
+                ) {
+                    Text("Tutup")
+                }
+                Button(
+                    onClick = onPlayMix,
+                    enabled = !isMixing,
+                    modifier = Modifier.weight(1.4f),
+                ) {
+                    Icon(
+                        imageVector = Icons.Rounded.PlayArrow,
+                        contentDescription = null,
+                        modifier = Modifier.size(18.dp),
+                    )
+                    Spacer(modifier = Modifier.width(6.dp))
+                    Text("Putar Mix")
+                }
+            }
+        }
     }
 }
 

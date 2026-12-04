@@ -7,6 +7,8 @@ import com.mood.app.domain.model.MoodCategory
 import com.mood.app.domain.model.Playlist
 import com.mood.app.domain.model.Track
 import com.mood.app.domain.model.TrackAffinity
+import com.mood.app.domain.recommendation.MoodMixSpec
+import com.mood.app.domain.recommendation.MoodMixerEngine
 import com.mood.app.domain.recommendation.SpotifyStyleTrackRecommender
 import com.mood.app.domain.recommendation.TimeOfDayRecommender
 import com.mood.app.domain.repository.AuthRepository
@@ -16,6 +18,7 @@ import com.mood.app.domain.repository.MusicRepository
 import com.mood.app.domain.repository.PlayerRepository
 import com.mood.app.domain.usecase.DownloadTrackUseCase
 import com.mood.app.domain.usecase.GetTracksByMoodUseCase
+import com.mood.app.domain.usecase.StartTrackRadioUseCase
 import com.mood.app.domain.usecase.ToggleLikeTrackUseCase
 import com.mood.app.ui.components.toReadableMessage
 import dagger.hilt.android.lifecycle.HiltViewModel
@@ -53,6 +56,8 @@ data class HomeUiState(
     val likedTrackIds: Set<String> = emptySet(),
     val downloadStates: Map<String, DownloadState> = emptyMap(),
     val userPlaylists: List<Playlist> = emptyList(),
+    val moodMixSpec: MoodMixSpec = MoodMixSpec(),
+    val isMixingMood: Boolean = false,
     val isLoading: Boolean = false,
     val isLoadingMore: Boolean = false,
     val hasMore: Boolean = true,
@@ -80,6 +85,14 @@ class HomeViewModel @Inject constructor(
 
     private val _events = Channel<String>(Channel.BUFFERED)
     val events: Flow<String> = _events.receiveAsFlow()
+
+    private val startTrackRadioUseCase = StartTrackRadioUseCase(
+        musicRepository = musicRepository,
+        authRepository = authRepository,
+        libraryRepository = libraryRepository,
+        playerRepository = playerRepository,
+        recommender = recommender,
+    )
 
     private var currentPage = 0
     private var loadJob: Job? = null
@@ -483,6 +496,75 @@ class HomeViewModel @Inject constructor(
             libraryRepository.addTrackToPlaylist(user.uid, playlistId, track).fold(
                 onSuccess = { _events.trySend("Added \"${track.title}\" to playlist") },
                 onFailure = { _events.trySend(it.toReadableMessage()) },
+            )
+        }
+    }
+
+    fun updateMoodMixPrimary(mood: MoodCategory) {
+        _uiState.update { it.copy(moodMixSpec = it.moodMixSpec.copy(primaryMood = mood)) }
+    }
+
+    fun updateMoodMixSecondary(mood: MoodCategory) {
+        _uiState.update { it.copy(moodMixSpec = it.moodMixSpec.copy(secondaryMood = mood)) }
+    }
+
+    fun updateMoodMixEnergy(energy: Float) {
+        _uiState.update {
+            it.copy(moodMixSpec = it.moodMixSpec.copy(energyLevel = energy.coerceIn(0f, 1f)))
+        }
+    }
+
+    fun playCustomMoodMix() {
+        if (_uiState.value.isMixingMood) return
+        val spec = _uiState.value.moodMixSpec
+        viewModelScope.launch {
+            _uiState.update { it.copy(isMixingMood = true) }
+            try {
+                val (primaryTracks, secondaryTracks) = coroutineScope {
+                    val primaryDeferred = async {
+                        getTracksByMoodUseCase(spec.primaryMood, page = 0, pageSize = PAGE_SIZE)
+                            .getOrDefault(emptyList())
+                    }
+                    val secondaryDeferred = async {
+                        if (spec.secondaryMood == spec.primaryMood) {
+                            emptyList()
+                        } else {
+                            getTracksByMoodUseCase(spec.secondaryMood, page = 0, pageSize = PAGE_SIZE)
+                                .getOrDefault(emptyList())
+                        }
+                    }
+                    primaryDeferred.await() to secondaryDeferred.await()
+                }
+                val affinities = latestPersonalInputs?.affinities.orEmpty()
+                val mixed = MoodMixerEngine.blendTracks(
+                    primaryCandidates = primaryTracks,
+                    secondaryCandidates = secondaryTracks,
+                    spec = spec,
+                    affinities = affinities,
+                    limit = PAGE_SIZE,
+                )
+                if (mixed.isEmpty()) {
+                    _events.trySend("Gagal meracik mix untuk ${spec.displayTitle()}")
+                } else {
+                    playerRepository.playQueue(tracks = mixed, startIndex = 0)
+                    _events.trySend("Memutar ${spec.displayTitle()} (${mixed.size} lagu)")
+                }
+            } finally {
+                _uiState.update { it.copy(isMixingMood = false) }
+            }
+        }
+    }
+
+    fun startTrackRadio(track: Track) {
+        viewModelScope.launch {
+            _events.trySend("Menyiapkan MOOD Radio dari \"${track.title}\"...")
+            startTrackRadioUseCase(track).fold(
+                onSuccess = { total ->
+                    _events.trySend("MOOD Radio dimulai ($total lagu)")
+                },
+                onFailure = { error ->
+                    _events.trySend(error.toReadableMessage())
+                },
             )
         }
     }

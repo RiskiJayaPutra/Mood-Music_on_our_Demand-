@@ -10,6 +10,7 @@ import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
+import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.lerp
@@ -21,61 +22,113 @@ import coil3.request.SuccessResult
 import coil3.request.allowHardware
 import coil3.toBitmap
 import com.mood.app.ui.theme.MoodColors
+import kotlin.math.abs
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
 
 private const val SWATCH_NONE = 0
+private const val PALETTE_CACHE_MAX_ENTRIES = 64
 
-/** Dark-safe background and accent colors derived from album artwork. */
+/** Dark-safe background, ambient glow, and vivid accent colors derived from album artwork. */
 @Immutable
 data class ArtworkPaletteColors(
     val backgroundTint: Color,
     val accent: Color,
+    val glowTint: Color = backgroundTint,
 )
 
 /**
- * Extracts contrast-safe dark background and vivid accent colors from [artworkUrl] using Coil + Palette,
- * retaining the last resolved palette while loading and animating transitions smoothly.
+ * Thread-safe bounded LRU cache for extracted artwork palettes so swiping back and forth
+ * between tracks in a queue resolves instantly without re-decoding bitmaps.
+ */
+internal object ArtworkPaletteCache {
+    private val cache = object : LinkedHashMap<String, ArtworkPaletteColors>(
+        PALETTE_CACHE_MAX_ENTRIES,
+        0.75f,
+        true,
+    ) {
+        override fun removeEldestEntry(
+            eldest: MutableMap.MutableEntry<String, ArtworkPaletteColors>?,
+        ): Boolean = size > PALETTE_CACHE_MAX_ENTRIES
+    }
+
+    @Synchronized
+    fun get(key: String): ArtworkPaletteColors? = cache[key]
+
+    @Synchronized
+    fun put(key: String, value: ArtworkPaletteColors) {
+        cache[key] = value
+    }
+}
+
+/**
+ * Extracts contrast-safe dark background, ambient top glow, and vivid accent colors from [artworkUrl]
+ * using Coil + Palette, retaining the last resolved palette while loading (never flashing black)
+ * and falling back to a deterministic title-derived tint when a track has no artwork.
  */
 @Composable
 fun rememberAnimatedArtworkPalette(
     artworkUrl: String?,
     fallbackAccent: Color,
+    title: String = "",
 ): ArtworkPaletteColors {
     val context = LocalContext.current
-    var resolvedPalette by remember {
-        mutableStateOf(
+    val initialFallback = remember(title, fallbackAccent) {
+        if (title.isNotBlank()) {
+            deterministicTitlePalette(title = title, fallbackAccent = fallbackAccent)
+        } else {
             ArtworkPaletteColors(
                 backgroundTint = MoodColors.Background,
                 accent = fallbackAccent,
-            ),
-        )
+                glowTint = MoodColors.SurfaceVariant,
+            )
+        }
     }
 
-    LaunchedEffect(artworkUrl, fallbackAccent) {
-        if (artworkUrl.isNullOrBlank()) {
-            resolvedPalette = ArtworkPaletteColors(
-                backgroundTint = MoodColors.Background,
-                accent = fallbackAccent,
-            )
+    var resolvedPalette by remember { mutableStateOf(initialFallback) }
+
+    LaunchedEffect(artworkUrl, title, fallbackAccent) {
+        val cleanUrl = artworkUrl?.trim().orEmpty()
+        if (cleanUrl.isEmpty()) {
+            resolvedPalette = if (title.isNotBlank()) {
+                deterministicTitlePalette(title = title, fallbackAccent = fallbackAccent)
+            } else {
+                ArtworkPaletteColors(
+                    backgroundTint = MoodColors.Background,
+                    accent = fallbackAccent,
+                    glowTint = MoodColors.SurfaceVariant,
+                )
+            }
+            return@LaunchedEffect
+        }
+
+        ArtworkPaletteCache.get(cleanUrl)?.let { cached ->
+            resolvedPalette = cached
             return@LaunchedEffect
         }
 
         val extracted = extractArtworkPalette(
             context = context,
-            artworkUrl = artworkUrl,
+            artworkUrl = cleanUrl,
             fallbackAccent = fallbackAccent,
         )
-        resolvedPalette = extracted ?: ArtworkPaletteColors(
-            backgroundTint = MoodColors.Background,
-            accent = fallbackAccent,
-        )
+        if (extracted != null) {
+            ArtworkPaletteCache.put(cleanUrl, extracted)
+            resolvedPalette = extracted
+        } else if (title.isNotBlank()) {
+            resolvedPalette = deterministicTitlePalette(title = title, fallbackAccent = fallbackAccent)
+        }
     }
 
     val animatedBackground by animateColorAsState(
         targetValue = resolvedPalette.backgroundTint,
-        animationSpec = tween(durationMillis = 450),
+        animationSpec = tween(durationMillis = 480),
         label = "ArtworkBackgroundTint",
+    )
+    val animatedGlow by animateColorAsState(
+        targetValue = resolvedPalette.glowTint,
+        animationSpec = tween(durationMillis = 520),
+        label = "ArtworkGlowTint",
     )
     val animatedAccent by animateColorAsState(
         targetValue = resolvedPalette.accent,
@@ -86,6 +139,7 @@ fun rememberAnimatedArtworkPalette(
     return ArtworkPaletteColors(
         backgroundTint = animatedBackground,
         accent = animatedAccent,
+        glowTint = animatedGlow,
     )
 }
 
@@ -117,11 +171,7 @@ internal fun Palette.toContrastSafeColors(fallbackAccent: Color): ArtworkPalette
         ?: getVibrantColor(SWATCH_NONE).takeIf { it != SWATCH_NONE }
 
     val backgroundTint = if (dominantArgb != null) {
-        val base = Color(dominantArgb)
-        val luminance = (0.299f * base.red + 0.587f * base.green + 0.114f * base.blue)
-            .coerceIn(0f, 1f)
-        // Darken every extracted tone with a floor + luminance slope so white text stays readable.
-        lerp(base, MoodColors.Background, (0.42f + 0.43f * luminance).coerceIn(0f, 1f))
+        darkenForImmersiveBackground(Color(dominantArgb))
     } else {
         MoodColors.Background
     }
@@ -132,17 +182,92 @@ internal fun Palette.toContrastSafeColors(fallbackAccent: Color): ArtworkPalette
         ?: getMutedColor(SWATCH_NONE).takeIf { it != SWATCH_NONE }
 
     val accent = if (accentArgb != null) {
-        val candidate = Color(accentArgb)
-        val luminance = (0.299f * candidate.red + 0.587f * candidate.green + 0.114f * candidate.blue)
-            .coerceIn(0f, 1f)
-        if (luminance < 0.28f) lerp(candidate, Color.White, 0.35f) else candidate
+        brightenForDarkForeground(Color(accentArgb))
     } else {
         fallbackAccent
+    }
+
+    val glowArgb = getDarkVibrantColor(SWATCH_NONE).takeIf { it != SWATCH_NONE }
+        ?: getVibrantColor(SWATCH_NONE).takeIf { it != SWATCH_NONE }
+        ?: dominantArgb
+    val glowTint = if (glowArgb != null) {
+        val baseGlow = Color(glowArgb)
+        val lum = perceivedLuminance(baseGlow)
+        lerp(baseGlow, MoodColors.Background, (0.28f + 0.42f * lum).coerceIn(0f, 1f))
+    } else {
+        backgroundTint
     }
 
     return ArtworkPaletteColors(
         backgroundTint = backgroundTint,
         accent = accent,
+        glowTint = glowTint,
+    )
+}
+
+/**
+ * Deterministic title-hash palette for coverless / local device tracks so every song keeps
+ * a cohesive dark-safe ambient backdrop matching its placeholder artwork tile.
+ */
+internal fun deterministicTitlePalette(
+    title: String,
+    fallbackAccent: Color = MoodColors.DefaultAccent,
+): ArtworkPaletteColors {
+    val normalized = title.trim().lowercase()
+    if (normalized.isEmpty()) {
+        return ArtworkPaletteColors(
+            backgroundTint = MoodColors.Background,
+            accent = fallbackAccent,
+            glowTint = MoodColors.SurfaceVariant,
+        )
+    }
+    var hash = 2166136261L
+    for (ch in normalized) {
+        hash = (hash xor ch.code.toLong()) * 16777619L
+    }
+    val hue = (abs(hash % 360L)).toFloat()
+    val baseColor = hslToColor(hue = hue, saturation = 0.52f, lightness = 0.46f)
+    val accentColor = hslToColor(hue = (hue + 14f) % 360f, saturation = 0.72f, lightness = 0.62f)
+    val backgroundTint = darkenForImmersiveBackground(baseColor)
+    val glowTint = lerp(baseColor, MoodColors.Background, 0.45f)
+    return ArtworkPaletteColors(
+        backgroundTint = backgroundTint,
+        accent = brightenForDarkForeground(accentColor),
+        glowTint = glowTint,
+    )
+}
+
+internal fun darkenForImmersiveBackground(base: Color): Color {
+    val luminance = perceivedLuminance(base)
+    // Floor + luminance slope guarantees readable white typography on both bright and dark covers.
+    return lerp(base, MoodColors.Background, (0.42f + 0.43f * luminance).coerceIn(0f, 1f))
+}
+
+internal fun brightenForDarkForeground(candidate: Color): Color {
+    val luminance = perceivedLuminance(candidate)
+    return if (luminance < 0.28f) lerp(candidate, Color.White, 0.35f) else candidate
+}
+
+internal fun perceivedLuminance(color: Color): Float =
+    (0.299f * color.red + 0.587f * color.green + 0.114f * color.blue).coerceIn(0f, 1f)
+
+private fun hslToColor(hue: Float, saturation: Float, lightness: Float): Color {
+    val c = (1f - abs(2f * lightness - 1f)) * saturation
+    val x = c * (1f - abs(((hue / 60f) % 2f) - 1f))
+    val m = lightness - c / 2f
+    val (r1, g1, b1) = when {
+        hue < 60f -> Triple(c, x, 0f)
+        hue < 120f -> Triple(x, c, 0f)
+        hue < 180f -> Triple(0f, c, x)
+        hue < 240f -> Triple(0f, x, c)
+        hue < 300f -> Triple(x, 0f, c)
+        else -> Triple(c, 0f, x)
+    }
+    return Color(
+        red = (r1 + m).coerceIn(0f, 1f),
+        green = (g1 + m).coerceIn(0f, 1f),
+        blue = (b1 + m).coerceIn(0f, 1f),
+        alpha = 1f,
     )
 }
 
@@ -161,5 +286,30 @@ fun smoothVerticalGradientBrush(
             val eased = t * t * (3f - 2f * t)
             t to lerp(from, to, eased)
         },
+    )
+}
+
+/**
+ * Smoothstep radial ambient glow whose transparent tail preserves the glow RGB (never `Color.Transparent`)
+ * to prevent dark muddy rings across dark backdrops.
+ */
+fun smoothRadialGlowBrush(
+    glowColor: Color,
+    center: Offset,
+    radius: Float,
+    maxAlpha: Float = 0.42f,
+    steps: Int = 16,
+): Brush {
+    val safeSteps = steps.coerceAtLeast(2)
+    val startColor = glowColor.copy(alpha = maxAlpha.coerceIn(0f, 1f))
+    val endColor = glowColor.copy(alpha = 0f)
+    return Brush.radialGradient(
+        colorStops = Array(safeSteps + 1) { index ->
+            val t = index / safeSteps.toFloat()
+            val eased = t * t * (3f - 2f * t)
+            t to lerp(startColor, endColor, eased)
+        },
+        center = center,
+        radius = radius.coerceAtLeast(1f),
     )
 }

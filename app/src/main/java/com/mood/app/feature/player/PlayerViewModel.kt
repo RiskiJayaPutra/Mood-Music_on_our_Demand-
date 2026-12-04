@@ -4,18 +4,22 @@ import androidx.lifecycle.ViewModel
 import androidx.lifecycle.viewModelScope
 import com.mood.app.domain.lyrics.LrcParser
 import com.mood.app.domain.model.DownloadState
+import com.mood.app.domain.model.EqualizerPreset
 import com.mood.app.domain.model.LyricsState
 import com.mood.app.domain.model.PlaybackState
 import com.mood.app.domain.model.Playlist
 import com.mood.app.domain.model.RepeatMode
 import com.mood.app.domain.model.SleepTimerState
 import com.mood.app.domain.model.Track
+import com.mood.app.domain.model.UserSettings
 import com.mood.app.domain.repository.AuthRepository
 import com.mood.app.domain.repository.DownloadRepository
 import com.mood.app.domain.repository.LibraryRepository
 import com.mood.app.domain.repository.LyricsRepository
 import com.mood.app.domain.repository.PlayerRepository
+import com.mood.app.domain.repository.SettingsRepository
 import com.mood.app.domain.usecase.DownloadTrackUseCase
+import com.mood.app.domain.usecase.StartTrackRadioUseCase
 import com.mood.app.domain.usecase.ToggleLikeTrackUseCase
 import com.mood.app.feature.search.SearchNavigationCoordinator
 import com.mood.app.ui.components.toReadableMessage
@@ -54,8 +58,11 @@ data class PlayerUiState(
     val pendingSeekTargetMs: Long? = null,
     val lyricsState: LyricsState = LyricsState.Unavailable,
     val activeLyricIndex: Int = -1,
+    val audioSettings: UserSettings = UserSettings(),
+    val isMiniPlayerDismissed: Boolean = false,
 ) {
     val currentTrack: Track? get() = playbackState.currentTrack
+    val isMiniPlayerVisible: Boolean get() = currentTrack != null && !isMiniPlayerDismissed
     val queue: List<Track> get() = playbackState.queue
     val currentIndex: Int get() = playbackState.currentIndex
     val isPlaying: Boolean get() = playbackState.isPlaying
@@ -101,9 +108,34 @@ class PlayerViewModel @Inject constructor(
     private val downloadTrackUseCase: DownloadTrackUseCase,
     private val lyricsRepository: LyricsRepository,
     private val searchNavigationCoordinator: SearchNavigationCoordinator = SearchNavigationCoordinator(),
+    private val settingsRepository: SettingsRepository?,
+    private val startTrackRadioUseCase: StartTrackRadioUseCase?,
 ) : ViewModel() {
 
+    constructor(
+        playerRepository: PlayerRepository,
+        authRepository: AuthRepository,
+        libraryRepository: LibraryRepository,
+        downloadRepository: DownloadRepository,
+        toggleLikeTrackUseCase: ToggleLikeTrackUseCase,
+        downloadTrackUseCase: DownloadTrackUseCase,
+        lyricsRepository: LyricsRepository,
+        searchNavigationCoordinator: SearchNavigationCoordinator = SearchNavigationCoordinator(),
+    ) : this(
+        playerRepository = playerRepository,
+        authRepository = authRepository,
+        libraryRepository = libraryRepository,
+        downloadRepository = downloadRepository,
+        toggleLikeTrackUseCase = toggleLikeTrackUseCase,
+        downloadTrackUseCase = downloadTrackUseCase,
+        lyricsRepository = lyricsRepository,
+        searchNavigationCoordinator = searchNavigationCoordinator,
+        settingsRepository = null,
+        startTrackRadioUseCase = null,
+    )
+
     private val scrubberState = MutableStateFlow(ScrubberState())
+    private val miniPlayerDismissed = MutableStateFlow(false)
     private val lyricsRetryTrigger = MutableStateFlow(0)
     private var pendingSeekClearJob: Job? = null
 
@@ -143,12 +175,18 @@ class PlayerViewModel @Inject constructor(
             }
         }
 
+    private val settingsAndOverlayFlow: Flow<Pair<UserSettings, Boolean>> = combine(
+        settingsRepository?.settings ?: flowOf(UserSettings()),
+        miniPlayerDismissed,
+    ) { settings, dismissed -> settings to dismissed }
+
     val uiState: StateFlow<PlayerUiState> = combine(
         playerRepository.playbackState,
         userSnapshotFlow,
         scrubberState,
         lyricsFlow,
-    ) { playback, userSnapshot, scrubber, lyricsState ->
+        settingsAndOverlayFlow,
+    ) { playback, userSnapshot, scrubber, lyricsState, (audioSettings, isMiniDismissed) ->
         val trackId = playback.currentTrack?.id
         val hasActiveDownload = userSnapshot.downloadStates.values.any { state ->
             state is DownloadState.Queued || state is DownloadState.Downloading
@@ -172,6 +210,8 @@ class PlayerViewModel @Inject constructor(
             pendingSeekTargetMs = scrubber.pendingSeekTargetMs,
             lyricsState = lyricsState,
             activeLyricIndex = activeLyricIndex,
+            audioSettings = audioSettings,
+            isMiniPlayerDismissed = isMiniDismissed,
         )
     }.stateIn(
         scope = viewModelScope,
@@ -186,6 +226,17 @@ class PlayerViewModel @Inject constructor(
             .onEach {
                 pendingSeekClearJob?.cancel()
                 scrubberState.value = ScrubberState()
+                miniPlayerDismissed.value = false
+            }
+            .launchIn(viewModelScope)
+
+        playerRepository.playbackState
+            .map { it.isPlaying }
+            .distinctUntilChanged()
+            .onEach { playing ->
+                if (playing) {
+                    miniPlayerDismissed.value = false
+                }
             }
             .launchIn(viewModelScope)
 
@@ -218,7 +269,23 @@ class PlayerViewModel @Inject constructor(
     }
 
     fun togglePlayPause() {
+        miniPlayerDismissed.value = false
         playerRepository.togglePlayPause()
+    }
+
+    fun dismissMiniPlayer() {
+        if (uiState.value.isPlaying) {
+            playerRepository.togglePlayPause()
+        }
+        miniPlayerDismissed.value = true
+    }
+
+    fun seekByDelta(deltaMs: Long) {
+        val state = uiState.value
+        val duration = state.durationMs.coerceAtLeast(0L)
+        if (duration <= 0L) return
+        val target = (state.displayPositionMs + deltaMs).coerceIn(0L, duration)
+        onScrubCommit(target)
     }
 
     fun skipNext() {
@@ -361,6 +428,57 @@ class PlayerViewModel @Inject constructor(
     fun cancelSleepTimer() {
         playerRepository.cancelSleepTimer()
         _events.trySend("Sleep timer dibatalkan")
+    }
+
+    fun setEqualizerEnabled(enabled: Boolean) {
+        viewModelScope.launch { settingsRepository?.setEqualizerEnabled(enabled) }
+    }
+
+    fun selectEqualizerPreset(preset: EqualizerPreset) {
+        viewModelScope.launch { settingsRepository?.selectEqualizerPreset(preset) }
+    }
+
+    fun setEqualizerBandGain(bandIndex: Int, gainDb: Float) {
+        viewModelScope.launch { settingsRepository?.setEqualizerBandGain(bandIndex, gainDb) }
+    }
+
+    fun setBassBoostDb(gainDb: Float) {
+        viewModelScope.launch { settingsRepository?.setBassBoostDb(gainDb) }
+    }
+
+    fun resetEqualizer() {
+        viewModelScope.launch {
+            settingsRepository?.resetEqualizer()
+            _events.trySend("Equalizer direset ke Flat")
+        }
+    }
+
+    fun setPlaybackSpeed(speed: Float) {
+        viewModelScope.launch { settingsRepository?.setPlaybackSpeed(speed) }
+    }
+
+    fun setPlaybackPitch(pitch: Float) {
+        viewModelScope.launch { settingsRepository?.setPlaybackPitch(pitch) }
+    }
+
+    fun resetSpeedAndPitch() {
+        viewModelScope.launch { settingsRepository?.resetSpeedAndPitch() }
+    }
+
+    fun startRadioFromCurrentTrack() {
+        val track = uiState.value.currentTrack ?: return
+        val useCase = startTrackRadioUseCase ?: return
+        viewModelScope.launch {
+            _events.trySend("Menyiapkan MOOD Radio dari \"${track.title}\"...")
+            useCase(track).fold(
+                onSuccess = { totalCount ->
+                    _events.trySend("MOOD Radio aktif ($totalCount lagu)")
+                },
+                onFailure = { error ->
+                    _events.trySend(error.toReadableMessage())
+                },
+            )
+        }
     }
 
     fun openArtistSearch(artistName: String): Boolean {

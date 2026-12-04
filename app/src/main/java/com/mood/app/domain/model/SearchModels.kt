@@ -7,6 +7,7 @@ enum class SearchFilterType(val label: String) {
     SONGS("Songs"),
     PLAYLISTS("Playlists"),
     ARTISTS("Artists"),
+    LOCAL("Device"),
 }
 
 /**

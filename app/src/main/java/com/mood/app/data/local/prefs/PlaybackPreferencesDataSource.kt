@@ -21,6 +21,7 @@ data class PlaybackSnapshot(
     val positionMs: Long,
     val shuffleEnabled: Boolean,
     val repeatMode: RepeatMode,
+    val updatedAtMs: Long = 0L,
 )
 
 /**
@@ -48,6 +49,7 @@ class PlaybackPreferencesDataSource(
             prefs[positionKey(userId)] = safePositionMs
             prefs[shuffleKey(userId)] = shuffleEnabled
             prefs[repeatModeKey(userId)] = repeatMode.name
+            prefs[updatedAtKey(userId)] = System.currentTimeMillis()
         }
     }
 
@@ -69,6 +71,7 @@ class PlaybackPreferencesDataSource(
                     positionMs = (prefs[positionKey(userId)] ?: 0L).coerceAtLeast(0L),
                     shuffleEnabled = prefs[shuffleKey(userId)] ?: false,
                     repeatMode = repeatMode,
+                    updatedAtMs = (prefs[updatedAtKey(userId)] ?: 0L).coerceAtLeast(0L),
                 )
             }
 
@@ -77,6 +80,8 @@ class PlaybackPreferencesDataSource(
     private fun positionKey(userId: String) = longPreferencesKey("playback_${userId}_position_ms")
 
     private fun shuffleKey(userId: String) = booleanPreferencesKey("playback_${userId}_shuffle_enabled")
+
+    private fun updatedAtKey(userId: String) = longPreferencesKey("playback_${userId}_updated_at_ms")
 
     private fun repeatModeKey(userId: String) = stringPreferencesKey("playback_${userId}_repeat_mode")
 }

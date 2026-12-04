@@ -5,6 +5,7 @@ import androidx.media3.common.util.UnstableApi
 import com.mood.app.data.local.prefs.UserSettingsDataSource
 import com.mood.app.di.ApplicationScope
 import com.mood.app.domain.model.AudioQualityPreference
+import com.mood.app.domain.model.EqualizerPreset
 import com.mood.app.domain.model.StorageUsageSummary
 import com.mood.app.domain.model.UserSettings
 import com.mood.app.domain.repository.SettingsRepository
@@ -69,6 +70,42 @@ class SettingsRepositoryImpl @Inject constructor(
 
     override suspend fun setCrossfadeDurationSec(seconds: Int) {
         settingsDataSource.setCrossfadeDurationSec(seconds)
+    }
+
+    override suspend fun setEqualizerEnabled(enabled: Boolean) {
+        settingsDataSource.setEqualizerEnabled(enabled)
+    }
+
+    override suspend fun selectEqualizerPreset(preset: EqualizerPreset) {
+        settingsDataSource.selectEqualizerPreset(preset)
+    }
+
+    override suspend fun setEqualizerBandGain(bandIndex: Int, gainDb: Float) {
+        settingsDataSource.setEqualizerBandGain(bandIndex, gainDb)
+    }
+
+    override suspend fun setBassBoostDb(gainDb: Float) {
+        settingsDataSource.setBassBoostDb(gainDb)
+    }
+
+    override suspend fun resetEqualizer() {
+        settingsDataSource.resetEqualizer()
+    }
+
+    override suspend fun setPlaybackSpeed(speed: Float) {
+        settingsDataSource.setPlaybackSpeed(speed)
+    }
+
+    override suspend fun setPlaybackPitch(pitch: Float) {
+        settingsDataSource.setPlaybackPitch(pitch)
+    }
+
+    override suspend fun resetSpeedAndPitch() {
+        settingsDataSource.resetSpeedAndPitch()
+    }
+
+    override suspend fun setCrossDeviceResumeEnabled(enabled: Boolean) {
+        settingsDataSource.setCrossDeviceResumeEnabled(enabled)
     }
 
     override suspend fun getStorageUsage(): StorageUsageSummary = withContext(Dispatchers.IO) {

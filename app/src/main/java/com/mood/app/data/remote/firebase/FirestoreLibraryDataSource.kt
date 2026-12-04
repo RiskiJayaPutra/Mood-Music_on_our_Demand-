@@ -3,12 +3,14 @@ package com.mood.app.data.remote.firebase
 import com.google.firebase.firestore.FirebaseFirestore
 import com.mood.app.domain.model.Playlist
 import com.mood.app.domain.model.PlaylistSource
+import com.mood.app.domain.model.RemotePlaybackSession
 import com.mood.app.domain.model.Track
 import javax.inject.Inject
 import javax.inject.Singleton
 import kotlinx.coroutines.channels.awaitClose
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.callbackFlow
+import kotlinx.coroutines.tasks.await
 
 /**
  * [LibraryRemoteDataSource] backed by Cloud Firestore with persistent offline local cache.
@@ -174,11 +176,120 @@ class FirestoreLibraryDataSource @Inject constructor(
         docRef.set(payload)
     }
 
+    override suspend fun publishSharedPlaylist(
+        ownerUid: String,
+        ownerName: String?,
+        playlist: Playlist,
+        shareId: String,
+        sharedAt: Long,
+    ) {
+        val docRef = firestore
+            .collection(COLLECTION_SHARED_PLAYLISTS)
+            .document(shareId)
+
+        val payload = mapOf(
+            FIELD_ID to shareId,
+            FIELD_OWNER_UID to ownerUid,
+            FIELD_OWNER_NAME to ownerName.orEmpty(),
+            FIELD_NAME to playlist.name,
+            FIELD_DESCRIPTION to playlist.description,
+            FIELD_ARTWORK_URL to playlist.artworkUrl,
+            FIELD_TRACKS to playlist.tracks.map { it.toFirestoreMap() },
+            FIELD_TRACK_COUNT to playlist.tracks.size,
+            FIELD_UPDATED_AT to sharedAt,
+        )
+        docRef.set(payload).await()
+    }
+
+    override suspend fun fetchSharedPlaylist(shareId: String): Playlist? {
+        val snapshot = firestore
+            .collection(COLLECTION_SHARED_PLAYLISTS)
+            .document(shareId)
+            .get()
+            .await()
+        val data = snapshot.data ?: return null
+        val name = (data[FIELD_NAME] as? String)?.takeIf { it.isNotBlank() } ?: return null
+        val ownerName = (data[FIELD_OWNER_NAME] as? String)?.trim().orEmpty()
+        val rawDescription = (data[FIELD_DESCRIPTION] as? String).orEmpty()
+        val description = when {
+            rawDescription.isNotBlank() -> rawDescription
+            ownerName.isNotBlank() -> "Dibagikan oleh $ownerName"
+            else -> ""
+        }
+        val rawTracks = data[FIELD_TRACKS] as? List<*>
+        val tracks = rawTracks.orEmpty().mapNotNull { entry ->
+            (entry as? Map<*, *>)?.toTrackOrNull()
+        }
+        val artworkUrl = (data[FIELD_ARTWORK_URL] as? String)?.takeIf { it.isNotBlank() }
+            ?: tracks.firstOrNull { it.artworkUrl.isNotBlank() }?.artworkUrl
+        return Playlist(
+            id = shareId,
+            name = name,
+            description = description,
+            artworkUrl = artworkUrl,
+            source = PlaylistSource.SHARED_SNAPSHOT,
+            tracks = tracks,
+            trackCount = tracks.size,
+        )
+    }
+
+    override suspend fun saveRemotePlaybackSession(
+        userId: String,
+        session: RemotePlaybackSession,
+    ) {
+        if (session.track.isLocalDeviceTrack) return
+        val docRef = firestore
+            .collection(COLLECTION_USERS)
+            .document(userId)
+            .collection(COLLECTION_PLAYBACK_STATE)
+            .document(DOC_LAST_SESSION)
+
+        val payload = mapOf(
+            FIELD_TRACK to session.track.toFirestoreMap(),
+            FIELD_POSITION_MS to session.positionMs.coerceAtLeast(0L),
+            FIELD_UPDATED_AT to session.updatedAtMs,
+            FIELD_DEVICE_NAME to session.deviceName,
+        )
+        docRef.set(payload)
+    }
+
+    override suspend fun fetchRemotePlaybackSession(userId: String): RemotePlaybackSession? {
+        val snapshot = firestore
+            .collection(COLLECTION_USERS)
+            .document(userId)
+            .collection(COLLECTION_PLAYBACK_STATE)
+            .document(DOC_LAST_SESSION)
+            .get()
+            .await()
+        val data = snapshot.data ?: return null
+        val track = (data[FIELD_TRACK] as? Map<*, *>)?.toTrackOrNull() ?: return null
+        if (track.isLocalDeviceTrack) return null
+        val positionMs = (data[FIELD_POSITION_MS] as? Number)?.toLong()?.coerceAtLeast(0L) ?: 0L
+        val updatedAtMs = (data[FIELD_UPDATED_AT] as? Number)?.toLong()?.coerceAtLeast(0L) ?: 0L
+        val deviceName = (data[FIELD_DEVICE_NAME] as? String).orEmpty()
+        return RemotePlaybackSession(
+            track = track,
+            positionMs = positionMs,
+            updatedAtMs = updatedAtMs,
+            deviceName = deviceName,
+        )
+    }
+
     private companion object {
         const val COLLECTION_USERS = "users"
         const val COLLECTION_LIKED_TRACKS = "liked_tracks"
         const val COLLECTION_PLAYLISTS = "playlists"
         const val COLLECTION_AFFINITIES = "affinities"
+        const val COLLECTION_PLAYBACK_STATE = "playback_state"
+        const val DOC_LAST_SESSION = "last_session"
+        const val COLLECTION_SHARED_PLAYLISTS = "shared_playlists"
+
+        const val FIELD_TRACK = "track"
+        const val FIELD_POSITION_MS = "positionMs"
+        const val FIELD_DEVICE_NAME = "deviceName"
+
+        const val FIELD_OWNER_UID = "ownerUid"
+        const val FIELD_OWNER_NAME = "ownerName"
 
         const val FIELD_POSITIVE_PLAY_COUNT = "positivePlayCount"
         const val FIELD_EARLY_SKIP_COUNT = "earlySkipCount"

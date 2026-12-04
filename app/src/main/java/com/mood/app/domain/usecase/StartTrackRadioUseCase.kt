@@ -1,0 +1,100 @@
+package com.mood.app.domain.usecase
+
+import com.mood.app.domain.model.Track
+import com.mood.app.domain.recommendation.MoodMixerEngine
+import com.mood.app.domain.recommendation.RecommendationContext
+import com.mood.app.domain.recommendation.SpotifyStyleTrackRecommender
+import com.mood.app.domain.repository.AuthRepository
+import com.mood.app.domain.repository.LibraryRepository
+import com.mood.app.domain.repository.MusicRepository
+import com.mood.app.domain.repository.PlayerRepository
+import kotlinx.coroutines.flow.firstOrNull
+
+/**
+ * Seeds and starts an anti-duplicate, artist-spaced MOOD Radio session from any [seedTrack].
+ */
+class StartTrackRadioUseCase(
+    private val musicRepository: MusicRepository,
+    private val authRepository: AuthRepository,
+    private val libraryRepository: LibraryRepository,
+    private val playerRepository: PlayerRepository,
+    private val recommender: SpotifyStyleTrackRecommender = SpotifyStyleTrackRecommender(),
+) {
+
+    suspend operator fun invoke(
+        seedTrack: Track,
+        radioSize: Int = DEFAULT_RADIO_SIZE,
+    ): Result<Int> {
+        val rawCandidates = fetchRadioCandidates(seedTrack, radioSize)
+            .getOrElse { return Result.failure(it) }
+
+        val uid = authRepository.currentUser.value?.uid
+        val likedTracks = if (uid != null) {
+            runCatching { libraryRepository.observeLikedTracks(uid).firstOrNull().orEmpty() }.getOrDefault(emptyList())
+        } else {
+            emptyList()
+        }
+        val historyTracks = if (uid != null) {
+            runCatching { libraryRepository.observeHistory(uid).firstOrNull().orEmpty() }.getOrDefault(emptyList())
+        } else {
+            emptyList()
+        }
+        val affinities = if (uid != null) {
+            runCatching { libraryRepository.observeAllTrackAffinities(uid).firstOrNull().orEmpty() }.getOrDefault(emptyList())
+        } else {
+            emptyList()
+        }
+
+        val ranked = recommender.recommendNext(
+            context = RecommendationContext(
+                seedTrack = seedTrack,
+                queueTracks = listOf(seedTrack),
+                likedTracks = likedTracks,
+                historyTracks = historyTracks,
+                persistedAffinities = affinities,
+                limit = radioSize,
+            ),
+            candidates = rawCandidates,
+        )
+
+        val spaced = MoodMixerEngine.enforceArtistSpacing(
+            candidates = ranked.filterNot { it.id == seedTrack.id },
+            initialPreviousArtist = seedTrack.artistName,
+            limit = radioSize,
+        )
+
+        val finalQueue = listOf(seedTrack) + spaced
+        playerRepository.playQueue(tracks = finalQueue, startIndex = 0)
+        return Result.success(finalQueue.size)
+    }
+
+    private suspend fun fetchRadioCandidates(seedTrack: Track, radioSize: Int): Result<List<Track>> {
+        val fetchLimit = (radioSize * 2).coerceAtLeast(24)
+        if (seedTrack.isLocalDeviceTrack) {
+            val query = "${seedTrack.title} ${seedTrack.artistName}".trim()
+            return musicRepository.searchTracks(
+                query = query,
+                mood = null,
+                page = 0,
+                pageSize = fetchLimit,
+            )
+        }
+        val related = musicRepository.getRelatedTracks(seedTrack, limit = fetchLimit)
+        val relatedList = related.getOrNull().orEmpty()
+        if (relatedList.size >= 4) {
+            return Result.success(relatedList)
+        }
+        val fallbackSearch = musicRepository.searchTracks(
+            query = seedTrack.artistName.ifBlank { seedTrack.title },
+            mood = null,
+            page = 0,
+            pageSize = fetchLimit,
+        )
+        return fallbackSearch.map { extra -> (relatedList + extra).distinctBy { it.id } }
+            .recoverCatching { if (relatedList.isNotEmpty()) relatedList else throw it }
+    }
+
+    companion object {
+        const val DEFAULT_RADIO_SIZE = 15
+    }
+}

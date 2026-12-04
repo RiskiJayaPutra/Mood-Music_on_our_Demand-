@@ -1,5 +1,9 @@
 package com.mood.app.feature.settings
 
+import android.content.Intent
+import android.net.Uri
+import androidx.activity.compose.rememberLauncherForActivityResult
+import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
@@ -19,10 +23,16 @@ import androidx.compose.material.icons.automirrored.rounded.ArrowBack
 import androidx.compose.material.icons.automirrored.rounded.Logout
 import androidx.compose.material.icons.automirrored.rounded.QueueMusic
 import androidx.compose.material.icons.rounded.BlurOn
+import androidx.compose.material.icons.rounded.BugReport
+import androidx.compose.material.icons.rounded.CloudSync
 import androidx.compose.material.icons.rounded.DeleteSweep
 import androidx.compose.material.icons.rounded.DownloadDone
 import androidx.compose.material.icons.rounded.Equalizer
+import androidx.compose.material.icons.rounded.FileDownload
+import androidx.compose.material.icons.rounded.FileUpload
 import androidx.compose.material.icons.rounded.GraphicEq
+import androidx.compose.material.icons.rounded.SystemUpdate
+import androidx.compose.material.icons.rounded.Tune
 import androidx.compose.material.icons.rounded.Wifi
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Button
@@ -49,12 +59,14 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.vector.ImageVector
+import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.hilt.navigation.compose.hiltViewModel
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import com.mood.app.domain.model.AudioQualityPreference
 import com.mood.app.domain.model.UserSettings
+import com.mood.app.ui.components.AudioEffectsBottomSheet
 import java.util.Locale
 
 /**
@@ -68,7 +80,46 @@ fun SettingsScreen(
     viewModel: SettingsViewModel = hiltViewModel(),
 ) {
     val uiState by viewModel.uiState.collectAsStateWithLifecycle()
+    val context = LocalContext.current
     var showSignOutDialog by remember { mutableStateOf(false) }
+    var showAudioEffectsSheet by remember { mutableStateOf(false) }
+
+    val exportBackupLauncher = rememberLauncherForActivityResult(
+        contract = ActivityResultContracts.CreateDocument("application/json"),
+    ) { uri ->
+        if (uri != null) {
+            viewModel.exportBackup { jsonPayload ->
+                runCatching {
+                    val stream = context.contentResolver.openOutputStream(uri)
+                        ?: error("Tidak bisa membuka lokasi penyimpanan")
+                    stream.use { output ->
+                        output.write(jsonPayload.toByteArray(Charsets.UTF_8))
+                        output.flush()
+                    }
+                }
+            }
+        }
+    }
+
+    val importBackupLauncher = rememberLauncherForActivityResult(
+        contract = ActivityResultContracts.OpenDocument(),
+    ) { uri ->
+        if (uri != null) {
+            viewModel.importBackup {
+                runCatching {
+                    val stream = context.contentResolver.openInputStream(uri)
+                        ?: error("Tidak bisa membuka file backup")
+                    stream.use { input ->
+                        val bytes = input.readBytes()
+                        require(bytes.size <= MAX_BACKUP_FILE_BYTES) {
+                            "Ukuran file backup melebihi batas 5 MB"
+                        }
+                        bytes.toString(Charsets.UTF_8)
+                    }
+                }
+            }
+        }
+    }
 
     LaunchedEffect(viewModel) {
         viewModel.refreshStorageUsage()
@@ -194,6 +245,45 @@ fun SettingsScreen(
                         selectedSeconds = uiState.settings.crossfadeDurationSec,
                         onSelectSeconds = viewModel::setCrossfadeDurationSec,
                     )
+
+                    HorizontalDivider(
+                        color = MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.4f),
+                        modifier = Modifier.padding(horizontal = 16.dp, vertical = 4.dp),
+                    )
+
+                    Row(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .clickable { showAudioEffectsSheet = true }
+                            .padding(horizontal = 16.dp, vertical = 14.dp),
+                        verticalAlignment = Alignment.CenterVertically,
+                    ) {
+                        Icon(
+                            imageVector = Icons.Rounded.Tune,
+                            contentDescription = null,
+                            tint = MaterialTheme.colorScheme.primary,
+                            modifier = Modifier.size(20.dp),
+                        )
+                        Spacer(modifier = Modifier.width(12.dp))
+                        Column(modifier = Modifier.weight(1f)) {
+                            Text(
+                                text = "Equalizer, Bass Boost & Speed",
+                                style = MaterialTheme.typography.bodyLarge,
+                                color = MaterialTheme.colorScheme.onSurface,
+                            )
+                            val eqSummary = if (uiState.settings.equalizer.enabled) {
+                                "${uiState.settings.equalizer.preset.displayTitle} · Bass +${String.format(Locale.US, "%.1f", uiState.settings.equalizer.bassBoostDb)} dB"
+                            } else {
+                                "EQ Mati"
+                            }
+                            val speedSummary = String.format(Locale.US, "%.2fx", uiState.settings.playbackSpeed)
+                            Text(
+                                text = "$eqSummary · Tempo $speedSummary",
+                                style = MaterialTheme.typography.bodySmall,
+                                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                            )
+                        }
+                    }
                 }
             }
         }
@@ -360,6 +450,229 @@ fun SettingsScreen(
                 }
             }
         }
+
+        item(key = "settings-backup-sync") {
+            SettingsSectionLabel(title = "Backup & Sinkronisasi")
+            Surface(
+                shape = RoundedCornerShape(16.dp),
+                color = MaterialTheme.colorScheme.surface,
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .padding(horizontal = 16.dp),
+            ) {
+                Column(modifier = Modifier.fillMaxWidth()) {
+                    SettingsToggleRow(
+                        icon = Icons.Rounded.CloudSync,
+                        title = "Lanjutkan Pemutaran Lintas Perangkat",
+                        subtitle = "Sinkronkan lagu terakhir dan posisi putar ke akun MOOD Anda",
+                        checked = uiState.settings.crossDeviceResumeEnabled,
+                        onCheckedChange = viewModel::setCrossDeviceResumeEnabled,
+                    )
+
+                    HorizontalDivider(
+                        color = MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.4f),
+                        modifier = Modifier.padding(horizontal = 16.dp, vertical = 4.dp),
+                    )
+
+                    Row(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .clickable(enabled = !uiState.isBackupBusy) {
+                                exportBackupLauncher.launch("mood-backup.mood.json")
+                            }
+                            .padding(horizontal = 16.dp, vertical = 14.dp),
+                        verticalAlignment = Alignment.CenterVertically,
+                    ) {
+                        Icon(
+                            imageVector = Icons.Rounded.FileUpload,
+                            contentDescription = null,
+                            tint = MaterialTheme.colorScheme.primary,
+                            modifier = Modifier.size(20.dp),
+                        )
+                        Spacer(modifier = Modifier.width(12.dp))
+                        Column(modifier = Modifier.weight(1f)) {
+                            Text(
+                                text = "Ekspor Backup (.mood.json)",
+                                style = MaterialTheme.typography.bodyLarge,
+                                color = MaterialTheme.colorScheme.onSurface,
+                            )
+                            Text(
+                                text = "Simpan daftar lagu disukai, playlist, dan pengaturan audio ke file portabel",
+                                style = MaterialTheme.typography.bodySmall,
+                                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                            )
+                        }
+                        if (uiState.isBackupBusy) {
+                            Spacer(modifier = Modifier.width(12.dp))
+                            CircularProgressIndicator(
+                                modifier = Modifier.size(18.dp),
+                                strokeWidth = 2.dp,
+                            )
+                        }
+                    }
+
+                    HorizontalDivider(
+                        color = MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.4f),
+                        modifier = Modifier.padding(horizontal = 16.dp, vertical = 4.dp),
+                    )
+
+                    Row(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .clickable(enabled = !uiState.isBackupBusy) {
+                                importBackupLauncher.launch(arrayOf("application/json", "text/plain", "*/*"))
+                            }
+                            .padding(horizontal = 16.dp, vertical = 14.dp),
+                        verticalAlignment = Alignment.CenterVertically,
+                    ) {
+                        Icon(
+                            imageVector = Icons.Rounded.FileDownload,
+                            contentDescription = null,
+                            tint = MaterialTheme.colorScheme.primary,
+                            modifier = Modifier.size(20.dp),
+                        )
+                        Spacer(modifier = Modifier.width(12.dp))
+                        Column(modifier = Modifier.weight(1f)) {
+                            Text(
+                                text = "Impor Backup (.mood.json)",
+                                style = MaterialTheme.typography.bodyLarge,
+                                color = MaterialTheme.colorScheme.onSurface,
+                            )
+                            Text(
+                                text = "Pulihkan pustaka & preferensi dari file backup tanpa duplikasi",
+                                style = MaterialTheme.typography.bodySmall,
+                                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                            )
+                        }
+                    }
+                }
+            }
+        }
+
+        item(key = "settings-release-diagnostics") {
+            SettingsSectionLabel(title = "Rilis & Diagnostik")
+            Surface(
+                shape = RoundedCornerShape(16.dp),
+                color = MaterialTheme.colorScheme.surface,
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .padding(horizontal = 16.dp),
+            ) {
+                Column {
+                    Row(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .clickable(enabled = !uiState.isCheckingUpdate) {
+                                viewModel.checkForUpdates()
+                            }
+                            .padding(horizontal = 16.dp, vertical = 14.dp),
+                        verticalAlignment = Alignment.CenterVertically,
+                    ) {
+                        Icon(
+                            imageVector = Icons.Rounded.SystemUpdate,
+                            contentDescription = null,
+                            tint = MaterialTheme.colorScheme.primary,
+                            modifier = Modifier.size(20.dp),
+                        )
+                        Spacer(modifier = Modifier.width(12.dp))
+                        Column(modifier = Modifier.weight(1f)) {
+                            Text(
+                                text = "Cek Update Aplikasi",
+                                style = MaterialTheme.typography.bodyLarge,
+                                color = MaterialTheme.colorScheme.onSurface,
+                            )
+                            Text(
+                                text = "Versi terpasang ${uiState.appVersionLabel}",
+                                style = MaterialTheme.typography.bodySmall,
+                                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                            )
+                        }
+                        if (uiState.isCheckingUpdate) {
+                            Spacer(modifier = Modifier.width(12.dp))
+                            CircularProgressIndicator(
+                                modifier = Modifier.size(18.dp),
+                                strokeWidth = 2.dp,
+                            )
+                        }
+                    }
+                    HorizontalDivider(color = MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.6f))
+                    Row(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .clickable {
+                                val report = viewModel.buildDiagnosticReport()
+                                val shareIntent = Intent(Intent.ACTION_SEND).apply {
+                                    type = "text/plain"
+                                    putExtra(Intent.EXTRA_SUBJECT, "MOOD Diagnostic Report ${uiState.appVersionLabel}")
+                                    putExtra(Intent.EXTRA_TEXT, report)
+                                }
+                                runCatching {
+                                    context.startActivity(Intent.createChooser(shareIntent, "Bagikan Log Diagnostik"))
+                                }.onFailure {
+                                    onShowMessage("Tidak ada aplikasi untuk membagikan log")
+                                }
+                            }
+                            .padding(horizontal = 16.dp, vertical = 14.dp),
+                        verticalAlignment = Alignment.CenterVertically,
+                    ) {
+                        Icon(
+                            imageVector = Icons.Rounded.BugReport,
+                            contentDescription = null,
+                            tint = MaterialTheme.colorScheme.primary,
+                            modifier = Modifier.size(20.dp),
+                        )
+                        Spacer(modifier = Modifier.width(12.dp))
+                        Column(modifier = Modifier.weight(1f)) {
+                            Text(
+                                text = "Bagikan Log Diagnostik",
+                                style = MaterialTheme.typography.bodyLarge,
+                                color = MaterialTheme.colorScheme.onSurface,
+                            )
+                            Text(
+                                text = "Laporan error aman (tanpa email/token) untuk pelaporan bug",
+                                style = MaterialTheme.typography.bodySmall,
+                                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                            )
+                        }
+                    }
+                }
+            }
+        }
+    }
+
+    uiState.availableUpdate?.let { update ->
+        AlertDialog(
+            onDismissRequest = viewModel::dismissUpdateDialog,
+            title = { Text("Update MOOD v${update.latestVersionName} tersedia") },
+            text = {
+                Text(
+                    text = if (update.releaseNotes.isNotBlank()) {
+                        update.releaseNotes
+                    } else {
+                        "Versi terbaru (${update.latestVersionCode}) siap diunduh untuk menggantikan v${update.currentVersionName}."
+                    },
+                )
+            },
+            confirmButton = {
+                TextButton(
+                    onClick = {
+                        viewModel.dismissUpdateDialog()
+                        runCatching {
+                            context.startActivity(Intent(Intent.ACTION_VIEW, Uri.parse(update.downloadUrl)))
+                        }.onFailure {
+                            onShowMessage("Gagal membuka tautan update")
+                        }
+                    },
+                ) {
+                    Text("Unduh APK")
+                }
+            },
+            dismissButton = {
+                TextButton(onClick = viewModel::dismissUpdateDialog) {
+                    Text("Nanti")
+                }
+            },
+        )
     }
 
     if (showSignOutDialog) {
@@ -382,6 +695,24 @@ fun SettingsScreen(
                     Text("Batal")
                 }
             },
+        )
+    }
+
+    if (showAudioEffectsSheet) {
+        AudioEffectsBottomSheet(
+            equalizer = uiState.settings.equalizer,
+            playbackSpeed = uiState.settings.playbackSpeed,
+            playbackPitch = uiState.settings.playbackPitch,
+            accentColor = MaterialTheme.colorScheme.primary,
+            onToggleEqualizer = viewModel::setEqualizerEnabled,
+            onSelectPreset = viewModel::selectEqualizerPreset,
+            onBandGainChange = viewModel::setEqualizerBandGain,
+            onBassBoostChange = viewModel::setBassBoostDb,
+            onResetEqualizer = viewModel::resetEqualizer,
+            onSpeedChange = viewModel::setPlaybackSpeed,
+            onPitchChange = viewModel::setPlaybackPitch,
+            onResetSpeedAndPitch = viewModel::resetSpeedAndPitch,
+            onDismiss = { showAudioEffectsSheet = false },
         )
     }
 }
@@ -494,6 +825,8 @@ private fun CrossfadeSelectorRow(
         }
     }
 }
+
+private const val MAX_BACKUP_FILE_BYTES = 5 * 1024 * 1024
 
 internal fun formatByteSize(bytes: Long): String {
     val safe = bytes.coerceAtLeast(0L)

@@ -14,4 +14,13 @@ data class Track(
     val streamUrl: String,
     val downloadUrl: String?,
     val isDownloadAllowed: Boolean,
-)
+) {
+    val isLocalDeviceTrack: Boolean
+        get() = id.startsWith(LOCAL_TRACK_ID_PREFIX) ||
+            streamUrl.startsWith("content://", ignoreCase = true) ||
+            streamUrl.startsWith("file://", ignoreCase = true)
+
+    companion object {
+        const val LOCAL_TRACK_ID_PREFIX = "local:"
+    }
+}

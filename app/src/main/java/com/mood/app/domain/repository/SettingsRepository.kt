@@ -1,6 +1,7 @@
 package com.mood.app.domain.repository
 
 import com.mood.app.domain.model.AudioQualityPreference
+import com.mood.app.domain.model.EqualizerPreset
 import com.mood.app.domain.model.StorageUsageSummary
 import com.mood.app.domain.model.UserSettings
 import kotlinx.coroutines.flow.Flow
@@ -20,6 +21,24 @@ interface SettingsRepository {
     suspend fun setLoudnessNormalizationEnabled(enabled: Boolean) {}
 
     suspend fun setCrossfadeDurationSec(seconds: Int) {}
+
+    suspend fun setEqualizerEnabled(enabled: Boolean) {}
+
+    suspend fun selectEqualizerPreset(preset: EqualizerPreset) {}
+
+    suspend fun setEqualizerBandGain(bandIndex: Int, gainDb: Float) {}
+
+    suspend fun setBassBoostDb(gainDb: Float) {}
+
+    suspend fun resetEqualizer() {}
+
+    suspend fun setPlaybackSpeed(speed: Float) {}
+
+    suspend fun setPlaybackPitch(pitch: Float) {}
+
+    suspend fun resetSpeedAndPitch() {}
+
+    suspend fun setCrossDeviceResumeEnabled(enabled: Boolean) {}
 
     suspend fun getStorageUsage(): StorageUsageSummary
 

@@ -1,5 +1,7 @@
 package com.mood.app.feature.search
 
+import androidx.activity.compose.rememberLauncherForActivityResult
+import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
@@ -24,6 +26,7 @@ import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.rounded.QueueMusic
 import androidx.compose.material.icons.rounded.Close
+import androidx.compose.material.icons.rounded.FolderOpen
 import androidx.compose.material.icons.rounded.History
 import androidx.compose.material.icons.rounded.Person
 import androidx.compose.material.icons.rounded.Search
@@ -59,6 +62,7 @@ import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import coil3.compose.SubcomposeAsyncImage
 import coil3.request.ImageRequest
 import coil3.request.crossfade
+import com.mood.app.data.local.media.LocalAudioPermissionHelper
 import com.mood.app.domain.model.ArtistSummary
 import com.mood.app.domain.model.DownloadState
 import com.mood.app.domain.model.Playlist
@@ -86,6 +90,12 @@ fun SearchScreen(
     val focusManager = LocalFocusManager.current
     var playlistTargetTrack by remember { mutableStateOf<Track?>(null) }
 
+    val audioPermissionLauncher = rememberLauncherForActivityResult(
+        contract = ActivityResultContracts.RequestPermission(),
+    ) { granted ->
+        viewModel.onLocalAudioPermissionResult(granted)
+    }
+
     LaunchedEffect(viewModel) {
         viewModel.events.collect { message ->
             onShowMessage(message)
@@ -96,6 +106,7 @@ fun SearchScreen(
         SearchFilterType.SONGS -> uiState.results.size
         SearchFilterType.PLAYLISTS -> uiState.playlistResults.size
         SearchFilterType.ARTISTS -> uiState.artistResults.size
+        SearchFilterType.LOCAL -> uiState.localResults.size
     }
 
     val shouldLoadMore by remember {
@@ -164,7 +175,7 @@ fun SearchScreen(
             onFilterSelected = viewModel::onFilterSelected,
         )
 
-        if (uiState.selectedFilter != SearchFilterType.ARTISTS) {
+        if (uiState.selectedFilter != SearchFilterType.ARTISTS && uiState.selectedFilter != SearchFilterType.LOCAL) {
             Spacer(modifier = Modifier.height(4.dp))
             MoodChipRow(
                 selectedMood = uiState.selectedMood,
@@ -183,6 +194,17 @@ fun SearchScreen(
                 .imePadding(),
         ) {
             when {
+                uiState.selectedFilter == SearchFilterType.LOCAL && !uiState.hasLocalAudioPermission -> {
+                    MoodEmptyState(
+                        title = "Izin Audio Diperlukan",
+                        subtitle = "Izinkan MOOD membaca file MP3, FLAC, dan M4A di perangkat untuk pencarian lokal.",
+                        icon = Icons.Rounded.FolderOpen,
+                        actionLabel = "Izinkan Akses Audio",
+                        onAction = {
+                            audioPermissionLauncher.launch(LocalAudioPermissionHelper.requiredPermission())
+                        },
+                    )
+                }
                 uiState.isLoading && !uiState.hasAnyResultsForActiveFilter -> {
                     TrackListSkeleton()
                 }
@@ -276,6 +298,24 @@ fun SearchScreen(
                                             focusManager.clearFocus()
                                             viewModel.selectArtistResult(artist)
                                         },
+                                    )
+                                }
+                            }
+                            SearchFilterType.LOCAL -> {
+                                items(
+                                    items = uiState.localResults,
+                                    key = { track -> track.id },
+                                ) { track ->
+                                    TrackRow(
+                                        track = track,
+                                        isLiked = track.id in uiState.likedTrackIds,
+                                        downloadState = DownloadState.NotDownloaded,
+                                        onClick = { viewModel.playLocalTrack(track) },
+                                        onToggleLike = { viewModel.toggleLike(track) },
+                                        onDownloadClick = {},
+                                        onPlayNextClick = { viewModel.playNext(track) },
+                                        onAddToQueueClick = { viewModel.addToQueue(track) },
+                                        onAddToPlaylistClick = { playlistTargetTrack = track },
                                     )
                                 }
                             }

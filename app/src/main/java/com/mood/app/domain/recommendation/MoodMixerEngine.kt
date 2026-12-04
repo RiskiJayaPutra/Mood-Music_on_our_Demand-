@@ -1,0 +1,159 @@
+package com.mood.app.domain.recommendation
+
+import com.mood.app.domain.model.MoodCategory
+import com.mood.app.domain.model.Track
+import com.mood.app.domain.model.TrackAffinity
+import java.util.Locale
+import kotlin.math.abs
+
+/**
+ * Configuration for blending two [MoodCategory] feeds with a continuous energy preference (`0f..1f`).
+ */
+data class MoodMixSpec(
+    val primaryMood: MoodCategory = MoodCategory.FOCUS,
+    val secondaryMood: MoodCategory = MoodCategory.CHILL,
+    val energyLevel: Float = 0.5f,
+) {
+    val sanitizedEnergy: Float
+        get() = if (energyLevel.isFinite()) energyLevel.coerceIn(0f, 1f) else 0.5f
+
+    fun energyLabel(): String = when {
+        sanitizedEnergy < 0.34f -> "Calm"
+        sanitizedEnergy < 0.67f -> "Balanced"
+        else -> "High Energy"
+    }
+
+    fun displayTitle(): String = if (primaryMood == secondaryMood) {
+        "${primaryMood.label} Mix · ${energyLabel()}"
+    } else {
+        "${primaryMood.label} × ${secondaryMood.label} · ${energyLabel()}"
+    }
+}
+
+/**
+ * Pure Kotlin mixer that blends two mood candidate streams, weights by target energy & personal
+ * listening affinities, removes duplicate uploads, and spaces tracks so the same artist does not
+ * repeat back-to-back whenever alternatives exist.
+ */
+object MoodMixerEngine {
+
+    private val NON_ALNUM_REGEX = Regex("[^a-z0-9]+")
+    private val TOPIC_SUFFIX_REGEX = Regex("\\s*-\\s*topic$", RegexOption.IGNORE_CASE)
+
+    fun intrinsicEnergy(mood: MoodCategory): Float = when (mood) {
+        MoodCategory.SAD -> 0.20f
+        MoodCategory.CHILL -> 0.28f
+        MoodCategory.ROMANTIC -> 0.42f
+        MoodCategory.FOCUS -> 0.48f
+        MoodCategory.HAPPY -> 0.78f
+        MoodCategory.ENERGETIC -> 0.94f
+    }
+
+    fun blendTracks(
+        primaryCandidates: List<Track>,
+        secondaryCandidates: List<Track>,
+        spec: MoodMixSpec,
+        affinities: List<TrackAffinity> = emptyList(),
+        limit: Int = DEFAULT_MIX_LIMIT,
+    ): List<Track> {
+        if (limit <= 0) return emptyList()
+        val affinityByTrackId = affinities.associateBy { it.track.id }
+        val targetEnergy = spec.sanitizedEnergy
+        val primaryEnergy = intrinsicEnergy(spec.primaryMood)
+        val secondaryEnergy = intrinsicEnergy(spec.secondaryMood)
+
+        data class ScoredCandidate(
+            val track: Track,
+            val score: Double,
+        )
+
+        val deduped = LinkedHashMap<String, ScoredCandidate>()
+
+        fun ingest(tracks: List<Track>, sourceEnergy: Float, sourceBias: Double) {
+            val energyCloseness = 1.0 - abs(targetEnergy - sourceEnergy).toDouble()
+            tracks.forEachIndexed { index, track ->
+                val dedupKey = normalizeSignature(track)
+                val rankScore = (1.0 / (1.0 + index * 0.14)) * 3.0
+                val energyScore = energyCloseness * 2.4
+                val affinity = affinityByTrackId[track.id]
+                val tasteScore = if (affinity != null) {
+                    (affinity.positivePlayCount.coerceAtMost(8) * 0.35) -
+                        (affinity.earlySkipCount.coerceAtMost(6) * 0.65)
+                } else {
+                    0.0
+                }
+                val totalScore = sourceBias + rankScore + energyScore + tasteScore
+                val existing = deduped[dedupKey]
+                if (existing == null || totalScore > existing.score) {
+                    deduped[dedupKey] = ScoredCandidate(track, totalScore)
+                }
+            }
+        }
+
+        ingest(primaryCandidates, primaryEnergy, sourceBias = 0.35)
+        ingest(secondaryCandidates, secondaryEnergy, sourceBias = 0.25)
+
+        val sorted = deduped.values
+            .sortedByDescending { it.score }
+            .map { it.track }
+
+        return enforceArtistSpacing(
+            candidates = sorted,
+            initialPreviousArtist = null,
+            limit = limit,
+        )
+    }
+
+    /**
+     * Reorders [candidates] greedily to avoid back-to-back tracks by the same normalized artist
+     * while preserving score priority as closely as possible.
+     */
+    fun enforceArtistSpacing(
+        candidates: List<Track>,
+        initialPreviousArtist: String? = null,
+        limit: Int = candidates.size,
+    ): List<Track> {
+        if (candidates.isEmpty() || limit <= 0) return emptyList()
+        val remaining = ArrayDeque<Track>()
+        val seenIds = HashSet<String>()
+        val seenSignatures = HashSet<String>()
+        for (track in candidates) {
+            val sig = normalizeSignature(track)
+            if (seenIds.add(track.id) && seenSignatures.add(sig)) {
+                remaining.addLast(track)
+            }
+        }
+
+        val result = ArrayList<Track>(minOf(limit, remaining.size))
+        var lastArtist = initialPreviousArtist?.let(::normalizeArtist).orEmpty()
+
+        while (remaining.isNotEmpty() && result.size < limit) {
+            val pickedIndex = remaining.indexOfFirst { track ->
+                val artist = normalizeArtist(track.artistName)
+                artist.isEmpty() || artist != lastArtist
+            }
+            val chosen = if (pickedIndex >= 0) {
+                remaining.removeAt(pickedIndex)
+            } else {
+                remaining.removeFirst()
+            }
+            result += chosen
+            lastArtist = normalizeArtist(chosen.artistName)
+        }
+        return result
+    }
+
+    private fun normalizeArtist(raw: String): String = raw
+        .replace(TOPIC_SUFFIX_REGEX, "")
+        .lowercase(Locale.ROOT)
+        .replace(NON_ALNUM_REGEX, " ")
+        .trim()
+
+    private fun normalizeSignature(track: Track): String {
+        val cleanTitle = track.title.lowercase(Locale.ROOT).replace(NON_ALNUM_REGEX, " ").trim()
+        val cleanArtist = normalizeArtist(track.artistName)
+        return "$cleanTitle|$cleanArtist"
+    }
+
+    private const val DEFAULT_MIX_LIMIT = 20
+}

@@ -1,6 +1,7 @@
 package com.mood.app.data.remote.firebase
 
 import com.mood.app.domain.model.Playlist
+import com.mood.app.domain.model.RemotePlaybackSession
 import com.mood.app.domain.model.Track
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.flowOf
@@ -33,4 +34,18 @@ interface LibraryRemoteDataSource {
     fun observeAffinities(userId: String): Flow<List<RemoteTrackAffinity>> = flowOf(emptyList())
 
     suspend fun upsertAffinity(userId: String, affinity: RemoteTrackAffinity) = Unit
+
+    suspend fun publishSharedPlaylist(
+        ownerUid: String,
+        ownerName: String?,
+        playlist: Playlist,
+        shareId: String,
+        sharedAt: Long,
+    ) = Unit
+
+    suspend fun fetchSharedPlaylist(shareId: String): Playlist? = null
+
+    suspend fun saveRemotePlaybackSession(userId: String, session: RemotePlaybackSession) = Unit
+
+    suspend fun fetchRemotePlaybackSession(userId: String): RemotePlaybackSession? = null
 }

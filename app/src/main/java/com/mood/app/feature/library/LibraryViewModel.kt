@@ -8,6 +8,7 @@ import com.mood.app.domain.model.Track
 import com.mood.app.domain.repository.AuthRepository
 import com.mood.app.domain.repository.DownloadRepository
 import com.mood.app.domain.repository.LibraryRepository
+import com.mood.app.domain.repository.LocalAudioRepository
 import com.mood.app.domain.repository.PlayerRepository
 import com.mood.app.domain.usecase.DownloadTrackBatchUseCase
 import com.mood.app.domain.usecase.DownloadTrackUseCase
@@ -31,9 +32,10 @@ import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.launch
 
 enum class LibraryTab(val label: String) {
-    LIKED("Liked Songs"),
+    LIKED("Liked"),
     PLAYLISTS("Playlists"),
-    DOWNLOADS("Downloads"),
+    DOWNLOADS("Offline"),
+    LOCAL("Device"),
 }
 
 data class LibraryUiState(
@@ -45,6 +47,9 @@ data class LibraryUiState(
     val playlists: List<Playlist> = emptyList(),
     val downloadedTracks: List<Track> = emptyList(),
     val downloadStates: Map<String, DownloadState> = emptyMap(),
+    val localTracks: List<Track> = emptyList(),
+    val hasLocalAudioPermission: Boolean = false,
+    val isScanningLocalAudio: Boolean = false,
     val isDownloadingAllLiked: Boolean = false,
     val isLoading: Boolean = false,
     val errorMessage: String? = null,
@@ -70,11 +75,41 @@ class LibraryViewModel @Inject constructor(
     private val playerRepository: PlayerRepository,
     private val toggleLikeTrackUseCase: ToggleLikeTrackUseCase,
     private val downloadTrackUseCase: DownloadTrackUseCase,
-    private val downloadTrackBatchUseCase: DownloadTrackBatchUseCase =
-        DownloadTrackBatchUseCase(authRepository, downloadTrackUseCase),
+    private val downloadTrackBatchUseCase: DownloadTrackBatchUseCase,
+    private val localAudioRepository: LocalAudioRepository,
 ) : ViewModel() {
 
-    private val _uiState = MutableStateFlow(LibraryUiState(isLoading = true))
+    constructor(
+        authRepository: AuthRepository,
+        libraryRepository: LibraryRepository,
+        downloadRepository: DownloadRepository,
+        playerRepository: PlayerRepository,
+        toggleLikeTrackUseCase: ToggleLikeTrackUseCase,
+        downloadTrackUseCase: DownloadTrackUseCase,
+        downloadTrackBatchUseCase: DownloadTrackBatchUseCase =
+            DownloadTrackBatchUseCase(authRepository, downloadTrackUseCase),
+    ) : this(
+        authRepository = authRepository,
+        libraryRepository = libraryRepository,
+        downloadRepository = downloadRepository,
+        playerRepository = playerRepository,
+        toggleLikeTrackUseCase = toggleLikeTrackUseCase,
+        downloadTrackUseCase = downloadTrackUseCase,
+        downloadTrackBatchUseCase = downloadTrackBatchUseCase,
+        localAudioRepository = object : LocalAudioRepository {
+            override val localTracks: StateFlow<List<Track>> = MutableStateFlow(emptyList())
+            override fun hasReadAudioPermission(): Boolean = false
+            override suspend fun refreshLocalTracks(): Result<List<Track>> = Result.success(emptyList())
+            override suspend fun searchLocalTracks(query: String): List<Track> = emptyList()
+        },
+    )
+
+    private val _uiState = MutableStateFlow(
+        LibraryUiState(
+            isLoading = true,
+            hasLocalAudioPermission = localAudioRepository.hasReadAudioPermission(),
+        ),
+    )
     val uiState: StateFlow<LibraryUiState> = _uiState.asStateFlow()
 
     private val _events = Channel<String>(Channel.BUFFERED)
@@ -82,6 +117,20 @@ class LibraryViewModel @Inject constructor(
 
     init {
         observeLibraryData()
+        observeLocalTracks()
+    }
+
+    private fun observeLocalTracks() {
+        localAudioRepository.localTracks
+            .onEach { tracks ->
+                _uiState.update {
+                    it.copy(
+                        localTracks = tracks,
+                        hasLocalAudioPermission = localAudioRepository.hasReadAudioPermission(),
+                    )
+                }
+            }
+            .launchIn(viewModelScope)
     }
 
     private fun observeLibraryData() {
@@ -137,7 +186,61 @@ class LibraryViewModel @Inject constructor(
     }
 
     fun selectTab(tab: LibraryTab) {
-        _uiState.update { it.copy(selectedTab = tab) }
+        _uiState.update {
+            it.copy(
+                selectedTab = tab,
+                hasLocalAudioPermission = localAudioRepository.hasReadAudioPermission(),
+            )
+        }
+        if (tab == LibraryTab.LOCAL && localAudioRepository.hasReadAudioPermission() && _uiState.value.localTracks.isEmpty()) {
+            refreshLocalAudio(silent = true)
+        }
+    }
+
+    fun syncLocalAudioPermission() {
+        val granted = localAudioRepository.hasReadAudioPermission()
+        _uiState.update { it.copy(hasLocalAudioPermission = granted) }
+        if (granted && _uiState.value.localTracks.isEmpty()) {
+            refreshLocalAudio(silent = true)
+        }
+    }
+
+    fun onLocalAudioPermissionResult(granted: Boolean) {
+        val effectiveGranted = granted && localAudioRepository.hasReadAudioPermission()
+        _uiState.update { it.copy(hasLocalAudioPermission = effectiveGranted) }
+        if (effectiveGranted) {
+            refreshLocalAudio(silent = false)
+        } else {
+            _events.trySend("Izin audio ditolak — aktifkan di Pengaturan jika ingin memutar musik lokal")
+        }
+    }
+
+    fun refreshLocalAudio(silent: Boolean = false) {
+        if (_uiState.value.isScanningLocalAudio) return
+        val granted = localAudioRepository.hasReadAudioPermission()
+        _uiState.update { it.copy(hasLocalAudioPermission = granted) }
+        if (!granted) return
+
+        viewModelScope.launch {
+            _uiState.update { it.copy(isScanningLocalAudio = true) }
+            val result = localAudioRepository.refreshLocalTracks()
+            _uiState.update {
+                it.copy(
+                    isScanningLocalAudio = false,
+                    hasLocalAudioPermission = localAudioRepository.hasReadAudioPermission(),
+                )
+            }
+            result.fold(
+                onSuccess = { tracks ->
+                    if (!silent) {
+                        _events.trySend("Ditemukan ${tracks.size} file audio lokal")
+                    }
+                },
+                onFailure = { err ->
+                    _events.trySend(err.toReadableMessage())
+                },
+            )
+        }
     }
 
     fun createPlaylist(name: String, description: String = "") {
