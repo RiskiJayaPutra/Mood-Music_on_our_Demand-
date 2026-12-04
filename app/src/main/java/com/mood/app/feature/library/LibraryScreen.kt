@@ -1,5 +1,10 @@
 package com.mood.app.feature.library
 
+import android.content.Intent
+import android.net.Uri
+import android.provider.Settings
+import androidx.activity.compose.rememberLauncherForActivityResult
+import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.PaddingValues
@@ -22,6 +27,8 @@ import androidx.compose.material.icons.rounded.BarChart
 import androidx.compose.material.icons.rounded.Download
 import androidx.compose.material.icons.rounded.DownloadDone
 import androidx.compose.material.icons.rounded.FavoriteBorder
+import androidx.compose.material.icons.rounded.FolderOpen
+import androidx.compose.material.icons.rounded.Refresh
 import androidx.compose.material.icons.rounded.Settings
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Button
@@ -44,10 +51,13 @@ import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.hilt.navigation.compose.hiltViewModel
+import androidx.lifecycle.compose.LifecycleResumeEffect
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
+import com.mood.app.data.local.media.LocalAudioPermissionHelper
 import com.mood.app.domain.model.DownloadState
 import com.mood.app.domain.model.Playlist
 import com.mood.app.domain.model.PlaylistSource
@@ -68,10 +78,22 @@ fun LibraryScreen(
     viewModel: LibraryViewModel = hiltViewModel(),
 ) {
     val uiState by viewModel.uiState.collectAsStateWithLifecycle()
+    val context = LocalContext.current
     var showCreatePlaylistDialog by remember { mutableStateOf(false) }
     var showSignOutDialog by remember { mutableStateOf(false) }
     var playlistToDelete by remember { mutableStateOf<Playlist?>(null) }
     var playlistTargetTrack by remember { mutableStateOf<Track?>(null) }
+
+    val audioPermissionLauncher = rememberLauncherForActivityResult(
+        contract = ActivityResultContracts.RequestPermission(),
+    ) { granted ->
+        viewModel.onLocalAudioPermissionResult(granted)
+    }
+
+    LifecycleResumeEffect(viewModel) {
+        viewModel.syncLocalAudioPermission()
+        onPauseOrDispose {}
+    }
 
     LaunchedEffect(viewModel) {
         viewModel.events.collect { message ->
@@ -297,6 +319,121 @@ fun LibraryScreen(
                                 onAddToQueueClick = { viewModel.addToQueue(track) },
                                 onAddToPlaylistClick = { playlistTargetTrack = track },
                             )
+                        }
+                    }
+                }
+            }
+            LibraryTab.LOCAL -> {
+                when {
+                    !uiState.hasLocalAudioPermission -> {
+                        Column(
+                            modifier = Modifier
+                                .fillMaxSize()
+                                .padding(horizontal = 24.dp),
+                            horizontalAlignment = Alignment.CenterHorizontally,
+                            verticalArrangement = Arrangement.Center,
+                        ) {
+                            MoodEmptyState(
+                                title = "Putar Musik Lokal HP",
+                                subtitle = "Izinkan MOOD memindai file MP3, FLAC, dan M4A di penyimpanan perangkat untuk diputar offline.",
+                                icon = Icons.Rounded.FolderOpen,
+                                actionLabel = "Izinkan Akses Audio",
+                                onAction = {
+                                    audioPermissionLauncher.launch(LocalAudioPermissionHelper.requiredPermission())
+                                },
+                            )
+                            Spacer(modifier = Modifier.height(8.dp))
+                            TextButton(
+                                onClick = {
+                                    val settingsIntent = Intent(
+                                        Settings.ACTION_APPLICATION_DETAILS_SETTINGS,
+                                        Uri.fromParts("package", context.packageName, null),
+                                    )
+                                    runCatching { context.startActivity(settingsIntent) }
+                                },
+                            ) {
+                                Text("Buka Pengaturan Aplikasi")
+                            }
+                        }
+                    }
+                    uiState.isScanningLocalAudio && uiState.localTracks.isEmpty() -> {
+                        Column(
+                            modifier = Modifier.fillMaxSize(),
+                            horizontalAlignment = Alignment.CenterHorizontally,
+                            verticalArrangement = Arrangement.Center,
+                        ) {
+                            CircularProgressIndicator()
+                            Spacer(modifier = Modifier.height(12.dp))
+                            Text(
+                                text = "Memindai file audio perangkat...",
+                                style = MaterialTheme.typography.bodyMedium,
+                                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                            )
+                        }
+                    }
+                    uiState.localTracks.isEmpty() -> {
+                        MoodEmptyState(
+                            title = "Belum ada lagu lokal",
+                            subtitle = "Tidak ditemukan file audio musik (>5 detik) di penyimpanan perangkat.",
+                            icon = Icons.Rounded.FolderOpen,
+                            actionLabel = "Pindai Ulang",
+                            onAction = { viewModel.refreshLocalAudio(silent = false) },
+                        )
+                    }
+                    else -> {
+                        Row(
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .padding(horizontal = 16.dp, vertical = 4.dp),
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.SpaceBetween,
+                        ) {
+                            Text(
+                                text = "${uiState.localTracks.size} lagu di perangkat",
+                                style = MaterialTheme.typography.bodyMedium,
+                                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                            )
+                            OutlinedButton(
+                                onClick = { viewModel.refreshLocalAudio(silent = false) },
+                                enabled = !uiState.isScanningLocalAudio,
+                            ) {
+                                if (uiState.isScanningLocalAudio) {
+                                    CircularProgressIndicator(
+                                        modifier = Modifier.size(16.dp),
+                                        strokeWidth = 2.dp,
+                                    )
+                                } else {
+                                    Icon(
+                                        imageVector = Icons.Rounded.Refresh,
+                                        contentDescription = null,
+                                        modifier = Modifier.size(18.dp),
+                                    )
+                                }
+                                Spacer(modifier = Modifier.width(6.dp))
+                                Text("Pindai Ulang")
+                            }
+                        }
+
+                        LazyColumn(
+                            modifier = Modifier.fillMaxSize(),
+                            contentPadding = PaddingValues(bottom = listBottomPadding),
+                        ) {
+                            itemsIndexed(
+                                items = uiState.localTracks,
+                                key = { _, track -> track.id },
+                            ) { index, track ->
+                                TrackRow(
+                                    track = track,
+                                    isLiked = track.id in uiState.likedTrackIds,
+                                    downloadState = DownloadState.NotDownloaded,
+                                    onClick = { viewModel.playTrackList(uiState.localTracks, index) },
+                                    onToggleLike = { viewModel.toggleLike(track) },
+                                    onDownloadClick = {},
+                                    onPlayNextClick = { viewModel.playNext(track) },
+                                    onAddToQueueClick = { viewModel.addToQueue(track) },
+                                    onAddToPlaylistClick = { playlistTargetTrack = track },
+                                )
+                            }
                         }
                     }
                 }

@@ -88,16 +88,27 @@ class MediaCacheProvider @Inject constructor(
             .setFlags(CacheDataSource.FLAG_IGNORE_CACHE_ON_ERROR)
     }
 
-    /**
-     * Playback data source prioritizing permanent [downloadCache] first without ever writing
-     * transient stream segments into it, falling back to [streamCache] and network HTTP.
-     */
-    val playbackDataSourceFactory: CacheDataSource.Factory by lazy {
+    private val localDirectDataSourceFactory: DataSource.Factory by lazy {
+        DefaultDataSource.Factory(context)
+    }
+
+    private val cachedNetworkPlaybackFactory: CacheDataSource.Factory by lazy {
         CacheDataSource.Factory()
             .setCache(downloadCache)
             .setUpstreamDataSourceFactory(streamCacheDataSourceFactory)
             .setCacheWriteDataSinkFactory(null)
             .setFlags(CacheDataSource.FLAG_IGNORE_CACHE_ON_ERROR)
+    }
+
+    /**
+     * Playback data source routing `content://` / `file://` local device audio directly through
+     * [DefaultDataSource] while network tracks prioritize [downloadCache] -> [streamCache] -> HTTP.
+     */
+    val playbackDataSourceFactory: DataSource.Factory by lazy {
+        LocalBypassDataSourceFactory(
+            localFactory = localDirectDataSourceFactory,
+            remoteCacheFactory = cachedNetworkPlaybackFactory,
+        )
     }
 
     fun isTrackDownloaded(cacheKey: String): Boolean =

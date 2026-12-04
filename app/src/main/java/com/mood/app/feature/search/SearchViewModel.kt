@@ -11,6 +11,7 @@ import com.mood.app.domain.model.Track
 import com.mood.app.domain.repository.AuthRepository
 import com.mood.app.domain.repository.DownloadRepository
 import com.mood.app.domain.repository.LibraryRepository
+import com.mood.app.domain.repository.LocalAudioRepository
 import com.mood.app.domain.repository.MusicRepository
 import com.mood.app.domain.repository.PlayerRepository
 import com.mood.app.domain.usecase.DownloadTrackUseCase
@@ -46,6 +47,8 @@ data class SearchUiState(
     val selectedMood: MoodCategory? = null,
     val selectedFilter: SearchFilterType = SearchFilterType.SONGS,
     val results: List<Track> = emptyList(),
+    val localResults: List<Track> = emptyList(),
+    val hasLocalAudioPermission: Boolean = false,
     val playlistResults: List<Playlist> = emptyList(),
     val artistResults: List<ArtistSummary> = emptyList(),
     val recentSearches: List<String> = emptyList(),
@@ -63,6 +66,7 @@ data class SearchUiState(
             SearchFilterType.SONGS -> results.isNotEmpty()
             SearchFilterType.PLAYLISTS -> playlistResults.isNotEmpty()
             SearchFilterType.ARTISTS -> artistResults.isNotEmpty()
+            SearchFilterType.LOCAL -> localResults.isNotEmpty()
         }
 }
 
@@ -77,11 +81,12 @@ private sealed interface SearchDispatch {
     data object Cleared : SearchDispatch
     data class Loading(val filter: SearchFilterType) : SearchDispatch
     data class TracksLoaded(val result: Result<List<Track>>) : SearchDispatch
+    data class LocalTracksLoaded(val tracks: List<Track>, val hasPermission: Boolean) : SearchDispatch
     data class PlaylistsLoaded(val result: Result<List<Playlist>>) : SearchDispatch
     data class ArtistsLoaded(val result: Result<List<ArtistSummary>>) : SearchDispatch
 }
 
-/** Handles debounced multi-filter search (Songs, Playlists, Artists) and per-user recent search history. */
+/** Handles debounced multi-filter search (Songs, Playlists, Artists, Device Local) and per-user recent search history. */
 @OptIn(FlowPreview::class, ExperimentalCoroutinesApi::class)
 @HiltViewModel
 class SearchViewModel @Inject constructor(
@@ -94,7 +99,31 @@ class SearchViewModel @Inject constructor(
     private val toggleLikeTrackUseCase: ToggleLikeTrackUseCase,
     private val downloadTrackUseCase: DownloadTrackUseCase,
     private val searchNavigationCoordinator: SearchNavigationCoordinator?,
+    private val localAudioRepository: LocalAudioRepository,
 ) : ViewModel() {
+
+    constructor(
+        searchTracksUseCase: SearchTracksUseCase,
+        musicRepository: MusicRepository?,
+        authRepository: AuthRepository,
+        libraryRepository: LibraryRepository,
+        downloadRepository: DownloadRepository,
+        playerRepository: PlayerRepository,
+        toggleLikeTrackUseCase: ToggleLikeTrackUseCase,
+        downloadTrackUseCase: DownloadTrackUseCase,
+        searchNavigationCoordinator: SearchNavigationCoordinator?,
+    ) : this(
+        searchTracksUseCase = searchTracksUseCase,
+        musicRepository = musicRepository,
+        authRepository = authRepository,
+        libraryRepository = libraryRepository,
+        downloadRepository = downloadRepository,
+        playerRepository = playerRepository,
+        toggleLikeTrackUseCase = toggleLikeTrackUseCase,
+        downloadTrackUseCase = downloadTrackUseCase,
+        searchNavigationCoordinator = searchNavigationCoordinator,
+        localAudioRepository = NO_OP_LOCAL_AUDIO_REPOSITORY,
+    )
 
     constructor(
         searchTracksUseCase: SearchTracksUseCase,
@@ -114,6 +143,7 @@ class SearchViewModel @Inject constructor(
         toggleLikeTrackUseCase = toggleLikeTrackUseCase,
         downloadTrackUseCase = downloadTrackUseCase,
         searchNavigationCoordinator = null,
+        localAudioRepository = NO_OP_LOCAL_AUDIO_REPOSITORY,
     )
 
     private val _query = MutableStateFlow("")
@@ -211,7 +241,7 @@ class SearchViewModel @Inject constructor(
             .flatMapLatest { tuple ->
                 loadMoreJob?.cancel()
                 loadMoreJob = null
-                if (tuple.query.isEmpty() && tuple.mood == null) {
+                if (tuple.filter != SearchFilterType.LOCAL && tuple.query.isEmpty() && tuple.mood == null) {
                     flowOf<SearchDispatch>(SearchDispatch.Cleared)
                 } else {
                     flow<SearchDispatch> {
@@ -248,6 +278,15 @@ class SearchViewModel @Inject constructor(
                                     ) ?: Result.success(emptyList())
                                 }
                                 emit(SearchDispatch.ArtistsLoaded(result))
+                            }
+                            SearchFilterType.LOCAL -> {
+                                val hasPermission = localAudioRepository.hasReadAudioPermission()
+                                val tracks = if (hasPermission) {
+                                    localAudioRepository.searchLocalTracks(tuple.query)
+                                } else {
+                                    emptyList()
+                                }
+                                emit(SearchDispatch.LocalTracksLoaded(tracks = tracks, hasPermission = hasPermission))
                             }
                         }
                     }
@@ -304,6 +343,18 @@ class SearchViewModel @Inject constructor(
                                 }
                             },
                         )
+                    }
+                    is SearchDispatch.LocalTracksLoaded -> {
+                        _uiState.update {
+                            it.copy(
+                                localResults = dispatch.tracks,
+                                hasLocalAudioPermission = dispatch.hasPermission,
+                                isLoading = false,
+                                hasMore = false,
+                                hasSearched = true,
+                                errorMessage = null,
+                            )
+                        }
                     }
                     is SearchDispatch.PlaylistsLoaded -> {
                         dispatch.result.fold(
@@ -626,7 +677,28 @@ class SearchViewModel @Inject constructor(
                         },
                     )
                 }
+                SearchFilterType.LOCAL -> {
+                    _uiState.update { it.copy(isLoadingMore = false, hasMore = false) }
+                }
             }
+        }
+    }
+
+    fun onLocalAudioPermissionResult(granted: Boolean) {
+        val effective = granted && localAudioRepository.hasReadAudioPermission()
+        _uiState.update { it.copy(hasLocalAudioPermission = effective) }
+        if (effective) {
+            retry()
+        } else {
+            _events.trySend("Izin audio diperlukan untuk mencari musik lokal HP")
+        }
+    }
+
+    fun playLocalTrack(track: Track) {
+        val list = _uiState.value.localResults.ifEmpty { listOf(track) }
+        val index = list.indexOfFirst { it.id == track.id }.let { if (it >= 0) it else 0 }
+        viewModelScope.launch {
+            playerRepository.playQueue(tracks = list, startIndex = index)
         }
     }
 
@@ -711,5 +783,12 @@ class SearchViewModel @Inject constructor(
     private companion object {
         const val DEBOUNCE_MILLIS = 400L
         const val PAGE_SIZE = 20
+
+        val NO_OP_LOCAL_AUDIO_REPOSITORY = object : LocalAudioRepository {
+            override val localTracks: StateFlow<List<Track>> = MutableStateFlow(emptyList())
+            override fun hasReadAudioPermission(): Boolean = false
+            override suspend fun refreshLocalTracks(): Result<List<Track>> = Result.success(emptyList())
+            override suspend fun searchLocalTracks(query: String): List<Track> = emptyList()
+        }
     }
 }
