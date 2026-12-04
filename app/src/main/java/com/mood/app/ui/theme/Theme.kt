@@ -8,6 +8,7 @@ import androidx.compose.runtime.Composable
 import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.staticCompositionLocalOf
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.lerp
 
 val LocalMoodSemanticColors = staticCompositionLocalOf { MoodSemanticColors() }
 
@@ -25,10 +26,12 @@ fun MoodTheme(
         label = "MoodAccentColor",
     ).value
 
+    val adaptivePrimaryContainer = lerp(MoodColors.SurfaceVariant, animatedAccent, 0.24f)
+
     val colorScheme = darkColorScheme(
         primary = animatedAccent,
         onPrimary = MoodColors.OnAccent,
-        primaryContainer = MoodColors.SurfaceVariant,
+        primaryContainer = adaptivePrimaryContainer,
         onPrimaryContainer = MoodColors.TextPrimary,
         secondary = animatedAccent.copy(alpha = 0.85f),
         onSecondary = MoodColors.OnAccent,

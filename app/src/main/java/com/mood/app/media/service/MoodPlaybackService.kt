@@ -569,9 +569,16 @@ class MoodPlaybackService : MediaLibraryService() {
 
     private fun applyLoudnessToSlot(slot: ManagedPlayerSlot?) {
         slot ?: return
+        val extras = slot.player.currentMediaItem?.mediaMetadata?.extras
+        val loudnessDb = if (extras != null && extras.containsKey(EXTRA_LOUDNESS_DB)) {
+            extras.getFloat(EXTRA_LOUDNESS_DB)
+        } else {
+            null
+        }
         slot.normalizer.apply(
             enabled = audioCoordinator.loudnessNormalizationEnabled.value,
             audioSessionId = slot.player.audioSessionId,
+            loudnessDb = loudnessDb,
         )
     }
 
@@ -767,5 +774,6 @@ class MoodPlaybackService : MediaLibraryService() {
         const val CROSSFADE_RAMP_STEP_MS = 25L
         const val PRELOAD_HEADROOM_MS = 2_500L
         const val AUDIO_FOCUS_DUCK_GAIN = 0.25f
+        const val EXTRA_LOUDNESS_DB = "com.mood.app.EXTRA_LOUDNESS_DB"
     }
 }

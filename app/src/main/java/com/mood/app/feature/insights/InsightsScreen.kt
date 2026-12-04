@@ -22,6 +22,7 @@ import androidx.compose.material.icons.rounded.AutoAwesome
 import androidx.compose.material.icons.rounded.BarChart
 import androidx.compose.material.icons.rounded.PlayArrow
 import androidx.compose.material.icons.rounded.Share
+import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
@@ -33,7 +34,10 @@ import androidx.compose.material3.TopAppBar
 import androidx.compose.material3.TopAppBarDefaults
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
+import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
@@ -52,7 +56,9 @@ import com.mood.app.ui.components.ShareCardRenderer
 import com.mood.app.ui.components.ShareCardSharer
 import com.mood.app.ui.components.TrackArtwork
 import kotlin.math.roundToInt
+import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.withContext
 
 /** Personal MOOD listening recap showing listening minutes, peak hours, top artists, and top tracks. */
 @OptIn(ExperimentalMaterial3Api::class)
@@ -60,6 +66,7 @@ import kotlinx.coroutines.launch
 fun InsightsScreen(
     onBack: () -> Unit,
     onOpenArtistSearch: () -> Unit,
+    onShowMessage: (String) -> Unit = {},
     contentPadding: PaddingValues = PaddingValues(),
     viewModel: InsightsViewModel = hiltViewModel(),
 ) {
@@ -68,6 +75,7 @@ fun InsightsScreen(
     val context = LocalContext.current
     val coroutineScope = rememberCoroutineScope()
     val primaryAccentArgb = MaterialTheme.colorScheme.primary.toArgb()
+    var isSharingCard by remember { mutableStateOf(false) }
 
     Column(modifier = Modifier.fillMaxSize()) {
         TopAppBar(
@@ -91,35 +99,61 @@ fun InsightsScreen(
                 )
             },
             actions = {
-                if (insights.totalTracksPlayed > 0) {
+                if (!uiState.isLoading && insights.totalTracksPlayed > 0) {
                     IconButton(
+                        enabled = !isSharingCard,
                         onClick = {
+                            if (isSharingCard) return@IconButton
                             coroutineScope.launch {
-                                val logo = ShareCardSharer.loadBrandLogoBitmap(context)
-                                val bitmap = ShareCardRenderer.renderInsightsCard(
-                                    insights = insights,
-                                    accentColorArgb = primaryAccentArgb,
-                                    brandLogoBitmap = logo,
-                                )
-                                ShareCardSharer.shareBitmapCard(
-                                    context = context,
-                                    bitmap = bitmap,
-                                    filePrefix = "mood_recap",
-                                    shareText = "MOOD Listening Recap: ${insights.formattedMinutesText()} · ${insights.totalTracksPlayed} lagu diputar!",
-                                )
+                                isSharingCard = true
+                                try {
+                                    val bitmap = withContext(Dispatchers.Default) {
+                                        val logo = ShareCardSharer.loadBrandLogoBitmap(context)
+                                        try {
+                                            ShareCardRenderer.renderInsightsCard(
+                                                insights = insights,
+                                                accentColorArgb = primaryAccentArgb,
+                                                brandLogoBitmap = logo,
+                                            )
+                                        } finally {
+                                            if (logo != null && !logo.isRecycled) logo.recycle()
+                                        }
+                                    }
+                                    ShareCardSharer.shareBitmapCard(
+                                        context = context,
+                                        bitmap = bitmap,
+                                        filePrefix = "mood_recap",
+                                        shareText = "MOOD Listening Recap: ${insights.formattedMinutesText()} · ${insights.totalTracksPlayed} lagu diputar!",
+                                    ).onFailure {
+                                        onShowMessage("Gagal membagikan kartu recap")
+                                    }
+                                } catch (_: Throwable) {
+                                    onShowMessage("Gagal membuat kartu recap")
+                                } finally {
+                                    isSharingCard = false
+                                }
                             }
                         },
                     ) {
-                        Icon(
-                            imageVector = Icons.Rounded.Share,
-                            contentDescription = "Bagikan Kartu Recap MOOD",
-                        )
+                        if (isSharingCard) {
+                            CircularProgressIndicator(
+                                modifier = Modifier.size(20.dp),
+                                strokeWidth = 2.dp,
+                            )
+                        } else {
+                            Icon(
+                                imageVector = Icons.Rounded.Share,
+                                contentDescription = "Bagikan Kartu Recap MOOD",
+                            )
+                        }
                     }
                 }
             },
         )
 
-        if (!uiState.isLoading && insights.totalTracksPlayed == 0) {
+        if (uiState.isLoading) {
+            InsightsSkeleton(contentPadding = contentPadding)
+        } else if (insights.totalTracksPlayed == 0) {
             MoodEmptyState(
                 title = "Belum ada statistik dengar",
                 subtitle = "Putar lagu favoritmu beberapa kali untuk melihat recap personal MOOD.",
@@ -235,6 +269,45 @@ fun InsightsScreen(
                     }
                 }
             }
+        }
+    }
+}
+
+@Composable
+private fun InsightsSkeleton(contentPadding: PaddingValues) {
+    Column(
+        modifier = Modifier
+            .fillMaxSize()
+            .padding(
+                start = 16.dp,
+                end = 16.dp,
+                top = 8.dp,
+                bottom = contentPadding.calculateBottomPadding() + 24.dp,
+            ),
+        verticalArrangement = Arrangement.spacedBy(16.dp),
+    ) {
+        Surface(
+            shape = RoundedCornerShape(20.dp),
+            color = MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.55f),
+            modifier = Modifier
+                .fillMaxWidth()
+                .height(148.dp),
+        ) {}
+        Surface(
+            shape = RoundedCornerShape(16.dp),
+            color = MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.45f),
+            modifier = Modifier
+                .fillMaxWidth()
+                .height(176.dp),
+        ) {}
+        repeat(3) {
+            Surface(
+                shape = RoundedCornerShape(14.dp),
+                color = MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.35f),
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .height(64.dp),
+            ) {}
         }
     }
 }

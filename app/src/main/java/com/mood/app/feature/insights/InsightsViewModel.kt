@@ -11,13 +11,17 @@ import com.mood.app.domain.repository.PlayerRepository
 import com.mood.app.feature.search.SearchNavigationCoordinator
 import dagger.hilt.android.lifecycle.HiltViewModel
 import javax.inject.Inject
+import kotlinx.coroutines.CoroutineDispatcher
+import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.ExperimentalCoroutinesApi
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.flow.flatMapLatest
 import kotlinx.coroutines.flow.flowOf
+import kotlinx.coroutines.flow.flowOn
 import kotlinx.coroutines.flow.launchIn
+import kotlinx.coroutines.flow.map
 import kotlinx.coroutines.flow.onEach
 import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.launch
@@ -33,13 +37,30 @@ data class InsightsUiState(
  */
 @OptIn(ExperimentalCoroutinesApi::class)
 @HiltViewModel
-class InsightsViewModel @Inject constructor(
+class InsightsViewModel internal constructor(
     private val authRepository: AuthRepository,
     private val libraryRepository: LibraryRepository,
     private val playerRepository: PlayerRepository,
-    private val insightsCalculator: ListeningInsightsCalculator = ListeningInsightsCalculator(),
-    private val searchNavigationCoordinator: SearchNavigationCoordinator = SearchNavigationCoordinator(),
+    private val insightsCalculator: ListeningInsightsCalculator,
+    private val searchNavigationCoordinator: SearchNavigationCoordinator,
+    private val computeDispatcher: CoroutineDispatcher,
 ) : ViewModel() {
+
+    @Inject
+    constructor(
+        authRepository: AuthRepository,
+        libraryRepository: LibraryRepository,
+        playerRepository: PlayerRepository,
+        insightsCalculator: ListeningInsightsCalculator = ListeningInsightsCalculator(),
+        searchNavigationCoordinator: SearchNavigationCoordinator = SearchNavigationCoordinator(),
+    ) : this(
+        authRepository = authRepository,
+        libraryRepository = libraryRepository,
+        playerRepository = playerRepository,
+        insightsCalculator = insightsCalculator,
+        searchNavigationCoordinator = searchNavigationCoordinator,
+        computeDispatcher = Dispatchers.Default,
+    )
 
     private val _uiState = MutableStateFlow(InsightsUiState(isLoading = true))
     val uiState: StateFlow<InsightsUiState> = _uiState.asStateFlow()
@@ -51,11 +72,14 @@ class InsightsViewModel @Inject constructor(
                     flowOf(null to emptyList())
                 } else {
                     libraryRepository.observeAllTrackAffinities(user.uid)
-                        .flatMapLatest { list -> flowOf(user.displayName to list) }
+                        .map { list -> user.displayName to list }
                 }
             }
-            .onEach { (displayName, affinities) ->
-                val computed = insightsCalculator.compute(affinities)
+            .map { (displayName, affinities) ->
+                displayName to insightsCalculator.compute(affinities)
+            }
+            .flowOn(computeDispatcher)
+            .onEach { (displayName, computed) ->
                 _uiState.update {
                     it.copy(
                         userDisplayName = displayName,

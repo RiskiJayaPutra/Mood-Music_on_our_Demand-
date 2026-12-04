@@ -6,6 +6,7 @@ import com.mood.app.domain.repository.AuthRepository
 import com.mood.app.ui.components.toReadableMessage
 import dagger.hilt.android.lifecycle.HiltViewModel
 import javax.inject.Inject
+import kotlinx.coroutines.Job
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
@@ -34,6 +35,7 @@ class AuthViewModel @Inject constructor(
 
     private val _uiState = MutableStateFlow(AuthUiState())
     val uiState: StateFlow<AuthUiState> = _uiState.asStateFlow()
+    private var authJob: Job? = null
 
     fun setMode(mode: AuthMode) {
         _uiState.update { it.copy(mode = mode, errorMessage = null) }
@@ -69,6 +71,7 @@ class AuthViewModel @Inject constructor(
 
     fun submitEmailAuth() {
         val current = _uiState.value
+        if (current.isLoading || authJob?.isActive == true) return
         val trimmedEmail = current.email.trim()
         val trimmedName = current.displayName.trim()
 
@@ -88,48 +91,63 @@ class AuthViewModel @Inject constructor(
             return
         }
 
-        viewModelScope.launch {
+        authJob?.cancel()
+        authJob = viewModelScope.launch {
             _uiState.update { it.copy(isLoading = true, errorMessage = null) }
-            val result = when (current.mode) {
-                AuthMode.LOGIN -> authRepository.signInWithEmail(trimmedEmail, current.password)
-                AuthMode.REGISTER -> authRepository.registerWithEmail(
-                    email = trimmedEmail,
-                    password = current.password,
-                    displayName = trimmedName,
+            try {
+                val result = when (current.mode) {
+                    AuthMode.LOGIN -> authRepository.signInWithEmail(trimmedEmail, current.password)
+                    AuthMode.REGISTER -> authRepository.registerWithEmail(
+                        email = trimmedEmail,
+                        password = current.password,
+                        displayName = trimmedName,
+                    )
+                }
+                result.fold(
+                    onSuccess = {
+                        _uiState.value = AuthUiState()
+                    },
+                    onFailure = { error ->
+                        _uiState.update {
+                            it.copy(isLoading = false, errorMessage = error.toReadableMessage())
+                        }
+                    },
                 )
+            } finally {
+                if (_uiState.value.isLoading) {
+                    _uiState.update { it.copy(isLoading = false) }
+                }
             }
-            result.fold(
-                onSuccess = {
-                    _uiState.value = AuthUiState()
-                },
-                onFailure = { error ->
-                    _uiState.update {
-                        it.copy(isLoading = false, errorMessage = error.toReadableMessage())
-                    }
-                },
-            )
         }
     }
 
     fun signInWithGoogleIdToken(idToken: String) {
+        if (authJob?.isActive == true) return
         if (idToken.isBlank()) {
             _uiState.update {
                 it.copy(isLoading = false, errorMessage = "Google Sign-In returned an empty token.")
             }
             return
         }
-        viewModelScope.launch {
+        authJob?.cancel()
+        authJob = viewModelScope.launch {
             _uiState.update { it.copy(isLoading = true, errorMessage = null) }
-            authRepository.signInWithGoogleIdToken(idToken).fold(
-                onSuccess = {
-                    _uiState.value = AuthUiState()
-                },
-                onFailure = { error ->
-                    _uiState.update {
-                        it.copy(isLoading = false, errorMessage = error.toReadableMessage())
-                    }
-                },
-            )
+            try {
+                authRepository.signInWithGoogleIdToken(idToken).fold(
+                    onSuccess = {
+                        _uiState.value = AuthUiState()
+                    },
+                    onFailure = { error ->
+                        _uiState.update {
+                            it.copy(isLoading = false, errorMessage = error.toReadableMessage())
+                        }
+                    },
+                )
+            } finally {
+                if (_uiState.value.isLoading) {
+                    _uiState.update { it.copy(isLoading = false) }
+                }
+            }
         }
     }
 

@@ -11,24 +11,33 @@ import com.mood.app.domain.diagnostics.DiagnosticReportFormatter
 import com.mood.app.domain.diagnostics.DiagnosticSeverity
 import com.mood.app.domain.model.AppUpdateStatus
 import com.mood.app.domain.model.AudioQualityPreference
+import com.mood.app.domain.model.DownloadState
 import com.mood.app.domain.model.EqualizerPreset
 import com.mood.app.domain.model.StorageUsageSummary
 import com.mood.app.domain.model.UserSettings
 import com.mood.app.domain.repository.AppUpdateChecker
 import com.mood.app.domain.repository.AuthRepository
+import com.mood.app.domain.repository.DownloadRepository
+import com.mood.app.domain.repository.PlayerRepository
 import com.mood.app.domain.repository.SettingsRepository
 import com.mood.app.domain.usecase.LibraryBackupUseCase
 import com.mood.app.domain.usecase.SignOutUseCase
 import dagger.hilt.android.lifecycle.HiltViewModel
 import javax.inject.Inject
+import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.ExperimentalCoroutinesApi
 import kotlinx.coroutines.channels.Channel
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.flow.combine
+import kotlinx.coroutines.flow.distinctUntilChanged
+import kotlinx.coroutines.flow.flatMapLatest
+import kotlinx.coroutines.flow.flowOf
 import kotlinx.coroutines.flow.launchIn
+import kotlinx.coroutines.flow.map
 import kotlinx.coroutines.flow.onEach
 import kotlinx.coroutines.flow.receiveAsFlow
 import kotlinx.coroutines.flow.update
@@ -56,6 +65,7 @@ data class SettingsUiState(
 /**
  * Manages playback, streaming quality, Wi-Fi download, storage inspection, backup/sync, diagnostics, update checks, and sign-out on Settings.
  */
+@OptIn(ExperimentalCoroutinesApi::class)
 @HiltViewModel
 class SettingsViewModel private constructor(
     private val settingsRepository: SettingsRepository,
@@ -64,6 +74,8 @@ class SettingsViewModel private constructor(
     private val diagnosticLogger: AppDiagnosticLogger,
     private val libraryBackupUseCase: LibraryBackupUseCase?,
     private val signOutUseCase: SignOutUseCase?,
+    private val playerRepository: PlayerRepository?,
+    private val downloadRepository: DownloadRepository?,
     @Suppress("UNUSED_PARAMETER") internalMarker: Unit,
 ) : ViewModel() {
 
@@ -75,6 +87,8 @@ class SettingsViewModel private constructor(
         diagnosticLogger: AppDiagnosticLogger,
         libraryBackupUseCase: LibraryBackupUseCase,
         signOutUseCase: SignOutUseCase,
+        playerRepository: PlayerRepository,
+        downloadRepository: DownloadRepository,
     ) : this(
         settingsRepository = settingsRepository,
         authRepository = authRepository,
@@ -82,6 +96,8 @@ class SettingsViewModel private constructor(
         diagnosticLogger = diagnosticLogger,
         libraryBackupUseCase = libraryBackupUseCase,
         signOutUseCase = signOutUseCase,
+        playerRepository = playerRepository,
+        downloadRepository = downloadRepository,
         internalMarker = Unit,
     )
 
@@ -97,6 +113,8 @@ class SettingsViewModel private constructor(
         diagnosticLogger = diagnosticLogger,
         libraryBackupUseCase = null,
         signOutUseCase = null,
+        playerRepository = null,
+        downloadRepository = null,
         internalMarker = Unit,
     )
 
@@ -116,6 +134,8 @@ class SettingsViewModel private constructor(
         },
         libraryBackupUseCase = null,
         signOutUseCase = null,
+        playerRepository = null,
+        downloadRepository = null,
         internalMarker = Unit,
     )
 
@@ -144,6 +164,21 @@ class SettingsViewModel private constructor(
             .launchIn(viewModelScope)
 
         refreshStorageUsage()
+
+        downloadRepository?.let { dlRepo ->
+            authRepository.currentUser
+                .flatMapLatest { user ->
+                    if (user == null) {
+                        flowOf(0)
+                    } else {
+                        dlRepo.observeDownloadStates(user.uid)
+                            .map { states -> states.values.count { it is DownloadState.Completed } }
+                            .distinctUntilChanged()
+                    }
+                }
+                .onEach { refreshStorageUsage() }
+                .launchIn(viewModelScope)
+        }
     }
 
     fun refreshStorageUsage() {
@@ -268,19 +303,26 @@ class SettingsViewModel private constructor(
         if (_uiState.value.isBackupBusy) return
         viewModelScope.launch {
             _uiState.update { it.copy(isBackupBusy = true) }
-            val result = withContext(Dispatchers.IO) {
-                useCase.exportBackupJson(uid).fold(
-                    onSuccess = { json -> writeContent(json) },
-                    onFailure = { Result.failure(it) },
+            try {
+                val result = withContext(Dispatchers.IO) {
+                    useCase.exportBackupJson(uid).fold(
+                        onSuccess = { json -> writeContent(json) },
+                        onFailure = { Result.failure(it) },
+                    )
+                }
+                result.fold(
+                    onSuccess = { _events.trySend("Backup .mood.json berhasil disimpan") },
+                    onFailure = { err ->
+                        _events.trySend(err.message ?: "Gagal menyimpan file backup")
+                    },
                 )
+            } catch (ce: CancellationException) {
+                throw ce
+            } catch (t: Throwable) {
+                _events.trySend(t.message ?: "Gagal menyimpan file backup")
+            } finally {
+                _uiState.update { it.copy(isBackupBusy = false) }
             }
-            _uiState.update { it.copy(isBackupBusy = false) }
-            result.fold(
-                onSuccess = { _events.trySend("Backup .mood.json berhasil disimpan") },
-                onFailure = { err ->
-                    _events.trySend(err.message ?: "Gagal menyimpan file backup")
-                },
-            )
         }
     }
 
@@ -378,14 +420,18 @@ class SettingsViewModel private constructor(
         if (_uiState.value.isClearingCache) return
         viewModelScope.launch {
             _uiState.update { it.copy(isClearingCache = true) }
-            val updated = settingsRepository.clearStreamCache()
-            _uiState.update {
-                it.copy(
-                    storageUsage = updated,
-                    isClearingCache = false,
-                )
+            try {
+                val activeTrackId = playerRepository?.playbackState?.value?.currentTrack?.id
+                val updated = settingsRepository.clearStreamCache(excludeTrackId = activeTrackId)
+                _uiState.update { it.copy(storageUsage = updated) }
+                _events.trySend("Cache streaming dibersihkan")
+            } catch (ce: CancellationException) {
+                throw ce
+            } catch (_: Throwable) {
+                _events.trySend("Gagal membersihkan cache streaming")
+            } finally {
+                _uiState.update { it.copy(isClearingCache = false) }
             }
-            _events.trySend("Cache streaming dibersihkan")
         }
     }
 
@@ -393,21 +439,28 @@ class SettingsViewModel private constructor(
         if (_uiState.value.isCheckingUpdate) return
         viewModelScope.launch {
             _uiState.update { it.copy(isCheckingUpdate = true) }
-            when (val status = appUpdateChecker.checkForUpdate()) {
-                is AppUpdateStatus.UpdateAvailable -> {
-                    _uiState.update { it.copy(availableUpdate = status) }
+            try {
+                when (val status = appUpdateChecker.checkForUpdate()) {
+                    is AppUpdateStatus.UpdateAvailable -> {
+                        _uiState.update { it.copy(availableUpdate = status) }
+                    }
+                    is AppUpdateStatus.UpToDate -> {
+                        _events.trySend("MOOD sudah versi terbaru (v${status.currentVersionName})")
+                    }
+                    is AppUpdateStatus.NotConfigured -> {
+                        _events.trySend("Versi saat ini v${status.currentVersionName} (${status.currentVersionCode})")
+                    }
+                    is AppUpdateStatus.Error -> {
+                        _events.trySend(status.message)
+                    }
                 }
-                is AppUpdateStatus.UpToDate -> {
-                    _events.trySend("MOOD sudah versi terbaru (v${status.currentVersionName})")
-                }
-                is AppUpdateStatus.NotConfigured -> {
-                    _events.trySend("Versi saat ini v${status.currentVersionName} (${status.currentVersionCode})")
-                }
-                is AppUpdateStatus.Error -> {
-                    _events.trySend(status.message)
-                }
+            } catch (ce: CancellationException) {
+                throw ce
+            } catch (_: Throwable) {
+                _events.trySend("Gagal memeriksa pembaruan aplikasi")
+            } finally {
+                _uiState.update { it.copy(isCheckingUpdate = false) }
             }
-            _uiState.update { it.copy(isCheckingUpdate = false) }
         }
     }
 

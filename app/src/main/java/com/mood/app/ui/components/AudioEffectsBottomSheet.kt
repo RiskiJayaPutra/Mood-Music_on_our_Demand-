@@ -150,17 +150,18 @@ fun AudioEffectsBottomSheet(
                         Text(
                             text = "Bass Boost (85 Hz)",
                             style = MaterialTheme.typography.labelLarge,
-                            color = MoodColors.TextPrimary,
+                            color = if (equalizer.enabled) MoodColors.TextPrimary else MoodColors.TextSecondary,
                         )
                         Text(
                             text = "+${formatDb(equalizer.bassBoostDb)}",
                             style = MaterialTheme.typography.labelMedium,
-                            color = accentColor,
+                            color = if (equalizer.enabled) accentColor else MoodColors.TextSecondary,
                         )
                     }
                     Slider(
                         value = equalizer.bassBoostDb,
                         onValueChange = onBassBoostChange,
+                        enabled = equalizer.enabled,
                         valueRange = 0f..EqualizerSettings.MAX_BASS_BOOST_DB,
                         colors = SliderDefaults.colors(
                             thumbColor = accentColor,
@@ -183,17 +184,18 @@ fun AudioEffectsBottomSheet(
                             Slider(
                                 value = gain,
                                 onValueChange = { newVal -> onBandGainChange(index, newVal) },
+                                enabled = equalizer.enabled,
                                 valueRange = EqualizerSettings.MIN_GAIN_DB..EqualizerSettings.MAX_GAIN_DB,
                                 modifier = Modifier.weight(1f),
                                 colors = SliderDefaults.colors(
-                                    thumbColor = if (equalizer.enabled) accentColor else MoodColors.TextSecondary,
-                                    activeTrackColor = if (equalizer.enabled) accentColor else MoodColors.TextSecondary,
+                                    thumbColor = accentColor,
+                                    activeTrackColor = accentColor,
                                 ),
                             )
                             Text(
                                 text = formatSignedDb(gain),
                                 style = MaterialTheme.typography.labelSmall,
-                                color = MoodColors.TextPrimary,
+                                color = if (equalizer.enabled) MoodColors.TextPrimary else MoodColors.TextSecondary,
                                 textAlign = TextAlign.End,
                                 modifier = Modifier.width(56.dp),
                             )

@@ -118,9 +118,10 @@ class MediaCacheProvider @Inject constructor(
 
     fun offlineDownloadsSizeBytes(): Long = runCatching { downloadCache.cacheSpace }.getOrDefault(0L)
 
-    fun clearStreamCache() {
+    fun clearStreamCache(excludeTrackId: String? = null) {
         runCatching {
             streamCache.keys.toList().forEach { key ->
+                if (excludeTrackId != null && key == excludeTrackId) return@forEach
                 runCatching { streamCache.removeResource(key) }
             }
         }

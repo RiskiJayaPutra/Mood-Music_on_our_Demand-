@@ -13,8 +13,10 @@ import kotlin.math.abs
 import kotlin.math.cos
 import kotlin.math.pow
 import kotlin.math.roundToInt
+import kotlin.math.sign
 import kotlin.math.sin
 import kotlin.math.sqrt
+import kotlin.math.tanh
 
 internal data class BiquadCoefficients(
     val b0: Double,
@@ -115,7 +117,9 @@ class MoodEqualizerAudioProcessor(
     private val stageCoeffs = Array(STAGE_COUNT) { BiquadCoefficients.IDENTITY }
     private var delayState: DoubleArray = DoubleArray(0)
     private var preampLinear: Double = 1.0
+    private var lastRawConfig: EqualizerSettings? = null
     private var lastAppliedConfig: EqualizerSettings? = null
+    private var cachedEffectivelyActive: Boolean = false
     private var wasBypassed: Boolean = true
 
     override fun onConfigure(inputAudioFormat: AudioProcessor.AudioFormat): AudioProcessor.AudioFormat {
@@ -132,6 +136,7 @@ class MoodEqualizerAudioProcessor(
         encoding = inputAudioFormat.encoding
         if (formatChanged || delayState.size != STAGE_COUNT * channelCount * STATE_PER_CHANNEL) {
             delayState = DoubleArray(STAGE_COUNT * channelCount * STATE_PER_CHANNEL)
+            lastRawConfig = null
             lastAppliedConfig = null
         }
         return inputAudioFormat
@@ -142,8 +147,19 @@ class MoodEqualizerAudioProcessor(
         if (remaining == 0) return
 
         val outputBuffer = replaceOutputBuffer(remaining)
-        val config = configSupplier().sanitized()
-        if (!config.isEffectivelyActive || channelCount <= 0 || sampleRateHz <= 0) {
+        // Zero-allocation fast path when config reference has not changed since the last buffer.
+        val rawConfig = configSupplier()
+        if (rawConfig !== lastRawConfig) {
+            val sanitized = rawConfig.sanitized()
+            lastRawConfig = rawConfig
+            cachedEffectivelyActive = sanitized.isEffectivelyActive
+            if (cachedEffectivelyActive && sanitized != lastAppliedConfig && sampleRateHz > 0) {
+                recomputeCoefficients(sanitized)
+                lastAppliedConfig = sanitized
+            }
+        }
+
+        if (!cachedEffectivelyActive || channelCount <= 0 || sampleRateHz <= 0) {
             if (!wasBypassed) {
                 resetDelayLines()
                 wasBypassed = true
@@ -156,10 +172,11 @@ class MoodEqualizerAudioProcessor(
         if (wasBypassed) {
             resetDelayLines()
             wasBypassed = false
-        }
-        if (config != lastAppliedConfig) {
-            recomputeCoefficients(config)
-            lastAppliedConfig = config
+            if (lastAppliedConfig == null) {
+                val sanitized = rawConfig.sanitized()
+                recomputeCoefficients(sanitized)
+                lastAppliedConfig = sanitized
+            }
         }
 
         inputBuffer.order(ByteOrder.nativeOrder())
@@ -186,7 +203,9 @@ class MoodEqualizerAudioProcessor(
         sampleRateHz = 0
         channelCount = 0
         encoding = C.ENCODING_INVALID
+        lastRawConfig = null
         lastAppliedConfig = null
+        cachedEffectivelyActive = false
         wasBypassed = true
     }
 
@@ -195,8 +214,8 @@ class MoodEqualizerAudioProcessor(
         while (inputBuffer.remaining() >= frameBytes) {
             for (ch in 0 until channelCount) {
                 val sampleNorm = (inputBuffer.short.toDouble() / 32768.0) * preampLinear
-                val filtered = runStagesForChannel(ch, sampleNorm)
-                val outShort = (filtered * 32768.0)
+                val filtered = softLimit(runStagesForChannel(ch, sampleNorm))
+                val outShort = (filtered * 32767.0)
                     .roundToInt()
                     .coerceIn(Short.MIN_VALUE.toInt(), Short.MAX_VALUE.toInt())
                     .toShort()
@@ -210,7 +229,7 @@ class MoodEqualizerAudioProcessor(
         while (inputBuffer.remaining() >= frameBytes) {
             for (ch in 0 until channelCount) {
                 val sampleNorm = inputBuffer.float.toDouble() * preampLinear
-                val filtered = runStagesForChannel(ch, sampleNorm)
+                val filtered = softLimit(runStagesForChannel(ch, sampleNorm))
                 outputBuffer.putFloat(filtered.coerceIn(-1.0, 1.0).toFloat())
             }
         }
@@ -255,13 +274,15 @@ class MoodEqualizerAudioProcessor(
                 gainDb = gainDb,
             )
         }
+        val combinedLowEndDb = config.bassBoostDb.coerceAtLeast(0f) +
+            (config.bandGainsDb.getOrElse(0) { 0f }).coerceAtLeast(0f)
         val maxPositiveDb = maxOf(
-            config.bassBoostDb,
+            combinedLowEndDb,
             config.bandGainsDb.maxOrNull() ?: 0f,
             0f,
         ).toDouble()
-        // Reserve gentle headroom (~45% of peak boost) to avoid digital clipping on hot masters.
-        preampLinear = 10.0.pow(-(maxPositiveDb * 0.45) / 20.0)
+        // Reserve headroom accounting for overlapping BassBoost + Band0 shelf/peak boost.
+        preampLinear = 10.0.pow(-(maxPositiveDb * 0.55) / 20.0)
     }
 
     private fun resetDelayLines() {
@@ -281,5 +302,19 @@ class MoodEqualizerAudioProcessor(
         private const val STAGE_COUNT = 1 + EqualizerSettings.BAND_COUNT
         private const val STATE_PER_CHANNEL = 4 // x1, x2, y1, y2
         private const val PEAKING_Q = 1.41
+        private const val SOFT_LIMIT_KNEE = 0.85
+
+        /**
+         * Transparent below [SOFT_LIMIT_KNEE], smoothly saturates peaks toward +/-1.0 via `tanh`
+         * to prevent harsh digital clipping under extreme combined EQ + BassBoost settings.
+         */
+        internal fun softLimit(sample: Double): Double {
+            if (!sample.isFinite()) return 0.0
+            val mag = abs(sample)
+            if (mag <= SOFT_LIMIT_KNEE) return sample
+            val headroom = 1.0 - SOFT_LIMIT_KNEE
+            val compressed = SOFT_LIMIT_KNEE + headroom * tanh((mag - SOFT_LIMIT_KNEE) / headroom)
+            return sign(sample) * compressed.coerceAtMost(1.0)
+        }
     }
 }

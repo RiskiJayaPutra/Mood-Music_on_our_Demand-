@@ -98,6 +98,10 @@ class HomeViewModel @Inject constructor(
     private var loadJob: Job? = null
     private var loadMoreJob: Job? = null
     private var personalRecJob: Job? = null
+    private var radioJob: Job? = null
+    private var moodMixJob: Job? = null
+    private val inFlightLikeTrackIds = mutableSetOf<String>()
+    private val inFlightDownloadTrackIds = mutableSetOf<String>()
 
     private var latestPersonalInputs: UserHomeData? = null
     private var lastPersonalUserId: String? = null
@@ -106,7 +110,19 @@ class HomeViewModel @Inject constructor(
 
     init {
         observeUserScopedState()
+        observeDownloadStates()
         loadMoodContent(mood = _uiState.value.selectedMood, refreshPlaylists = true)
+    }
+
+    private fun observeDownloadStates() {
+        authRepository.currentUser
+            .flatMapLatest { user ->
+                if (user == null) flowOf(emptyMap()) else downloadRepository.observeDownloadStates(user.uid)
+            }
+            .onEach { downloads ->
+                _uiState.update { it.copy(downloadStates = downloads) }
+            }
+            .launchIn(viewModelScope)
     }
 
     private fun observeUserScopedState() {
@@ -120,32 +136,24 @@ class HomeViewModel @Inject constructor(
                             likedTracks = emptyList(),
                             historyTracks = emptyList(),
                             affinities = emptyList(),
-                            downloadStates = emptyMap(),
                             userPlaylists = emptyList(),
                         ),
                     )
                 } else {
-                    val libraryCombined = combine(
+                    combine(
                         libraryRepository.observeLikedTrackIds(user.uid),
                         libraryRepository.observeLikedTracks(user.uid),
                         libraryRepository.observeHistory(user.uid),
                         libraryRepository.observeTrackAffinities(user.uid),
                         libraryRepository.observePlaylists(user.uid),
                     ) { likedIds, likedTracks, historyTracks, affinities, playlists ->
-                        UserLibrarySnapshot(likedIds, likedTracks, historyTracks, affinities, playlists)
-                    }
-                    combine(
-                        libraryCombined,
-                        downloadRepository.observeDownloadStates(user.uid),
-                    ) { lib, downloads ->
                         UserHomeData(
                             uid = user.uid,
-                            likedIds = lib.likedIds,
-                            likedTracks = lib.likedTracks,
-                            historyTracks = lib.historyTracks,
-                            affinities = lib.affinities,
-                            downloadStates = downloads,
-                            userPlaylists = lib.playlists,
+                            likedIds = likedIds,
+                            likedTracks = likedTracks,
+                            historyTracks = historyTracks,
+                            affinities = affinities,
+                            userPlaylists = playlists,
                         )
                     }
                 }
@@ -169,7 +177,6 @@ class HomeViewModel @Inject constructor(
                     )
                     state.copy(
                         likedTrackIds = data.likedIds,
-                        downloadStates = data.downloadStates,
                         userPlaylists = data.userPlaylists,
                         timeOfDayTitle = timeMix.bucket.title,
                         timeOfDaySubtitle = timeMix.bucket.subtitle,
@@ -456,9 +463,14 @@ class HomeViewModel @Inject constructor(
     }
 
     fun toggleLike(track: Track) {
+        if (!inFlightLikeTrackIds.add(track.id)) return
         viewModelScope.launch {
-            toggleLikeTrackUseCase(track).onFailure { error ->
-                _events.trySend(error.toReadableMessage())
+            try {
+                toggleLikeTrackUseCase(track).onFailure { error ->
+                    _events.trySend(error.toReadableMessage())
+                }
+            } finally {
+                inFlightLikeTrackIds.remove(track.id)
             }
         }
     }
@@ -469,26 +481,31 @@ class HomeViewModel @Inject constructor(
             _events.trySend("Please sign in to manage downloads.")
             return
         }
+        if (!inFlightDownloadTrackIds.add(track.id)) return
         val state = _uiState.value.downloadStates[track.id] ?: DownloadState.NotDownloaded
         viewModelScope.launch {
-            when (state) {
-                is DownloadState.Completed,
-                is DownloadState.Queued,
-                is DownloadState.Downloading,
-                -> {
-                    downloadRepository.removeDownload(user.uid, track.id).fold(
-                        onSuccess = { _events.trySend("Removed offline download") },
-                        onFailure = { _events.trySend(it.toReadableMessage()) },
-                    )
+            try {
+                when (state) {
+                    is DownloadState.Completed,
+                    is DownloadState.Queued,
+                    is DownloadState.Downloading,
+                    -> {
+                        downloadRepository.removeDownload(user.uid, track.id).fold(
+                            onSuccess = { _events.trySend("Removed offline download") },
+                            onFailure = { _events.trySend(it.toReadableMessage()) },
+                        )
+                    }
+                    is DownloadState.NotDownloaded,
+                    is DownloadState.Failed,
+                    -> {
+                        downloadTrackUseCase(track).fold(
+                            onSuccess = { _events.trySend("Downloading ${track.title}") },
+                            onFailure = { _events.trySend(it.toReadableMessage()) },
+                        )
+                    }
                 }
-                is DownloadState.NotDownloaded,
-                is DownloadState.Failed,
-                -> {
-                    downloadTrackUseCase(track).fold(
-                        onSuccess = { _events.trySend("Downloading ${track.title}") },
-                        onFailure = { _events.trySend(it.toReadableMessage()) },
-                    )
-                }
+            } finally {
+                inFlightDownloadTrackIds.remove(track.id)
             }
         }
     }
@@ -522,9 +539,10 @@ class HomeViewModel @Inject constructor(
     }
 
     fun playCustomMoodMix() {
-        if (_uiState.value.isMixingMood) return
+        if (_uiState.value.isMixingMood || moodMixJob?.isActive == true) return
         val spec = _uiState.value.moodMixSpec
-        viewModelScope.launch {
+        moodMixJob?.cancel()
+        moodMixJob = viewModelScope.launch {
             _uiState.update { it.copy(isMixingMood = true) }
             try {
                 val (primaryResult, secondaryResult) = coroutineScope {
@@ -570,7 +588,8 @@ class HomeViewModel @Inject constructor(
     }
 
     fun startTrackRadio(track: Track) {
-        viewModelScope.launch {
+        radioJob?.cancel()
+        radioJob = viewModelScope.launch {
             _events.trySend("Menyiapkan MOOD Radio dari \"${track.title}\"...")
             startTrackRadioUseCase(track).fold(
                 onSuccess = { total ->
@@ -583,21 +602,12 @@ class HomeViewModel @Inject constructor(
         }
     }
 
-    private data class UserLibrarySnapshot(
-        val likedIds: Set<String>,
-        val likedTracks: List<Track>,
-        val historyTracks: List<Track>,
-        val affinities: List<TrackAffinity>,
-        val playlists: List<Playlist>,
-    )
-
     private data class UserHomeData(
         val uid: String?,
         val likedIds: Set<String>,
         val likedTracks: List<Track>,
         val historyTracks: List<Track>,
         val affinities: List<TrackAffinity>,
-        val downloadStates: Map<String, DownloadState>,
         val userPlaylists: List<Playlist>,
     )
 
