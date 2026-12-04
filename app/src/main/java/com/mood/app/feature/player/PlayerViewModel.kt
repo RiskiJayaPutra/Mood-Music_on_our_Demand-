@@ -19,6 +19,7 @@ import com.mood.app.domain.repository.LyricsRepository
 import com.mood.app.domain.repository.PlayerRepository
 import com.mood.app.domain.repository.SettingsRepository
 import com.mood.app.domain.usecase.DownloadTrackUseCase
+import com.mood.app.domain.usecase.StartTrackRadioUseCase
 import com.mood.app.domain.usecase.ToggleLikeTrackUseCase
 import com.mood.app.feature.search.SearchNavigationCoordinator
 import com.mood.app.ui.components.toReadableMessage
@@ -106,6 +107,7 @@ class PlayerViewModel @Inject constructor(
     private val lyricsRepository: LyricsRepository,
     private val searchNavigationCoordinator: SearchNavigationCoordinator = SearchNavigationCoordinator(),
     private val settingsRepository: SettingsRepository?,
+    private val startTrackRadioUseCase: StartTrackRadioUseCase?,
 ) : ViewModel() {
 
     constructor(
@@ -127,6 +129,7 @@ class PlayerViewModel @Inject constructor(
         lyricsRepository = lyricsRepository,
         searchNavigationCoordinator = searchNavigationCoordinator,
         settingsRepository = null,
+        startTrackRadioUseCase = null,
     )
 
     private val scrubberState = MutableStateFlow(ScrubberState())
@@ -424,6 +427,22 @@ class PlayerViewModel @Inject constructor(
 
     fun resetSpeedAndPitch() {
         viewModelScope.launch { settingsRepository?.resetSpeedAndPitch() }
+    }
+
+    fun startRadioFromCurrentTrack() {
+        val track = uiState.value.currentTrack ?: return
+        val useCase = startTrackRadioUseCase ?: return
+        viewModelScope.launch {
+            _events.trySend("Menyiapkan MOOD Radio dari \"${track.title}\"...")
+            useCase(track).fold(
+                onSuccess = { totalCount ->
+                    _events.trySend("MOOD Radio aktif ($totalCount lagu)")
+                },
+                onFailure = { error ->
+                    _events.trySend(error.toReadableMessage())
+                },
+            )
+        }
     }
 
     fun openArtistSearch(artistName: String): Boolean {

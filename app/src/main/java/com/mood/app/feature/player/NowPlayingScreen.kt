@@ -48,6 +48,7 @@ import androidx.compose.material.icons.rounded.Lyrics
 import androidx.compose.material.icons.rounded.MusicNote
 import androidx.compose.material.icons.rounded.Pause
 import androidx.compose.material.icons.rounded.PlayArrow
+import androidx.compose.material.icons.rounded.Radio
 import androidx.compose.material.icons.rounded.Repeat
 import androidx.compose.material.icons.rounded.RepeatOne
 import androidx.compose.material.icons.rounded.Share
@@ -244,6 +245,7 @@ fun NowPlayingScreen(
                                     onOpenQueueClick = { showQueueSheet = true },
                                     onOpenSleepTimerClick = { showSleepTimerSheet = true },
                                     onOpenAudioEffectsClick = { showAudioEffectsSheet = true },
+                                    onStartRadioClick = viewModel::startRadioFromCurrentTrack,
                                     onArtistClick = {
                                         if (viewModel.openArtistSearch(track.artistName)) {
                                             onOpenArtistSearch()
@@ -305,6 +307,7 @@ fun NowPlayingScreen(
                             onOpenQueueClick = { showQueueSheet = true },
                             onOpenSleepTimerClick = { showSleepTimerSheet = true },
                             onOpenAudioEffectsClick = { showAudioEffectsSheet = true },
+                            onStartRadioClick = viewModel::startRadioFromCurrentTrack,
                             onArtistClick = {
                                 if (viewModel.openArtistSearch(track.artistName)) {
                                     onOpenArtistSearch()
@@ -373,6 +376,7 @@ fun NowPlayingScreen(
                             onOpenQueueClick = { showQueueSheet = true },
                             onOpenSleepTimerClick = { showSleepTimerSheet = true },
                             onOpenAudioEffectsClick = { showAudioEffectsSheet = true },
+                            onStartRadioClick = viewModel::startRadioFromCurrentTrack,
                             onArtistClick = {
                                 if (viewModel.openArtistSearch(track.artistName)) {
                                     onOpenArtistSearch()
@@ -503,6 +507,7 @@ private fun NowPlayingControlsSection(
     onOpenQueueClick: () -> Unit,
     onOpenSleepTimerClick: () -> Unit,
     onOpenAudioEffectsClick: () -> Unit,
+    onStartRadioClick: () -> Unit,
     onArtistClick: () -> Unit,
 ) {
     val track = uiState.currentTrack ?: return
@@ -511,6 +516,7 @@ private fun NowPlayingControlsSection(
         artistName = track.artistName,
         isLiked = uiState.isLiked,
         onToggleLike = onToggleLike,
+        onStartRadioClick = onStartRadioClick,
         onArtistClick = onArtistClick,
     )
 
@@ -936,6 +942,7 @@ private fun TrackHeaderRow(
     artistName: String,
     isLiked: Boolean,
     onToggleLike: () -> Unit,
+    onStartRadioClick: () -> Unit,
     onArtistClick: () -> Unit,
 ) {
     val semanticColors = LocalMoodSemanticColors.current
@@ -977,6 +984,15 @@ private fun TrackHeaderRow(
                     modifier = Modifier.size(18.dp),
                 )
             }
+        }
+
+        IconButton(onClick = onStartRadioClick) {
+            Icon(
+                imageVector = Icons.Rounded.Radio,
+                contentDescription = "Start MOOD Radio from $title",
+                tint = MoodColors.TextSecondary,
+                modifier = Modifier.size(24.dp),
+            )
         }
 
         IconButton(onClick = onToggleLike) {

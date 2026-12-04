@@ -24,6 +24,7 @@ import androidx.compose.material.icons.rounded.Favorite
 import androidx.compose.material.icons.rounded.FavoriteBorder
 import androidx.compose.material.icons.rounded.MoreVert
 import androidx.compose.material.icons.rounded.MusicNote
+import androidx.compose.material.icons.rounded.Radio
 import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.DropdownMenu
 import androidx.compose.material3.DropdownMenuItem
@@ -62,6 +63,7 @@ fun TrackRow(
     onDownloadClick: () -> Unit,
     onPlayNextClick: (() -> Unit)? = null,
     onAddToQueueClick: (() -> Unit)? = null,
+    onStartRadioClick: (() -> Unit)? = null,
     onAddToPlaylistClick: (() -> Unit)? = null,
     onRemoveFromPlaylistClick: (() -> Unit)? = null,
     modifier: Modifier = Modifier,
@@ -122,6 +124,7 @@ fun TrackRow(
 
         if (onPlayNextClick != null ||
             onAddToQueueClick != null ||
+            onStartRadioClick != null ||
             onAddToPlaylistClick != null ||
             onRemoveFromPlaylistClick != null
         ) {
@@ -164,6 +167,21 @@ fun TrackRow(
                             onClick = {
                                 menuExpanded = false
                                 onAddToQueueClick()
+                            },
+                        )
+                    }
+                    if (onStartRadioClick != null) {
+                        DropdownMenuItem(
+                            text = { Text("Mulai MOOD Radio") },
+                            leadingIcon = {
+                                Icon(
+                                    imageVector = Icons.Rounded.Radio,
+                                    contentDescription = null,
+                                )
+                            },
+                            onClick = {
+                                menuExpanded = false
+                                onStartRadioClick()
                             },
                         )
                     }

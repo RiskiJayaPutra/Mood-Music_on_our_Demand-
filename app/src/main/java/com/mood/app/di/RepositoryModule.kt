@@ -14,6 +14,7 @@ import com.mood.app.data.repository.RemoteSyncSession
 import com.mood.app.data.repository.SettingsRepositoryImpl
 import com.mood.app.domain.diagnostics.AppDiagnosticLogger
 import com.mood.app.domain.recommendation.ListeningInsightsCalculator
+import com.mood.app.domain.recommendation.SpotifyStyleTrackRecommender
 import com.mood.app.domain.recommendation.TimeOfDayRecommender
 import com.mood.app.domain.repository.AppUpdateChecker
 import com.mood.app.domain.repository.AuthRepository
@@ -22,11 +23,13 @@ import com.mood.app.domain.repository.LibraryRepository
 import com.mood.app.domain.repository.LocalAudioRepository
 import com.mood.app.domain.repository.LyricsRepository
 import com.mood.app.domain.repository.MusicRepository
+import com.mood.app.domain.repository.PlayerRepository
 import com.mood.app.domain.repository.SettingsRepository
 import com.mood.app.domain.usecase.DownloadTrackBatchUseCase
 import com.mood.app.domain.usecase.DownloadTrackUseCase
 import com.mood.app.domain.usecase.GetTracksByMoodUseCase
 import com.mood.app.domain.usecase.SearchTracksUseCase
+import com.mood.app.domain.usecase.StartTrackRadioUseCase
 import com.mood.app.domain.usecase.ToggleLikeTrackUseCase
 import dagger.Binds
 import dagger.Module
@@ -119,5 +122,20 @@ abstract class RepositoryModule {
         @Singleton
         fun provideListeningInsightsCalculator(): ListeningInsightsCalculator =
             ListeningInsightsCalculator()
+
+        @Provides
+        fun provideStartTrackRadioUseCase(
+            musicRepository: MusicRepository,
+            authRepository: AuthRepository,
+            libraryRepository: LibraryRepository,
+            playerRepository: PlayerRepository,
+            recommender: SpotifyStyleTrackRecommender,
+        ): StartTrackRadioUseCase = StartTrackRadioUseCase(
+            musicRepository = musicRepository,
+            authRepository = authRepository,
+            libraryRepository = libraryRepository,
+            playerRepository = playerRepository,
+            recommender = recommender,
+        )
     }
 }
