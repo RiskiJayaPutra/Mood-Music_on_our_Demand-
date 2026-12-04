@@ -21,12 +21,24 @@ import kotlinx.coroutines.flow.flowOn
  * [LrcLibClient] for synchronized LRC / plain lyrics lookup.
  */
 @Singleton
-class LyricsRepositoryImpl @Inject constructor(
+class LyricsRepositoryImpl internal constructor(
     private val lyricsDao: LyricsDao,
     private val lrcLibClient: LrcLibClient,
+    private val nowMs: () -> Long,
 ) : LyricsRepository {
 
+    @Inject
+    constructor(
+        lyricsDao: LyricsDao,
+        lrcLibClient: LrcLibClient,
+    ) : this(
+        lyricsDao = lyricsDao,
+        lrcLibClient = lrcLibClient,
+        nowMs = System::currentTimeMillis,
+    )
+
     override fun observeLyrics(track: Track): Flow<LyricsState> = flow {
+        val now = nowMs()
         val cached = runCatching { lyricsDao.getLyrics(track.id) }.getOrNull()
         val cachedDomain = cached?.let { entity ->
             TrackLyrics(
@@ -37,40 +49,64 @@ class LyricsRepositoryImpl @Inject constructor(
             )
         }?.takeIf { it.isInstrumental || it.syncedLines.isNotEmpty() || !it.plainLyrics.isNullOrBlank() }
 
-        if (cachedDomain != null) {
+        val isCacheFresh = cached != null &&
+            cached.fetchedAt > 0L &&
+            (now - cached.fetchedAt) in 0L..LYRICS_CACHE_TTL_MS
+
+        if (cachedDomain != null && isCacheFresh) {
             emit(LyricsState.Available(cachedDomain))
             return@flow
         }
 
-        emit(LyricsState.Loading)
+        if (cachedDomain != null) {
+            // Serve stale cache immediately so offline users keep lyrics, then refresh in background.
+            emit(LyricsState.Available(cachedDomain))
+        } else {
+            emit(LyricsState.Loading)
+        }
+
         try {
             val remote = lrcLibClient.fetchLyrics(track)
             if (remote == null) {
-                emit(LyricsState.Unavailable)
+                if (cachedDomain == null) {
+                    emit(LyricsState.Unavailable)
+                }
                 return@flow
             }
             val domain = remote.toDomain(track.id)
             if (!domain.isInstrumental && domain.syncedLines.isEmpty() && domain.plainLyrics.isNullOrBlank()) {
-                emit(LyricsState.Unavailable)
+                if (cachedDomain == null) {
+                    emit(LyricsState.Unavailable)
+                }
                 return@flow
             }
             emit(LyricsState.Available(domain))
             runCatching {
+                val writeNow = nowMs()
                 lyricsDao.upsertLyrics(
                     CachedLyricsEntity(
                         trackId = track.id,
                         syncedLrc = remote.syncedLrc,
                         plainLyrics = remote.plainLyrics,
                         isInstrumental = remote.isInstrumental,
-                        fetchedAt = System.currentTimeMillis(),
+                        fetchedAt = writeNow,
                     ),
                 )
+                lyricsDao.deleteExpiredLyrics(writeNow - LYRICS_CACHE_TTL_MS)
+                lyricsDao.trimLyrics(MAX_CACHED_LYRICS_ROWS)
             }
         } catch (ce: CancellationException) {
             throw ce
         } catch (_: Throwable) {
-            emit(LyricsState.Error("Gagal memuat lirik. Periksa koneksi internet."))
+            if (cachedDomain == null) {
+                emit(LyricsState.Error("Gagal memuat lirik. Periksa koneksi internet."))
+            }
         }
     }.flowOn(Dispatchers.IO)
+
+    companion object {
+        internal const val LYRICS_CACHE_TTL_MS = 30L * 24L * 60L * 60L * 1000L
+        internal const val MAX_CACHED_LYRICS_ROWS = 200
+    }
 }
 

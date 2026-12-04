@@ -84,6 +84,7 @@ class MoodPlaybackService : MediaLibraryService() {
     private class ManagedPlayerSlot(
         val player: ExoPlayer,
         val normalizer: MoodLoudnessNormalizer,
+        @Volatile var released: Boolean = false,
     )
 
     private val serviceScope = CoroutineScope(SupervisorJob() + Dispatchers.Main.immediate)
@@ -277,15 +278,22 @@ class MoodPlaybackService : MediaLibraryService() {
             if (controller.packageName == packageName) {
                 return Futures.immediateFuture(mediaItems)
             }
-            // External clients (Android Auto / Assistant) may only enqueue tracks resolved from
-            // the authenticated user's library, preventing arbitrary external URI injection.
+            // External clients (Android Auto / Assistant) may enqueue tracks or playable browse
+            // folders (favorites, downloads, recent, playlist) resolved from the signed-in user's library.
             val future = SettableFuture.create<MutableList<MediaItem>>()
             serviceScope.launch(Dispatchers.IO) {
-                val resolved = mediaItems.mapNotNull { requested ->
-                    resolveTrackById(requested.mediaId)?.let { track ->
-                        MoodMediaBrowseTree.buildPlayableTrackItem(track)
+                val resolved = mutableListOf<MediaItem>()
+                for (requested in mediaItems) {
+                    val requestedId = requested.mediaId
+                    val expanded = expandPlayableBrowseNode(requestedId)
+                    if (expanded != null) {
+                        resolved += expanded
+                    } else {
+                        resolveTrackById(requestedId)?.let { track ->
+                            resolved += MoodMediaBrowseTree.buildPlayableTrackItem(track)
+                        }
                     }
-                }.toMutableList()
+                }
                 future.set(resolved)
             }
             return future
@@ -434,6 +442,8 @@ class MoodPlaybackService : MediaLibraryService() {
         activeSlot = null
         spareSlot = null
 
+        currentActive?.released = true
+        currentSpare?.released = true
         currentActive?.player?.removeListener(activePlayerListener)
         currentActive?.normalizer?.release()
         currentSpare?.normalizer?.release()
@@ -478,6 +488,15 @@ class MoodPlaybackService : MediaLibraryService() {
                 playlist.tracks.map(MoodMediaBrowseTree::buildPlayableTrackItem)
             }
         }
+    }
+
+    private suspend fun expandPlayableBrowseNode(mediaId: String): List<MediaItem>? {
+        val isFolderNode = mediaId == MoodMediaBrowseTree.NODE_FAVORITES ||
+            mediaId == MoodMediaBrowseTree.NODE_DOWNLOADS ||
+            mediaId == MoodMediaBrowseTree.NODE_RECENT ||
+            MoodMediaBrowseTree.parsePlaylistId(mediaId) != null
+        if (!isFolderNode) return null
+        return loadBrowseChildren(mediaId).filter { it.mediaMetadata.isPlayable == true }
     }
 
     private suspend fun resolveBrowseItem(mediaId: String): MediaItem? {
@@ -593,6 +612,7 @@ class MoodPlaybackService : MediaLibraryService() {
                 hasNextMediaItem = hasNext,
                 trackDurationMs = durationMs,
                 suppressCrossfade = audioCoordinator.suppressCrossfadeForSleepTimer,
+                shuffleEnabled = player.shuffleModeEnabled,
             )
         ) {
             return
@@ -645,6 +665,7 @@ class MoodPlaybackService : MediaLibraryService() {
     private fun startCrossfadeTransition(fadeMs: Long, targetMediaId: String) {
         val outgoing = activeSlot ?: return
         val incoming = spareSlot ?: return
+        if (outgoing.released || incoming.released) return
         if (!requestServiceAudioFocus()) return
         isCrossfading = true
         crossfadeTargetMediaId = targetMediaId
@@ -655,6 +676,7 @@ class MoodPlaybackService : MediaLibraryService() {
 
         outgoing.player.removeListener(activePlayerListener)
         incoming.player.addListener(activePlayerListener)
+        audioCoordinator.markCrossfadeTransition(targetMediaId)
         mediaLibrarySession?.setPlayer(incoming.player)
         activeSlot = incoming
         spareSlot = outgoing
@@ -665,18 +687,25 @@ class MoodPlaybackService : MediaLibraryService() {
                 val steps = (fadeMs / CROSSFADE_RAMP_STEP_MS).toInt().coerceAtLeast(1)
                 val stepDelayMs = (fadeMs / steps).coerceAtLeast(1L)
                 for (step in 1..steps) {
+                    if (outgoing.released || incoming.released) break
                     val progress = step.toFloat() / steps.toFloat()
                     val (outGain, inGain) = CrossfadePolicy.computeEqualPowerGains(progress)
-                    outgoing.player.volume = outGain
-                    incoming.player.volume = inGain
+                    runCatching { outgoing.player.volume = outGain }
+                    runCatching { incoming.player.volume = inGain }
                     delay(stepDelayMs)
                 }
             } finally {
-                incoming.player.volume = 1f
-                outgoing.player.pause()
-                outgoing.player.clearMediaItems()
-                outgoing.player.volume = 1f
-                outgoing.normalizer.release()
+                if (!incoming.released) {
+                    runCatching { incoming.player.volume = 1f }
+                }
+                if (!outgoing.released) {
+                    runCatching {
+                        outgoing.player.pause()
+                        outgoing.player.clearMediaItems()
+                        outgoing.player.volume = 1f
+                    }
+                    runCatching { outgoing.normalizer.release() }
+                }
                 isCrossfading = false
                 crossfadeTargetMediaId = null
                 clearPreloadState()
@@ -687,12 +716,16 @@ class MoodPlaybackService : MediaLibraryService() {
     private fun cancelCrossfadeAndResetSpare() {
         crossfadeRampJob?.cancel()
         crossfadeRampJob = null
-        activeSlot?.player?.volume = 1f
-        spareSlot?.let { slot ->
-            slot.player.pause()
-            slot.player.clearMediaItems()
-            slot.player.volume = 1f
-            slot.normalizer.release()
+        activeSlot?.takeIf { !it.released }?.let { slot ->
+            runCatching { slot.player.volume = 1f }
+        }
+        spareSlot?.takeIf { !it.released }?.let { slot ->
+            runCatching {
+                slot.player.pause()
+                slot.player.clearMediaItems()
+                slot.player.volume = 1f
+            }
+            runCatching { slot.normalizer.release() }
         }
         isCrossfading = false
         crossfadeTargetMediaId = null
@@ -700,8 +733,11 @@ class MoodPlaybackService : MediaLibraryService() {
     }
 
     private fun releaseSpareSlot() {
+        crossfadeRampJob?.cancel()
+        crossfadeRampJob = null
         val spare = spareSlot ?: return
         spareSlot = null
+        spare.released = true
         runCatching {
             spare.normalizer.release()
             spare.player.release()

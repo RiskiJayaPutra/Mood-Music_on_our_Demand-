@@ -5,6 +5,7 @@ import com.mood.app.domain.model.RemotePlaybackSession
 import com.mood.app.domain.model.Track
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.flowOf
+import kotlinx.coroutines.flow.map
 
 /**
  * Remote Firestore representation of a track listening affinity record for cross-device taste sync.
@@ -24,6 +25,12 @@ interface LibraryRemoteDataSource {
     fun observeLikedTracks(userId: String): Flow<List<Pair<Track, Long>>>
 
     fun observePlaylists(userId: String): Flow<List<Playlist>>
+
+    fun observePlaylistsWithTimestamps(userId: String): Flow<List<Pair<Playlist, Long>>> =
+        observePlaylists(userId).map { playlists ->
+            val baseTime = System.currentTimeMillis()
+            playlists.mapIndexed { index, playlist -> playlist to (baseTime - index) }
+        }
 
     suspend fun setTrackLiked(userId: String, track: Track, liked: Boolean, likedAt: Long)
 

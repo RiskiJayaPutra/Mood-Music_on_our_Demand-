@@ -146,6 +146,10 @@ class PlayerControllerManager internal constructor(
 
     private val commandMutex = Mutex()
     private val snapshotMutex = Mutex()
+    private val remoteSyncMutex = Mutex()
+    private val localDeviceName: String by lazy {
+        runCatching { Build.MODEL.orEmpty() }.getOrDefault("")
+    }
     private val _playbackState = MutableStateFlow(PlaybackState())
     val playbackState: StateFlow<PlaybackState> = _playbackState.asStateFlow()
 
@@ -178,7 +182,7 @@ class PlayerControllerManager internal constructor(
                 startPositionTicker()
             } else {
                 stopPositionTicker()
-                saveCurrentSnapshotAsync()
+                saveCurrentSnapshotAsync(forceRemoteSync = true)
             }
         }
 
@@ -212,9 +216,11 @@ class PlayerControllerManager internal constructor(
         override fun onMediaItemTransition(mediaItem: androidx.media3.common.MediaItem?, reason: Int) {
             val previousTrack = trackedTrack ?: _playbackState.value.currentTrack
             val previousDurationMs = _playbackState.value.durationMs
-            val isManualSeekOrSkip =
-                reason == Player.MEDIA_ITEM_TRANSITION_REASON_SEEK || lastCommandWasManualNext
-            val completedNaturally = reason == Player.MEDIA_ITEM_TRANSITION_REASON_AUTO
+            val isCrossfadeSwap = audioCoordinator?.consumeCrossfadeTransition(mediaItem?.mediaId) == true
+            val isManualSeekOrSkip = !isCrossfadeSwap &&
+                (reason == Player.MEDIA_ITEM_TRANSITION_REASON_SEEK || lastCommandWasManualNext)
+            val completedNaturally =
+                isCrossfadeSwap || reason == Player.MEDIA_ITEM_TRANSITION_REASON_AUTO
 
             syncStateFromPlayer()
 
@@ -262,7 +268,7 @@ class PlayerControllerManager internal constructor(
                     (previousTrack != null && previousTrack.id != nextTrack.id))
             ) {
                 recordHistoryAsync(nextTrack)
-                saveCurrentSnapshotAsync(overridePositionMs = 0L)
+                saveCurrentSnapshotAsync(overridePositionMs = 0L, forceRemoteSync = true)
             }
 
             activeConnectedPlayerOrNull()?.let(::maybePrefetchRecommendationsLocked)
@@ -352,7 +358,7 @@ class PlayerControllerManager internal constructor(
                     startPositionTicker()
                 }
                 recordHistoryAsync(selectedTrack)
-                saveCurrentSnapshotAsync(overridePositionMs = 0L)
+                saveCurrentSnapshotAsync(overridePositionMs = 0L, forceRemoteSync = true)
                 maybePrefetchRecommendationsLocked(player)
             }
         }
@@ -402,7 +408,7 @@ class PlayerControllerManager internal constructor(
                         setSleepTimerEndOfTrack()
                     }
                 }
-                saveCurrentSnapshotAsync(overridePositionMs = safePositionMs)
+                saveCurrentSnapshotAsync(overridePositionMs = safePositionMs, forceRemoteSync = true)
             }
         }
     }
@@ -446,7 +452,9 @@ class PlayerControllerManager internal constructor(
                     return@withLock
                 }
                 val (player, _) = ensureConnectedAndPrepared(autoPlay = false) ?: return@withLock
-                val currentIndex = _playbackState.value.currentIndex.coerceIn(0, activeQueue.lastIndex)
+                val currentIndex = player.currentMediaItemIndex
+                    .takeIf { it in activeQueue.indices }
+                    ?: _playbackState.value.currentIndex.coerceIn(0, activeQueue.lastIndex)
                 val insertIndex = (currentIndex + 1).coerceAtMost(activeQueue.size)
                 autoAppendedTrackIds -= track.id
                 val updatedQueue = activeQueue.toMutableList().apply { add(insertIndex, track) }
@@ -554,9 +562,14 @@ class PlayerControllerManager internal constructor(
                     } finally {
                         isQueueRebuilding = wasRebuilding
                     }
-                    _playbackState.value = PlaybackState(
+                    val clearedState = PlaybackState(
                         shuffleEnabled = _playbackState.value.shuffleEnabled,
                         repeatMode = _playbackState.value.repeatMode,
+                    )
+                    _playbackState.value = clearedState
+                    persistClearedSnapshotAsync(
+                        shuffleEnabled = clearedState.shuffleEnabled,
+                        repeatMode = clearedState.repeatMode,
                     )
                     return@withLock
                 }
@@ -574,19 +587,28 @@ class PlayerControllerManager internal constructor(
 
                 val oldIndex = _playbackState.value.currentIndex
                 val removedCurrent = index == oldIndex
-                val newIndex = when {
+                val fallbackIndex = when {
                     index < oldIndex -> oldIndex - 1
                     removedCurrent -> oldIndex.coerceAtMost(updatedQueue.lastIndex)
                     else -> oldIndex
                 }.coerceIn(0, updatedQueue.lastIndex)
+                val newIndex = if (player.mediaItemCount == updatedQueue.size &&
+                    player.currentMediaItemIndex in updatedQueue.indices
+                ) {
+                    player.currentMediaItemIndex
+                } else {
+                    fallbackIndex
+                }
                 val nextTrack = updatedQueue[newIndex]
                 if (removedCurrent) {
                     startTrackingTrack(nextTrack)
                 }
+                val endedAfterRemove = player.playbackState == Player.STATE_ENDED
                 _playbackState.value = _playbackState.value.copy(
                     queue = updatedQueue,
                     currentIndex = newIndex,
                     currentTrack = nextTrack,
+                    isPlaying = if (endedAfterRemove) false else player.isPlaying,
                     durationMs = if (removedCurrent) {
                         nextTrack.durationSec.coerceAtLeast(0) * 1000L
                     } else {
@@ -596,7 +618,7 @@ class PlayerControllerManager internal constructor(
                 )
                 if (removedCurrent) {
                     recordHistoryAsync(nextTrack)
-                    saveCurrentSnapshotAsync(overridePositionMs = 0L)
+                    saveCurrentSnapshotAsync(overridePositionMs = 0L, forceRemoteSync = true)
                 }
                 maybePrefetchRecommendationsLocked(player)
             }
@@ -847,7 +869,7 @@ class PlayerControllerManager internal constructor(
 
             // Snapshot preferences and local tracks BEFORE issuing any player commands.
             val snapshot = preferencesDataSource.readPlaybackSnapshot(userId).first()
-            val remoteSession = if (isCrossDeviceResumeCurrentlyEnabled()) {
+            val remoteSession = if (resolveCrossDeviceResumeEnabled()) {
                 runCatching {
                     withTimeoutOrNull(REMOTE_SESSION_FETCH_TIMEOUT_MS) {
                         libraryRepository.fetchRemotePlaybackSession(userId)
@@ -856,8 +878,17 @@ class PlayerControllerManager internal constructor(
             } else {
                 null
             }
+            val nowMs = System.currentTimeMillis()
+            val isRemoteTimestampSane = remoteSession != null &&
+                remoteSession.updatedAtMs in 1L..(nowMs + MAX_REMOTE_CLOCK_SKEW_FUTURE_MS)
+            val isStaleSameDevice = remoteSession != null &&
+                localDeviceName.isNotBlank() &&
+                remoteSession.deviceName == localDeviceName &&
+                remoteSession.updatedAtMs <= snapshot.updatedAtMs
             val useRemoteSession = remoteSession != null &&
                 !remoteSession.track.isLocalDeviceTrack &&
+                isRemoteTimestampSane &&
+                !isStaleSameDevice &&
                 (snapshot.trackId.isNullOrBlank() || remoteSession.updatedAtMs > snapshot.updatedAtMs)
 
             val targetTrackId = if (useRemoteSession) remoteSession.track.id else snapshot.trackId
@@ -1063,6 +1094,7 @@ class PlayerControllerManager internal constructor(
 
     private fun syncStateFromPlayer(errorMessage: String? = null) {
         val player = activePlayer ?: return
+        reconcileQueueWithPlayerTimelineLocked(player)
         val previous = _playbackState.value
         val candidateMediaId = player.currentMediaItem?.mediaId
         val candidateTrackId = candidateMediaId ?: activeQueue.getOrNull(player.currentMediaItemIndex)?.id
@@ -1086,6 +1118,26 @@ class PlayerControllerManager internal constructor(
             errorMessage = errorMessage ?: if (player.playerError == null) null else previous.errorMessage,
             previousDurationMs = previousDuration,
         )
+    }
+
+    private fun reconcileQueueWithPlayerTimelineLocked(player: Player) {
+        if (isQueueRebuilding || isRestoring) return
+        val itemCount = player.mediaItemCount
+        if (itemCount <= 0) return
+        val mismatch = activeQueue.size != itemCount ||
+            activeQueue.indices.any { idx -> activeQueue[idx].id != player.getMediaItemAt(idx).mediaId }
+        if (!mismatch) return
+
+        val existingById = activeQueue.associateBy { it.id }
+        val reconstructed = ArrayList<Track>(itemCount)
+        for (idx in 0 until itemCount) {
+            val item = runCatching { player.getMediaItemAt(idx) }.getOrNull() ?: continue
+            val track = existingById[item.mediaId] ?: item.toDomainTrackOrNull() ?: continue
+            reconstructed += track
+        }
+        if (reconstructed.isNotEmpty()) {
+            activeQueue = reconstructed
+        }
     }
 
     private fun startPositionTicker() {
@@ -1126,7 +1178,7 @@ class PlayerControllerManager internal constructor(
                 sinceLastSaveMs += POSITION_TICK_INTERVAL_MS
                 if (sinceLastSaveMs >= SNAPSHOT_SAVE_INTERVAL_MS) {
                     sinceLastSaveMs = 0L
-                    saveCurrentSnapshotAsync(overridePositionMs = pos)
+                    saveCurrentSnapshotAsync(overridePositionMs = pos, forceRemoteSync = false)
                 }
             }
         }
@@ -1144,7 +1196,30 @@ class PlayerControllerManager internal constructor(
         }
     }
 
-    private fun saveCurrentSnapshotAsync(overridePositionMs: Long? = null) {
+    private fun persistClearedSnapshotAsync(
+        shuffleEnabled: Boolean,
+        repeatMode: RepeatMode,
+    ) {
+        val uid = activeUserId ?: authRepository.currentUser.value?.uid ?: return
+        scope.launch {
+            runCatching {
+                snapshotMutex.withLock {
+                    preferencesDataSource.savePlaybackSnapshot(
+                        userId = uid,
+                        trackId = null,
+                        positionMs = 0L,
+                        shuffleEnabled = shuffleEnabled,
+                        repeatMode = repeatMode,
+                    )
+                }
+            }
+        }
+    }
+
+    private fun saveCurrentSnapshotAsync(
+        overridePositionMs: Long? = null,
+        forceRemoteSync: Boolean = false,
+    ) {
         if (isQueueRebuilding || isRestoring) return
         val uid = activeUserId ?: authRepository.currentUser.value?.uid ?: return
         val fallbackTrackId = _playbackState.value.currentTrack?.id ?: return
@@ -1152,6 +1227,7 @@ class PlayerControllerManager internal constructor(
             .coerceAtLeast(0L)
         scope.launch {
             runCatching {
+                var pendingRemoteSession: RemotePlaybackSession? = null
                 snapshotMutex.withLock {
                     val latestState = _playbackState.value
                     val latestTrackId = latestState.currentTrack?.id ?: fallbackTrackId
@@ -1171,26 +1247,31 @@ class PlayerControllerManager internal constructor(
                     if (
                         latestTrack != null &&
                         !latestTrack.isLocalDeviceTrack &&
-                        isCrossDeviceResumeCurrentlyEnabled()
+                        resolveCrossDeviceResumeEnabled()
                     ) {
                         val now = System.currentTimeMillis()
                         val trackChanged = lastRemoteSessionTrackId != latestTrack.id
                         val throttleElapsed = now - lastRemoteSessionSyncMs >= REMOTE_SESSION_SYNC_INTERVAL_MS
-                        if (trackChanged || throttleElapsed || overridePositionMs != null) {
+                        if (trackChanged || throttleElapsed || forceRemoteSync) {
                             lastRemoteSessionTrackId = latestTrack.id
                             lastRemoteSessionSyncMs = now
-                            val deviceLabel = runCatching { Build.MODEL.orEmpty() }.getOrDefault("")
-                            scope.launch(Dispatchers.IO) {
-                                libraryRepository.saveRemotePlaybackSession(
-                                    userId = uid,
-                                    session = RemotePlaybackSession(
-                                        track = latestTrack,
-                                        positionMs = latestPosition,
-                                        updatedAtMs = now,
-                                        deviceName = deviceLabel,
-                                    ),
-                                )
-                            }
+                            pendingRemoteSession = RemotePlaybackSession(
+                                track = latestTrack,
+                                positionMs = latestPosition,
+                                updatedAtMs = now,
+                                deviceName = localDeviceName,
+                            )
+                        }
+                    }
+                }
+                val sessionToWrite = pendingRemoteSession
+                if (sessionToWrite != null) {
+                    remoteSyncMutex.withLock {
+                        withContext(Dispatchers.IO) {
+                            libraryRepository.saveRemotePlaybackSession(
+                                userId = uid,
+                                session = sessionToWrite,
+                            )
                         }
                     }
                 }
@@ -1255,11 +1336,17 @@ class PlayerControllerManager internal constructor(
             ?.autoplayEnabled
             ?: autoplayEnabled
 
-    private fun isCrossDeviceResumeCurrentlyEnabled(): Boolean =
-        (settingsRepository?.settings as? StateFlow<com.mood.app.domain.model.UserSettings>)
-            ?.value
-            ?.crossDeviceResumeEnabled
-            ?: crossDeviceResumeEnabled
+    private suspend fun resolveCrossDeviceResumeEnabled(): Boolean {
+        val repo = settingsRepository ?: return crossDeviceResumeEnabled
+        val live = runCatching {
+            withTimeoutOrNull(SETTINGS_READ_TIMEOUT_MS) { repo.settings.first().crossDeviceResumeEnabled }
+        }.getOrNull()
+        if (live != null) {
+            crossDeviceResumeEnabled = live
+            return live
+        }
+        return crossDeviceResumeEnabled
+    }
 
     private fun shouldAutoRecommendLocked(): Boolean {
         if (musicRepository == null || !isAutoplayCurrentlyEnabled()) return false
@@ -1288,7 +1375,11 @@ class PlayerControllerManager internal constructor(
     private fun maybePrefetchRecommendationsLocked(player: Player) {
         if (!shouldAutoRecommendLocked()) return
         if (remainingTracksInQueue(player) > PREFETCH_REMAINING_THRESHOLD) return
-        val seedTrack = activeQueue.lastOrNull() ?: return
+        val seedTrack = if (_playbackState.value.shuffleEnabled) {
+            _playbackState.value.currentTrack ?: activeQueue.lastOrNull()
+        } else {
+            activeQueue.lastOrNull()
+        } ?: return
         val expectedEpoch = sessionEpoch
         val expectedUserId = activeUserId ?: authRepository.currentUser.value?.uid
         val deferred = getOrCreateRecommendationDeferredLocked(
@@ -1396,7 +1487,11 @@ class PlayerControllerManager internal constructor(
 
             expectedEpoch = sessionEpoch
             expectedUserId = activeUserId ?: authRepository.currentUser.value?.uid
-            val seedTrack = activeQueue.lastOrNull() ?: currentOrSeed
+            val seedTrack = if (_playbackState.value.shuffleEnabled) {
+                currentOrSeed
+            } else {
+                activeQueue.lastOrNull() ?: currentOrSeed
+            }
             deferred = getOrCreateRecommendationDeferredLocked(
                 expectedEpoch = expectedEpoch,
                 seedTrack = seedTrack,
@@ -1412,7 +1507,10 @@ class PlayerControllerManager internal constructor(
             if (sessionEpoch != expectedEpoch || activeUserId != expectedUserId) return@withLock
             val player = activeConnectedPlayerOrNull() ?: return@withLock
             val currentIndex = _playbackState.value.currentIndex
-            if (currentIndex >= 0 && currentIndex + 1 in activeQueue.indices) {
+            val hasNextLinearTrack = !player.shuffleModeEnabled &&
+                currentIndex >= 0 &&
+                currentIndex + 1 in activeQueue.indices
+            if (hasNextLinearTrack) {
                 advanceToQueueIndexLocked(player = player, targetIndex = currentIndex + 1)
             } else {
                 appendRecommendedTracksLocked(
@@ -1563,14 +1661,16 @@ class PlayerControllerManager internal constructor(
             startPositionTicker()
         }
         recordHistoryAsync(nextTrack)
-        saveCurrentSnapshotAsync(overridePositionMs = 0L)
+        saveCurrentSnapshotAsync(overridePositionMs = 0L, forceRemoteSync = true)
     }
 
     companion object {
         private const val POSITION_TICK_INTERVAL_MS = 500L
         private const val SNAPSHOT_SAVE_INTERVAL_MS = 5_000L
-        private const val REMOTE_SESSION_SYNC_INTERVAL_MS = 12_000L
+        private const val REMOTE_SESSION_SYNC_INTERVAL_MS = 30_000L
         private const val REMOTE_SESSION_FETCH_TIMEOUT_MS = 2_500L
+        private const val SETTINGS_READ_TIMEOUT_MS = 500L
+        private const val MAX_REMOTE_CLOCK_SKEW_FUTURE_MS = 5L * 60L * 1000L
         private const val PREFETCH_REMAINING_THRESHOLD = 1
         private const val CANDIDATE_FETCH_LIMIT = 24
         private const val DEFAULT_PLAYBACK_ERROR = "Unable to play track"

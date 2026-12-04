@@ -51,7 +51,7 @@ class LyricsRepositoryImplTest {
             syncedLrc = "[00:05.00] Cached line",
             plainLyrics = "Cached line",
             isInstrumental = false,
-            fetchedAt = 1_000L,
+            fetchedAt = System.currentTimeMillis(),
         )
 
         repository.observeLyrics(track).test {

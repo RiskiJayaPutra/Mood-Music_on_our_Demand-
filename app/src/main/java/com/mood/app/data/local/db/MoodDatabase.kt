@@ -18,8 +18,8 @@ import androidx.sqlite.db.SupportSQLiteDatabase
         CachedLyricsEntity::class,
         RecentSearchEntity::class,
     ],
-    version = 4,
-    exportSchema = false,
+    version = 5,
+    exportSchema = true,
 )
 abstract class MoodDatabase : RoomDatabase() {
     abstract fun libraryDao(): LibraryDao
@@ -78,6 +78,23 @@ abstract class MoodDatabase : RoomDatabase() {
                         PRIMARY KEY(`userId`, `queryKey`)
                     )
                     """.trimIndent(),
+                )
+            }
+        }
+
+        val MIGRATION_4_5 = object : Migration(4, 5) {
+            override fun migrate(db: SupportSQLiteDatabase) {
+                db.execSQL(
+                    "CREATE INDEX IF NOT EXISTS `index_user_downloads_trackId` ON `user_downloads` (`trackId`)",
+                )
+                db.execSQL(
+                    "CREATE INDEX IF NOT EXISTS `index_playback_history_userId_playedAt` ON `playback_history` (`userId`, `playedAt`)",
+                )
+                db.execSQL(
+                    "CREATE INDEX IF NOT EXISTS `index_liked_tracks_userId_likedAt` ON `liked_tracks` (`userId`, `likedAt`)",
+                )
+                db.execSQL(
+                    "CREATE INDEX IF NOT EXISTS `index_user_playlists_userId_updatedAt` ON `user_playlists` (`userId`, `updatedAt`)",
                 )
             }
         }

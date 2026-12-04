@@ -4,6 +4,7 @@ import androidx.room.Dao
 import androidx.room.Query
 import androidx.room.Transaction
 import androidx.room.Upsert
+import com.mood.app.domain.model.Track
 import kotlinx.coroutines.flow.Flow
 
 /**
@@ -30,14 +31,27 @@ interface LibraryDao {
     @Query("DELETE FROM liked_tracks WHERE userId = :userId AND trackId = :trackId")
     suspend fun deleteLikedTrack(userId: String, trackId: String)
 
+    @Query("SELECT trackId FROM liked_tracks WHERE userId = :userId")
+    suspend fun getLikedTrackIds(userId: String): List<String>
+
+    @Query("DELETE FROM liked_tracks WHERE userId = :userId AND trackId IN (:trackIds)")
+    suspend fun deleteLikedTracksByIds(userId: String, trackIds: List<String>)
+
     @Query("DELETE FROM liked_tracks WHERE userId = :userId")
     suspend fun deleteLikedTracksForUser(userId: String)
 
     @Transaction
     suspend fun replaceLikedTracksForUser(userId: String, items: List<LikedTrackEntity>) {
-        deleteLikedTracksForUser(userId)
-        if (items.isNotEmpty()) {
-            upsertLikedTracks(items.map { item -> if (item.userId == userId) item else item.copy(userId = userId) })
+        val normalized = items.map { item -> if (item.userId == userId) item else item.copy(userId = userId) }
+        val incomingIds = normalized.mapTo(HashSet(normalized.size)) { it.trackId }
+        val toRemove = getLikedTrackIds(userId).filterNot { id ->
+            id in incomingIds || id.startsWith(Track.LOCAL_TRACK_ID_PREFIX)
+        }
+        if (toRemove.isNotEmpty()) {
+            toRemove.chunked(500).forEach { chunk -> deleteLikedTracksByIds(userId, chunk) }
+        }
+        if (normalized.isNotEmpty()) {
+            upsertLikedTracks(normalized)
         }
     }
 
@@ -56,14 +70,28 @@ interface LibraryDao {
     @Query("DELETE FROM user_playlists WHERE userId = :userId AND playlistId = :playlistId")
     suspend fun deletePlaylist(userId: String, playlistId: String)
 
+    @Query("SELECT playlistId FROM user_playlists WHERE userId = :userId")
+    suspend fun getPlaylistIds(userId: String): List<String>
+
+    @Query("SELECT * FROM user_playlists WHERE userId = :userId")
+    suspend fun getPlaylistsSnapshot(userId: String): List<UserPlaylistEntity>
+
+    @Query("DELETE FROM user_playlists WHERE userId = :userId AND playlistId IN (:playlistIds)")
+    suspend fun deletePlaylistsByIds(userId: String, playlistIds: List<String>)
+
     @Query("DELETE FROM user_playlists WHERE userId = :userId")
     suspend fun deletePlaylistsForUser(userId: String)
 
     @Transaction
     suspend fun replacePlaylistsForUser(userId: String, items: List<UserPlaylistEntity>) {
-        deletePlaylistsForUser(userId)
-        if (items.isNotEmpty()) {
-            upsertPlaylists(items.map { item -> if (item.userId == userId) item else item.copy(userId = userId) })
+        val normalized = items.map { item -> if (item.userId == userId) item else item.copy(userId = userId) }
+        val incomingIds = normalized.mapTo(HashSet(normalized.size)) { it.playlistId }
+        val toRemove = getPlaylistIds(userId).filterNot { it in incomingIds }
+        if (toRemove.isNotEmpty()) {
+            toRemove.chunked(500).forEach { chunk -> deletePlaylistsByIds(userId, chunk) }
+        }
+        if (normalized.isNotEmpty()) {
+            upsertPlaylists(normalized)
         }
     }
 
@@ -72,6 +100,12 @@ interface LibraryDao {
 
     @Upsert
     suspend fun upsertHistory(entity: HistoryEntity)
+
+    @Query(
+        "DELETE FROM playback_history WHERE userId = :userId AND trackId NOT IN " +
+            "(SELECT trackId FROM playback_history WHERE userId = :userId ORDER BY playedAt DESC LIMIT :maxRows)",
+    )
+    suspend fun trimHistory(userId: String, maxRows: Int = 500)
 
     @Query(
         "SELECT * FROM track_affinities WHERE userId = :userId " +

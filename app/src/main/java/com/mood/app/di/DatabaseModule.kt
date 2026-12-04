@@ -2,8 +2,10 @@ package com.mood.app.di
 
 import android.content.Context
 import androidx.datastore.core.DataStore
+import androidx.datastore.core.handlers.ReplaceFileCorruptionHandler
 import androidx.datastore.preferences.core.PreferenceDataStoreFactory
 import androidx.datastore.preferences.core.Preferences
+import androidx.datastore.preferences.core.emptyPreferences
 import androidx.datastore.preferences.preferencesDataStoreFile
 import androidx.room.Room
 import com.mood.app.data.local.db.DownloadOwnershipDao
@@ -41,6 +43,7 @@ object DatabaseModule {
             MoodDatabase.MIGRATION_1_2,
             MoodDatabase.MIGRATION_2_3,
             MoodDatabase.MIGRATION_3_4,
+            MoodDatabase.MIGRATION_4_5,
         )
         .build()
 
@@ -64,6 +67,7 @@ object DatabaseModule {
     fun providePlaybackDataStore(
         @ApplicationContext context: Context,
     ): DataStore<Preferences> = PreferenceDataStoreFactory.create(
+        corruptionHandler = ReplaceFileCorruptionHandler { emptyPreferences() },
         produceFile = { context.preferencesDataStoreFile(PLAYBACK_PREFS_NAME) },
     )
 
