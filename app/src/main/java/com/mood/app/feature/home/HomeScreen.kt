@@ -45,6 +45,8 @@ import androidx.compose.material3.SliderDefaults
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.material3.pulltorefresh.PullToRefreshBox
+import androidx.compose.material3.pulltorefresh.PullToRefreshDefaults
+import androidx.compose.material3.pulltorefresh.rememberPullToRefreshState
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.derivedStateOf
@@ -122,9 +124,21 @@ fun HomeScreen(
         }
     }
 
+    val pullToRefreshState = rememberPullToRefreshState()
+    val isRefreshingHome = uiState.isLoading && uiState.tracks.isNotEmpty()
     PullToRefreshBox(
-        isRefreshing = uiState.isLoading && uiState.tracks.isNotEmpty(),
+        isRefreshing = isRefreshingHome,
         onRefresh = viewModel::refresh,
+        state = pullToRefreshState,
+        indicator = {
+            PullToRefreshDefaults.Indicator(
+                state = pullToRefreshState,
+                isRefreshing = isRefreshingHome,
+                modifier = Modifier
+                    .align(Alignment.TopCenter)
+                    .padding(top = contentPadding.calculateTopPadding()),
+            )
+        },
         modifier = Modifier
             .fillMaxSize()
             .background(

@@ -42,7 +42,7 @@ fun MoodChipRow(
             item(key = "mood-all") {
                 val selected = selectedMood == null
                 MoodChip(
-                    label = "All",
+                    label = "Semua",
                     selected = selected,
                     accentColor = MaterialTheme.colorScheme.primary,
                     shape = shape,

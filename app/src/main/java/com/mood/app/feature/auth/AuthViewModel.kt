@@ -76,13 +76,13 @@ class AuthViewModel @Inject constructor(
         val trimmedName = current.displayName.trim()
 
         val validationError = when {
-            trimmedEmail.isBlank() -> "Please enter your email address."
+            trimmedEmail.isBlank() -> "Silakan masukkan alamat email Anda."
             !trimmedEmail.contains("@") || !trimmedEmail.contains(".") ->
-                "Please enter a valid email address."
+                "Format alamat email tidak valid."
             current.password.length < MIN_PASSWORD_LENGTH ->
-                "Password must be at least $MIN_PASSWORD_LENGTH characters."
+                "Kata sandi minimal $MIN_PASSWORD_LENGTH karakter."
             current.mode == AuthMode.REGISTER && trimmedName.isBlank() ->
-                "Please enter a display name."
+                "Silakan masukkan nama tampilan Anda."
             else -> null
         }
 
@@ -125,7 +125,7 @@ class AuthViewModel @Inject constructor(
         if (authJob?.isActive == true) return
         if (idToken.isBlank()) {
             _uiState.update {
-                it.copy(isLoading = false, errorMessage = "Google Sign-In returned an empty token.")
+                it.copy(isLoading = false, errorMessage = "Token login Google kosong. Coba lagi.")
             }
             return
         }

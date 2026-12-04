@@ -23,6 +23,29 @@ import org.schabi.newpipe.extractor.stream.StreamType
 object YouTubeMapper {
 
     private val VIDEO_ID_REGEX = Regex("^[A-Za-z0-9_-]{6,}$")
+    private const val MIN_QUALITY_TRACK_SEC = 60
+    private const val MAX_QUALITY_TRACK_SEC = 600
+    private val AMBIENT_OR_COMPILATION_REGEX = Regex(
+        pattern = "\\b(\\d+\\s*(hours?|hrs?|jam)|24/7|lofi\\s+rain|rain\\s+sounds?|white\\s+noise|" +
+            "brown\\s+noise|pink\\s+noise|sleep\\s+(music|sounds?)|study\\s+beats|" +
+            "full\\s+album|nonstop\\s+mix|megamix|ambient\\s+rain|asmr|binaural\\s+beats|" +
+            "alpha\\s+waves|meditation\\s+music|relaxing\\s+piano|lofi\\s+hip\\s*hop\\s+radio)\\b",
+        option = RegexOption.IGNORE_CASE,
+    )
+
+    /**
+     * Filters out multi-hour lofi/rain/ambient compilations and ultra-short clips from
+     * curated mood discovery and recommendation shelves.
+     */
+    fun isQualityMusicTrack(track: Track): Boolean {
+        if (track.durationSec > 0 && track.durationSec !in MIN_QUALITY_TRACK_SEC..MAX_QUALITY_TRACK_SEC) {
+            return false
+        }
+        if (AMBIENT_OR_COMPILATION_REGEX.containsMatchIn(track.title)) {
+            return false
+        }
+        return true
+    }
 
     fun isYouTubeWatchUrl(url: String): Boolean {
         val host = runCatching { URI(url).host?.lowercase() }.getOrNull().orEmpty()

@@ -1,6 +1,7 @@
 package com.mood.app.feature.player
 
 import androidx.lifecycle.SavedStateHandle
+import com.mood.app.data.remote.youtube.YouTubeMapper
 import com.mood.app.domain.model.AppError
 import com.mood.app.domain.model.DownloadState
 import com.mood.app.domain.model.MoodCategory
@@ -114,6 +115,21 @@ class V34UiAndGestureTest {
     fun filterAndLibraryTabLabels_areConsistentIndonesian() {
         assertEquals(listOf("Lagu", "Playlist", "Artis", "Perangkat"), SearchFilterType.entries.map { it.label })
         assertEquals(listOf("Disukai", "Playlist", "Offline", "Perangkat"), LibraryTab.entries.map { it.label })
+    }
+
+    @Test
+    fun qualityMusicTrackFilter_rejectsMultiHourLofiRainAndAmbientJunk() {
+        val realSong = sampleTrack("real").copy(title = "Berharap Kau Kembali", durationSec = 248)
+        val lofiRain3Hours = sampleTrack("junk1").copy(title = "Lofi Rain 3 Hours Study Beats", durationSec = 10_800)
+        val longMix = sampleTrack("junk2").copy(title = "Chill Acoustic Playlist", durationSec = 3_600)
+        val whiteNoise = sampleTrack("junk3").copy(title = "Rain Sounds for Deep Sleep", durationSec = 300)
+        val tinyClip = sampleTrack("junk4").copy(title = "Intro Jingle", durationSec = 18)
+
+        assertTrue(YouTubeMapper.isQualityMusicTrack(realSong))
+        assertFalse(YouTubeMapper.isQualityMusicTrack(lofiRain3Hours))
+        assertFalse(YouTubeMapper.isQualityMusicTrack(longMix))
+        assertFalse(YouTubeMapper.isQualityMusicTrack(whiteNoise))
+        assertFalse(YouTubeMapper.isQualityMusicTrack(tinyClip))
     }
 
     @Test

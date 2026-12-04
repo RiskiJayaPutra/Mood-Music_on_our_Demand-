@@ -90,6 +90,7 @@ class NewPipeYouTubeMusicClient @Inject constructor(
                 filter = rememberedFilter,
                 page = page,
                 pageSize = pageSize,
+                filterQualityMusic = true,
             )
         }
 
@@ -98,6 +99,7 @@ class NewPipeYouTubeMusicClient @Inject constructor(
             filter = YoutubeSearchQueryHandlerFactory.MUSIC_SONGS,
             page = page,
             pageSize = pageSize,
+            filterQualityMusic = true,
         )
         if (songs.isNotEmpty() || page > 0) {
             if (songs.isNotEmpty()) {
@@ -110,6 +112,7 @@ class NewPipeYouTubeMusicClient @Inject constructor(
                 filter = YoutubeSearchQueryHandlerFactory.VIDEOS,
                 page = page,
                 pageSize = pageSize,
+                filterQualityMusic = true,
             )
             if (fallback.isNotEmpty()) {
                 putActiveFilter(filterKey, YoutubeSearchQueryHandlerFactory.VIDEOS)
@@ -127,6 +130,7 @@ class NewPipeYouTubeMusicClient @Inject constructor(
             filter = YoutubeSearchQueryHandlerFactory.MUSIC_SONGS,
             page = page,
             pageSize = pageSize,
+            filterQualityMusic = true,
         )
     }
 
@@ -343,7 +347,7 @@ class NewPipeYouTubeMusicClient @Inject constructor(
 
         val combined = LinkedHashMap<String, Track>()
         relatedFromStream.forEach { candidate ->
-            if (candidate.id != track.id) {
+            if (candidate.id != track.id && YouTubeMapper.isQualityMusicTrack(candidate)) {
                 combined.putIfAbsent(candidate.id, candidate)
             }
         }
@@ -409,11 +413,13 @@ class NewPipeYouTubeMusicClient @Inject constructor(
         filter: String,
         page: Int,
         pageSize: Int,
+        filterQualityMusic: Boolean = false,
     ): List<Track> {
         val items = fetchSearchPageItems(query = query, filter = filter, page = page)
         return items.asSequence()
             .filterIsInstance<StreamInfoItem>()
             .mapNotNull { item -> YouTubeMapper.toTrack(item) }
+            .filter { track -> !filterQualityMusic || YouTubeMapper.isQualityMusicTrack(track) }
             .distinctBy { it.id }
             .take(pageSize.coerceAtLeast(1))
             .toList()
@@ -472,17 +478,17 @@ class NewPipeYouTubeMusicClient @Inject constructor(
     }
 
     private fun moodQuery(mood: MoodCategory): String = when (mood) {
-        MoodCategory.CHILL -> "chill lofi relax vibes music"
-        MoodCategory.FOCUS -> "deep focus study instrumental music"
-        MoodCategory.HAPPY -> "feel good upbeat pop hits music"
-        MoodCategory.SAD -> "sad acoustic emotional songs"
-        MoodCategory.ENERGETIC -> "energetic workout dance hits"
-        MoodCategory.ROMANTIC -> "romantic love songs acoustic"
+        MoodCategory.CHILL -> "lagu pop santai akustik indonesia hits"
+        MoodCategory.FOCUS -> "lagu indie pop akustik tenang terbaik"
+        MoodCategory.HAPPY -> "lagu pop ceria upbeat hits terbaru"
+        MoodCategory.SAD -> "lagu galau pop indonesia terpopuler"
+        MoodCategory.ENERGETIC -> "lagu pop upbeat dance hits terbaik"
+        MoodCategory.ROMANTIC -> "lagu romantis cinta pop akustik terbaik"
     }
 
     private companion object {
-        const val TRENDING_MUSIC_QUERY = "top hits music 2025 2026"
-        const val CURATED_PLAYLIST_QUERY = "mood hits music mix playlist"
+        const val TRENDING_MUSIC_QUERY = "lagu hits pop indonesia barat terpopuler 2025 2026"
+        const val CURATED_PLAYLIST_QUERY = "playlist lagu pop hits indonesia akustik santai"
         const val MIN_RELATED_CANDIDATE_POOL = 12
         const val MAX_PAGINATION_CACHE_ENTRIES = 64
     }

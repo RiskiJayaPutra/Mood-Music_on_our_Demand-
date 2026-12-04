@@ -2,6 +2,7 @@ package com.mood.app.feature.search
 
 import androidx.lifecycle.ViewModel
 import androidx.lifecycle.viewModelScope
+import com.mood.app.data.remote.youtube.YouTubeMapper
 import com.mood.app.domain.model.ArtistSummary
 import com.mood.app.domain.model.DownloadState
 import com.mood.app.domain.model.MoodCategory
@@ -32,6 +33,7 @@ import kotlinx.coroutines.flow.combine
 import kotlinx.coroutines.flow.debounce
 import kotlinx.coroutines.flow.distinctUntilChanged
 import kotlinx.coroutines.flow.filter
+import kotlinx.coroutines.flow.firstOrNull
 import kotlinx.coroutines.flow.flatMapLatest
 import kotlinx.coroutines.flow.flow
 import kotlinx.coroutines.flow.flowOf
@@ -51,6 +53,8 @@ data class SearchUiState(
     val hasLocalAudioPermission: Boolean = false,
     val playlistResults: List<Playlist> = emptyList(),
     val artistResults: List<ArtistSummary> = emptyList(),
+    val recommendedTracks: List<Track> = emptyList(),
+    val isLoadingRecommendations: Boolean = false,
     val recentSearches: List<String> = emptyList(),
     val likedTrackIds: Set<String> = emptySet(),
     val downloadStates: Map<String, DownloadState> = emptyMap(),
@@ -158,6 +162,9 @@ class SearchViewModel @Inject constructor(
 
     private var currentPage = 0
     private var loadMoreJob: Job? = null
+    private var recommendationsJob: Job? = null
+    private var lastRecommendedUserId: String? = null
+    private var recommendationsLoadedOnce: Boolean = false
 
     init {
         observeUserScopedState()
@@ -215,8 +222,59 @@ class SearchViewModel @Inject constructor(
                         recentSearches = snapshot.recentSearches,
                     )
                 }
+                val currentUid = authRepository.currentUser.value?.uid
+                if (!recommendationsLoadedOnce || currentUid != lastRecommendedUserId) {
+                    loadInitialRecommendations(currentUid)
+                }
             }
             .launchIn(viewModelScope)
+    }
+
+    private fun loadInitialRecommendations(userId: String?) {
+        val repo = musicRepository ?: return
+        recommendationsLoadedOnce = true
+        lastRecommendedUserId = userId
+        recommendationsJob?.cancel()
+        recommendationsJob = viewModelScope.launch {
+            _uiState.update { it.copy(isLoadingRecommendations = true) }
+            val personalTracks = if (userId != null) {
+                val seedTrack = runCatching {
+                    libraryRepository.observeTrackAffinities(userId)
+                        .firstOrNull()
+                        ?.maxByOrNull { it.positivePlayCount }
+                        ?.track
+                        ?: libraryRepository.observeLikedTracks(userId).firstOrNull()?.firstOrNull()
+                        ?: libraryRepository.observeHistory(userId).firstOrNull()?.firstOrNull()
+                }.getOrNull()
+                if (seedTrack != null && !seedTrack.isLocalDeviceTrack) {
+                    runCatching { repo.getRelatedTracks(seedTrack, limit = 16).getOrDefault(emptyList()) }
+                        .getOrDefault(emptyList())
+                } else {
+                    emptyList()
+                }
+            } else {
+                emptyList()
+            }
+
+            val trendingTracks = if (personalTracks.size < 10) {
+                runCatching { repo.getTrendingTracks(page = 0, pageSize = PAGE_SIZE).getOrDefault(emptyList()) }
+                    .getOrDefault(emptyList())
+            } else {
+                emptyList()
+            }
+
+            val combined = (personalTracks + trendingTracks)
+                .filter { YouTubeMapper.isQualityMusicTrack(it) }
+                .distinctBy { it.id }
+                .take(PAGE_SIZE)
+
+            _uiState.update {
+                it.copy(
+                    recommendedTracks = combined,
+                    isLoadingRecommendations = false,
+                )
+            }
+        }
     }
 
     private fun observeSearchPipeline() {
@@ -725,6 +783,14 @@ class SearchViewModel @Inject constructor(
             retry()
         } else {
             _events.trySend("Izin audio diperlukan untuk mencari musik lokal HP")
+        }
+    }
+
+    fun playRecommendedTrack(track: Track) {
+        val list = _uiState.value.recommendedTracks.ifEmpty { listOf(track) }
+        val index = list.indexOfFirst { it.id == track.id }.let { if (it >= 0) it else 0 }
+        viewModelScope.launch {
+            playerRepository.playQueue(tracks = list, startIndex = index)
         }
     }
 

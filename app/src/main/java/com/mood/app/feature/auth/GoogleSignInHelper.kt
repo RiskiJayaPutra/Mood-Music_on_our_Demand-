@@ -8,12 +8,13 @@ import androidx.credentials.exceptions.GetCredentialCancellationException
 import androidx.credentials.exceptions.GetCredentialException
 import com.google.android.libraries.identity.googleid.GetGoogleIdOption
 import com.google.android.libraries.identity.googleid.GoogleIdTokenCredential
+import com.mood.app.BuildConfig
 import kotlinx.coroutines.CancellationException
 
 /**
  * Credential Manager helper for Google Sign-In.
- * Safely checks for `default_web_client_id` so builds without configured OAuth clients
- * surface a clear message instead of throwing [android.content.res.Resources.NotFoundException].
+ * Checks `default_web_client_id` from `google-services.json` (protected by `res/raw/keep.xml`
+ * against R8 resource shrinking) and falls back to optional `BuildConfig.GOOGLE_WEB_CLIENT_ID`.
  */
 object GoogleSignInHelper {
 
@@ -23,17 +24,23 @@ object GoogleSignInHelper {
             "string",
             context.packageName,
         )
-        if (resId == 0) return null
-        return runCatching { context.getString(resId).trim() }
-            .getOrNull()
-            ?.takeIf { it.isNotEmpty() }
+        val fromRes = if (resId != 0) {
+            runCatching { context.getString(resId).trim() }
+                .getOrNull()
+                ?.takeIf { it.isNotEmpty() }
+        } else {
+            null
+        }
+        return fromRes ?: BuildConfig.GOOGLE_WEB_CLIENT_ID.trim().takeIf { it.isNotEmpty() }
     }
 
     suspend fun requestGoogleIdToken(activityContext: Context): Result<String> {
         val webClientId = resolveWebClientId(activityContext)
             ?: return Result.failure(
                 IllegalStateException(
-                    "Google Sign-In is not configured yet (missing default_web_client_id). Use email sign-in or configure an OAuth Web Client ID in Firebase.",
+                    "Login Google belum aktif di Firebase (Web Client ID belum ditemukan di google-services.json). " +
+                        "Aktifkan Google Sign-In + SHA-1 di Firebase Console lalu unduh ulang google-services.json, " +
+                        "atau masuk menggunakan email.",
                 ),
             )
 
@@ -60,17 +67,17 @@ object GoogleSignInHelper {
                 val googleCredential = GoogleIdTokenCredential.createFrom(credential.data)
                 Result.success(googleCredential.idToken)
             } else {
-                Result.failure(IllegalStateException("Unsupported credential type returned."))
+                Result.failure(IllegalStateException("Tipe kredensial Google tidak didukung."))
             }
         } catch (ce: CancellationException) {
             throw ce
         } catch (_: GetCredentialCancellationException) {
-            Result.failure(IllegalStateException("Google Sign-In was cancelled."))
+            Result.failure(IllegalStateException("Login dengan Google dibatalkan."))
         } catch (e: GetCredentialException) {
             Result.failure(
                 IllegalStateException(
                     e.errorMessage?.toString()?.takeIf { it.isNotBlank() }
-                        ?: "Google Sign-In failed. Please try email sign-in.",
+                        ?: "Login Google gagal. Pastikan akun Google aktif di perangkat atau masuk lewat email.",
                 ),
             )
         } catch (t: Throwable) {

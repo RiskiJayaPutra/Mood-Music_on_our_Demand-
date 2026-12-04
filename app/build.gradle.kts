@@ -23,6 +23,11 @@ val updateManifestUrl: String = providers.fileContents(localPropertiesFile).asTe
     props.getProperty("UPDATE_MANIFEST_URL", "").trim().replace("\"", "\\\"")
 }.orElse("").get()
 
+val googleWebClientId: String = providers.fileContents(localPropertiesFile).asText.map { text ->
+    val props = Properties().apply { load(text.reader()) }
+    props.getProperty("GOOGLE_WEB_CLIENT_ID", "").trim().replace("\"", "\\\"")
+}.orElse("").get()
+
 val keystorePropertiesFile = rootProject.file("keystore.properties")
 val keystoreProperties = Properties().apply {
     if (keystorePropertiesFile.exists()) {
@@ -38,12 +43,13 @@ android {
         applicationId = "com.mood.app"
         minSdk = 26
         targetSdk = 35
-        versionCode = 9
-        versionName = "3.4.0"
+        versionCode = 10
+        versionName = "3.4.1"
 
         testInstrumentationRunner = "androidx.test.runner.AndroidJUnitRunner"
         buildConfigField("String", "JAMENDO_CLIENT_ID", "\"$jamendoClientId\"")
         buildConfigField("String", "UPDATE_MANIFEST_URL", "\"$updateManifestUrl\"")
+        buildConfigField("String", "GOOGLE_WEB_CLIENT_ID", "\"$googleWebClientId\"")
     }
 
     signingConfigs {

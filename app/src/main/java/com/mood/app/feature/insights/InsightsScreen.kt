@@ -82,7 +82,10 @@ fun InsightsScreen(
 
     Column(modifier = Modifier.fillMaxSize()) {
         TopAppBar(
-            windowInsets = WindowInsets(top = contentPadding.calculateTopPadding()),
+            modifier = Modifier
+                .background(MaterialTheme.colorScheme.background)
+                .padding(top = contentPadding.calculateTopPadding()),
+            windowInsets = WindowInsets(0, 0, 0, 0),
             colors = TopAppBarDefaults.topAppBarColors(
                 containerColor = MaterialTheme.colorScheme.background,
             ),

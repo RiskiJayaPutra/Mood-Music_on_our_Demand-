@@ -217,24 +217,26 @@ fun SearchScreen(
                     )
                 }
                 !uiState.hasSearched && uiState.query.isBlank() && uiState.selectedMood == null -> {
-                    if (uiState.recentSearches.isNotEmpty()) {
-                        RecentSearchesSection(
-                            recentSearches = uiState.recentSearches,
-                            contentBottomPadding = contentPadding.calculateBottomPadding() + 24.dp,
-                            onSelectQuery = { query ->
-                                focusManager.clearFocus()
-                                viewModel.selectRecentSearch(query)
-                            },
-                            onDeleteQuery = viewModel::deleteRecentSearch,
-                            onClearAll = viewModel::clearRecentSearches,
-                        )
-                    } else {
-                        MoodEmptyState(
-                            title = "Temukan lagu favorit berikutnya",
-                            subtitle = "Cari berdasarkan judul lagu, playlist, artis, atau pilih suasana.",
-                            icon = Icons.Rounded.Search,
-                        )
-                    }
+                    SearchDiscoverAndRecentSection(
+                        recentSearches = uiState.recentSearches,
+                        recommendedTracks = uiState.recommendedTracks,
+                        isLoadingRecommendations = uiState.isLoadingRecommendations,
+                        likedTrackIds = uiState.likedTrackIds,
+                        downloadStates = uiState.downloadStates,
+                        contentBottomPadding = contentPadding.calculateBottomPadding() + 24.dp,
+                        onSelectQuery = { query ->
+                            focusManager.clearFocus()
+                            viewModel.selectRecentSearch(query)
+                        },
+                        onDeleteQuery = viewModel::deleteRecentSearch,
+                        onClearAll = viewModel::clearRecentSearches,
+                        onPlayTrack = viewModel::playRecommendedTrack,
+                        onToggleLike = viewModel::toggleLike,
+                        onDownloadClick = viewModel::downloadOrRemove,
+                        onPlayNextClick = viewModel::playNext,
+                        onAddToQueueClick = viewModel::addToQueue,
+                        onAddToPlaylistClick = { track -> playlistTargetTrack = track },
+                    )
                 }
                 uiState.hasSearched && !uiState.hasAnyResultsForActiveFilter -> {
                     MoodEmptyState(
@@ -379,69 +381,134 @@ private fun SearchCategoryFilterRow(
 }
 
 @Composable
-private fun RecentSearchesSection(
+private fun SearchDiscoverAndRecentSection(
     recentSearches: List<String>,
+    recommendedTracks: List<Track>,
+    isLoadingRecommendations: Boolean,
+    likedTrackIds: Set<String>,
+    downloadStates: Map<String, DownloadState>,
     contentBottomPadding: androidx.compose.ui.unit.Dp,
     onSelectQuery: (String) -> Unit,
     onDeleteQuery: (String) -> Unit,
     onClearAll: () -> Unit,
+    onPlayTrack: (Track) -> Unit,
+    onToggleLike: (Track) -> Unit,
+    onDownloadClick: (Track) -> Unit,
+    onPlayNextClick: (Track) -> Unit,
+    onAddToQueueClick: (Track) -> Unit,
+    onAddToPlaylistClick: (Track) -> Unit,
 ) {
     var showConfirmClearHistory by remember { mutableStateOf(false) }
+
+    if (recentSearches.isEmpty() && recommendedTracks.isEmpty() && !isLoadingRecommendations) {
+        MoodEmptyState(
+            title = "Temukan lagu favorit berikutnya",
+            subtitle = "Cari berdasarkan judul lagu, playlist, artis, atau pilih suasana.",
+            icon = Icons.Rounded.Search,
+        )
+        return
+    }
 
     LazyColumn(
         modifier = Modifier.fillMaxSize(),
         contentPadding = PaddingValues(bottom = contentBottomPadding),
     ) {
-        item(key = "recent-header") {
-            Row(
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .padding(horizontal = 16.dp, vertical = 6.dp),
-                verticalAlignment = Alignment.CenterVertically,
-                horizontalArrangement = Arrangement.SpaceBetween,
-            ) {
-                Text(
-                    text = "Pencarian Terakhir",
-                    style = MaterialTheme.typography.titleMedium,
-                    color = MaterialTheme.colorScheme.onBackground,
-                )
-                TextButton(onClick = { showConfirmClearHistory = true }) {
-                    Text("Hapus Semua")
+        if (recentSearches.isNotEmpty()) {
+            item(key = "recent-header") {
+                Row(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .padding(horizontal = 16.dp, vertical = 6.dp),
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.SpaceBetween,
+                ) {
+                    Text(
+                        text = "Pencarian Terakhir",
+                        style = MaterialTheme.typography.titleMedium,
+                        color = MaterialTheme.colorScheme.onBackground,
+                    )
+                    TextButton(onClick = { showConfirmClearHistory = true }) {
+                        Text("Hapus Semua")
+                    }
+                }
+            }
+
+            items(
+                items = recentSearches.take(5),
+                key = { "recent-${it.lowercase()}" },
+            ) { query ->
+                Row(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .clickable { onSelectQuery(query) }
+                        .padding(start = 16.dp, end = 8.dp, top = 6.dp, bottom = 6.dp),
+                    verticalAlignment = Alignment.CenterVertically,
+                ) {
+                    Icon(
+                        imageVector = Icons.Rounded.History,
+                        contentDescription = null,
+                        tint = MaterialTheme.colorScheme.onSurfaceVariant,
+                        modifier = Modifier.size(20.dp),
+                    )
+                    Spacer(modifier = Modifier.width(12.dp))
+                    Text(
+                        text = query,
+                        style = MaterialTheme.typography.bodyLarge,
+                        color = MaterialTheme.colorScheme.onBackground,
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis,
+                        modifier = Modifier.weight(1f),
+                    )
+                    IconButton(onClick = { onDeleteQuery(query) }) {
+                        Icon(
+                            imageVector = Icons.Rounded.Close,
+                            contentDescription = "Hapus $query dari riwayat pencarian",
+                            tint = MaterialTheme.colorScheme.onSurfaceVariant,
+                        )
+                    }
                 }
             }
         }
 
-        items(
-            items = recentSearches,
-            key = { it.lowercase() },
-        ) { query ->
-            Row(
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .clickable { onSelectQuery(query) }
-                    .padding(start = 16.dp, end = 8.dp, top = 8.dp, bottom = 8.dp),
-                verticalAlignment = Alignment.CenterVertically,
-            ) {
-                Icon(
-                    imageVector = Icons.Rounded.History,
-                    contentDescription = null,
-                    tint = MaterialTheme.colorScheme.onSurfaceVariant,
-                    modifier = Modifier.size(20.dp),
-                )
-                Spacer(modifier = Modifier.width(12.dp))
-                Text(
-                    text = query,
-                    style = MaterialTheme.typography.bodyLarge,
-                    color = MaterialTheme.colorScheme.onBackground,
-                    maxLines = 1,
-                    overflow = TextOverflow.Ellipsis,
-                    modifier = Modifier.weight(1f),
-                )
-                IconButton(onClick = { onDeleteQuery(query) }) {
-                    Icon(
-                        imageVector = Icons.Rounded.Close,
-                        contentDescription = "Hapus $query dari riwayat pencarian",
-                        tint = MaterialTheme.colorScheme.onSurfaceVariant,
+        if (isLoadingRecommendations || recommendedTracks.isNotEmpty()) {
+            item(key = "search-rec-header") {
+                Column(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .padding(start = 16.dp, end = 16.dp, top = 12.dp, bottom = 6.dp),
+                ) {
+                    Text(
+                        text = "Rekomendasi Untukmu",
+                        style = MaterialTheme.typography.titleMedium,
+                        color = MaterialTheme.colorScheme.onBackground,
+                    )
+                    Text(
+                        text = "Pilihan lagu populer dan sesuai seleramu",
+                        style = MaterialTheme.typography.bodySmall,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    )
+                }
+            }
+
+            if (isLoadingRecommendations && recommendedTracks.isEmpty()) {
+                item(key = "search-rec-skeleton") {
+                    TrackListSkeleton(itemCount = 5)
+                }
+            } else {
+                items(
+                    items = recommendedTracks,
+                    key = { track -> "search-rec-${track.id}" },
+                ) { track ->
+                    TrackRow(
+                        track = track,
+                        isLiked = track.id in likedTrackIds,
+                        downloadState = downloadStates[track.id] ?: DownloadState.NotDownloaded,
+                        onClick = { onPlayTrack(track) },
+                        onToggleLike = { onToggleLike(track) },
+                        onDownloadClick = { onDownloadClick(track) },
+                        onPlayNextClick = { onPlayNextClick(track) },
+                        onAddToQueueClick = { onAddToQueueClick(track) },
+                        onAddToPlaylistClick = { onAddToPlaylistClick(track) },
                     )
                 }
             }
