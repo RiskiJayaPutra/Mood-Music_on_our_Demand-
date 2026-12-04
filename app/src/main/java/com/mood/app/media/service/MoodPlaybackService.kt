@@ -1,9 +1,15 @@
 package com.mood.app.media.service
 
 import android.app.PendingIntent
+import android.content.BroadcastReceiver
 import android.content.Context
 import android.content.Intent
+import android.content.IntentFilter
+import android.media.AudioAttributes as PlatformAudioAttributes
+import android.media.AudioFocusRequest
+import android.media.AudioManager
 import androidx.annotation.OptIn
+import androidx.core.content.ContextCompat
 import androidx.media3.common.AudioAttributes
 import androidx.media3.common.C
 import androidx.media3.common.MediaItem
@@ -93,10 +99,86 @@ class MoodPlaybackService : MediaLibraryService() {
     private var preloadedForNextIndex: Int = C.INDEX_UNSET
     private var preloadedForNextId: String? = null
 
+    private val audioManager: AudioManager by lazy {
+        getSystemService(Context.AUDIO_SERVICE) as AudioManager
+    }
+    private var hasAudioFocus: Boolean = false
+    private var resumeOnFocusGain: Boolean = false
+    private var noisyReceiverRegistered: Boolean = false
+
     private val musicAudioAttributes: AudioAttributes = AudioAttributes.Builder()
         .setUsage(C.USAGE_MEDIA)
         .setContentType(C.AUDIO_CONTENT_TYPE_MUSIC)
         .build()
+
+    private val audioFocusListener = AudioManager.OnAudioFocusChangeListener { focusChange ->
+        when (focusChange) {
+            AudioManager.AUDIOFOCUS_LOSS -> {
+                hasAudioFocus = false
+                resumeOnFocusGain = false
+                audioCoordinator.resetDuckGain()
+                cancelCrossfadeAndResetSpare()
+                activeSlot?.player?.pause()
+            }
+            AudioManager.AUDIOFOCUS_LOSS_TRANSIENT -> {
+                resumeOnFocusGain = activeSlot?.player?.playWhenReady == true
+                audioCoordinator.resetDuckGain()
+                cancelCrossfadeAndResetSpare()
+                activeSlot?.player?.pause()
+            }
+            AudioManager.AUDIOFOCUS_LOSS_TRANSIENT_CAN_DUCK -> {
+                audioCoordinator.setDuckGain(AUDIO_FOCUS_DUCK_GAIN)
+            }
+            AudioManager.AUDIOFOCUS_GAIN -> {
+                hasAudioFocus = true
+                audioCoordinator.resetDuckGain()
+                if (resumeOnFocusGain) {
+                    resumeOnFocusGain = false
+                    activeSlot?.player?.play()
+                }
+            }
+        }
+    }
+
+    private val audioFocusRequest: AudioFocusRequest by lazy {
+        AudioFocusRequest.Builder(AudioManager.AUDIOFOCUS_GAIN)
+            .setAudioAttributes(
+                PlatformAudioAttributes.Builder()
+                    .setUsage(PlatformAudioAttributes.USAGE_MEDIA)
+                    .setContentType(PlatformAudioAttributes.CONTENT_TYPE_MUSIC)
+                    .build(),
+            )
+            .setOnAudioFocusChangeListener(audioFocusListener)
+            .setWillPauseWhenDucked(false)
+            .build()
+    }
+
+    private val becomingNoisyReceiver = object : BroadcastReceiver() {
+        override fun onReceive(context: Context?, intent: Intent?) {
+            if (intent?.action == AudioManager.ACTION_AUDIO_BECOMING_NOISY) {
+                resumeOnFocusGain = false
+                cancelCrossfadeAndResetSpare()
+                activeSlot?.player?.pause()
+            }
+        }
+    }
+
+    private fun requestServiceAudioFocus(): Boolean {
+        if (hasAudioFocus) return true
+        val granted = runCatching {
+            audioManager.requestAudioFocus(audioFocusRequest) == AudioManager.AUDIOFOCUS_REQUEST_GRANTED
+        }.getOrDefault(false)
+        hasAudioFocus = granted
+        return granted
+    }
+
+    private fun abandonServiceAudioFocus() {
+        if (!hasAudioFocus) return
+        hasAudioFocus = false
+        resumeOnFocusGain = false
+        audioCoordinator.resetDuckGain()
+        runCatching { audioManager.abandonAudioFocusRequest(audioFocusRequest) }
+    }
 
     private val sessionCallback = object : MediaLibrarySession.Callback {
         override fun onConnect(
@@ -105,6 +187,14 @@ class MoodPlaybackService : MediaLibraryService() {
         ): MediaSession.ConnectionResult {
             if (controller.packageName == packageName) {
                 return super.onConnect(session, controller)
+            }
+            if (!MediaCallerValidator.isTrustedCaller(
+                    context = this@MoodPlaybackService,
+                    callerPackage = controller.packageName,
+                    callerUid = controller.uid,
+                )
+            ) {
+                return MediaSession.ConnectionResult.reject()
             }
             val playerCommands = MediaSession.ConnectionResult.DEFAULT_PLAYER_COMMANDS
             return MediaSession.ConnectionResult.AcceptedResultBuilder(session)
@@ -223,8 +313,23 @@ class MoodPlaybackService : MediaLibraryService() {
         }
 
         override fun onPlayWhenReadyChanged(playWhenReady: Boolean, reason: Int) {
-            if (!playWhenReady && isCrossfading) {
-                cancelCrossfadeAndResetSpare()
+            if (playWhenReady) {
+                if (!requestServiceAudioFocus()) {
+                    activeSlot?.player?.pause()
+                    return
+                }
+                if (audioCoordinator.sleepFadeGain < 1f) {
+                    audioCoordinator.resetSleepFadeGain()
+                }
+            } else {
+                if (isCrossfading) {
+                    cancelCrossfadeAndResetSpare()
+                }
+                // Reset sleep fade gain ONLY from the player's actual pause completion callback
+                // so downstream audio buffers never swell right before pause takes effect.
+                if (audioCoordinator.sleepFadeGain < 1f) {
+                    audioCoordinator.resetSleepFadeGain()
+                }
             }
         }
 
@@ -250,7 +355,15 @@ class MoodPlaybackService : MediaLibraryService() {
     override fun onCreate() {
         super.onCreate()
         moodWidgetUpdater.ensureObserving()
-        val initialSlot = createPlayerSlot(handleAudioFocus = true)
+        ContextCompat.registerReceiver(
+            this,
+            becomingNoisyReceiver,
+            IntentFilter(AudioManager.ACTION_AUDIO_BECOMING_NOISY),
+            ContextCompat.RECEIVER_NOT_EXPORTED,
+        )
+        noisyReceiverRegistered = true
+
+        val initialSlot = createPlayerSlot()
         initialSlot.player.addListener(activePlayerListener)
         activeSlot = initialSlot
         applyLoudnessToSlot(initialSlot)
@@ -329,6 +442,11 @@ class MoodPlaybackService : MediaLibraryService() {
             release()
             mediaLibrarySession = null
         }
+        abandonServiceAudioFocus()
+        if (noisyReceiverRegistered) {
+            noisyReceiverRegistered = false
+            runCatching { unregisterReceiver(becomingNoisyReceiver) }
+        }
         runCatching { currentActive?.player?.release() }
         runCatching { currentSpare?.player?.release() }
         super.onDestroy()
@@ -393,7 +511,7 @@ class MoodPlaybackService : MediaLibraryService() {
         return null
     }
 
-    private fun createPlayerSlot(handleAudioFocus: Boolean): ManagedPlayerSlot {
+    private fun createPlayerSlot(): ManagedPlayerSlot {
         val renderersFactory = object : DefaultRenderersFactory(this) {
             override fun buildAudioSink(
                 context: Context,
@@ -412,10 +530,12 @@ class MoodPlaybackService : MediaLibraryService() {
         val mediaSourceFactory = DefaultMediaSourceFactory(this)
             .setDataSourceFactory(mediaCacheProvider.playbackDataSourceFactory)
 
+        // Audio focus and ACTION_AUDIO_BECOMING_NOISY are owned once at the service level
+        // so dual-player crossfade never self-evicts focus or loses noisy-pause protection.
         val exoPlayer = ExoPlayer.Builder(this, renderersFactory)
             .setMediaSourceFactory(mediaSourceFactory)
-            .setAudioAttributes(musicAudioAttributes, handleAudioFocus)
-            .setHandleAudioBecomingNoisy(handleAudioFocus)
+            .setAudioAttributes(musicAudioAttributes, /* handleAudioFocus = */ false)
+            .setHandleAudioBecomingNoisy(false)
             .build()
         exoPlayer.playbackParameters = PlaybackParameters(
             audioCoordinator.playbackSpeed.value,
@@ -507,12 +627,11 @@ class MoodPlaybackService : MediaLibraryService() {
         startIndex: Int,
         targetMediaId: String,
     ) {
-        val spare = spareSlot ?: createPlayerSlot(handleAudioFocus = false).also { spareSlot = it }
+        val spare = spareSlot ?: createPlayerSlot().also { spareSlot = it }
         val items = ArrayList<MediaItem>(source.mediaItemCount)
         for (index in 0 until source.mediaItemCount) {
             items += source.getMediaItemAt(index)
         }
-        spare.player.setAudioAttributes(musicAudioAttributes, false)
         spare.player.volume = 0f
         spare.player.shuffleModeEnabled = source.shuffleModeEnabled
         spare.player.repeatMode = source.repeatMode
@@ -526,11 +645,11 @@ class MoodPlaybackService : MediaLibraryService() {
     private fun startCrossfadeTransition(fadeMs: Long, targetMediaId: String) {
         val outgoing = activeSlot ?: return
         val incoming = spareSlot ?: return
+        if (!requestServiceAudioFocus()) return
         isCrossfading = true
         crossfadeTargetMediaId = targetMediaId
 
         incoming.player.volume = 0f
-        incoming.player.setAudioAttributes(musicAudioAttributes, true)
         incoming.player.play()
         applyLoudnessToSlot(incoming)
 
@@ -554,7 +673,6 @@ class MoodPlaybackService : MediaLibraryService() {
                 }
             } finally {
                 incoming.player.volume = 1f
-                outgoing.player.setAudioAttributes(musicAudioAttributes, false)
                 outgoing.player.pause()
                 outgoing.player.clearMediaItems()
                 outgoing.player.volume = 1f
@@ -571,7 +689,6 @@ class MoodPlaybackService : MediaLibraryService() {
         crossfadeRampJob = null
         activeSlot?.player?.volume = 1f
         spareSlot?.let { slot ->
-            slot.player.setAudioAttributes(musicAudioAttributes, false)
             slot.player.pause()
             slot.player.clearMediaItems()
             slot.player.volume = 1f
@@ -599,6 +716,7 @@ class MoodPlaybackService : MediaLibraryService() {
     private fun createMainActivityPendingIntent(): PendingIntent {
         val intent = Intent(this, MainActivity::class.java).apply {
             flags = Intent.FLAG_ACTIVITY_SINGLE_TOP or Intent.FLAG_ACTIVITY_CLEAR_TOP
+            putExtra(MainActivity.EXTRA_OPEN_NOW_PLAYING, true)
         }
         return PendingIntent.getActivity(
             this,
@@ -612,5 +730,6 @@ class MoodPlaybackService : MediaLibraryService() {
         const val CROSSFADE_POLL_INTERVAL_MS = 200L
         const val CROSSFADE_RAMP_STEP_MS = 25L
         const val PRELOAD_HEADROOM_MS = 2_500L
+        const val AUDIO_FOCUS_DUCK_GAIN = 0.25f
     }
 }

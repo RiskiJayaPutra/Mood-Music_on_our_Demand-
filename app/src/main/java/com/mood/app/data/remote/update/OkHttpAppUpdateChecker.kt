@@ -1,6 +1,7 @@
 package com.mood.app.data.remote.update
 
 import com.mood.app.BuildConfig
+import com.mood.app.di.MediaOkHttpClient
 import com.mood.app.domain.diagnostics.AppDiagnosticLogger
 import com.mood.app.domain.diagnostics.DiagnosticSeverity
 import com.mood.app.domain.model.AppUpdateStatus
@@ -40,7 +41,7 @@ class OkHttpAppUpdateChecker(
 
     @Inject
     constructor(
-        okHttpClient: OkHttpClient,
+        @MediaOkHttpClient okHttpClient: OkHttpClient,
         json: Json,
         diagnosticLogger: AppDiagnosticLogger,
     ) : this(
@@ -79,7 +80,9 @@ class OkHttpAppUpdateChecker(
                         diagnosticLogger?.record(DiagnosticSeverity.WARN, TAG, msg)
                         return@withContext AppUpdateStatus.Error(msg)
                     }
-                    val body = response.body?.string().orEmpty().trim()
+                    val rawBody = response.body
+                        ?: return@withContext AppUpdateStatus.Error("Manifest update kosong")
+                    val body = readBoundedUtf8(rawBody.byteStream(), MAX_MANIFEST_BYTES).trim()
                     if (body.isEmpty()) {
                         return@withContext AppUpdateStatus.Error("Manifest update kosong")
                     }
@@ -90,7 +93,7 @@ class OkHttpAppUpdateChecker(
                             currentVersionCode = currentVersionCode,
                         )
                     }
-                    if (!isSecureHttpsUrl(dto.downloadUrl)) {
+                    if (!isTrustedDownloadUrl(dto.downloadUrl, trimmedUrl)) {
                         return@withContext AppUpdateStatus.Error("Tautan unduhan update tidak aman")
                     }
                     AppUpdateStatus.UpdateAvailable(
@@ -114,6 +117,30 @@ class OkHttpAppUpdateChecker(
 
     private companion object {
         const val TAG = "AppUpdate"
+        const val MAX_MANIFEST_BYTES = 64 * 1024
+
+        val TRUSTED_DOWNLOAD_HOSTS: Set<String> = setOf(
+            "github.com",
+            "objects.githubusercontent.com",
+            "release-assets.githubusercontent.com",
+            "raw.githubusercontent.com",
+        )
+
+        fun readBoundedUtf8(stream: java.io.InputStream, maxBytes: Int): String {
+            val buffer = ByteArray(4096)
+            val out = java.io.ByteArrayOutputStream()
+            var total = 0
+            while (true) {
+                val read = stream.read(buffer)
+                if (read <= 0) break
+                total += read
+                if (total > maxBytes) {
+                    throw java.io.IOException("Ukuran manifest update terlalu besar")
+                }
+                out.write(buffer, 0, read)
+            }
+            return out.toString(Charsets.UTF_8.name())
+        }
 
         fun isAllowedManifestUrl(raw: String, allowCleartextForTesting: Boolean): Boolean {
             val uri = runCatching { URI(raw) }.getOrNull() ?: return false
@@ -127,11 +154,15 @@ class OkHttpAppUpdateChecker(
             }
         }
 
-        fun isSecureHttpsUrl(raw: String): Boolean {
+        fun isTrustedDownloadUrl(raw: String, manifestUrl: String): Boolean {
             val trimmed = raw.trim()
             if (trimmed.isEmpty()) return false
             val uri = runCatching { URI(trimmed) }.getOrNull() ?: return false
-            return uri.scheme.equals("https", ignoreCase = true) && !uri.host.isNullOrBlank()
+            if (!uri.scheme.equals("https", ignoreCase = true)) return false
+            val host = uri.host?.lowercase()?.takeIf { it.isNotBlank() } ?: return false
+            if (host in TRUSTED_DOWNLOAD_HOSTS) return true
+            val manifestHost = runCatching { URI(manifestUrl).host?.lowercase() }.getOrNull()
+            return manifestHost != null && host == manifestHost
         }
     }
 }

@@ -182,6 +182,13 @@ class PlayerControllerManager internal constructor(
             }
         }
 
+        override fun onPlayWhenReadyChanged(playWhenReady: Boolean, reason: Int) {
+            syncStateFromPlayer()
+            if (!playWhenReady && (audioCoordinator?.sleepFadeGain ?: 1f) < 1f) {
+                audioCoordinator?.resetSleepFadeGain()
+            }
+        }
+
         override fun onPlaybackStateChanged(playbackState: Int) {
             syncStateFromPlayer()
             if (playbackState == Player.STATE_ENDED || playbackState == Player.STATE_IDLE) {
@@ -382,6 +389,19 @@ class PlayerControllerManager internal constructor(
                 val (player, _) = ensureConnectedAndPrepared(autoPlay = false) ?: return@withLock
                 player.seekTo(safePositionMs)
                 _playbackState.value = _playbackState.value.copy(positionMs = safePositionMs)
+                val endOfTrackTimer = _playbackState.value.sleepTimer as? SleepTimerState.EndOfTrack
+                if (endOfTrackTimer != null && (audioCoordinator?.sleepFadeGain ?: 1f) < 1f) {
+                    val durationMs = player.duration.takeIf { it > 0L } ?: _playbackState.value.durationMs
+                    val speed = player.playbackParameters.speed.coerceAtLeast(0.1f)
+                    val remainingWallMs = if (durationMs > 0L) {
+                        ((durationMs - safePositionMs).coerceAtLeast(0L) / speed).toLong()
+                    } else {
+                        Long.MAX_VALUE
+                    }
+                    if (remainingWallMs > PlaybackAudioCoordinator.SLEEP_FADE_WINDOW_MS) {
+                        setSleepTimerEndOfTrack()
+                    }
+                }
                 saveCurrentSnapshotAsync(overridePositionMs = safePositionMs)
             }
         }
@@ -688,11 +708,17 @@ class PlayerControllerManager internal constructor(
         var stopped = false
         try {
             commandMutex.withLock {
-                activeConnectedPlayerOrNull()?.pause()
-                stopped = true
+                val player = activeConnectedPlayerOrNull()
+                if (player != null) {
+                    player.pause()
+                    stopped = true
+                }
             }
         } finally {
-            if (stopped) {
+            // Only reset gain immediately if pause did NOT dispatch (e.g. cancelled/disconnected).
+            // When pause dispatched, onPlayWhenReadyChanged(false) resets sleepFadeGain AFTER
+            // ExoPlayer actually pauses, preventing an audible volume swell right before silence.
+            if (!stopped) {
                 audioCoordinator?.resetSleepFadeGain()
             }
         }
@@ -754,6 +780,21 @@ class PlayerControllerManager internal constructor(
 
     suspend fun restoreForUser(userId: String) {
         commandMutex.withLock {
+            // If playback is already initialized for this user (e.g. MainActivity recreated while
+            // MoodPlaybackService kept playing in the background), re-sync state without interrupting
+            // audio, wiping the active queue, or cancelling an active sleep timer.
+            val alreadyActiveForUser = withContext(mainDispatcher) {
+                val existingPlayer = activeConnectedPlayerOrNull()
+                val hasActiveMedia = activeQueue.isNotEmpty() || (existingPlayer?.mediaItemCount ?: 0) > 0
+                if (activeUserId == userId && hasActiveMedia) {
+                    syncStateFromPlayer()
+                    true
+                } else {
+                    false
+                }
+            }
+            if (alreadyActiveForUser) return
+
             // Snapshot preferences and local tracks BEFORE issuing any player commands.
             val snapshot = preferencesDataSource.readPlaybackSnapshot(userId).first()
             val remoteSession = if (isCrossDeviceResumeCurrentlyEnabled()) {

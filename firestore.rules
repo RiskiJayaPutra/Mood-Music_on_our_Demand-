@@ -2,36 +2,82 @@ rules_version = '2';
 
 service cloud.firestore {
   match /databases/{database}/documents {
+    function isSignedIn() {
+      return request.auth != null;
+    }
+
     function isOwner(userId) {
-      return request.auth != null && request.auth.uid == userId;
+      return isSignedIn() && request.auth.uid == userId;
+    }
+
+    function isValidPlaylistPayload(data) {
+      return data.name is string
+        && data.name.size() > 0
+        && data.name.size() <= 120
+        && (!('description' in data) || (data.description is string && data.description.size() <= 500))
+        && data.tracks is list
+        && data.tracks.size() <= 300;
+    }
+
+    function isValidSharedPlaylistPayload(data) {
+      return isValidPlaylistPayload(data)
+        && data.ownerUid is string
+        && data.ownerUid == request.auth.uid
+        && (!('ownerName' in data) || (data.ownerName is string && data.ownerName.size() <= 80));
+    }
+
+    function isValidTrackPayload(data) {
+      return data.id is string
+        && data.id.size() > 0
+        && data.id.size() <= 128
+        && data.title is string
+        && data.title.size() <= 240;
     }
 
     match /users/{userId} {
       allow read, write: if isOwner(userId);
 
       match /liked_tracks/{trackId} {
-        allow read, write: if isOwner(userId);
+        allow read, delete: if isOwner(userId);
+        allow create, update: if isOwner(userId)
+          && isValidTrackPayload(request.resource.data);
       }
 
       match /playlists/{playlistId} {
-        allow read, write: if isOwner(userId);
+        allow read, delete: if isOwner(userId);
+        allow create, update: if isOwner(userId)
+          && isValidPlaylistPayload(request.resource.data);
       }
 
       match /affinities/{trackId} {
-        allow read, write: if isOwner(userId);
+        allow read, delete: if isOwner(userId);
+        allow create, update: if isOwner(userId)
+          && request.resource.data.keys().size() <= 20;
       }
 
       match /playback_state/{docId} {
-        allow read, write: if isOwner(userId);
+        allow read, delete: if isOwner(userId);
+        allow create, update: if isOwner(userId)
+          && request.resource.data.positionMs is number
+          && request.resource.data.positionMs >= 0
+          && request.resource.data.track is map;
       }
     }
 
     // Shared unlisted playlist snapshots opened via mood://playlist/{shareId}.
+    // allow get ONLY (list is explicitly forbidden so unlisted snapshots cannot be enumerated).
     match /shared_playlists/{shareId} {
-      allow read: if request.auth != null;
-      allow create: if request.auth != null
-        && request.resource.data.ownerUid == request.auth.uid;
-      allow update, delete: if request.auth != null
+      allow get: if isSignedIn();
+      allow list: if false;
+      allow create: if isSignedIn()
+        && shareId.size() >= 6
+        && shareId.size() <= 64
+        && isValidSharedPlaylistPayload(request.resource.data);
+      allow update: if isSignedIn()
+        && resource.data.ownerUid == request.auth.uid
+        && request.resource.data.ownerUid == resource.data.ownerUid
+        && isValidSharedPlaylistPayload(request.resource.data);
+      allow delete: if isSignedIn()
         && resource.data.ownerUid == request.auth.uid;
     }
 

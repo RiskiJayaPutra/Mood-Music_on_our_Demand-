@@ -112,6 +112,13 @@ class PlaybackAudioCoordinator internal constructor(
     var sleepFadeGain: Float = 1f
         private set
 
+    @Volatile
+    var duckGain: Float = 1f
+        private set
+
+    val effectiveFadeGain: Float
+        get() = (sleepFadeGain * duckGain).coerceIn(0f, 1f)
+
     private val _sleepTimerState = MutableStateFlow<SleepTimerState>(SleepTimerState.Off)
     val sleepTimerState: StateFlow<SleepTimerState> = _sleepTimerState.asStateFlow()
 
@@ -119,7 +126,7 @@ class PlaybackAudioCoordinator internal constructor(
         get() = _sleepTimerState.value is SleepTimerState.EndOfTrack
 
     fun createFadeAudioProcessor(): MoodFadeAudioProcessor =
-        MoodFadeAudioProcessor(gainSupplier = { sleepFadeGain })
+        MoodFadeAudioProcessor(gainSupplier = { effectiveFadeGain })
 
     fun createEqualizerAudioProcessor(): MoodEqualizerAudioProcessor =
         MoodEqualizerAudioProcessor(configSupplier = { equalizer.value })
@@ -134,6 +141,14 @@ class PlaybackAudioCoordinator internal constructor(
 
     fun resetSleepFadeGain() {
         sleepFadeGain = 1f
+    }
+
+    fun setDuckGain(gain: Float) {
+        duckGain = gain.coerceIn(0f, 1f)
+    }
+
+    fun resetDuckGain() {
+        duckGain = 1f
     }
 
     /**

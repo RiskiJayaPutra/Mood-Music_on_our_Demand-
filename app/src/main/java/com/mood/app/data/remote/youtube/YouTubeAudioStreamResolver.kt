@@ -25,6 +25,7 @@ import org.schabi.newpipe.extractor.stream.StreamInfoItem
 interface YouTubeAudioStreamResolver {
     suspend fun resolveAudioUrl(watchUrl: String): String
     fun resolveAudioUrlBlocking(watchUrl: String): String
+    fun invalidate(watchUrl: String) = Unit
     fun getCachedRelatedTracks(watchUrlOrId: String): List<Track>? = null
 }
 
@@ -106,6 +107,13 @@ class NewPipeYouTubeAudioStreamResolver internal constructor(
             expiresAtMs = now + STREAM_TTL_MILLIS,
         )
         return resolved
+    }
+
+    override fun invalidate(watchUrl: String) {
+        val normalized = YouTubeMapper.extractYouTubeVideoId(watchUrl)
+            ?.let(YouTubeMapper::canonicalWatchUrl)
+            ?: watchUrl
+        cache.remove(normalized)
     }
 
     override fun getCachedRelatedTracks(watchUrlOrId: String): List<Track>? {
