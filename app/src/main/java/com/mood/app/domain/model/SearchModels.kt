@@ -4,10 +4,10 @@ package com.mood.app.domain.model
  * Category filters available on SearchScreen.
  */
 enum class SearchFilterType(val label: String) {
-    SONGS("Songs"),
-    PLAYLISTS("Playlists"),
-    ARTISTS("Artists"),
-    LOCAL("Device"),
+    SONGS("Lagu"),
+    PLAYLISTS("Playlist"),
+    ARTISTS("Artis"),
+    LOCAL("Perangkat"),
 }
 
 /**

@@ -9,6 +9,7 @@ import androidx.compose.animation.fadeIn
 import androidx.compose.animation.fadeOut
 import androidx.compose.foundation.background
 import androidx.compose.foundation.gestures.detectHorizontalDragGestures
+import androidx.compose.foundation.gestures.detectVerticalDragGestures
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -26,6 +27,7 @@ import androidx.compose.material.icons.rounded.Close
 import androidx.compose.material.icons.rounded.Pause
 import androidx.compose.material.icons.rounded.PlayArrow
 import androidx.compose.material.icons.rounded.SkipNext
+import androidx.compose.material.icons.rounded.SkipPrevious
 import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
@@ -38,6 +40,7 @@ import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableFloatStateOf
+import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.rememberUpdatedState
@@ -47,8 +50,11 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.StrokeCap
 import androidx.compose.ui.graphics.graphicsLayer
+import androidx.compose.ui.hapticfeedback.HapticFeedbackType
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.layout.onSizeChanged
+import androidx.compose.ui.platform.LocalDensity
+import androidx.compose.ui.platform.LocalHapticFeedback
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.IntOffset
 import androidx.compose.ui.unit.dp
@@ -56,12 +62,11 @@ import com.mood.app.ui.components.TrackArtwork
 import com.mood.app.ui.theme.MoodColors
 import kotlin.math.abs
 import kotlin.math.roundToInt
-import kotlin.math.sign
 import kotlinx.coroutines.launch
 
 /**
  * Persistent mini-player bar docked directly above the bottom [androidx.compose.material3.NavigationBar].
- * Supports horizontal swipe-to-dismiss with layout-phase offset translation and spring-back cancellation.
+ * Horizontal swipe skips to next/previous track with haptic latch; downward swipe dismisses playback.
  */
 @Composable
 fun MiniPlayerBar(
@@ -69,6 +74,7 @@ fun MiniPlayerBar(
     onOpenNowPlaying: () -> Unit,
     onTogglePlayPause: () -> Unit,
     onSkipNext: () -> Unit,
+    onSkipPrevious: () -> Unit = {},
     onDismiss: (() -> Unit)? = null,
     modifier: Modifier = Modifier,
 ) {
@@ -77,17 +83,26 @@ fun MiniPlayerBar(
     val progress = (uiState.displayPositionMs.toFloat() / durationMs.toFloat()).coerceIn(0f, 1f)
 
     val offsetX = remember { Animatable(0f) }
+    val offsetY = remember { Animatable(0f) }
     var containerWidthPx by remember { mutableFloatStateOf(0f) }
+    var skipHapticFired by remember { mutableStateOf(false) }
+    var dismissHapticFired by remember { mutableStateOf(false) }
     val coroutineScope = rememberCoroutineScope()
+    val haptic = LocalHapticFeedback.current
+    val dismissThresholdPx = with(LocalDensity.current) { 56.dp.toPx() }
+
+    val currentOnSkipNext by rememberUpdatedState(onSkipNext)
+    val currentOnSkipPrevious by rememberUpdatedState(onSkipPrevious)
     val currentOnDismiss by rememberUpdatedState(onDismiss)
 
     LaunchedEffect(track.id) {
         offsetX.snapTo(0f)
+        offsetY.snapTo(0f)
     }
 
-    val revealDismissHint = onDismiss != null &&
-        containerWidthPx > 0f &&
-        abs(offsetX.value) >= containerWidthPx * PlayerGesturePolicy.MINI_PLAYER_REVEAL_FRACTION
+    val revealSkipHint = containerWidthPx > 0f &&
+        abs(offsetX.value) >= containerWidthPx * PlayerGesturePolicy.MINI_PLAYER_SKIP_REVEAL_FRACTION
+    val revealDismissHint = onDismiss != null && offsetY.value >= dismissThresholdPx * 0.45f
 
     Box(
         modifier = modifier
@@ -96,20 +111,64 @@ fun MiniPlayerBar(
             .onSizeChanged { containerWidthPx = it.width.toFloat() },
         contentAlignment = Alignment.Center,
     ) {
+        // Horizontal skip backdrop hint
+        AnimatedVisibility(
+            visible = revealSkipHint && !revealDismissHint,
+            enter = fadeIn(tween(120)),
+            exit = fadeOut(tween(120)),
+            modifier = Modifier.matchParentSize(),
+        ) {
+            val isNext = offsetX.value < 0f
+            Row(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .clip(RoundedCornerShape(14.dp))
+                    .background(MaterialTheme.colorScheme.primary.copy(alpha = 0.22f))
+                    .padding(horizontal = 18.dp),
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = if (isNext) Arrangement.End else Arrangement.Start,
+            ) {
+                if (!isNext) {
+                    Icon(
+                        imageVector = Icons.Rounded.SkipPrevious,
+                        contentDescription = "Lagu sebelumnya",
+                        tint = MaterialTheme.colorScheme.primary,
+                        modifier = Modifier.size(20.dp),
+                    )
+                    Spacer(modifier = Modifier.width(6.dp))
+                }
+                Text(
+                    text = if (isNext) "Lagu berikutnya" else "Lagu sebelumnya",
+                    style = MaterialTheme.typography.labelMedium,
+                    color = MaterialTheme.colorScheme.onSurface,
+                )
+                if (isNext) {
+                    Spacer(modifier = Modifier.width(6.dp))
+                    Icon(
+                        imageVector = Icons.Rounded.SkipNext,
+                        contentDescription = "Lagu berikutnya",
+                        tint = MaterialTheme.colorScheme.primary,
+                        modifier = Modifier.size(20.dp),
+                    )
+                }
+            }
+        }
+
+        // Vertical swipe-down dismiss backdrop hint
         AnimatedVisibility(
             visible = revealDismissHint,
-            enter = fadeIn(tween(150)),
-            exit = fadeOut(tween(150)),
+            enter = fadeIn(tween(120)),
+            exit = fadeOut(tween(120)),
             modifier = Modifier.matchParentSize(),
         ) {
             Row(
                 modifier = Modifier
                     .fillMaxWidth()
                     .clip(RoundedCornerShape(14.dp))
-                    .background(MaterialTheme.colorScheme.errorContainer.copy(alpha = 0.28f))
+                    .background(MaterialTheme.colorScheme.errorContainer.copy(alpha = 0.30f))
                     .padding(horizontal = 18.dp),
                 verticalAlignment = Alignment.CenterVertically,
-                horizontalArrangement = if (offsetX.value >= 0f) Arrangement.Start else Arrangement.End,
+                horizontalArrangement = Arrangement.Center,
             ) {
                 Icon(
                     imageVector = Icons.Rounded.Close,
@@ -119,7 +178,7 @@ fun MiniPlayerBar(
                 )
                 Spacer(modifier = Modifier.width(6.dp))
                 Text(
-                    text = "Lepas untuk tutup",
+                    text = "Lepas untuk tutup pemutar",
                     style = MaterialTheme.typography.labelMedium,
                     color = MaterialTheme.colorScheme.onSurfaceVariant,
                 )
@@ -130,22 +189,36 @@ fun MiniPlayerBar(
             onClick = onOpenNowPlaying,
             modifier = Modifier
                 .fillMaxWidth()
-                .offset { IntOffset(offsetX.value.roundToInt(), 0) }
+                .offset { IntOffset(offsetX.value.roundToInt(), offsetY.value.roundToInt()) }
                 .graphicsLayer {
-                    val width = containerWidthPx.coerceAtLeast(1f)
-                    alpha = (1f - (abs(offsetX.value) / (width * 0.9f))).coerceIn(0.32f, 1f)
+                    val dismissAlpha = if (dismissThresholdPx > 0f && offsetY.value > 0f) {
+                        (1f - (offsetY.value / (dismissThresholdPx * 2.1f))).coerceIn(0.35f, 1f)
+                    } else {
+                        1f
+                    }
+                    alpha = dismissAlpha
                 }
-                .pointerInput(track.id, onDismiss != null) {
-                    if (currentOnDismiss == null) return@pointerInput
+                .pointerInput(track.id) {
                     detectHorizontalDragGestures(
+                        onDragStart = { skipHapticFired = false },
                         onHorizontalDrag = { change, dragAmount ->
                             change.consume()
-                            val limit = containerWidthPx.coerceAtLeast(320f)
-                            coroutineScope.launch {
-                                offsetX.snapTo((offsetX.value + dragAmount).coerceIn(-limit, limit))
+                            val maxTravel = (containerWidthPx * 0.34f).coerceAtLeast(110f)
+                            val nextValue = (offsetX.value + dragAmount).coerceIn(-maxTravel, maxTravel)
+                            val crossed = PlayerGesturePolicy.evaluateMiniPlayerSwipe(
+                                offsetX = nextValue,
+                                containerWidthPx = containerWidthPx,
+                            ) != SwipeTrackAction.NONE
+                            if (crossed && !skipHapticFired) {
+                                skipHapticFired = true
+                                haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
+                            } else if (!crossed) {
+                                skipHapticFired = false
                             }
+                            coroutineScope.launch { offsetX.snapTo(nextValue) }
                         },
                         onDragCancel = {
+                            skipHapticFired = false
                             coroutineScope.launch {
                                 offsetX.animateTo(
                                     targetValue = 0f,
@@ -154,20 +227,68 @@ fun MiniPlayerBar(
                             }
                         },
                         onDragEnd = {
-                            val currentOffset = offsetX.value
-                            val shouldDismiss = PlayerGesturePolicy.evaluateMiniPlayerDismiss(
-                                offsetX = currentOffset,
+                            skipHapticFired = false
+                            val action = PlayerGesturePolicy.evaluateMiniPlayerSwipe(
+                                offsetX = offsetX.value,
                                 containerWidthPx = containerWidthPx,
+                            )
+                            when (action) {
+                                SwipeTrackAction.NEXT -> currentOnSkipNext()
+                                SwipeTrackAction.PREVIOUS -> currentOnSkipPrevious()
+                                SwipeTrackAction.NONE -> Unit
+                            }
+                            coroutineScope.launch {
+                                offsetX.animateTo(
+                                    targetValue = 0f,
+                                    animationSpec = spring(stiffness = Spring.StiffnessMediumLow),
+                                )
+                            }
+                        },
+                    )
+                }
+                .pointerInput(track.id, onDismiss != null) {
+                    if (currentOnDismiss == null) return@pointerInput
+                    detectVerticalDragGestures(
+                        onDragStart = { dismissHapticFired = false },
+                        onVerticalDrag = { change, dragAmount ->
+                            val candidate = (offsetY.value + dragAmount).coerceIn(0f, dismissThresholdPx * 1.8f)
+                            if (candidate > 0f || offsetY.value > 0f) {
+                                change.consume()
+                                val crossed = PlayerGesturePolicy.evaluatePullDownCollapse(
+                                    offsetY = candidate,
+                                    thresholdPx = dismissThresholdPx,
+                                )
+                                if (crossed && !dismissHapticFired) {
+                                    dismissHapticFired = true
+                                    haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
+                                } else if (!crossed) {
+                                    dismissHapticFired = false
+                                }
+                                coroutineScope.launch { offsetY.snapTo(candidate) }
+                            }
+                        },
+                        onDragCancel = {
+                            dismissHapticFired = false
+                            coroutineScope.launch {
+                                offsetY.animateTo(
+                                    targetValue = 0f,
+                                    animationSpec = spring(stiffness = Spring.StiffnessMediumLow),
+                                )
+                            }
+                        },
+                        onDragEnd = {
+                            dismissHapticFired = false
+                            val shouldDismiss = PlayerGesturePolicy.evaluatePullDownCollapse(
+                                offsetY = offsetY.value,
+                                thresholdPx = dismissThresholdPx,
                             )
                             coroutineScope.launch {
                                 if (shouldDismiss) {
-                                    val direction = if (currentOffset == 0f) 1f else sign(currentOffset)
-                                    val target = direction * containerWidthPx.coerceAtLeast(360f)
-                                    offsetX.animateTo(target, animationSpec = tween(160))
+                                    offsetY.animateTo(dismissThresholdPx * 2f, animationSpec = tween(140))
                                     currentOnDismiss?.invoke()
-                                    offsetX.snapTo(0f)
+                                    offsetY.snapTo(0f)
                                 } else {
-                                    offsetX.animateTo(
+                                    offsetY.animateTo(
                                         targetValue = 0f,
                                         animationSpec = spring(stiffness = Spring.StiffnessMediumLow),
                                     )
@@ -190,7 +311,8 @@ fun MiniPlayerBar(
                 ) {
                     TrackArtwork(
                         artworkUrl = track.artworkUrl,
-                        contentDescription = "${track.title} artwork",
+                        contentDescription = "Sampul ${track.title}",
+                        fallbackTitle = track.title,
                         sizeDp = 44,
                         cornerDp = 8,
                     )
@@ -217,7 +339,10 @@ fun MiniPlayerBar(
                         )
                     }
 
-                    IconButton(onClick = onTogglePlayPause) {
+                    IconButton(
+                        onClick = onTogglePlayPause,
+                        modifier = Modifier.size(48.dp),
+                    ) {
                         if (uiState.isBuffering) {
                             CircularProgressIndicator(
                                 modifier = Modifier.size(22.dp),
@@ -227,16 +352,19 @@ fun MiniPlayerBar(
                         } else {
                             Icon(
                                 imageVector = if (uiState.isPlaying) Icons.Rounded.Pause else Icons.Rounded.PlayArrow,
-                                contentDescription = if (uiState.isPlaying) "Pause" else "Play",
+                                contentDescription = if (uiState.isPlaying) "Jeda" else "Putar",
                                 tint = MaterialTheme.colorScheme.onSurface,
                             )
                         }
                     }
 
-                    IconButton(onClick = onSkipNext) {
+                    IconButton(
+                        onClick = onSkipNext,
+                        modifier = Modifier.size(48.dp),
+                    ) {
                         Icon(
                             imageVector = Icons.Rounded.SkipNext,
-                            contentDescription = "Next track",
+                            contentDescription = "Lagu berikutnya",
                             tint = MaterialTheme.colorScheme.onSurface,
                         )
                     }

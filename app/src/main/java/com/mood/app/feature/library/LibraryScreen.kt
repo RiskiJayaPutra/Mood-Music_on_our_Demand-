@@ -19,6 +19,7 @@ import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.lazy.LazyColumn
+import androidx.compose.foundation.lazy.LazyRow
 import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.lazy.itemsIndexed
 import androidx.compose.material.icons.Icons
@@ -37,16 +38,17 @@ import androidx.compose.material.icons.rounded.Settings
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Button
 import androidx.compose.material3.CircularProgressIndicator
+import androidx.compose.material3.ExperimentalMaterial3Api
+import androidx.compose.material3.FilterChip
+import androidx.compose.material3.FilterChipDefaults
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.OutlinedTextField
-import androidx.compose.material3.SegmentedButton
-import androidx.compose.material3.SegmentedButtonDefaults
-import androidx.compose.material3.SingleChoiceSegmentedButtonRow
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
+import androidx.compose.material3.pulltorefresh.PullToRefreshBox
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
@@ -77,12 +79,15 @@ import com.mood.app.ui.components.UserPlaylistRow
 import com.mood.app.ui.components.rememberSelectionModeState
 
 /** Library hub with Liked Songs, User Playlists (create/delete), Offline Downloads, and Sign Out. */
+@OptIn(ExperimentalMaterial3Api::class)
 @Composable
 fun LibraryScreen(
     onPlaylistClick: (playlistId: String, source: PlaylistSource) -> Unit,
     onShowMessage: (String) -> Unit,
     onOpenInsights: () -> Unit = {},
     onOpenSettings: () -> Unit = {},
+    requestedTab: LibraryTab? = null,
+    onConsumeRequestedTab: () -> Unit = {},
     contentPadding: PaddingValues = PaddingValues(),
     viewModel: LibraryViewModel = hiltViewModel(),
 ) {
@@ -103,6 +108,13 @@ fun LibraryScreen(
 
     LaunchedEffect(uiState.selectedTab) {
         selection.exit()
+    }
+
+    LaunchedEffect(requestedTab) {
+        if (requestedTab != null) {
+            viewModel.selectTab(requestedTab)
+            onConsumeRequestedTab()
+        }
     }
 
     val activeSelectableIds = when (uiState.selectedTab) {
@@ -167,13 +179,13 @@ fun LibraryScreen(
                 ) {
                     Column(modifier = Modifier.weight(1f)) {
                         Text(
-                            text = "Your Library",
+                            text = "Koleksi Anda",
                             style = MaterialTheme.typography.headlineMedium,
                             color = MaterialTheme.colorScheme.onBackground,
                         )
                         val subtitle = uiState.userDisplayName?.takeIf { it.isNotBlank() }
                             ?: uiState.userEmail
-                            ?: "Signed in"
+                            ?: "Sudah masuk"
                         Text(
                             text = subtitle,
                             style = MaterialTheme.typography.bodyMedium,
@@ -186,21 +198,21 @@ fun LibraryScreen(
                         IconButton(onClick = onOpenInsights) {
                             Icon(
                                 imageVector = Icons.Rounded.BarChart,
-                                contentDescription = "Open MOOD Insights",
+                                contentDescription = "Buka Statistik MOOD",
                                 tint = MaterialTheme.colorScheme.primary,
                             )
                         }
                         IconButton(onClick = onOpenSettings) {
                             Icon(
                                 imageVector = Icons.Rounded.Settings,
-                                contentDescription = "Open settings",
+                                contentDescription = "Buka pengaturan",
                                 tint = MaterialTheme.colorScheme.onSurfaceVariant,
                             )
                         }
                         IconButton(onClick = { showSignOutDialog = true }) {
                             Icon(
                                 imageVector = Icons.AutoMirrored.Rounded.Logout,
-                                contentDescription = "Sign out",
+                                contentDescription = "Keluar akun",
                                 tint = MaterialTheme.colorScheme.onSurfaceVariant,
                             )
                         }
@@ -208,26 +220,37 @@ fun LibraryScreen(
                 }
             }
 
-        SingleChoiceSegmentedButtonRow(
-            modifier = Modifier
-                .fillMaxWidth()
-                .padding(horizontal = 16.dp),
+        LazyRow(
+            modifier = Modifier.fillMaxWidth(),
+            contentPadding = PaddingValues(horizontal = 16.dp),
+            horizontalArrangement = Arrangement.spacedBy(8.dp),
         ) {
-            LibraryTab.entries.forEachIndexed { index, tab ->
-                SegmentedButton(
+            items(
+                items = LibraryTab.entries,
+                key = { it.name },
+            ) { tab ->
+                val count = when (tab) {
+                    LibraryTab.LIKED -> uiState.likedTracks.size
+                    LibraryTab.PLAYLISTS -> uiState.playlists.size
+                    LibraryTab.DOWNLOADS -> uiState.downloadedTracks.size
+                    LibraryTab.LOCAL -> uiState.localTracks.size
+                }
+                val labelText = if (count > 0) "${tab.label} ($count)" else tab.label
+                FilterChip(
                     selected = uiState.selectedTab == tab,
                     onClick = { viewModel.selectTab(tab) },
-                    shape = SegmentedButtonDefaults.itemShape(
-                        index = index,
-                        count = LibraryTab.entries.size,
+                    label = {
+                        Text(
+                            text = labelText,
+                            maxLines = 1,
+                            overflow = TextOverflow.Ellipsis,
+                        )
+                    },
+                    colors = FilterChipDefaults.filterChipColors(
+                        selectedContainerColor = MaterialTheme.colorScheme.primaryContainer,
+                        selectedLabelColor = MaterialTheme.colorScheme.onPrimaryContainer,
                     ),
-                ) {
-                    Text(
-                        text = tab.label,
-                        maxLines = 1,
-                        overflow = TextOverflow.Ellipsis,
-                    )
-                }
+                )
             }
         }
 
@@ -237,8 +260,8 @@ fun LibraryScreen(
             LibraryTab.LIKED -> {
                 if (uiState.likedTracks.isEmpty()) {
                     MoodEmptyState(
-                        title = "No liked songs yet",
-                        subtitle = "Tap the heart on any track to save it here.",
+                        title = "Belum ada lagu disukai",
+                        subtitle = "Ketuk ikon hati pada lagu mana saja untuk menyimpannya di sini.",
                         icon = Icons.Rounded.FavoriteBorder,
                     )
                 } else {
@@ -271,7 +294,7 @@ fun LibraryScreen(
                                 )
                             }
                             Spacer(modifier = Modifier.width(6.dp))
-                            Text("Download All")
+                            Text("Unduh Semua")
                         }
                     }
 
@@ -320,16 +343,16 @@ fun LibraryScreen(
                             contentDescription = null,
                         )
                         Spacer(modifier = Modifier.width(6.dp))
-                        Text("New Playlist")
+                        Text("Playlist Baru")
                     }
                 }
 
                 if (uiState.playlists.isEmpty()) {
                     MoodEmptyState(
-                        title = "No playlists yet",
-                        subtitle = "Create a custom playlist to organize your favorite tracks.",
+                        title = "Belum ada playlist",
+                        subtitle = "Buat playlist kustom untuk mengumpulkan lagu favoritmu.",
                         icon = Icons.AutoMirrored.Rounded.QueueMusic,
-                        actionLabel = "Create Playlist",
+                        actionLabel = "Buat Playlist",
                         onAction = { showCreatePlaylistDialog = true },
                     )
                 } else {
@@ -519,25 +542,31 @@ fun LibraryScreen(
                             }
                         }
 
-                        LazyColumn(
+                        PullToRefreshBox(
+                            isRefreshing = uiState.isScanningLocalAudio && uiState.localTracks.isNotEmpty(),
+                            onRefresh = { viewModel.refreshLocalAudio(silent = false) },
                             modifier = Modifier.fillMaxSize(),
-                            contentPadding = PaddingValues(bottom = listBottomPadding),
                         ) {
-                            itemsIndexed(
-                                items = uiState.localTracks,
-                                key = { _, track -> track.id },
-                            ) { index, track ->
-                                TrackRow(
-                                    track = track,
-                                    isLiked = track.id in uiState.likedTrackIds,
-                                    downloadState = DownloadState.NotDownloaded,
-                                    onClick = { viewModel.playTrackList(uiState.localTracks, index) },
-                                    onToggleLike = { viewModel.toggleLike(track) },
-                                    onDownloadClick = {},
-                                    onPlayNextClick = { viewModel.playNext(track) },
-                                    onAddToQueueClick = { viewModel.addToQueue(track) },
-                                    onAddToPlaylistClick = { playlistTargetTracks = listOf(track) },
-                                )
+                            LazyColumn(
+                                modifier = Modifier.fillMaxSize(),
+                                contentPadding = PaddingValues(bottom = listBottomPadding),
+                            ) {
+                                itemsIndexed(
+                                    items = uiState.localTracks,
+                                    key = { _, track -> track.id },
+                                ) { index, track ->
+                                    TrackRow(
+                                        track = track,
+                                        isLiked = track.id in uiState.likedTrackIds,
+                                        downloadState = DownloadState.NotDownloaded,
+                                        onClick = { viewModel.playTrackList(uiState.localTracks, index) },
+                                        onToggleLike = { viewModel.toggleLike(track) },
+                                        onDownloadClick = {},
+                                        onPlayNextClick = { viewModel.playNext(track) },
+                                        onAddToQueueClick = { viewModel.addToQueue(track) },
+                                        onAddToPlaylistClick = { playlistTargetTracks = listOf(track) },
+                                    )
+                                }
                             }
                         }
                     }
@@ -755,20 +784,20 @@ private fun CreatePlaylistDialog(
 
     AlertDialog(
         onDismissRequest = onDismiss,
-        title = { Text("Create Playlist") },
+        title = { Text("Buat Playlist") },
         text = {
             Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
                 OutlinedTextField(
                     value = name,
                     onValueChange = { name = it },
-                    label = { Text("Playlist name") },
+                    label = { Text("Nama playlist") },
                     singleLine = true,
                     modifier = Modifier.fillMaxWidth(),
                 )
                 OutlinedTextField(
                     value = description,
                     onValueChange = { description = it },
-                    label = { Text("Description (optional)") },
+                    label = { Text("Deskripsi (opsional)") },
                     maxLines = 2,
                     modifier = Modifier.fillMaxWidth(),
                 )
@@ -779,12 +808,12 @@ private fun CreatePlaylistDialog(
                 onClick = { onConfirm(name, description) },
                 enabled = name.trim().isNotEmpty(),
             ) {
-                Text("Create")
+                Text("Buat")
             }
         },
         dismissButton = {
             TextButton(onClick = onDismiss) {
-                Text("Cancel")
+                Text("Batal")
             }
         },
     )

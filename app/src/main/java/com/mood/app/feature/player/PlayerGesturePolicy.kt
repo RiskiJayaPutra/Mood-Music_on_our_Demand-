@@ -19,15 +19,25 @@ data class DoubleTapSeekDecision(
     val targetPositionMs: Long,
 )
 
+enum class PagerSeekAction {
+    NO_OP,
+    NEXT,
+    PREVIOUS,
+    JUMP,
+}
+
 /**
- * Pure gesture decision math for Now Playing artwork swipes, double-tap seek zones,
- * and MiniPlayer swipe-to-dismiss thresholds.
+ * Pure gesture decision math for Now Playing artwork pager/swipes, double-tap seek zones,
+ * pull-down-to-collapse, and MiniPlayer swipe interactions.
  */
 object PlayerGesturePolicy {
 
     const val DEFAULT_SEEK_STEP_MS = 10_000L
     const val MINI_PLAYER_DISMISS_FRACTION = 0.35f
     const val MINI_PLAYER_REVEAL_FRACTION = 0.16f
+    const val MINI_PLAYER_SKIP_FRACTION = 0.22f
+    const val MINI_PLAYER_SKIP_REVEAL_FRACTION = 0.10f
+    const val PULL_DOWN_COLLAPSE_THRESHOLD_PX = 160f
 
     fun evaluateArtworkSwipe(
         totalDragPx: Float,
@@ -40,6 +50,46 @@ object PlayerGesturePolicy {
             else -> SwipeTrackAction.NONE
         }
     }
+
+    /**
+     * Resolves a settled [HorizontalPager] page against the active player [currentIndex]
+     * without triggering redundant seeks when the pager was synced programmatically.
+     */
+    fun computePagerSeekAction(
+        settledPage: Int,
+        currentIndex: Int,
+    ): PagerSeekAction = when {
+        settledPage < 0 || currentIndex < 0 -> PagerSeekAction.NO_OP
+        settledPage == currentIndex -> PagerSeekAction.NO_OP
+        settledPage == currentIndex + 1 -> PagerSeekAction.NEXT
+        settledPage == currentIndex - 1 -> PagerSeekAction.PREVIOUS
+        else -> PagerSeekAction.JUMP
+    }
+
+    /**
+     * Horizontal swipe on MiniPlayer skips track: swipe left -> [SwipeTrackAction.NEXT],
+     * swipe right -> [SwipeTrackAction.PREVIOUS].
+     */
+    fun evaluateMiniPlayerSwipe(
+        offsetX: Float,
+        containerWidthPx: Float,
+    ): SwipeTrackAction {
+        if (containerWidthPx <= 0f) return SwipeTrackAction.NONE
+        val threshold = containerWidthPx * MINI_PLAYER_SKIP_FRACTION
+        return when {
+            offsetX <= -threshold -> SwipeTrackAction.NEXT
+            offsetX >= threshold -> SwipeTrackAction.PREVIOUS
+            else -> SwipeTrackAction.NONE
+        }
+    }
+
+    /**
+     * Pull-down gesture on Now Playing collapses the sheet when dragged past [thresholdPx].
+     */
+    fun evaluatePullDownCollapse(
+        offsetY: Float,
+        thresholdPx: Float = PULL_DOWN_COLLAPSE_THRESHOLD_PX,
+    ): Boolean = thresholdPx > 0f && offsetY >= thresholdPx
 
     /**
      * Left 44% of artwork seeks backward by [stepMs], right 44% seeks forward by [stepMs],

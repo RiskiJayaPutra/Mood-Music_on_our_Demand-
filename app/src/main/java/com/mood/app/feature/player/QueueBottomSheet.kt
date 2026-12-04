@@ -6,16 +6,11 @@ import androidx.compose.foundation.clickable
 import androidx.compose.foundation.gestures.animateScrollBy
 import androidx.compose.foundation.gestures.detectDragGesturesAfterLongPress
 import androidx.compose.foundation.layout.Arrangement
-import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
-import androidx.compose.foundation.layout.WindowInsets
-import androidx.compose.foundation.layout.asPaddingValues
 import androidx.compose.foundation.layout.fillMaxWidth
-import androidx.compose.foundation.layout.height
-import androidx.compose.foundation.layout.navigationBars
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
@@ -29,16 +24,11 @@ import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.rounded.Close
 import androidx.compose.material.icons.rounded.DragHandle
 import androidx.compose.material.icons.rounded.GraphicEq
-import androidx.compose.material3.Card
-import androidx.compose.material3.CardDefaults
-import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
-import androidx.compose.material3.ModalBottomSheet
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
-import androidx.compose.material3.rememberModalBottomSheetState
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
@@ -54,12 +44,16 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.graphicsLayer
+import androidx.compose.ui.hapticfeedback.HapticFeedbackType
 import androidx.compose.ui.input.pointer.pointerInput
+import androidx.compose.ui.platform.LocalHapticFeedback
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.zIndex
 import com.mood.app.domain.model.Track
+import com.mood.app.ui.components.EndOfModalBottomSheet
 import com.mood.app.ui.components.MoodConfirmDialog
+import com.mood.app.ui.components.MoodModalBottomSheet
 import com.mood.app.ui.components.TrackArtwork
 import com.mood.app.ui.components.formatDuration
 import com.mood.app.ui.theme.MoodColors
@@ -76,7 +70,6 @@ private data class QueueUiEntry(
  * Modal bottom sheet displaying the active playback queue with current track highlighting,
  * tap-to-jump playback, long-press drag-to-reorder, and per-item removal.
  */
-@OptIn(ExperimentalMaterial3Api::class)
 @Composable
 fun QueueBottomSheet(
     queue: List<Track>,
@@ -89,9 +82,9 @@ fun QueueBottomSheet(
     onClearQueue: (() -> Unit)? = null,
     onDismiss: () -> Unit,
 ) {
-    val sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true)
     val scope = rememberCoroutineScope()
     val listState = rememberLazyListState()
+    val haptic = LocalHapticFeedback.current
     var showConfirmClearQueue by remember { mutableStateOf(false) }
 
     val uiEntries = remember { mutableStateListOf<QueueUiEntry>() }
@@ -106,6 +99,7 @@ fun QueueBottomSheet(
                 if (from in uiEntries.indices && to in uiEntries.indices && from != to) {
                     val moved = uiEntries.removeAt(from)
                     uiEntries.add(to, moved)
+                    haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
                 }
             },
             onCommitMove = { startIndex, endIndex ->
@@ -125,156 +119,126 @@ fun QueueBottomSheet(
         }
     }
 
-    val hideThen: (() -> Unit) -> Unit = { action ->
-        scope.launch {
-            sheetState.hide()
-            onDismiss()
-            action()
-        }
-    }
+    var sheetHideThen: (((() -> Unit)) -> Unit)? = null
 
-    ModalBottomSheet(
-        onDismissRequest = onDismiss,
-        sheetState = sheetState,
-        containerColor = Color.Transparent,
-        contentColor = Color.Transparent,
-        dragHandle = null,
-        scrimColor = Color.Black.copy(alpha = 0.55f),
-        contentWindowInsets = { WindowInsets(0, 0, 0, 0) },
-    ) {
-        Card(
-            modifier = Modifier.fillMaxWidth(),
-            shape = RoundedCornerShape(topStart = 20.dp, topEnd = 20.dp),
-            colors = CardDefaults.cardColors(
-                containerColor = MoodColors.ElevatedSurface,
-                contentColor = MoodColors.TextPrimary,
-            ),
+    MoodModalBottomSheet(
+        onDismiss = onDismiss,
+        scrollable = false,
+    ) { hideThen ->
+        sheetHideThen = hideThen
+        Row(
+            modifier = Modifier
+                .fillMaxWidth()
+                .padding(start = 20.dp, end = 8.dp, top = 8.dp, bottom = 8.dp),
+            verticalAlignment = Alignment.CenterVertically,
         ) {
-            Column(modifier = Modifier.fillMaxWidth()) {
-                Spacer(modifier = Modifier.height(10.dp))
-                Card(
-                    modifier = Modifier
-                        .width(48.dp)
-                        .height(4.dp)
-                        .align(Alignment.CenterHorizontally),
-                    shape = RoundedCornerShape(50),
-                    colors = CardDefaults.cardColors(containerColor = MoodColors.OutlineSubtle),
-                ) {}
+            Column(modifier = Modifier.weight(1f)) {
+                Text(
+                    text = "Antrean Berikutnya",
+                    style = MaterialTheme.typography.titleLarge,
+                    color = MoodColors.TextPrimary,
+                )
+                Text(
+                    text = "${queue.size} lagu di antrean • Tahan untuk urutkan",
+                    style = MaterialTheme.typography.bodyMedium,
+                    color = MoodColors.TextSecondary,
+                )
+            }
 
-                Row(
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .padding(start = 20.dp, end = 8.dp, top = 12.dp, bottom = 8.dp),
-                    verticalAlignment = Alignment.CenterVertically,
-                ) {
-                    Column(modifier = Modifier.weight(1f)) {
-                        Text(
-                            text = "Up Next",
-                            style = MaterialTheme.typography.titleLarge,
-                            color = MoodColors.TextPrimary,
-                        )
-                        Text(
-                            text = "${queue.size} tracks in queue • Tahan untuk urutkan",
-                            style = MaterialTheme.typography.bodyMedium,
-                            color = MoodColors.TextSecondary,
-                        )
-                    }
-
-                    if (onClearQueue != null && uiEntries.isNotEmpty()) {
-                        TextButton(onClick = { showConfirmClearQueue = true }) {
-                            Text(
-                                text = "Bersihkan",
-                                color = MaterialTheme.colorScheme.error,
-                            )
-                        }
-                    }
-
-                    IconButton(onClick = { hideThen {} }) {
-                        Icon(
-                            imageVector = Icons.Rounded.Close,
-                            contentDescription = "Close queue",
-                            tint = MoodColors.TextSecondary,
-                        )
-                    }
-                }
-
-                if (uiEntries.isEmpty()) {
+            if (onClearQueue != null && uiEntries.isNotEmpty()) {
+                TextButton(onClick = { showConfirmClearQueue = true }) {
                     Text(
-                        text = "Your playback queue is empty.",
-                        style = MaterialTheme.typography.bodyMedium,
-                        color = MoodColors.TextSecondary,
-                        modifier = Modifier.padding(horizontal = 20.dp, vertical = 24.dp),
+                        text = "Bersihkan",
+                        color = MaterialTheme.colorScheme.error,
                     )
-                    QueueBottomInsetSpacer()
-                } else {
-                    LazyColumn(
-                        state = listState,
-                        contentPadding = PaddingValues(horizontal = 12.dp, vertical = 4.dp),
-                        verticalArrangement = Arrangement.spacedBy(4.dp),
-                        modifier = Modifier.pointerInput(dragDropState) {
-                            detectDragGesturesAfterLongPress(
-                                onDragStart = { offset ->
-                                    dragDropState.onDragStart(offset.y)
-                                },
-                                onDrag = { change, dragAmount ->
-                                    change.consume()
-                                    dragDropState.onDrag(dragAmount.y)
-                                    if (overscrollJob?.isActive != true) {
-                                        dragDropState.checkForOverScroll()
-                                            .takeIf { it != 0f }
-                                            ?.let { delta ->
-                                                overscrollJob = scope.launch {
-                                                    listState.animateScrollBy(delta * 1.3f, tween(150))
-                                                }
-                                            }
-                                            ?: run { overscrollJob?.cancel() }
-                                    }
-                                },
-                                onDragEnd = {
-                                    overscrollJob?.cancel()
-                                    dragDropState.onDragInterrupted(end = true)
-                                },
-                                onDragCancel = {
-                                    overscrollJob?.cancel()
-                                    dragDropState.onDragInterrupted(end = false)
-                                },
-                            )
+                }
+            }
+
+            IconButton(onClick = { hideThen {} }) {
+                Icon(
+                    imageVector = Icons.Rounded.Close,
+                    contentDescription = "Tutup antrean",
+                    tint = MoodColors.TextSecondary,
+                )
+            }
+        }
+
+        if (uiEntries.isEmpty()) {
+            Text(
+                text = "Antrean pemutaran masih kosong.",
+                style = MaterialTheme.typography.bodyMedium,
+                color = MoodColors.TextSecondary,
+                modifier = Modifier.padding(horizontal = 20.dp, vertical = 24.dp),
+            )
+            EndOfModalBottomSheet()
+        } else {
+            LazyColumn(
+                state = listState,
+                contentPadding = PaddingValues(horizontal = 12.dp, vertical = 4.dp),
+                verticalArrangement = Arrangement.spacedBy(4.dp),
+                modifier = Modifier.pointerInput(dragDropState) {
+                    detectDragGesturesAfterLongPress(
+                        onDragStart = { offset ->
+                            haptic.performHapticFeedback(HapticFeedbackType.LongPress)
+                            dragDropState.onDragStart(offset.y)
                         },
-                    ) {
-                        itemsIndexed(
-                            items = uiEntries,
-                            key = { _, entry -> entry.stableKey },
-                        ) { index, entry ->
-                            val isDragging = index == dragDropState.currentIndexOfDraggedItem
-                            val isSettling = index == dragDropState.previouslyDraggedIndex
-                            val isCurrent = index == currentIndex
-                            val rowModifier = when {
-                                isDragging -> Modifier
-                                    .zIndex(1f)
-                                    .graphicsLayer {
-                                        translationY = dragDropState.draggingItemOffset
+                        onDrag = { change, dragAmount ->
+                            change.consume()
+                            dragDropState.onDrag(dragAmount.y)
+                            if (overscrollJob?.isActive != true) {
+                                dragDropState.checkForOverScroll()
+                                    .takeIf { it != 0f }
+                                    ?.let { delta ->
+                                        overscrollJob = scope.launch {
+                                            listState.animateScrollBy(delta * 1.3f, tween(150))
+                                        }
                                     }
-                                isSettling -> Modifier
-                                    .zIndex(0.5f)
-                                    .graphicsLayer {
-                                        translationY = dragDropState.settlingOffset.value
-                                    }
-                                else -> Modifier.animateItem(fadeInSpec = null, fadeOutSpec = null)
+                                    ?: run { overscrollJob?.cancel() }
                             }
-                            QueueTrackRow(
-                                track = entry.track,
-                                isCurrent = isCurrent,
-                                isPlaying = isPlaying,
-                                accentColor = accentColor,
-                                onClick = { hideThen { onSelectIndex(index) } },
-                                onRemoveClick = { onRemoveIndex(index) },
-                                modifier = rowModifier,
-                            )
-                        }
-                        item(key = "queue-bottom-inset") {
-                            QueueBottomInsetSpacer()
-                        }
+                        },
+                        onDragEnd = {
+                            overscrollJob?.cancel()
+                            dragDropState.onDragInterrupted(end = true)
+                        },
+                        onDragCancel = {
+                            overscrollJob?.cancel()
+                            dragDropState.onDragInterrupted(end = false)
+                        },
+                    )
+                },
+            ) {
+                itemsIndexed(
+                    items = uiEntries,
+                    key = { _, entry -> entry.stableKey },
+                ) { index, entry ->
+                    val isDragging = index == dragDropState.currentIndexOfDraggedItem
+                    val isSettling = index == dragDropState.previouslyDraggedIndex
+                    val isCurrent = index == currentIndex
+                    val rowModifier = when {
+                        isDragging -> Modifier
+                            .zIndex(1f)
+                            .graphicsLayer {
+                                translationY = dragDropState.draggingItemOffset
+                            }
+                        isSettling -> Modifier
+                            .zIndex(0.5f)
+                            .graphicsLayer {
+                                translationY = dragDropState.settlingOffset.value
+                            }
+                        else -> Modifier.animateItem(fadeInSpec = null, fadeOutSpec = null)
                     }
+                    QueueTrackRow(
+                        track = entry.track,
+                        isCurrent = isCurrent,
+                        isPlaying = isPlaying,
+                        accentColor = accentColor,
+                        onClick = { hideThen { onSelectIndex(index) } },
+                        onRemoveClick = { onRemoveIndex(index) },
+                        modifier = rowModifier,
+                    )
+                }
+                item(key = "queue-bottom-inset") {
+                    EndOfModalBottomSheet()
                 }
             }
         }
@@ -288,7 +252,10 @@ fun QueueBottomSheet(
             isDestructive = true,
             onConfirm = {
                 showConfirmClearQueue = false
-                hideThen { onClearQueue() }
+                sheetHideThen?.invoke { onClearQueue() } ?: run {
+                    onClearQueue()
+                    onDismiss()
+                }
             },
             onDismiss = { showConfirmClearQueue = false },
         )
@@ -436,7 +403,7 @@ private fun QueueTrackRow(
     ) {
         Icon(
             imageVector = Icons.Rounded.DragHandle,
-            contentDescription = "Reorder ${track.title}",
+            contentDescription = "Urutkan ${track.title}",
             tint = MoodColors.TextSecondary.copy(alpha = 0.7f),
             modifier = Modifier
                 .padding(end = 6.dp)
@@ -475,7 +442,7 @@ private fun QueueTrackRow(
         if (isCurrent) {
             Icon(
                 imageVector = Icons.Rounded.GraphicEq,
-                contentDescription = if (isPlaying) "Currently playing" else "Current track",
+                contentDescription = if (isPlaying) "Sedang diputar" else "Lagu aktif",
                 tint = accentColor,
                 modifier = Modifier
                     .padding(horizontal = 4.dp)
@@ -485,23 +452,14 @@ private fun QueueTrackRow(
 
         IconButton(
             onClick = onRemoveClick,
-            modifier = Modifier.size(34.dp),
+            modifier = Modifier.size(48.dp),
         ) {
             Icon(
                 imageVector = Icons.Rounded.Close,
-                contentDescription = "Remove ${track.title} from queue",
+                contentDescription = "Hapus ${track.title} dari antrean",
                 tint = MoodColors.TextSecondary,
-                modifier = Modifier.size(18.dp),
+                modifier = Modifier.size(20.dp),
             )
         }
     }
-}
-
-@Composable
-private fun QueueBottomInsetSpacer() {
-    Box(
-        modifier = Modifier
-            .fillMaxWidth()
-            .height(WindowInsets.navigationBars.asPaddingValues().calculateBottomPadding() + 16.dp),
-    )
 }

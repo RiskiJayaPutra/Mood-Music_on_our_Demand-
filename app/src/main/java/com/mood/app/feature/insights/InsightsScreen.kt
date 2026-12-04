@@ -1,5 +1,7 @@
 package com.mood.app.feature.insights
 
+import androidx.compose.foundation.BorderStroke
+import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
@@ -41,6 +43,7 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.toArgb
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.text.font.FontWeight
@@ -87,7 +90,7 @@ fun InsightsScreen(
                 IconButton(onClick = onBack) {
                     Icon(
                         imageVector = Icons.AutoMirrored.Rounded.ArrowBack,
-                        contentDescription = "Back",
+                        contentDescription = "Kembali",
                     )
                 }
             },
@@ -238,7 +241,8 @@ fun InsightsScreen(
                                 )
                                 TrackArtwork(
                                     artworkUrl = affinity.track.artworkUrl,
-                                    contentDescription = affinity.track.title,
+                                    contentDescription = "Sampul ${affinity.track.title}",
+                                    fallbackTitle = affinity.track.title,
                                     sizeDp = 48,
                                     cornerDp = 8,
                                 )
@@ -261,7 +265,7 @@ fun InsightsScreen(
                                 }
                                 Icon(
                                     imageVector = Icons.Rounded.PlayArrow,
-                                    contentDescription = "Play ${affinity.track.title}",
+                                    contentDescription = "Putar ${affinity.track.title}",
                                     tint = MaterialTheme.colorScheme.primary,
                                 )
                             }
@@ -317,13 +321,27 @@ private fun InsightsSummaryCard(
     displayName: String?,
     insights: ListeningInsights,
 ) {
+    val accent = MaterialTheme.colorScheme.primary
+    val surfaceColor = MaterialTheme.colorScheme.surface
+    val heroGradient = remember(accent, surfaceColor) {
+        Brush.verticalGradient(
+            colors = listOf(
+                accent.copy(alpha = 0.24f),
+                surfaceColor,
+            ),
+        )
+    }
     Surface(
         shape = RoundedCornerShape(20.dp),
-        color = MaterialTheme.colorScheme.primaryContainer.copy(alpha = 0.25f),
+        color = surfaceColor,
+        border = BorderStroke(1.dp, accent.copy(alpha = 0.34f)),
         modifier = Modifier.fillMaxWidth(),
     ) {
         Column(
-            modifier = Modifier.padding(20.dp),
+            modifier = Modifier
+                .fillMaxWidth()
+                .background(heroGradient)
+                .padding(20.dp),
             verticalArrangement = Arrangement.spacedBy(12.dp),
         ) {
             Row(verticalAlignment = Alignment.CenterVertically) {

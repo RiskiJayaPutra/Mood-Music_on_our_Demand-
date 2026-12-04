@@ -773,7 +773,7 @@ class SearchViewModel @Inject constructor(
     fun downloadOrRemove(track: Track) {
         val user = authRepository.currentUser.value
         if (user == null) {
-            _events.trySend("Please sign in to manage downloads.")
+            _events.trySend("Silakan masuk terlebih dahulu untuk mengelola unduhan.")
             return
         }
         val state = _uiState.value.downloadStates[track.id] ?: DownloadState.NotDownloaded
@@ -784,7 +784,7 @@ class SearchViewModel @Inject constructor(
                 is DownloadState.Downloading,
                 -> {
                     downloadRepository.removeDownload(user.uid, track.id).fold(
-                        onSuccess = { _events.trySend("Removed offline download") },
+                        onSuccess = { _events.trySend("Unduhan offline dihapus") },
                         onFailure = { _events.trySend(it.toReadableMessage()) },
                     )
                 }
@@ -792,7 +792,7 @@ class SearchViewModel @Inject constructor(
                 is DownloadState.Failed,
                 -> {
                     downloadTrackUseCase(track).fold(
-                        onSuccess = { _events.trySend("Downloading ${track.title}") },
+                        onSuccess = { _events.trySend("Mengunduh ${track.title}") },
                         onFailure = { _events.trySend(it.toReadableMessage()) },
                     )
                 }
@@ -803,12 +803,12 @@ class SearchViewModel @Inject constructor(
     fun addToPlaylist(playlistId: String, track: Track) {
         val user = authRepository.currentUser.value
         if (user == null) {
-            _events.trySend("Please sign in to edit playlists.")
+            _events.trySend("Silakan masuk terlebih dahulu untuk mengedit playlist.")
             return
         }
         viewModelScope.launch {
             libraryRepository.addTrackToPlaylist(user.uid, playlistId, track).fold(
-                onSuccess = { _events.trySend("Added \"${track.title}\" to playlist") },
+                onSuccess = { _events.trySend("\"${track.title}\" ditambahkan ke playlist") },
                 onFailure = { _events.trySend(it.toReadableMessage()) },
             )
         }

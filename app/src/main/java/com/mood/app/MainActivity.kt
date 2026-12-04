@@ -325,6 +325,7 @@ private fun AuthGate(
                             },
                             onTogglePlayPause = playerViewModel::togglePlayPause,
                             onSkipNext = playerViewModel::skipNext,
+                            onSkipPrevious = playerViewModel::skipPrevious,
                             onDismiss = playerViewModel::dismissMiniPlayer,
                         )
                     }

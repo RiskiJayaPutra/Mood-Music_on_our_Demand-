@@ -5,10 +5,8 @@ import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
-import androidx.compose.foundation.layout.WindowInsets
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
-import androidx.compose.foundation.layout.navigationBarsPadding
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.lazy.LazyColumn
@@ -17,14 +15,10 @@ import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.rounded.PlaylistAdd
 import androidx.compose.material.icons.rounded.Add
-import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
-import androidx.compose.material3.ModalBottomSheet
 import androidx.compose.material3.Text
-import androidx.compose.material3.rememberModalBottomSheetState
 import androidx.compose.runtime.Composable
-import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
@@ -32,10 +26,8 @@ import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import com.mood.app.domain.model.Playlist
 import com.mood.app.domain.model.Track
-import kotlinx.coroutines.launch
 
 /** Bottom sheet allowing the user to add [track] to one of their playlists. */
-@OptIn(ExperimentalMaterial3Api::class)
 @Composable
 fun AddToPlaylistSheet(
     track: Track,
@@ -44,33 +36,17 @@ fun AddToPlaylistSheet(
     onCreateNewPlaylistClick: (() -> Unit)? = null,
     onDismiss: () -> Unit,
 ) {
-    val sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true)
-    val scope = rememberCoroutineScope()
-
-    val dismissWithAnimation: (() -> Unit) -> Unit = { afterHide ->
-        scope.launch {
-            sheetState.hide()
-            afterHide()
-            onDismiss()
-        }
-    }
-
-    ModalBottomSheet(
-        onDismissRequest = onDismiss,
-        sheetState = sheetState,
-        containerColor = MaterialTheme.colorScheme.surface,
-        contentColor = MaterialTheme.colorScheme.onSurface,
-        contentWindowInsets = { WindowInsets(0) },
-    ) {
+    MoodModalBottomSheet(
+        onDismiss = onDismiss,
+        scrollable = false,
+    ) { hideThen ->
         Column(
             modifier = Modifier
                 .fillMaxWidth()
-                .navigationBarsPadding()
-                .padding(horizontal = 16.dp)
-                .padding(bottom = 20.dp),
+                .padding(horizontal = 16.dp),
         ) {
             Text(
-                text = "Add to playlist",
+                text = "Tambahkan ke Playlist",
                 style = MaterialTheme.typography.titleLarge,
                 color = MaterialTheme.colorScheme.onSurface,
             )
@@ -82,7 +58,7 @@ fun AddToPlaylistSheet(
                 overflow = TextOverflow.Ellipsis,
             )
 
-            Spacer(modifier = Modifier.height(16.dp))
+            Spacer(modifier = Modifier.height(14.dp))
 
             if (onCreateNewPlaylistClick != null) {
                 Row(
@@ -90,7 +66,7 @@ fun AddToPlaylistSheet(
                         .fillMaxWidth()
                         .clip(RoundedCornerShape(12.dp))
                         .clickable {
-                            dismissWithAnimation(onCreateNewPlaylistClick)
+                            hideThen(onCreateNewPlaylistClick)
                         }
                         .padding(horizontal = 12.dp, vertical = 14.dp),
                     verticalAlignment = Alignment.CenterVertically,
@@ -102,7 +78,7 @@ fun AddToPlaylistSheet(
                     )
                     Spacer(modifier = Modifier.width(12.dp))
                     Text(
-                        text = "Create new playlist",
+                        text = "Buat playlist baru",
                         style = MaterialTheme.typography.titleMedium,
                         color = MaterialTheme.colorScheme.primary,
                     )
@@ -111,11 +87,12 @@ fun AddToPlaylistSheet(
 
             if (playlists.isEmpty()) {
                 Text(
-                    text = "No playlists yet. Create one in Library to organize tracks.",
+                    text = "Belum ada playlist. Buat di tab Koleksi untuk merapikan lagumu.",
                     style = MaterialTheme.typography.bodyMedium,
                     color = MaterialTheme.colorScheme.onSurfaceVariant,
                     modifier = Modifier.padding(vertical = 12.dp),
                 )
+                EndOfModalBottomSheet()
             } else {
                 LazyColumn(
                     verticalArrangement = Arrangement.spacedBy(4.dp),
@@ -129,7 +106,7 @@ fun AddToPlaylistSheet(
                                 .fillMaxWidth()
                                 .clip(RoundedCornerShape(12.dp))
                                 .clickable {
-                                    dismissWithAnimation { onSelectPlaylist(playlist) }
+                                    hideThen { onSelectPlaylist(playlist) }
                                 }
                                 .padding(horizontal = 12.dp, vertical = 12.dp),
                             verticalAlignment = Alignment.CenterVertically,
@@ -148,12 +125,15 @@ fun AddToPlaylistSheet(
                                     overflow = TextOverflow.Ellipsis,
                                 )
                                 Text(
-                                    text = "${playlist.trackCount} tracks",
+                                    text = "${playlist.trackCount} lagu",
                                     style = MaterialTheme.typography.bodyMedium,
                                     color = MaterialTheme.colorScheme.onSurfaceVariant,
                                 )
                             }
                         }
+                    }
+                    item(key = "playlist-sheet-end-spacer") {
+                        EndOfModalBottomSheet()
                     }
                 }
             }

@@ -56,6 +56,13 @@ interface LibraryRepository {
         trackId: String,
     ): Result<Unit>
 
+    suspend fun reorderPlaylistTracks(
+        userId: String,
+        playlistId: String,
+        fromIndex: Int,
+        toIndex: Int,
+    ): Result<Unit> = Result.success(Unit)
+
     suspend fun recordHistory(userId: String, track: Track)
 
     fun observeTrackAffinities(userId: String): Flow<List<TrackAffinity>> = flowOf(emptyList())

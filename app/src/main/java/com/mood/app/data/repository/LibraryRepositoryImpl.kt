@@ -416,6 +416,42 @@ class LibraryRepositoryImpl @Inject constructor(
         )
     }
 
+    override suspend fun reorderPlaylistTracks(
+        userId: String,
+        playlistId: String,
+        fromIndex: Int,
+        toIndex: Int,
+    ): Result<Unit> = writeMutex.withLock {
+        val previous = libraryDao.observePlaylist(userId, playlistId).first()
+            ?: return@withLock Result.failure(
+                AppError.UnknownError(NoSuchElementException("Playlist $playlistId not found")),
+            )
+        val currentTracks = runCatching { previous.tracksJson.toTrackList(json) }.getOrDefault(emptyList())
+        if (fromIndex !in currentTracks.indices || toIndex !in currentTracks.indices || fromIndex == toIndex) {
+            return@withLock Result.success(Unit)
+        }
+        val reordered = currentTracks.toMutableList().apply {
+            val moved = removeAt(fromIndex)
+            add(toIndex, moved)
+        }
+        val now = System.currentTimeMillis()
+        val updated = previous.copy(
+            tracksJson = reordered.toSnapshotJson(json),
+            updatedAt = now,
+        )
+        executeLockedWithRollback(
+            writeOptimistic = {
+                libraryDao.upsertPlaylist(updated)
+            },
+            remoteCall = {
+                remoteDataSource.upsertPlaylist(userId, updated.toDomain().withoutLocalDeviceTracks(), now)
+            },
+            rollback = {
+                libraryDao.upsertPlaylist(previous)
+            },
+        )
+    }
+
     override suspend fun recordHistory(userId: String, track: Track) {
         libraryDao.upsertHistory(
             HistoryEntity(

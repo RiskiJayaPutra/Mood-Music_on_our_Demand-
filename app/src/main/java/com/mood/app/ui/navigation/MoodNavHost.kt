@@ -10,7 +10,11 @@ import androidx.compose.foundation.layout.consumeWindowInsets
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.material3.SnackbarHostState
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
+import androidx.compose.runtime.setValue
 import androidx.compose.ui.Modifier
 import androidx.hilt.navigation.compose.hiltViewModel
 import androidx.navigation.NavGraph.Companion.findStartDestination
@@ -22,6 +26,7 @@ import com.mood.app.domain.model.MoodCategory
 import com.mood.app.feature.home.HomeScreen
 import com.mood.app.feature.insights.InsightsScreen
 import com.mood.app.feature.library.LibraryScreen
+import com.mood.app.feature.library.LibraryTab
 import com.mood.app.feature.library.PlaylistDetailScreen
 import com.mood.app.feature.player.NowPlayingScreen
 import com.mood.app.feature.search.SearchScreen
@@ -39,6 +44,7 @@ fun MoodNavHost(
     nowPlayingContent: (@Composable (contentPadding: PaddingValues, onBack: () -> Unit) -> Unit)? = null,
 ) {
     val scope = rememberCoroutineScope()
+    var pendingLibraryTab by remember { mutableStateOf<LibraryTab?>(null) }
     val showSnackbar: (String) -> Unit = { message ->
         scope.launch {
             snackbarHostState.currentSnackbarData?.dismiss()
@@ -100,6 +106,8 @@ fun MoodNavHost(
         composable<MoodRoute.Library> {
             LibraryScreen(
                 contentPadding = innerPadding,
+                requestedTab = pendingLibraryTab,
+                onConsumeRequestedTab = { pendingLibraryTab = null },
                 onPlaylistClick = { playlistId, source ->
                     navController.navigate(
                         MoodRoute.PlaylistDetail(
@@ -139,6 +147,11 @@ fun MoodNavHost(
             SettingsScreen(
                 contentPadding = innerPadding,
                 onBack = { navController.popBackStack() },
+                onOpenOfflineLibrary = {
+                    pendingLibraryTab = LibraryTab.DOWNLOADS
+                    navController.popBackStack()
+                    navController.navigateToBottomTab(MoodRoute.Library)
+                },
                 onShowMessage = showSnackbar,
             )
         }
