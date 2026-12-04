@@ -221,11 +221,9 @@ class HomeViewModel @Inject constructor(
         if (isCacheFresh) return
 
         personalRecJob?.cancel()
-        lastPersonalSeedSignature = seedSignature
-        lastPersonalFetchAtMs = now
 
         val subtitle = when {
-            seeds.size >= 2 -> "Inspired by ${seeds[0].artistName} & ${seeds[1].artistName}"
+            seeds.size >= 2 -> "Terinspirasi dari ${seeds[0].artistName} & ${seeds[1].artistName}"
             else -> "Mirip dengan ${seeds.first().title}"
         }
 
@@ -252,13 +250,22 @@ class HomeViewModel @Inject constructor(
                 limit = PERSONAL_REC_LIMIT,
             )
 
+            if (recommended.isNotEmpty()) {
+                lastPersonalSeedSignature = seedSignature
+                lastPersonalFetchAtMs = System.currentTimeMillis()
+            }
+
             _uiState.update { state ->
-                val resolvedTracks = if (recommended.isNotEmpty()) recommended else state.recommendedTracks
-                state.copy(
-                    recommendedTracks = resolvedTracks,
-                    recommendedSubtitle = if (resolvedTracks.isNotEmpty()) subtitle else null,
-                    isLoadingRecommendations = false,
-                )
+                if (recommended.isNotEmpty()) {
+                    state.copy(
+                        recommendedTracks = recommended,
+                        recommendedSubtitle = subtitle,
+                        isLoadingRecommendations = false,
+                    )
+                } else {
+                    // Keep prior cached tracks & subtitle untouched instead of mislabeling them.
+                    state.copy(isLoadingRecommendations = false)
+                }
             }
         }
     }
@@ -520,21 +527,21 @@ class HomeViewModel @Inject constructor(
         viewModelScope.launch {
             _uiState.update { it.copy(isMixingMood = true) }
             try {
-                val (primaryTracks, secondaryTracks) = coroutineScope {
+                val (primaryResult, secondaryResult) = coroutineScope {
                     val primaryDeferred = async {
                         getTracksByMoodUseCase(spec.primaryMood, page = 0, pageSize = PAGE_SIZE)
-                            .getOrDefault(emptyList())
                     }
                     val secondaryDeferred = async {
                         if (spec.secondaryMood == spec.primaryMood) {
-                            emptyList()
+                            Result.success(emptyList())
                         } else {
                             getTracksByMoodUseCase(spec.secondaryMood, page = 0, pageSize = PAGE_SIZE)
-                                .getOrDefault(emptyList())
                         }
                     }
                     primaryDeferred.await() to secondaryDeferred.await()
                 }
+                val primaryTracks = primaryResult.getOrDefault(emptyList())
+                val secondaryTracks = secondaryResult.getOrDefault(emptyList())
                 val affinities = latestPersonalInputs?.affinities.orEmpty()
                 val mixed = MoodMixerEngine.blendTracks(
                     primaryCandidates = primaryTracks,
@@ -547,7 +554,14 @@ class HomeViewModel @Inject constructor(
                     _events.trySend("Gagal meracik mix untuk ${spec.displayTitle()}")
                 } else {
                     playerRepository.playQueue(tracks = mixed, startIndex = 0)
-                    _events.trySend("Memutar ${spec.displayTitle()} (${mixed.size} lagu)")
+                    val partialNotice = when {
+                        spec.secondaryMood != spec.primaryMood && primaryResult.isFailure && secondaryTracks.isNotEmpty() ->
+                            "Mood ${spec.primaryMood.label} gagal dimuat — memutar dari ${spec.secondaryMood.label} (${mixed.size} lagu)"
+                        spec.secondaryMood != spec.primaryMood && secondaryResult.isFailure && primaryTracks.isNotEmpty() ->
+                            "Mood ${spec.secondaryMood.label} gagal dimuat — memutar dari ${spec.primaryMood.label} (${mixed.size} lagu)"
+                        else -> "Memutar ${spec.displayTitle()} (${mixed.size} lagu)"
+                    }
+                    _events.trySend(partialNotice)
                 }
             } finally {
                 _uiState.update { it.copy(isMixingMood = false) }

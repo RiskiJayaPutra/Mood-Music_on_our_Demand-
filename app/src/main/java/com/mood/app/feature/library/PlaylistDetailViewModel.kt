@@ -20,6 +20,7 @@ import com.mood.app.ui.components.toReadableMessage
 import dagger.hilt.android.lifecycle.HiltViewModel
 import javax.inject.Inject
 import kotlinx.coroutines.ExperimentalCoroutinesApi
+import kotlinx.coroutines.Job
 import kotlinx.coroutines.channels.Channel
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.MutableStateFlow
@@ -91,6 +92,8 @@ class PlaylistDetailViewModel @Inject constructor(
 
     private val _events = Channel<String>(Channel.BUFFERED)
     val events: Flow<String> = _events.receiveAsFlow()
+    private var loadJob: Job? = null
+    private var hasLoadedPlaylistOnce: Boolean = false
     private var isDeletingPlaylist: Boolean = false
 
     init {
@@ -130,87 +133,93 @@ class PlaylistDetailViewModel @Inject constructor(
     }
 
     private fun loadPlaylist() {
-        when (source) {
+        loadJob?.cancel()
+        loadJob = when (source) {
             PlaylistSource.REMOTE_JAMENDO -> loadRemoteCuratedPlaylist()
             PlaylistSource.USER_LIBRARY -> observeUserLibraryPlaylist()
             PlaylistSource.SHARED_SNAPSHOT -> loadSharedPlaylistSnapshot()
         }
     }
 
-    private fun loadSharedPlaylistSnapshot() {
-        viewModelScope.launch {
-            _uiState.update { it.copy(isLoading = true, errorMessage = null) }
-            libraryRepository.fetchSharedPlaylist(playlistId).fold(
-                onSuccess = { playlist ->
-                    _uiState.update {
-                        it.copy(
-                            playlist = playlist,
-                            isLoading = false,
-                            errorMessage = if (playlist == null) "Playlist yang dibagikan tidak ditemukan." else null,
-                        )
-                    }
-                },
-                onFailure = { error ->
-                    _uiState.update {
-                        it.copy(
-                            isLoading = false,
-                            errorMessage = error.toReadableMessage(),
-                        )
-                    }
-                },
-            )
-        }
-    }
-
-    private fun loadRemoteCuratedPlaylist() {
-        viewModelScope.launch {
-            _uiState.update { it.copy(isLoading = true, errorMessage = null) }
-            musicRepository.getCuratedPlaylistDetail(playlistId).fold(
-                onSuccess = { playlist ->
-                    _uiState.update {
-                        it.copy(
-                            playlist = playlist,
-                            isLoading = false,
-                            errorMessage = null,
-                        )
-                    }
-                },
-                onFailure = { error ->
-                    _uiState.update {
-                        it.copy(
-                            isLoading = false,
-                            errorMessage = error.toReadableMessage(),
-                        )
-                    }
-                },
-            )
-        }
-    }
-
-    private fun observeUserLibraryPlaylist() {
-        authRepository.currentUser
-            .flatMapLatest { user ->
-                if (user == null) {
-                    flowOf(null)
-                } else {
-                    libraryRepository.observePlaylistDetail(user.uid, playlistId)
-                }
-            }
-            .onEach { playlist ->
+    private fun loadSharedPlaylistSnapshot(): Job = viewModelScope.launch {
+        _uiState.update { it.copy(isLoading = true, errorMessage = null) }
+        libraryRepository.fetchSharedPlaylist(playlistId).fold(
+            onSuccess = { playlist ->
                 _uiState.update {
                     it.copy(
                         playlist = playlist,
                         isLoading = false,
-                        errorMessage = if (playlist == null && !it.playlistDeleted && !isDeletingPlaylist) {
-                            "Playlist not found."
-                        } else {
-                            null
-                        },
+                        errorMessage = if (playlist == null) "Playlist yang dibagikan tidak ditemukan." else null,
                     )
                 }
-            }
-            .launchIn(viewModelScope)
+            },
+            onFailure = { error ->
+                _uiState.update {
+                    it.copy(
+                        isLoading = false,
+                        errorMessage = error.toReadableMessage(),
+                    )
+                }
+            },
+        )
     }
+
+    private fun loadRemoteCuratedPlaylist(): Job = viewModelScope.launch {
+        _uiState.update { it.copy(isLoading = true, errorMessage = null) }
+        musicRepository.getCuratedPlaylistDetail(playlistId).fold(
+            onSuccess = { playlist ->
+                _uiState.update {
+                    it.copy(
+                        playlist = playlist,
+                        isLoading = false,
+                        errorMessage = null,
+                    )
+                }
+            },
+            onFailure = { error ->
+                _uiState.update {
+                    it.copy(
+                        isLoading = false,
+                        errorMessage = error.toReadableMessage(),
+                    )
+                }
+            },
+        )
+    }
+
+    private fun observeUserLibraryPlaylist(): Job = authRepository.currentUser
+        .flatMapLatest { user ->
+            if (user == null) {
+                flowOf(null)
+            } else {
+                libraryRepository.observePlaylistDetail(user.uid, playlistId)
+            }
+        }
+        .onEach { playlist ->
+            if (playlist != null) {
+                hasLoadedPlaylistOnce = true
+            }
+            val deletedExternally = playlist == null &&
+                hasLoadedPlaylistOnce &&
+                !isDeletingPlaylist &&
+                !_uiState.value.playlistDeleted
+            if (deletedExternally) {
+                _events.trySend("Playlist telah dihapus")
+            }
+            _uiState.update {
+                it.copy(
+                    playlist = playlist,
+                    isLoading = false,
+                    playlistDeleted = it.playlistDeleted || deletedExternally,
+                    errorMessage = if (playlist == null && !it.playlistDeleted && !deletedExternally && !isDeletingPlaylist) {
+                        "Playlist tidak ditemukan."
+                    } else {
+                        null
+                    },
+                )
+            }
+        }
+        .launchIn(viewModelScope)
 
     fun playAll() {
         val tracks = _uiState.value.playlist?.tracks.orEmpty()
@@ -346,18 +355,12 @@ class PlaylistDetailViewModel @Inject constructor(
         if (tracks.isEmpty()) return
         viewModelScope.launch {
             val result = downloadTrackBatchUseCase(tracks, _uiState.value.downloadStates)
-            val message = when {
-                result.requiresSignIn -> "Silakan login untuk mengunduh lagu."
-                result.enqueuedCount > 0 -> "Mengunduh ${result.enqueuedCount} lagu terpilih"
-                result.alreadyDownloadedOrActiveCount > 0 -> "Lagu terpilih sudah tersimpan offline"
-                else -> "Lagu terpilih tidak dapat diunduh"
-            }
-            _events.trySend(message)
+            _events.trySend(result.formatSummaryMessage("lagu terpilih"))
         }
     }
 
     fun deletePlaylist() {
-        if (!isEditable) return
+        if (!isEditable || isDeletingPlaylist) return
         val user = authRepository.currentUser.value ?: return
         isDeletingPlaylist = true
         viewModelScope.launch {
@@ -416,15 +419,7 @@ class PlaylistDetailViewModel @Inject constructor(
             _uiState.update { it.copy(isDownloadingAll = true) }
             try {
                 val result = downloadTrackBatchUseCase(tracks, _uiState.value.downloadStates)
-                val message = when {
-                    result.requiresSignIn -> "Silakan login untuk mengunduh playlist."
-                    result.enqueuedCount > 0 -> "Mengunduh ${result.enqueuedCount} lagu dari playlist"
-                    result.alreadyDownloadedOrActiveCount > 0 && result.failedCount == 0 ->
-                        "Semua lagu sudah diunduh atau sedang diproses"
-                    result.failedCount > 0 -> "Sebagian unduhan gagal dijadwalkan"
-                    else -> "Tidak ada lagu yang bisa diunduh"
-                }
-                _events.trySend(message)
+                _events.trySend(result.formatSummaryMessage("lagu dari playlist"))
             } finally {
                 _uiState.update { it.copy(isDownloadingAll = false) }
             }

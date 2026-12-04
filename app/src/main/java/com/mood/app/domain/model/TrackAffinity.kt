@@ -10,4 +10,8 @@ data class TrackAffinity(
     val earlySkipCount: Int,
     val totalListenMs: Long,
     val lastPlayedAt: Long,
+    val morningListenMs: Long = 0L,
+    val afternoonListenMs: Long = 0L,
+    val eveningListenMs: Long = 0L,
+    val lateNightListenMs: Long = 0L,
 )

@@ -29,6 +29,35 @@ data class BatchDownloadResult(
     val ineligibleCount: Int,
     val failedCount: Int,
     val requiresSignIn: Boolean = false,
+    val localSkippedCount: Int = 0,
 ) {
     val totalEligiblePending: Int get() = enqueuedCount + failedCount
+
+    fun formatSummaryMessage(targetLabel: String = "lagu"): String {
+        if (requiresSignIn) return "Silakan login untuk mengunduh $targetLabel."
+        val notes = buildList {
+            if (localSkippedCount > 0) add("$localSkippedCount lokal dilewati")
+            if (alreadyDownloadedOrActiveCount > 0 && enqueuedCount > 0) {
+                add("$alreadyDownloadedOrActiveCount sudah offline")
+            }
+            if (ineligibleCount > 0) add("$ineligibleCount tak tersedia")
+            if (failedCount > 0) add("$failedCount gagal")
+        }
+        return when {
+            enqueuedCount > 0 && notes.isNotEmpty() ->
+                "Mengunduh $enqueuedCount $targetLabel (${notes.joinToString(", ")})"
+            enqueuedCount > 0 ->
+                "Mengunduh $enqueuedCount $targetLabel"
+            failedCount > 0 ->
+                "Sebagian unduhan gagal dijadwalkan ($failedCount gagal)"
+            localSkippedCount > 0 && alreadyDownloadedOrActiveCount == 0 && ineligibleCount == 0 ->
+                "Semua lagu terpilih sudah tersimpan lokal di perangkat"
+            alreadyDownloadedOrActiveCount > 0 && localSkippedCount > 0 ->
+                "Lagu sudah tersimpan offline ($localSkippedCount lokal dilewati)"
+            alreadyDownloadedOrActiveCount > 0 ->
+                "Semua lagu sudah tersimpan offline atau sedang diproses"
+            else ->
+                "Tidak ada lagu yang dapat diunduh"
+        }
+    }
 }

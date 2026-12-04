@@ -105,7 +105,7 @@ fun InsightsScreen(
                                     context = context,
                                     bitmap = bitmap,
                                     filePrefix = "mood_recap",
-                                    shareText = "MOOD Listening Recap: ${insights.totalListeningMinutes} menit · ${insights.totalTracksPlayed} lagu diputar!",
+                                    shareText = "MOOD Listening Recap: ${insights.formattedMinutesText()} · ${insights.totalTracksPlayed} lagu diputar!",
                                 )
                             }
                         },
@@ -273,7 +273,7 @@ private fun InsightsSummaryCard(
                 horizontalArrangement = Arrangement.SpaceBetween,
             ) {
                 InsightMetricColumn(
-                    value = "${insights.totalListeningMinutes}",
+                    value = insights.formattedMinutesValue(),
                     label = "Menit Dengar",
                 )
                 InsightMetricColumn(

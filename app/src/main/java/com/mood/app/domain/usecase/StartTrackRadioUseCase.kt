@@ -1,5 +1,6 @@
 package com.mood.app.domain.usecase
 
+import com.mood.app.domain.model.AppError
 import com.mood.app.domain.model.Track
 import com.mood.app.domain.recommendation.MoodMixerEngine
 import com.mood.app.domain.recommendation.RecommendationContext
@@ -8,6 +9,7 @@ import com.mood.app.domain.repository.AuthRepository
 import com.mood.app.domain.repository.LibraryRepository
 import com.mood.app.domain.repository.MusicRepository
 import com.mood.app.domain.repository.PlayerRepository
+import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.flow.firstOrNull
 
 /**
@@ -25,24 +27,38 @@ class StartTrackRadioUseCase(
         seedTrack: Track,
         radioSize: Int = DEFAULT_RADIO_SIZE,
     ): Result<Int> {
-        val rawCandidates = fetchRadioCandidates(seedTrack, radioSize)
-            .getOrElse { return Result.failure(it) }
-
         val uid = authRepository.currentUser.value?.uid
         val likedTracks = if (uid != null) {
-            runCatching { libraryRepository.observeLikedTracks(uid).firstOrNull().orEmpty() }.getOrDefault(emptyList())
+            runCatchingCancellable { libraryRepository.observeLikedTracks(uid).firstOrNull().orEmpty() }
+                .getOrDefault(emptyList())
         } else {
             emptyList()
         }
         val historyTracks = if (uid != null) {
-            runCatching { libraryRepository.observeHistory(uid).firstOrNull().orEmpty() }.getOrDefault(emptyList())
+            runCatchingCancellable { libraryRepository.observeHistory(uid).firstOrNull().orEmpty() }
+                .getOrDefault(emptyList())
         } else {
             emptyList()
         }
         val affinities = if (uid != null) {
-            runCatching { libraryRepository.observeAllTrackAffinities(uid).firstOrNull().orEmpty() }.getOrDefault(emptyList())
+            runCatchingCancellable { libraryRepository.observeAllTrackAffinities(uid).firstOrNull().orEmpty() }
+                .getOrDefault(emptyList())
         } else {
             emptyList()
+        }
+
+        val localLibraryFallback = (likedTracks + historyTracks + affinities.map { it.track })
+            .filterNot { it.id == seedTrack.id }
+            .distinctBy { it.id }
+
+        val rawCandidatesResult = fetchRadioCandidates(
+            seedTrack = seedTrack,
+            radioSize = radioSize,
+            localLibraryFallback = localLibraryFallback,
+        )
+        val rawCandidates = rawCandidatesResult.getOrElse { error ->
+            if (error is CancellationException) throw error
+            return Result.failure(error)
         }
 
         val ranked = recommender.recommendNext(
@@ -62,22 +78,47 @@ class StartTrackRadioUseCase(
             initialPreviousArtist = seedTrack.artistName,
             limit = radioSize,
         )
+        if (spaced.isEmpty()) {
+            return Result.failure(
+                AppError.UnknownError(
+                    IllegalStateException("Tidak ditemukan lagu yang cocok untuk MOOD Radio."),
+                ),
+            )
+        }
 
         val finalQueue = listOf(seedTrack) + spaced
         playerRepository.playQueue(tracks = finalQueue, startIndex = 0)
         return Result.success(finalQueue.size)
     }
 
-    private suspend fun fetchRadioCandidates(seedTrack: Track, radioSize: Int): Result<List<Track>> {
+    private suspend fun fetchRadioCandidates(
+        seedTrack: Track,
+        radioSize: Int,
+        localLibraryFallback: List<Track>,
+    ): Result<List<Track>> {
         val fetchLimit = (radioSize * 2).coerceAtLeast(24)
         if (seedTrack.isLocalDeviceTrack) {
             val query = "${seedTrack.title} ${seedTrack.artistName}".trim()
-            return musicRepository.searchTracks(
-                query = query,
-                mood = null,
-                page = 0,
-                pageSize = fetchLimit,
-            )
+            val remoteSearch = if (query.isNotBlank()) {
+                runCatchingCancellable {
+                    musicRepository.searchTracks(
+                        query = query,
+                        mood = null,
+                        page = 0,
+                        pageSize = fetchLimit,
+                    )
+                }.getOrElse { Result.failure(it) }
+            } else {
+                Result.success(emptyList())
+            }
+            val remoteTracks = remoteSearch.getOrNull().orEmpty()
+            if (remoteTracks.isNotEmpty()) {
+                return Result.success(remoteTracks)
+            }
+            if (localLibraryFallback.isNotEmpty()) {
+                return Result.success(localLibraryFallback)
+            }
+            return remoteSearch
         }
         val related = musicRepository.getRelatedTracks(seedTrack, limit = fetchLimit)
         val relatedList = related.getOrNull().orEmpty()
@@ -91,7 +132,18 @@ class StartTrackRadioUseCase(
             pageSize = fetchLimit,
         )
         return fallbackSearch.map { extra -> (relatedList + extra).distinctBy { it.id } }
-            .recoverCatching { if (relatedList.isNotEmpty()) relatedList else throw it }
+            .recoverCatching { err ->
+                if (err is CancellationException) throw err
+                if (relatedList.isNotEmpty()) relatedList else throw err
+            }
+    }
+
+    private suspend inline fun <T> runCatchingCancellable(block: () -> T): Result<T> = try {
+        Result.success(block())
+    } catch (ce: CancellationException) {
+        throw ce
+    } catch (t: Throwable) {
+        Result.failure(t)
     }
 
     companion object {

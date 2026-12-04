@@ -44,6 +44,7 @@ import com.mood.app.media.download.DownloadCommandDispatcher
 import com.mood.app.ui.navigation.MainScaffold
 import com.mood.app.ui.navigation.MoodNavHost
 import com.mood.app.ui.navigation.MoodRoute
+import com.mood.app.ui.navigation.navigateToArtistSearch
 import com.mood.app.ui.navigation.navigateToBottomTab
 import com.mood.app.ui.permissions.NotificationPermissionEffect
 import com.mood.app.ui.theme.MoodTheme
@@ -345,8 +346,7 @@ private fun AuthGate(
                             contentPadding = contentPadding,
                             onBack = onBack,
                             onOpenArtistSearch = {
-                                navController.popBackStack()
-                                navController.navigateToBottomTab(MoodRoute.Search)
+                                navController.navigateToArtistSearch()
                             },
                         )
                     },

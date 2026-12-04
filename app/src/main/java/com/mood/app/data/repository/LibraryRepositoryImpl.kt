@@ -21,6 +21,8 @@ import com.mood.app.domain.model.PlaylistSource
 import com.mood.app.domain.model.RemotePlaybackSession
 import com.mood.app.domain.model.Track
 import com.mood.app.domain.model.TrackAffinity
+import com.mood.app.domain.recommendation.TimeOfDayBucket
+import com.mood.app.domain.recommendation.TimeOfDayRecommender
 import com.mood.app.domain.repository.LibraryRepository
 import java.io.IOException
 import java.util.Locale
@@ -444,10 +446,13 @@ class LibraryRepositoryImpl @Inject constructor(
         isEarlySkip: Boolean,
     ) {
         if (!isPositivePlay && !isEarlySkip) return
+        val now = System.currentTimeMillis()
         val artistKey = track.artistName.lowercase(Locale.ROOT)
             .replace(Regex("\\s*-\\s*topic$", RegexOption.IGNORE_CASE), "")
-            .replace(Regex("[^a-z0-9]+"), " ")
+            .replace(Regex("[^\\p{L}\\p{N}]+"), " ")
             .trim()
+        val attributedMs = if (isPositivePlay) playedDurationMs.coerceAtLeast(0L) else 0L
+        val bucket = TimeOfDayRecommender().bucketForTimestamp(now)
         libraryDao.recordAffinitySignal(
             userId = userId,
             trackId = track.id,
@@ -456,7 +461,11 @@ class LibraryRepositoryImpl @Inject constructor(
             isPositivePlay = isPositivePlay,
             isEarlySkip = isEarlySkip,
             playedDurationMs = playedDurationMs,
-            timestampMs = System.currentTimeMillis(),
+            timestampMs = now,
+            morningDeltaMs = if (bucket == TimeOfDayBucket.MORNING) attributedMs else 0L,
+            afternoonDeltaMs = if (bucket == TimeOfDayBucket.AFTERNOON) attributedMs else 0L,
+            eveningDeltaMs = if (bucket == TimeOfDayBucket.EVENING) attributedMs else 0L,
+            lateNightDeltaMs = if (bucket == TimeOfDayBucket.LATE_NIGHT) attributedMs else 0L,
         )
         val updatedLocal = libraryDao.getTrackAffinity(userId, track.id) ?: return
         if (track.isLocalDeviceTrack) return
@@ -638,7 +647,7 @@ class LibraryRepositoryImpl @Inject constructor(
                             trackId = remote.track.id,
                             artistKey = remote.track.artistName.lowercase(Locale.ROOT)
                                 .replace(Regex("\\s*-\\s*topic$", RegexOption.IGNORE_CASE), "")
-                                .replace(Regex("[^a-z0-9]+"), " ")
+                                .replace(Regex("[^\\p{L}\\p{N}]+"), " ")
                                 .trim(),
                             trackSnapshotJson = remote.track.toSnapshotJson(json),
                             positivePlayCount = remote.positivePlayCount,
@@ -783,6 +792,10 @@ class LibraryRepositoryImpl @Inject constructor(
             earlySkipCount = earlySkipCount,
             totalListenMs = totalListenMs,
             lastPlayedAt = lastPlayedAt,
+            morningListenMs = morningListenMs,
+            afternoonListenMs = afternoonListenMs,
+            eveningListenMs = eveningListenMs,
+            lateNightListenMs = lateNightListenMs,
         )
     }
 

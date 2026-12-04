@@ -136,6 +136,10 @@ interface LibraryDao {
         isEarlySkip: Boolean,
         playedDurationMs: Long,
         timestampMs: Long,
+        morningDeltaMs: Long = 0L,
+        afternoonDeltaMs: Long = 0L,
+        eveningDeltaMs: Long = 0L,
+        lateNightDeltaMs: Long = 0L,
     ) {
         val existing = getTrackAffinity(userId, trackId)
         val nextPositive = (existing?.positivePlayCount ?: 0) + if (isPositivePlay) 1 else 0
@@ -151,6 +155,10 @@ interface LibraryDao {
                 earlySkipCount = nextSkip,
                 totalListenMs = nextListenMs,
                 lastPlayedAt = maxOf(existing?.lastPlayedAt ?: 0L, timestampMs),
+                morningListenMs = (existing?.morningListenMs ?: 0L) + morningDeltaMs.coerceAtLeast(0L),
+                afternoonListenMs = (existing?.afternoonListenMs ?: 0L) + afternoonDeltaMs.coerceAtLeast(0L),
+                eveningListenMs = (existing?.eveningListenMs ?: 0L) + eveningDeltaMs.coerceAtLeast(0L),
+                lateNightListenMs = (existing?.lateNightListenMs ?: 0L) + lateNightDeltaMs.coerceAtLeast(0L),
             ),
         )
     }
@@ -173,6 +181,10 @@ interface LibraryDao {
                     earlySkipCount = maxOf(existing.earlySkipCount, remote.earlySkipCount),
                     totalListenMs = maxOf(existing.totalListenMs, remote.totalListenMs),
                     lastPlayedAt = maxOf(existing.lastPlayedAt, remote.lastPlayedAt),
+                    morningListenMs = maxOf(existing.morningListenMs, remote.morningListenMs),
+                    afternoonListenMs = maxOf(existing.afternoonListenMs, remote.afternoonListenMs),
+                    eveningListenMs = maxOf(existing.eveningListenMs, remote.eveningListenMs),
+                    lateNightListenMs = maxOf(existing.lateNightListenMs, remote.lateNightListenMs),
                 )
             }
             upsertTrackAffinity(merged)

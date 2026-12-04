@@ -31,7 +31,7 @@ import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.flow.combine
 import kotlinx.coroutines.flow.debounce
 import kotlinx.coroutines.flow.distinctUntilChanged
-import kotlinx.coroutines.flow.drop
+import kotlinx.coroutines.flow.filter
 import kotlinx.coroutines.flow.flatMapLatest
 import kotlinx.coroutines.flow.flow
 import kotlinx.coroutines.flow.flowOf
@@ -70,11 +70,13 @@ data class SearchUiState(
         }
 }
 
-private data class SearchQueryTuple(
-    val query: String,
-    val mood: MoodCategory?,
-    val filter: SearchFilterType,
-    val retry: Int,
+private data class SearchRequest(
+    val query: String = "",
+    val mood: MoodCategory? = null,
+    val filter: SearchFilterType = SearchFilterType.SONGS,
+    val immediate: Boolean = false,
+    val retryNonce: Int = 0,
+    val initiated: Boolean = false,
 )
 
 private sealed interface SearchDispatch {
@@ -146,10 +148,7 @@ class SearchViewModel @Inject constructor(
         localAudioRepository = NO_OP_LOCAL_AUDIO_REPOSITORY,
     )
 
-    private val _query = MutableStateFlow("")
-    private val _selectedMood = MutableStateFlow<MoodCategory?>(null)
-    private val _selectedFilter = MutableStateFlow(SearchFilterType.SONGS)
-    private val _retryTrigger = MutableStateFlow(0)
+    private val _searchRequest = MutableStateFlow(SearchRequest())
 
     private val _uiState = MutableStateFlow(SearchUiState())
     val uiState: StateFlow<SearchUiState> = _uiState.asStateFlow()
@@ -159,7 +158,6 @@ class SearchViewModel @Inject constructor(
 
     private var currentPage = 0
     private var loadMoreJob: Job? = null
-    private var skipNextDebounce: Boolean = false
 
     init {
         observeUserScopedState()
@@ -222,22 +220,23 @@ class SearchViewModel @Inject constructor(
     }
 
     private fun observeSearchPipeline() {
-        combine(_query, _selectedMood, _selectedFilter, _retryTrigger) { query, mood, filter, retry ->
-            SearchQueryTuple(query, mood, filter, retry)
-        }
-            .drop(1)
-            .debounce { tuple ->
+        _searchRequest
+            .filter { it.initiated }
+            .debounce { req ->
                 when {
-                    skipNextDebounce -> {
-                        skipNextDebounce = false
-                        0L
-                    }
-                    tuple.query.isBlank() && tuple.mood == null -> 0L
+                    req.immediate -> 0L
+                    req.filter == SearchFilterType.LOCAL && req.query.isBlank() -> 0L
+                    req.query.isBlank() && req.mood == null -> 0L
                     else -> DEBOUNCE_MILLIS
                 }
             }
-            .map { tuple -> tuple.copy(query = tuple.query.trim()) }
-            .distinctUntilChanged()
+            .map { req -> req.copy(query = req.query.trim()) }
+            .distinctUntilChanged { old, new ->
+                old.query == new.query &&
+                    old.mood == new.mood &&
+                    old.filter == new.filter &&
+                    old.retryNonce == new.retryNonce
+            }
             .flatMapLatest { tuple ->
                 loadMoreJob?.cancel()
                 loadMoreJob = null
@@ -416,8 +415,15 @@ class SearchViewModel @Inject constructor(
     fun onQueryChange(query: String) {
         loadMoreJob?.cancel()
         loadMoreJob = null
-        _query.value = query
-        val shouldClearNow = query.isBlank() && _selectedMood.value == null
+        val activeRequest = _searchRequest.value
+        _searchRequest.value = activeRequest.copy(
+            query = query,
+            immediate = false,
+            initiated = true,
+        )
+        val shouldClearNow = activeRequest.filter != SearchFilterType.LOCAL &&
+            query.isBlank() &&
+            activeRequest.mood == null
         _uiState.update { state ->
             if (shouldClearNow) {
                 state.copy(
@@ -438,13 +444,19 @@ class SearchViewModel @Inject constructor(
     }
 
     fun submitQuery() {
-        val trimmed = _query.value.trim()
-        if (trimmed.isEmpty() && _selectedMood.value == null) return
+        val current = _searchRequest.value
+        val trimmed = current.query.trim()
+        if (current.filter != SearchFilterType.LOCAL && trimmed.isEmpty() && current.mood == null) return
         if (trimmed.length >= 2) {
             recordSearchQueryAsync(trimmed)
         }
-        skipNextDebounce = true
-        _retryTrigger.update { it + 1 }
+        _searchRequest.update {
+            it.copy(
+                immediate = true,
+                retryNonce = it.retryNonce + 1,
+                initiated = true,
+            )
+        }
     }
 
     fun selectRecentSearch(query: String) {
@@ -452,10 +464,16 @@ class SearchViewModel @Inject constructor(
         if (trimmed.isEmpty()) return
         loadMoreJob?.cancel()
         loadMoreJob = null
-        skipNextDebounce = true
-        _selectedMood.value = null
-        _selectedFilter.value = SearchFilterType.SONGS
-        _query.value = trimmed
+        _searchRequest.update {
+            SearchRequest(
+                query = trimmed,
+                mood = null,
+                filter = SearchFilterType.SONGS,
+                immediate = true,
+                retryNonce = it.retryNonce + 1,
+                initiated = true,
+            )
+        }
         _uiState.update {
             it.copy(
                 query = trimmed,
@@ -466,7 +484,6 @@ class SearchViewModel @Inject constructor(
             )
         }
         recordSearchQueryAsync(trimmed)
-        _retryTrigger.update { it + 1 }
     }
 
     fun selectArtistResult(artist: ArtistSummary) {
@@ -502,11 +519,16 @@ class SearchViewModel @Inject constructor(
     }
 
     fun onFilterSelected(filter: SearchFilterType) {
-        if (_selectedFilter.value == filter) return
+        if (_searchRequest.value.filter == filter) return
         loadMoreJob?.cancel()
         loadMoreJob = null
-        skipNextDebounce = true
-        _selectedFilter.value = filter
+        _searchRequest.update {
+            it.copy(
+                filter = filter,
+                immediate = true,
+                initiated = true,
+            )
+        }
         _uiState.update { state ->
             state.copy(
                 selectedFilter = filter,
@@ -520,9 +542,16 @@ class SearchViewModel @Inject constructor(
     fun onMoodFilterToggle(mood: MoodCategory?) {
         loadMoreJob?.cancel()
         loadMoreJob = null
-        val nextMood = if (mood == null || _selectedMood.value == mood) null else mood
-        _selectedMood.value = nextMood
-        val shouldClearNow = _query.value.isBlank() && nextMood == null
+        val current = _searchRequest.value
+        val nextMood = if (mood == null || current.mood == mood) null else mood
+        _searchRequest.value = current.copy(
+            mood = nextMood,
+            immediate = true,
+            initiated = true,
+        )
+        val shouldClearNow = current.filter != SearchFilterType.LOCAL &&
+            current.query.isBlank() &&
+            nextMood == null
         _uiState.update { state ->
             if (shouldClearNow) {
                 state.copy(
@@ -545,8 +574,13 @@ class SearchViewModel @Inject constructor(
     fun retry() {
         loadMoreJob?.cancel()
         loadMoreJob = null
-        skipNextDebounce = true
-        _retryTrigger.update { it + 1 }
+        _searchRequest.update {
+            it.copy(
+                immediate = true,
+                retryNonce = it.retryNonce + 1,
+                initiated = true,
+            )
+        }
     }
 
     fun loadMore() {
