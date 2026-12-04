@@ -14,6 +14,7 @@ import androidx.glance.GlanceModifier
 import androidx.glance.Image
 import androidx.glance.ImageProvider
 import androidx.glance.action.ActionParameters
+import androidx.glance.action.actionParametersOf
 import androidx.glance.action.actionStartActivity
 import androidx.glance.action.clickable
 import androidx.glance.appwidget.GlanceAppWidget
@@ -86,11 +87,21 @@ private fun MoodWidgetContent(playbackState: PlaybackState) {
     val accentTint = ColorProvider(Color(0xFF1DB954))
     val disabledTint = ColorProvider(Color(0x55A2AAB8))
 
+    val openAppAction = if (hasTrack) {
+        actionStartActivity<MainActivity>(
+            actionParametersOf(
+                ActionParameters.Key<Boolean>(MainActivity.EXTRA_OPEN_NOW_PLAYING) to true,
+            ),
+        )
+    } else {
+        actionStartActivity<MainActivity>()
+    }
+
     Column(
         modifier = GlanceModifier
             .fillMaxSize()
             .background(ImageProvider(R.drawable.widget_bg_rounded))
-            .clickable(actionStartActivity<MainActivity>())
+            .clickable(openAppAction)
             .padding(14.dp),
         verticalAlignment = Alignment.CenterVertically,
     ) {

@@ -30,8 +30,10 @@ import com.mood.app.domain.usecase.DownloadTrackUseCase
 import com.mood.app.domain.usecase.GetTracksByMoodUseCase
 import com.mood.app.domain.usecase.LibraryBackupUseCase
 import com.mood.app.domain.usecase.SearchTracksUseCase
+import com.mood.app.domain.usecase.SignOutUseCase
 import com.mood.app.domain.usecase.StartTrackRadioUseCase
 import com.mood.app.domain.usecase.ToggleLikeTrackUseCase
+import com.mood.app.media.download.DownloadCommandDispatcher
 import dagger.Binds
 import dagger.Module
 import dagger.Provides
@@ -146,6 +148,17 @@ abstract class RepositoryModule {
         ): LibraryBackupUseCase = LibraryBackupUseCase(
             libraryRepository = libraryRepository,
             settingsRepository = settingsRepository,
+        )
+
+        @Provides
+        fun provideSignOutUseCase(
+            playerRepository: PlayerRepository,
+            authRepository: AuthRepository,
+            downloadCommandDispatcher: DownloadCommandDispatcher,
+        ): SignOutUseCase = SignOutUseCase(
+            playerRepository = playerRepository,
+            authRepository = authRepository,
+            pauseDownloads = downloadCommandDispatcher::pauseAllDownloads,
         )
     }
 }

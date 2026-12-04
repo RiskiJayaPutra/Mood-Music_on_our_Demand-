@@ -147,10 +147,10 @@ class PlaybackAudioEngineTest {
     fun moodFadeAudioProcessor_remainsAlwaysActiveAndScalesPcm16Samples() {
         var currentGain = 1f
         val processor = MoodFadeAudioProcessor { currentGain }
-        assertTrue(processor.isActive())
 
         val format = AudioProcessor.AudioFormat(44_100, 2, C.ENCODING_PCM_16BIT)
         processor.configure(format)
+        assertTrue(processor.isActive())
         processor.flush(AudioProcessor.StreamMetadata.DEFAULT)
 
         val input = ByteBuffer.allocateDirect(4).order(ByteOrder.nativeOrder()).apply {

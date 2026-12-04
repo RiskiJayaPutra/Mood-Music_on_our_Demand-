@@ -17,6 +17,7 @@ import com.mood.app.domain.repository.AppUpdateChecker
 import com.mood.app.domain.repository.AuthRepository
 import com.mood.app.domain.repository.SettingsRepository
 import com.mood.app.domain.usecase.LibraryBackupUseCase
+import com.mood.app.domain.usecase.SignOutUseCase
 import dagger.hilt.android.lifecycle.HiltViewModel
 import javax.inject.Inject
 import kotlinx.coroutines.Dispatchers
@@ -55,6 +56,7 @@ class SettingsViewModel private constructor(
     private val appUpdateChecker: AppUpdateChecker,
     private val diagnosticLogger: AppDiagnosticLogger,
     private val libraryBackupUseCase: LibraryBackupUseCase?,
+    private val signOutUseCase: SignOutUseCase?,
     @Suppress("UNUSED_PARAMETER") internalMarker: Unit,
 ) : ViewModel() {
 
@@ -65,12 +67,14 @@ class SettingsViewModel private constructor(
         appUpdateChecker: AppUpdateChecker,
         diagnosticLogger: AppDiagnosticLogger,
         libraryBackupUseCase: LibraryBackupUseCase,
+        signOutUseCase: SignOutUseCase,
     ) : this(
         settingsRepository = settingsRepository,
         authRepository = authRepository,
         appUpdateChecker = appUpdateChecker,
         diagnosticLogger = diagnosticLogger,
         libraryBackupUseCase = libraryBackupUseCase,
+        signOutUseCase = signOutUseCase,
         internalMarker = Unit,
     )
 
@@ -85,6 +89,7 @@ class SettingsViewModel private constructor(
         appUpdateChecker = appUpdateChecker,
         diagnosticLogger = diagnosticLogger,
         libraryBackupUseCase = null,
+        signOutUseCase = null,
         internalMarker = Unit,
     )
 
@@ -103,6 +108,7 @@ class SettingsViewModel private constructor(
             override fun clear() = Unit
         },
         libraryBackupUseCase = null,
+        signOutUseCase = null,
         internalMarker = Unit,
     )
 
@@ -360,7 +366,11 @@ class SettingsViewModel private constructor(
 
     fun signOut() {
         viewModelScope.launch {
-            authRepository.signOut()
+            if (signOutUseCase != null) {
+                signOutUseCase.invoke()
+            } else {
+                authRepository.signOut()
+            }
         }
     }
 }

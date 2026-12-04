@@ -22,6 +22,10 @@ interface DownloadCommandDispatcher {
     fun removeDownload(trackId: String)
 
     fun updateWifiOnlyRequirement(wifiOnly: Boolean) {}
+
+    fun pauseAllDownloads() {}
+
+    fun resumeDownloads() {}
 }
 
 @OptIn(UnstableApi::class)
@@ -53,5 +57,25 @@ class Media3DownloadCommandDispatcher @Inject constructor(
         downloadManager.requirements = Requirements(
             if (wifiOnly) Requirements.NETWORK_UNMETERED else Requirements.NETWORK,
         )
+    }
+
+    override fun pauseAllDownloads() {
+        runCatching {
+            DownloadService.sendPauseDownloads(
+                context,
+                MoodDownloadService::class.java,
+                false,
+            )
+        }
+    }
+
+    override fun resumeDownloads() {
+        runCatching {
+            DownloadService.sendResumeDownloads(
+                context,
+                MoodDownloadService::class.java,
+                false,
+            )
+        }
     }
 }

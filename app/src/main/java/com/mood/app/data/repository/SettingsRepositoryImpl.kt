@@ -17,6 +17,7 @@ import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.distinctUntilChanged
+import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.flow.launchIn
 import kotlinx.coroutines.flow.map
 import kotlinx.coroutines.flow.onEach
@@ -54,7 +55,15 @@ class SettingsRepositoryImpl @Inject constructor(
     }
 
     override suspend fun setAudioQuality(quality: AudioQualityPreference) {
+        val previous = settingsDataSource.settings.first().audioQuality
         settingsDataSource.setAudioQuality(quality)
+        if (previous != quality) {
+            // Evict partial stream-cache spans from the old bitrate so SimpleCache never stitches
+            // mismatched byte ranges under the same track cache key (downloadCache stays untouched).
+            withContext(Dispatchers.IO) {
+                runCatching { mediaCacheProvider.clearStreamCache() }
+            }
+        }
     }
 
     override suspend fun setDownloadOverWifiOnly(wifiOnly: Boolean) {

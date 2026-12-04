@@ -40,6 +40,7 @@ import com.mood.app.feature.player.MiniPlayerBar
 import com.mood.app.feature.player.NowPlayingScreen
 import com.mood.app.feature.player.PlayerViewModel
 import com.mood.app.feature.widget.MoodWidgetUpdater
+import com.mood.app.media.download.DownloadCommandDispatcher
 import com.mood.app.ui.navigation.MainScaffold
 import com.mood.app.ui.navigation.MoodNavHost
 import com.mood.app.ui.navigation.MoodRoute
@@ -50,6 +51,7 @@ import com.mood.app.ui.theme.accentColor
 import dagger.hilt.android.AndroidEntryPoint
 import dagger.hilt.android.lifecycle.HiltViewModel
 import javax.inject.Inject
+import kotlinx.coroutines.Job
 import kotlinx.coroutines.channels.Channel
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.MutableStateFlow
@@ -67,6 +69,7 @@ class MainSessionViewModel @Inject constructor(
     private val libraryRepository: LibraryRepository,
     private val playerRepository: PlayerRepository,
     private val musicRepository: MusicRepository,
+    private val downloadCommandDispatcher: DownloadCommandDispatcher,
     moodWidgetUpdater: MoodWidgetUpdater,
 ) : ViewModel() {
 
@@ -78,10 +81,15 @@ class MainSessionViewModel @Inject constructor(
     private val pendingDeepLinkTrackId = MutableStateFlow<String?>(null)
     private val _pendingSharedPlaylistId = MutableStateFlow<String?>(null)
     val pendingSharedPlaylistId: StateFlow<String?> = _pendingSharedPlaylistId.asStateFlow()
+    private val _pendingOpenNowPlaying = MutableStateFlow(false)
+    val pendingOpenNowPlaying: StateFlow<Boolean> = _pendingOpenNowPlaying.asStateFlow()
     private val _events = Channel<String>(Channel.BUFFERED)
     val events: Flow<String> = _events.receiveAsFlow()
 
     private var lastSyncedUid: String? = null
+    private var syncJob: Job? = null
+    private var restoreJob: Job? = null
+    private var deepLinkTrackJob: Job? = null
 
     init {
         moodWidgetUpdater.ensureObserving()
@@ -92,10 +100,30 @@ class MainSessionViewModel @Inject constructor(
                     val uid = user?.uid
                     if (uid != null && uid != lastSyncedUid) {
                         lastSyncedUid = uid
-                        launch { libraryRepository.syncFromRemote(uid) }
-                        launch { playerRepository.restoreForUser(uid) }
+                        syncJob?.cancel()
+                        restoreJob?.cancel()
+                        downloadCommandDispatcher.resumeDownloads()
+                        syncJob = launch { libraryRepository.syncFromRemote(uid) }
+                        restoreJob = launch {
+                            // Do not clobber a cold-start mood://track/{id} deep link.
+                            if (pendingDeepLinkTrackId.value == null) {
+                                playerRepository.restoreForUser(uid)
+                            }
+                        }
                     } else if (uid == null && lastSyncedUid != null) {
                         lastSyncedUid = null
+                        syncJob?.cancel()
+                        syncJob = null
+                        restoreJob?.cancel()
+                        restoreJob = null
+                        deepLinkTrackJob?.cancel()
+                        deepLinkTrackJob = null
+                        _pendingOpenNowPlaying.value = false
+                        // Drain buffered events so pre-logout messages never leak into the next user.
+                        while (_events.tryReceive().isSuccess) {
+                            // intentionally drained
+                        }
+                        downloadCommandDispatcher.pauseAllDownloads()
                         playerRepository.stopAndClearOnLogout()
                     }
                 }
@@ -110,14 +138,21 @@ class MainSessionViewModel @Inject constructor(
             }.collect { (uid, trackId) ->
                 if (uid != null && trackId != null) {
                     pendingDeepLinkTrackId.value = null
-                    launch { openSharedTrack(trackId) }
+                    restoreJob?.cancel()
+                    deepLinkTrackJob?.cancel()
+                    deepLinkTrackJob = launch { openSharedTrack(trackId) }
                 }
             }
         }
     }
 
     fun handleIncomingIntent(intent: Intent?) {
-        if (intent?.action != Intent.ACTION_VIEW) return
+        if (intent == null) return
+        if (intent.getBooleanExtra(MainActivity.EXTRA_OPEN_NOW_PLAYING, false)) {
+            _pendingOpenNowPlaying.value = true
+            intent.removeExtra(MainActivity.EXTRA_OPEN_NOW_PLAYING)
+        }
+        if (intent.action != Intent.ACTION_VIEW) return
         val dataString = intent.dataString
         val trackId = TrackShareHelper.parseDeepLinkTrackId(dataString)
         if (trackId != null) {
@@ -132,6 +167,10 @@ class MainSessionViewModel @Inject constructor(
 
     fun consumePendingSharedPlaylistId() {
         _pendingSharedPlaylistId.value = null
+    }
+
+    fun consumePendingOpenNowPlaying() {
+        _pendingOpenNowPlaying.value = false
     }
 
     private suspend fun openSharedTrack(trackId: String) {
@@ -167,11 +206,16 @@ class MainActivity : ComponentActivity() {
             statusBarStyle = SystemBarStyle.dark(AndroidColor.TRANSPARENT),
             navigationBarStyle = SystemBarStyle.dark(AndroidColor.TRANSPARENT),
         )
-        sessionViewModel.handleIncomingIntent(intent)
+        // Process launch intent only on fresh creation so screen rotation / config changes never
+        // replay an old ACTION_VIEW deep link and interrupt active playback.
+        if (savedInstanceState == null) {
+            sessionViewModel.handleIncomingIntent(intent)
+        }
         setContent {
             val currentUser by sessionViewModel.currentUser.collectAsStateWithLifecycle()
             val activeMood by sessionViewModel.activeMood.collectAsStateWithLifecycle()
             val pendingSharedPlaylistId by sessionViewModel.pendingSharedPlaylistId.collectAsStateWithLifecycle()
+            val pendingOpenNowPlaying by sessionViewModel.pendingOpenNowPlaying.collectAsStateWithLifecycle()
 
             MoodTheme(activeMoodAccent = activeMood.accentColor()) {
                 AuthGate(
@@ -179,6 +223,8 @@ class MainActivity : ComponentActivity() {
                     sessionEvents = sessionViewModel.events,
                     pendingSharedPlaylistId = pendingSharedPlaylistId,
                     onConsumeSharedPlaylistId = sessionViewModel::consumePendingSharedPlaylistId,
+                    pendingOpenNowPlaying = pendingOpenNowPlaying,
+                    onConsumeOpenNowPlaying = sessionViewModel::consumePendingOpenNowPlaying,
                     onMoodChanged = sessionViewModel::onMoodChanged,
                 )
             }
@@ -190,6 +236,10 @@ class MainActivity : ComponentActivity() {
         setIntent(intent)
         sessionViewModel.handleIncomingIntent(intent)
     }
+
+    companion object {
+        const val EXTRA_OPEN_NOW_PLAYING = "com.mood.app.EXTRA_OPEN_NOW_PLAYING"
+    }
 }
 
 @Composable
@@ -198,6 +248,8 @@ private fun AuthGate(
     sessionEvents: Flow<String>,
     pendingSharedPlaylistId: String?,
     onConsumeSharedPlaylistId: () -> Unit,
+    pendingOpenNowPlaying: Boolean,
+    onConsumeOpenNowPlaying: () -> Unit,
     onMoodChanged: (MoodCategory) -> Unit,
 ) {
     if (currentUser == null) {
@@ -236,6 +288,15 @@ private fun AuthGate(
                     ),
                 ) {
                     launchSingleTop = true
+                }
+            }
+
+            LaunchedEffect(pendingOpenNowPlaying) {
+                if (pendingOpenNowPlaying) {
+                    onConsumeOpenNowPlaying()
+                    navController.navigate(MoodRoute.NowPlaying) {
+                        launchSingleTop = true
+                    }
                 }
             }
 
