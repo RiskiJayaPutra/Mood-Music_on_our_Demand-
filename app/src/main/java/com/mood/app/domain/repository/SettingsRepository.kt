@@ -38,6 +38,8 @@ interface SettingsRepository {
 
     suspend fun resetSpeedAndPitch() {}
 
+    suspend fun setCrossDeviceResumeEnabled(enabled: Boolean) {}
+
     suspend fun getStorageUsage(): StorageUsageSummary
 
     suspend fun clearStreamCache(): StorageUsageSummary

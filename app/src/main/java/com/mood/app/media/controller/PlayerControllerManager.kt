@@ -2,6 +2,7 @@ package com.mood.app.media.controller
 
 import android.content.ComponentName
 import android.content.Context
+import android.os.Build
 import androidx.core.content.ContextCompat
 import androidx.media3.common.PlaybackException
 import androidx.media3.common.Player
@@ -17,6 +18,7 @@ import com.mood.app.di.ApplicationScope
 import com.mood.app.domain.diagnostics.AppDiagnosticLogger
 import com.mood.app.domain.diagnostics.DiagnosticSeverity
 import com.mood.app.domain.model.PlaybackState
+import com.mood.app.domain.model.RemotePlaybackSession
 import com.mood.app.domain.model.RepeatMode
 import com.mood.app.domain.model.SleepTimerState
 import com.mood.app.domain.model.Track
@@ -46,10 +48,8 @@ import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
-import kotlinx.coroutines.flow.distinctUntilChanged
 import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.flow.launchIn
-import kotlinx.coroutines.flow.map
 import kotlinx.coroutines.flow.onEach
 import kotlinx.coroutines.isActive
 import kotlinx.coroutines.launch
@@ -57,6 +57,7 @@ import kotlinx.coroutines.suspendCancellableCoroutine
 import kotlinx.coroutines.sync.Mutex
 import kotlinx.coroutines.sync.withLock
 import kotlinx.coroutines.withContext
+import kotlinx.coroutines.withTimeoutOrNull
 import kotlinx.serialization.json.Json
 
 /**
@@ -122,11 +123,22 @@ class PlayerControllerManager internal constructor(
             ?.autoplayEnabled
             ?: true
 
+    @Volatile
+    private var crossDeviceResumeEnabled: Boolean =
+        (settingsRepository?.settings as? StateFlow<com.mood.app.domain.model.UserSettings>)
+            ?.value
+            ?.crossDeviceResumeEnabled
+            ?: true
+
+    private var lastRemoteSessionTrackId: String? = null
+    private var lastRemoteSessionSyncMs: Long = 0L
+
     init {
         settingsRepository?.settings
-            ?.map { it.autoplayEnabled }
-            ?.distinctUntilChanged()
-            ?.onEach { autoplayEnabled = it }
+            ?.onEach { settings ->
+                autoplayEnabled = settings.autoplayEnabled
+                crossDeviceResumeEnabled = settings.crossDeviceResumeEnabled
+            }
             ?.launchIn(scope)
     }
 
@@ -744,11 +756,32 @@ class PlayerControllerManager internal constructor(
         commandMutex.withLock {
             // Snapshot preferences and local tracks BEFORE issuing any player commands.
             val snapshot = preferencesDataSource.readPlaybackSnapshot(userId).first()
-            val candidateQueue = buildRestoreQueue(userId, snapshot.trackId)
+            val remoteSession = if (isCrossDeviceResumeCurrentlyEnabled()) {
+                runCatching {
+                    withTimeoutOrNull(REMOTE_SESSION_FETCH_TIMEOUT_MS) {
+                        libraryRepository.fetchRemotePlaybackSession(userId)
+                    }
+                }.getOrNull()
+            } else {
+                null
+            }
+            val useRemoteSession = remoteSession != null &&
+                !remoteSession.track.isLocalDeviceTrack &&
+                (snapshot.trackId.isNullOrBlank() || remoteSession.updatedAtMs > snapshot.updatedAtMs)
+
+            val targetTrackId = if (useRemoteSession) remoteSession.track.id else snapshot.trackId
+            val targetPositionMs = if (useRemoteSession) remoteSession.positionMs else snapshot.positionMs
+
+            val baseQueue = buildRestoreQueue(userId, targetTrackId)
+            val candidateQueue = if (useRemoteSession && baseQueue.none { it.id == remoteSession.track.id }) {
+                listOf(remoteSession.track) + baseQueue
+            } else {
+                baseQueue
+            }
             val (restoredIndex, restoredPositionMs) = PlaybackStateMapper.resolveRestoredIndexAndPosition(
                 queue = candidateQueue,
-                savedTrackId = snapshot.trackId,
-                savedPositionMs = snapshot.positionMs,
+                savedTrackId = targetTrackId,
+                savedPositionMs = targetPositionMs,
             )
 
             withContext(mainDispatcher) {
@@ -1043,6 +1076,32 @@ class PlayerControllerManager internal constructor(
                         shuffleEnabled = latestState.shuffleEnabled,
                         repeatMode = latestState.repeatMode,
                     )
+                    val latestTrack = latestState.currentTrack
+                    if (
+                        latestTrack != null &&
+                        !latestTrack.isLocalDeviceTrack &&
+                        isCrossDeviceResumeCurrentlyEnabled()
+                    ) {
+                        val now = System.currentTimeMillis()
+                        val trackChanged = lastRemoteSessionTrackId != latestTrack.id
+                        val throttleElapsed = now - lastRemoteSessionSyncMs >= REMOTE_SESSION_SYNC_INTERVAL_MS
+                        if (trackChanged || throttleElapsed || overridePositionMs != null) {
+                            lastRemoteSessionTrackId = latestTrack.id
+                            lastRemoteSessionSyncMs = now
+                            val deviceLabel = runCatching { Build.MODEL.orEmpty() }.getOrDefault("")
+                            scope.launch(Dispatchers.IO) {
+                                libraryRepository.saveRemotePlaybackSession(
+                                    userId = uid,
+                                    session = RemotePlaybackSession(
+                                        track = latestTrack,
+                                        positionMs = latestPosition,
+                                        updatedAtMs = now,
+                                        deviceName = deviceLabel,
+                                    ),
+                                )
+                            }
+                        }
+                    }
                 }
             }
         }
@@ -1104,6 +1163,12 @@ class PlayerControllerManager internal constructor(
             ?.value
             ?.autoplayEnabled
             ?: autoplayEnabled
+
+    private fun isCrossDeviceResumeCurrentlyEnabled(): Boolean =
+        (settingsRepository?.settings as? StateFlow<com.mood.app.domain.model.UserSettings>)
+            ?.value
+            ?.crossDeviceResumeEnabled
+            ?: crossDeviceResumeEnabled
 
     private fun shouldAutoRecommendLocked(): Boolean {
         if (musicRepository == null || !isAutoplayCurrentlyEnabled()) return false
@@ -1413,6 +1478,8 @@ class PlayerControllerManager internal constructor(
     companion object {
         private const val POSITION_TICK_INTERVAL_MS = 500L
         private const val SNAPSHOT_SAVE_INTERVAL_MS = 5_000L
+        private const val REMOTE_SESSION_SYNC_INTERVAL_MS = 12_000L
+        private const val REMOTE_SESSION_FETCH_TIMEOUT_MS = 2_500L
         private const val PREFETCH_REMAINING_THRESHOLD = 1
         private const val CANDIDATE_FETCH_LIMIT = 24
         private const val DEFAULT_PLAYBACK_ERROR = "Unable to play track"

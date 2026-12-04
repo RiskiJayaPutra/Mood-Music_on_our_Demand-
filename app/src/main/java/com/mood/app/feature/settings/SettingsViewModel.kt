@@ -16,8 +16,10 @@ import com.mood.app.domain.model.UserSettings
 import com.mood.app.domain.repository.AppUpdateChecker
 import com.mood.app.domain.repository.AuthRepository
 import com.mood.app.domain.repository.SettingsRepository
+import com.mood.app.domain.usecase.LibraryBackupUseCase
 import dagger.hilt.android.lifecycle.HiltViewModel
 import javax.inject.Inject
+import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.channels.Channel
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.MutableStateFlow
@@ -29,6 +31,7 @@ import kotlinx.coroutines.flow.onEach
 import kotlinx.coroutines.flow.receiveAsFlow
 import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.withContext
 
 data class SettingsUiState(
     val userDisplayName: String? = null,
@@ -39,18 +42,51 @@ data class SettingsUiState(
     val appVersionLabel: String = "v${BuildConfig.VERSION_NAME} (${BuildConfig.VERSION_CODE})",
     val isCheckingUpdate: Boolean = false,
     val availableUpdate: AppUpdateStatus.UpdateAvailable? = null,
+    val isBackupBusy: Boolean = false,
 )
 
 /**
- * Manages playback, streaming quality, Wi-Fi download, storage inspection, diagnostics, update checks, and sign-out on Settings.
+ * Manages playback, streaming quality, Wi-Fi download, storage inspection, backup/sync, diagnostics, update checks, and sign-out on Settings.
  */
 @HiltViewModel
-class SettingsViewModel @Inject constructor(
+class SettingsViewModel private constructor(
     private val settingsRepository: SettingsRepository,
     private val authRepository: AuthRepository,
     private val appUpdateChecker: AppUpdateChecker,
     private val diagnosticLogger: AppDiagnosticLogger,
+    private val libraryBackupUseCase: LibraryBackupUseCase?,
+    @Suppress("UNUSED_PARAMETER") internalMarker: Unit,
 ) : ViewModel() {
+
+    @Inject
+    constructor(
+        settingsRepository: SettingsRepository,
+        authRepository: AuthRepository,
+        appUpdateChecker: AppUpdateChecker,
+        diagnosticLogger: AppDiagnosticLogger,
+        libraryBackupUseCase: LibraryBackupUseCase,
+    ) : this(
+        settingsRepository = settingsRepository,
+        authRepository = authRepository,
+        appUpdateChecker = appUpdateChecker,
+        diagnosticLogger = diagnosticLogger,
+        libraryBackupUseCase = libraryBackupUseCase,
+        internalMarker = Unit,
+    )
+
+    constructor(
+        settingsRepository: SettingsRepository,
+        authRepository: AuthRepository,
+        appUpdateChecker: AppUpdateChecker,
+        diagnosticLogger: AppDiagnosticLogger,
+    ) : this(
+        settingsRepository = settingsRepository,
+        authRepository = authRepository,
+        appUpdateChecker = appUpdateChecker,
+        diagnosticLogger = diagnosticLogger,
+        libraryBackupUseCase = null,
+        internalMarker = Unit,
+    )
 
     constructor(
         settingsRepository: SettingsRepository,
@@ -66,6 +102,8 @@ class SettingsViewModel @Inject constructor(
             override fun entriesSnapshot(): List<DiagnosticEntry> = emptyList()
             override fun clear() = Unit
         },
+        libraryBackupUseCase = null,
+        internalMarker = Unit,
     )
 
     private val _uiState = MutableStateFlow(SettingsUiState())
@@ -187,6 +225,83 @@ class SettingsViewModel @Inject constructor(
     fun resetSpeedAndPitch() {
         viewModelScope.launch {
             settingsRepository.resetSpeedAndPitch()
+        }
+    }
+
+    fun setCrossDeviceResumeEnabled(enabled: Boolean) {
+        viewModelScope.launch {
+            settingsRepository.setCrossDeviceResumeEnabled(enabled)
+            _events.trySend(
+                if (enabled) {
+                    "Sinkronisasi posisi lintas perangkat diaktifkan"
+                } else {
+                    "Sinkronisasi posisi lintas perangkat dimatikan"
+                },
+            )
+        }
+    }
+
+    fun exportBackup(writeContent: suspend (String) -> Result<Unit>) {
+        val useCase = libraryBackupUseCase
+        if (useCase == null) {
+            _events.trySend("Fitur backup belum tersedia")
+            return
+        }
+        val uid = authRepository.currentUser.value?.uid
+        if (uid.isNullOrBlank()) {
+            _events.trySend("Masuk terlebih dahulu untuk mengekspor backup")
+            return
+        }
+        if (_uiState.value.isBackupBusy) return
+        viewModelScope.launch {
+            _uiState.update { it.copy(isBackupBusy = true) }
+            val result = withContext(Dispatchers.IO) {
+                useCase.exportBackupJson(uid).fold(
+                    onSuccess = { json -> writeContent(json) },
+                    onFailure = { Result.failure(it) },
+                )
+            }
+            _uiState.update { it.copy(isBackupBusy = false) }
+            result.fold(
+                onSuccess = { _events.trySend("Backup .mood.json berhasil disimpan") },
+                onFailure = { err ->
+                    _events.trySend(err.message ?: "Gagal menyimpan file backup")
+                },
+            )
+        }
+    }
+
+    fun importBackup(readContent: suspend () -> Result<String>) {
+        val useCase = libraryBackupUseCase
+        if (useCase == null) {
+            _events.trySend("Fitur backup belum tersedia")
+            return
+        }
+        val uid = authRepository.currentUser.value?.uid
+        if (uid.isNullOrBlank()) {
+            _events.trySend("Masuk terlebih dahulu untuk mengimpor backup")
+            return
+        }
+        if (_uiState.value.isBackupBusy) return
+        viewModelScope.launch {
+            _uiState.update { it.copy(isBackupBusy = true) }
+            val result = withContext(Dispatchers.IO) {
+                readContent().fold(
+                    onSuccess = { raw -> useCase.importBackupJson(uid, raw) },
+                    onFailure = { Result.failure(it) },
+                )
+            }
+            _uiState.update { it.copy(isBackupBusy = false) }
+            result.fold(
+                onSuccess = { summary ->
+                    _events.trySend(
+                        "Impor selesai: +${summary.likedTracksAdded} lagu disukai, ${summary.playlistsImported} playlist",
+                    )
+                },
+                onFailure = { err ->
+                    _events.trySend(err.message ?: "File backup tidak valid")
+                },
+            )
         }
     }
 

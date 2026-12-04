@@ -3,6 +3,7 @@ package com.mood.app.data.remote.firebase
 import com.google.firebase.firestore.FirebaseFirestore
 import com.mood.app.domain.model.Playlist
 import com.mood.app.domain.model.PlaylistSource
+import com.mood.app.domain.model.RemotePlaybackSession
 import com.mood.app.domain.model.Track
 import javax.inject.Inject
 import javax.inject.Singleton
@@ -232,12 +233,60 @@ class FirestoreLibraryDataSource @Inject constructor(
         )
     }
 
+    override suspend fun saveRemotePlaybackSession(
+        userId: String,
+        session: RemotePlaybackSession,
+    ) {
+        if (session.track.isLocalDeviceTrack) return
+        val docRef = firestore
+            .collection(COLLECTION_USERS)
+            .document(userId)
+            .collection(COLLECTION_PLAYBACK_STATE)
+            .document(DOC_LAST_SESSION)
+
+        val payload = mapOf(
+            FIELD_TRACK to session.track.toFirestoreMap(),
+            FIELD_POSITION_MS to session.positionMs.coerceAtLeast(0L),
+            FIELD_UPDATED_AT to session.updatedAtMs,
+            FIELD_DEVICE_NAME to session.deviceName,
+        )
+        docRef.set(payload)
+    }
+
+    override suspend fun fetchRemotePlaybackSession(userId: String): RemotePlaybackSession? {
+        val snapshot = firestore
+            .collection(COLLECTION_USERS)
+            .document(userId)
+            .collection(COLLECTION_PLAYBACK_STATE)
+            .document(DOC_LAST_SESSION)
+            .get()
+            .await()
+        val data = snapshot.data ?: return null
+        val track = (data[FIELD_TRACK] as? Map<*, *>)?.toTrackOrNull() ?: return null
+        if (track.isLocalDeviceTrack) return null
+        val positionMs = (data[FIELD_POSITION_MS] as? Number)?.toLong()?.coerceAtLeast(0L) ?: 0L
+        val updatedAtMs = (data[FIELD_UPDATED_AT] as? Number)?.toLong()?.coerceAtLeast(0L) ?: 0L
+        val deviceName = (data[FIELD_DEVICE_NAME] as? String).orEmpty()
+        return RemotePlaybackSession(
+            track = track,
+            positionMs = positionMs,
+            updatedAtMs = updatedAtMs,
+            deviceName = deviceName,
+        )
+    }
+
     private companion object {
         const val COLLECTION_USERS = "users"
         const val COLLECTION_LIKED_TRACKS = "liked_tracks"
         const val COLLECTION_PLAYLISTS = "playlists"
         const val COLLECTION_AFFINITIES = "affinities"
+        const val COLLECTION_PLAYBACK_STATE = "playback_state"
+        const val DOC_LAST_SESSION = "last_session"
         const val COLLECTION_SHARED_PLAYLISTS = "shared_playlists"
+
+        const val FIELD_TRACK = "track"
+        const val FIELD_POSITION_MS = "positionMs"
+        const val FIELD_DEVICE_NAME = "deviceName"
 
         const val FIELD_OWNER_UID = "ownerUid"
         const val FIELD_OWNER_NAME = "ownerName"

@@ -18,6 +18,7 @@ import com.mood.app.domain.model.AppError
 import com.mood.app.domain.model.Playlist
 import com.mood.app.domain.model.PlaylistShareHelper
 import com.mood.app.domain.model.PlaylistSource
+import com.mood.app.domain.model.RemotePlaybackSession
 import com.mood.app.domain.model.Track
 import com.mood.app.domain.model.TrackAffinity
 import com.mood.app.domain.repository.LibraryRepository
@@ -432,6 +433,27 @@ class LibraryRepositoryImpl @Inject constructor(
             )
         }
     }
+
+    override suspend fun saveRemotePlaybackSession(
+        userId: String,
+        session: RemotePlaybackSession,
+    ) {
+        if (session.track.isLocalDeviceTrack) return
+        runCatching {
+            remoteDataSource.saveRemotePlaybackSession(userId, session)
+        }.onFailure { throwable ->
+            if (throwable is CancellationException) throw throwable
+            Log.w(TAG, "Cross-device playback session save failed", throwable)
+        }
+    }
+
+    override suspend fun fetchRemotePlaybackSession(userId: String): RemotePlaybackSession? =
+        runCatching {
+            remoteDataSource.fetchRemotePlaybackSession(userId)
+        }.onFailure { throwable ->
+            if (throwable is CancellationException) throw throwable
+            Log.w(TAG, "Cross-device playback session fetch failed", throwable)
+        }.getOrNull()
 
     override suspend fun syncFromRemote(userId: String): Result<Unit> {
         val likedReady = CompletableDeferred<Unit>()

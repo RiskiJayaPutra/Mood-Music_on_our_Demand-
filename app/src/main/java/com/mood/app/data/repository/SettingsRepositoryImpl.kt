@@ -104,6 +104,10 @@ class SettingsRepositoryImpl @Inject constructor(
         settingsDataSource.resetSpeedAndPitch()
     }
 
+    override suspend fun setCrossDeviceResumeEnabled(enabled: Boolean) {
+        settingsDataSource.setCrossDeviceResumeEnabled(enabled)
+    }
+
     override suspend fun getStorageUsage(): StorageUsageSummary = withContext(Dispatchers.IO) {
         StorageUsageSummary(
             streamCacheBytes = mediaCacheProvider.streamCacheSizeBytes(),

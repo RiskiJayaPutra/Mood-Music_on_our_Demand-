@@ -60,6 +60,7 @@ class UserSettingsDataSource(
                 equalizer = eqSettings,
                 playbackSpeed = UserSettings.sanitizeSpeed(prefs[PLAYBACK_SPEED_KEY] ?: 1.0f),
                 playbackPitch = UserSettings.sanitizePitch(prefs[PLAYBACK_PITCH_KEY] ?: 1.0f),
+                crossDeviceResumeEnabled = prefs[CROSS_DEVICE_RESUME_KEY] ?: true,
             )
         }
 
@@ -177,6 +178,12 @@ class UserSettingsDataSource(
         }
     }
 
+    suspend fun setCrossDeviceResumeEnabled(enabled: Boolean) {
+        dataStore.edit { prefs ->
+            prefs[CROSS_DEVICE_RESUME_KEY] = enabled
+        }
+    }
+
     private companion object {
         val AUTOPLAY_KEY = booleanPreferencesKey("settings_autoplay_enabled")
         val AUDIO_QUALITY_KEY = stringPreferencesKey("settings_audio_quality")
@@ -189,6 +196,7 @@ class UserSettingsDataSource(
         val EQ_BASS_BOOST_DB_KEY = floatPreferencesKey("settings_eq_bass_boost_db")
         val PLAYBACK_SPEED_KEY = floatPreferencesKey("settings_playback_speed")
         val PLAYBACK_PITCH_KEY = floatPreferencesKey("settings_playback_pitch")
+        val CROSS_DEVICE_RESUME_KEY = booleanPreferencesKey("settings_cross_device_resume")
 
         fun parseBandGains(raw: String?): List<Float> {
             val parsed = raw.orEmpty()

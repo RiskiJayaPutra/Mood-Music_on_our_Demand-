@@ -1,6 +1,7 @@
 package com.mood.app.data.remote.firebase
 
 import com.mood.app.domain.model.Playlist
+import com.mood.app.domain.model.RemotePlaybackSession
 import com.mood.app.domain.model.Track
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.flowOf
@@ -43,4 +44,8 @@ interface LibraryRemoteDataSource {
     ) = Unit
 
     suspend fun fetchSharedPlaylist(shareId: String): Playlist? = null
+
+    suspend fun saveRemotePlaybackSession(userId: String, session: RemotePlaybackSession) = Unit
+
+    suspend fun fetchRemotePlaybackSession(userId: String): RemotePlaybackSession? = null
 }

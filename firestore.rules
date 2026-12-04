@@ -20,6 +20,10 @@ service cloud.firestore {
       match /affinities/{trackId} {
         allow read, write: if isOwner(userId);
       }
+
+      match /playback_state/{docId} {
+        allow read, write: if isOwner(userId);
+      }
     }
 
     // Shared unlisted playlist snapshots opened via mood://playlist/{shareId}.

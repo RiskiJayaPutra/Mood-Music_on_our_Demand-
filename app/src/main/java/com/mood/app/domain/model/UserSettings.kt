@@ -117,6 +117,7 @@ data class UserSettings(
     val equalizer: EqualizerSettings = EqualizerSettings(),
     val playbackSpeed: Float = 1.0f,
     val playbackPitch: Float = 1.0f,
+    val crossDeviceResumeEnabled: Boolean = true,
 ) {
     companion object {
         val CROSSFADE_OPTIONS_SEC = listOf(0, 3, 5, 8, 12)

@@ -28,6 +28,7 @@ import com.mood.app.domain.repository.SettingsRepository
 import com.mood.app.domain.usecase.DownloadTrackBatchUseCase
 import com.mood.app.domain.usecase.DownloadTrackUseCase
 import com.mood.app.domain.usecase.GetTracksByMoodUseCase
+import com.mood.app.domain.usecase.LibraryBackupUseCase
 import com.mood.app.domain.usecase.SearchTracksUseCase
 import com.mood.app.domain.usecase.StartTrackRadioUseCase
 import com.mood.app.domain.usecase.ToggleLikeTrackUseCase
@@ -136,6 +137,15 @@ abstract class RepositoryModule {
             libraryRepository = libraryRepository,
             playerRepository = playerRepository,
             recommender = recommender,
+        )
+
+        @Provides
+        fun provideLibraryBackupUseCase(
+            libraryRepository: LibraryRepository,
+            settingsRepository: SettingsRepository,
+        ): LibraryBackupUseCase = LibraryBackupUseCase(
+            libraryRepository = libraryRepository,
+            settingsRepository = settingsRepository,
         )
     }
 }

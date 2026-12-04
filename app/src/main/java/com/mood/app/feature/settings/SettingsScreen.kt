@@ -2,6 +2,8 @@ package com.mood.app.feature.settings
 
 import android.content.Intent
 import android.net.Uri
+import androidx.activity.compose.rememberLauncherForActivityResult
+import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
@@ -22,9 +24,12 @@ import androidx.compose.material.icons.automirrored.rounded.Logout
 import androidx.compose.material.icons.automirrored.rounded.QueueMusic
 import androidx.compose.material.icons.rounded.BlurOn
 import androidx.compose.material.icons.rounded.BugReport
+import androidx.compose.material.icons.rounded.CloudSync
 import androidx.compose.material.icons.rounded.DeleteSweep
 import androidx.compose.material.icons.rounded.DownloadDone
 import androidx.compose.material.icons.rounded.Equalizer
+import androidx.compose.material.icons.rounded.FileDownload
+import androidx.compose.material.icons.rounded.FileUpload
 import androidx.compose.material.icons.rounded.GraphicEq
 import androidx.compose.material.icons.rounded.SystemUpdate
 import androidx.compose.material.icons.rounded.Tune
@@ -78,6 +83,43 @@ fun SettingsScreen(
     val context = LocalContext.current
     var showSignOutDialog by remember { mutableStateOf(false) }
     var showAudioEffectsSheet by remember { mutableStateOf(false) }
+
+    val exportBackupLauncher = rememberLauncherForActivityResult(
+        contract = ActivityResultContracts.CreateDocument("application/json"),
+    ) { uri ->
+        if (uri != null) {
+            viewModel.exportBackup { jsonPayload ->
+                runCatching {
+                    val stream = context.contentResolver.openOutputStream(uri)
+                        ?: error("Tidak bisa membuka lokasi penyimpanan")
+                    stream.use { output ->
+                        output.write(jsonPayload.toByteArray(Charsets.UTF_8))
+                        output.flush()
+                    }
+                }
+            }
+        }
+    }
+
+    val importBackupLauncher = rememberLauncherForActivityResult(
+        contract = ActivityResultContracts.OpenDocument(),
+    ) { uri ->
+        if (uri != null) {
+            viewModel.importBackup {
+                runCatching {
+                    val stream = context.contentResolver.openInputStream(uri)
+                        ?: error("Tidak bisa membuka file backup")
+                    stream.use { input ->
+                        val bytes = input.readBytes()
+                        require(bytes.size <= MAX_BACKUP_FILE_BYTES) {
+                            "Ukuran file backup melebihi batas 5 MB"
+                        }
+                        bytes.toString(Charsets.UTF_8)
+                    }
+                }
+            }
+        }
+    }
 
     LaunchedEffect(viewModel) {
         viewModel.refreshStorageUsage()
@@ -409,6 +451,104 @@ fun SettingsScreen(
             }
         }
 
+        item(key = "settings-backup-sync") {
+            SettingsSectionLabel(title = "Backup & Sinkronisasi")
+            Surface(
+                shape = RoundedCornerShape(16.dp),
+                color = MaterialTheme.colorScheme.surface,
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .padding(horizontal = 16.dp),
+            ) {
+                Column(modifier = Modifier.fillMaxWidth()) {
+                    SettingsToggleRow(
+                        icon = Icons.Rounded.CloudSync,
+                        title = "Lanjutkan Pemutaran Lintas Perangkat",
+                        subtitle = "Sinkronkan lagu terakhir dan posisi putar ke akun MOOD Anda",
+                        checked = uiState.settings.crossDeviceResumeEnabled,
+                        onCheckedChange = viewModel::setCrossDeviceResumeEnabled,
+                    )
+
+                    HorizontalDivider(
+                        color = MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.4f),
+                        modifier = Modifier.padding(horizontal = 16.dp, vertical = 4.dp),
+                    )
+
+                    Row(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .clickable(enabled = !uiState.isBackupBusy) {
+                                exportBackupLauncher.launch("mood-backup.mood.json")
+                            }
+                            .padding(horizontal = 16.dp, vertical = 14.dp),
+                        verticalAlignment = Alignment.CenterVertically,
+                    ) {
+                        Icon(
+                            imageVector = Icons.Rounded.FileUpload,
+                            contentDescription = null,
+                            tint = MaterialTheme.colorScheme.primary,
+                            modifier = Modifier.size(20.dp),
+                        )
+                        Spacer(modifier = Modifier.width(12.dp))
+                        Column(modifier = Modifier.weight(1f)) {
+                            Text(
+                                text = "Ekspor Backup (.mood.json)",
+                                style = MaterialTheme.typography.bodyLarge,
+                                color = MaterialTheme.colorScheme.onSurface,
+                            )
+                            Text(
+                                text = "Simpan daftar lagu disukai, playlist, dan pengaturan audio ke file portabel",
+                                style = MaterialTheme.typography.bodySmall,
+                                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                            )
+                        }
+                        if (uiState.isBackupBusy) {
+                            Spacer(modifier = Modifier.width(12.dp))
+                            CircularProgressIndicator(
+                                modifier = Modifier.size(18.dp),
+                                strokeWidth = 2.dp,
+                            )
+                        }
+                    }
+
+                    HorizontalDivider(
+                        color = MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.4f),
+                        modifier = Modifier.padding(horizontal = 16.dp, vertical = 4.dp),
+                    )
+
+                    Row(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .clickable(enabled = !uiState.isBackupBusy) {
+                                importBackupLauncher.launch(arrayOf("application/json", "text/plain", "*/*"))
+                            }
+                            .padding(horizontal = 16.dp, vertical = 14.dp),
+                        verticalAlignment = Alignment.CenterVertically,
+                    ) {
+                        Icon(
+                            imageVector = Icons.Rounded.FileDownload,
+                            contentDescription = null,
+                            tint = MaterialTheme.colorScheme.primary,
+                            modifier = Modifier.size(20.dp),
+                        )
+                        Spacer(modifier = Modifier.width(12.dp))
+                        Column(modifier = Modifier.weight(1f)) {
+                            Text(
+                                text = "Impor Backup (.mood.json)",
+                                style = MaterialTheme.typography.bodyLarge,
+                                color = MaterialTheme.colorScheme.onSurface,
+                            )
+                            Text(
+                                text = "Pulihkan pustaka & preferensi dari file backup tanpa duplikasi",
+                                style = MaterialTheme.typography.bodySmall,
+                                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                            )
+                        }
+                    }
+                }
+            }
+        }
+
         item(key = "settings-release-diagnostics") {
             SettingsSectionLabel(title = "Rilis & Diagnostik")
             Surface(
@@ -685,6 +825,8 @@ private fun CrossfadeSelectorRow(
         }
     }
 }
+
+private const val MAX_BACKUP_FILE_BYTES = 5 * 1024 * 1024
 
 internal fun formatByteSize(bytes: Long): String {
     val safe = bytes.coerceAtLeast(0L)

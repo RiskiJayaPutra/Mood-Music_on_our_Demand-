@@ -15,10 +15,19 @@ import androidx.media3.exoplayer.ExoPlayer
 import androidx.media3.exoplayer.audio.AudioSink
 import androidx.media3.exoplayer.audio.DefaultAudioSink
 import androidx.media3.exoplayer.source.DefaultMediaSourceFactory
+import androidx.media3.session.LibraryResult
+import androidx.media3.session.MediaLibraryService
 import androidx.media3.session.MediaSession
-import androidx.media3.session.MediaSessionService
+import com.google.common.collect.ImmutableList
+import com.google.common.util.concurrent.Futures
+import com.google.common.util.concurrent.ListenableFuture
+import com.google.common.util.concurrent.SettableFuture
 import com.mood.app.MainActivity
 import com.mood.app.domain.model.RepeatMode
+import com.mood.app.domain.model.Track
+import com.mood.app.domain.repository.AuthRepository
+import com.mood.app.domain.repository.DownloadRepository
+import com.mood.app.domain.repository.LibraryRepository
 import com.mood.app.feature.widget.MoodWidgetUpdater
 import com.mood.app.media.audio.MoodLoudnessNormalizer
 import com.mood.app.media.audio.PlaybackAudioCoordinator
@@ -34,18 +43,19 @@ import kotlinx.coroutines.cancel
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.combine
 import kotlinx.coroutines.flow.distinctUntilChanged
+import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.flow.launchIn
 import kotlinx.coroutines.flow.onEach
 import kotlinx.coroutines.isActive
 import kotlinx.coroutines.launch
 
 /**
- * Background [MediaSessionService] owning the audio pipeline ([ExoPlayer] dual-slot crossfade,
- * per-session [MoodLoudnessNormalizer], and sleep-timer fade audio processor) and system [MediaSession].
+ * Background [MediaLibraryService] owning the audio pipeline ([ExoPlayer] dual-slot crossfade,
+ * per-session [MoodLoudnessNormalizer], EQ/fade audio processors) and Android Auto / system browse tree.
  */
 @OptIn(UnstableApi::class)
 @AndroidEntryPoint
-class MoodPlaybackService : MediaSessionService() {
+class MoodPlaybackService : MediaLibraryService() {
 
     @Inject
     lateinit var mediaCacheProvider: MediaCacheProvider
@@ -56,6 +66,15 @@ class MoodPlaybackService : MediaSessionService() {
     @Inject
     lateinit var moodWidgetUpdater: MoodWidgetUpdater
 
+    @Inject
+    lateinit var authRepository: AuthRepository
+
+    @Inject
+    lateinit var libraryRepository: LibraryRepository
+
+    @Inject
+    lateinit var downloadRepository: DownloadRepository
+
     private class ManagedPlayerSlot(
         val player: ExoPlayer,
         val normalizer: MoodLoudnessNormalizer,
@@ -65,7 +84,7 @@ class MoodPlaybackService : MediaSessionService() {
 
     private var activeSlot: ManagedPlayerSlot? = null
     private var spareSlot: ManagedPlayerSlot? = null
-    private var mediaSession: MediaSession? = null
+    private var mediaLibrarySession: MediaLibrarySession? = null
 
     private var crossfadeWatcherJob: Job? = null
     private var crossfadeRampJob: Job? = null
@@ -79,7 +98,7 @@ class MoodPlaybackService : MediaSessionService() {
         .setContentType(C.AUDIO_CONTENT_TYPE_MUSIC)
         .build()
 
-    private val sessionCallback = object : MediaSession.Callback {
+    private val sessionCallback = object : MediaLibrarySession.Callback {
         override fun onConnect(
             session: MediaSession,
             controller: MediaSession.ControllerInfo,
@@ -88,15 +107,98 @@ class MoodPlaybackService : MediaSessionService() {
                 return super.onConnect(session, controller)
             }
             val playerCommands = MediaSession.ConnectionResult.DEFAULT_PLAYER_COMMANDS
-                .buildUpon()
-                .remove(Player.COMMAND_SET_MEDIA_ITEM)
-                .remove(Player.COMMAND_CHANGE_MEDIA_ITEMS)
-                .remove(Player.COMMAND_PREPARE)
-                .build()
             return MediaSession.ConnectionResult.AcceptedResultBuilder(session)
                 .setAvailablePlayerCommands(playerCommands)
-                .setAvailableSessionCommands(MediaSession.ConnectionResult.DEFAULT_SESSION_COMMANDS)
+                .setAvailableSessionCommands(
+                    MediaSession.ConnectionResult.DEFAULT_SESSION_AND_LIBRARY_COMMANDS,
+                )
                 .build()
+        }
+
+        override fun onGetLibraryRoot(
+            session: MediaLibrarySession,
+            browser: MediaSession.ControllerInfo,
+            params: LibraryParams?,
+        ): ListenableFuture<LibraryResult<MediaItem>> =
+            Futures.immediateFuture(LibraryResult.ofItem(MoodMediaBrowseTree.buildRootItem(), params))
+
+        override fun onGetChildren(
+            session: MediaLibrarySession,
+            browser: MediaSession.ControllerInfo,
+            parentId: String,
+            page: Int,
+            pageSize: Int,
+            params: LibraryParams?,
+        ): ListenableFuture<LibraryResult<ImmutableList<MediaItem>>> {
+            if (parentId == MoodMediaBrowseTree.ROOT_ID) {
+                val categories = MoodMediaBrowseTree.paginate(
+                    items = MoodMediaBrowseTree.buildTopLevelCategories(),
+                    page = page,
+                    pageSize = pageSize,
+                )
+                return Futures.immediateFuture(LibraryResult.ofItemList(categories, params))
+            }
+
+            val future = SettableFuture.create<LibraryResult<ImmutableList<MediaItem>>>()
+            serviceScope.launch(Dispatchers.IO) {
+                val result = runCatching {
+                    val items = loadBrowseChildren(parentId)
+                    LibraryResult.ofItemList(
+                        MoodMediaBrowseTree.paginate(items, page, pageSize),
+                        params,
+                    )
+                }.getOrElse {
+                    LibraryResult.ofError(LibraryResult.RESULT_ERROR_UNKNOWN)
+                }
+                future.set(result)
+            }
+            return future
+        }
+
+        override fun onGetItem(
+            session: MediaLibrarySession,
+            browser: MediaSession.ControllerInfo,
+            mediaId: String,
+        ): ListenableFuture<LibraryResult<MediaItem>> {
+            if (mediaId == MoodMediaBrowseTree.ROOT_ID) {
+                return Futures.immediateFuture(LibraryResult.ofItem(MoodMediaBrowseTree.buildRootItem(), null))
+            }
+            MoodMediaBrowseTree.buildTopLevelCategories()
+                .firstOrNull { it.mediaId == mediaId }
+                ?.let { return Futures.immediateFuture(LibraryResult.ofItem(it, null)) }
+
+            val future = SettableFuture.create<LibraryResult<MediaItem>>()
+            serviceScope.launch(Dispatchers.IO) {
+                val item = resolveBrowseItem(mediaId)
+                if (item != null) {
+                    future.set(LibraryResult.ofItem(item, null))
+                } else {
+                    future.set(LibraryResult.ofError(LibraryResult.RESULT_ERROR_BAD_VALUE))
+                }
+            }
+            return future
+        }
+
+        override fun onAddMediaItems(
+            mediaSession: MediaSession,
+            controller: MediaSession.ControllerInfo,
+            mediaItems: MutableList<MediaItem>,
+        ): ListenableFuture<MutableList<MediaItem>> {
+            if (controller.packageName == packageName) {
+                return Futures.immediateFuture(mediaItems)
+            }
+            // External clients (Android Auto / Assistant) may only enqueue tracks resolved from
+            // the authenticated user's library, preventing arbitrary external URI injection.
+            val future = SettableFuture.create<MutableList<MediaItem>>()
+            serviceScope.launch(Dispatchers.IO) {
+                val resolved = mediaItems.mapNotNull { requested ->
+                    resolveTrackById(requested.mediaId)?.let { track ->
+                        MoodMediaBrowseTree.buildPlayableTrackItem(track)
+                    }
+                }.toMutableList()
+                future.set(resolved)
+            }
+            return future
         }
     }
 
@@ -153,8 +255,7 @@ class MoodPlaybackService : MediaSessionService() {
         activeSlot = initialSlot
         applyLoudnessToSlot(initialSlot)
 
-        mediaSession = MediaSession.Builder(this, initialSlot.player)
-            .setCallback(sessionCallback)
+        mediaLibrarySession = MediaLibrarySession.Builder(this, initialSlot.player, sessionCallback)
             .setSessionActivity(createMainActivityPendingIntent())
             .build()
 
@@ -195,10 +296,11 @@ class MoodPlaybackService : MediaSessionService() {
             .launchIn(serviceScope)
     }
 
-    override fun onGetSession(controllerInfo: MediaSession.ControllerInfo): MediaSession? = mediaSession
+    override fun onGetSession(controllerInfo: MediaSession.ControllerInfo): MediaLibrarySession? =
+        mediaLibrarySession
 
     override fun onTaskRemoved(rootIntent: Intent?) {
-        val activePlayer = mediaSession?.player
+        val activePlayer = mediaLibrarySession?.player
         if (activePlayer == null ||
             !activePlayer.playWhenReady ||
             activePlayer.mediaItemCount == 0 ||
@@ -223,13 +325,72 @@ class MoodPlaybackService : MediaSessionService() {
         currentActive?.normalizer?.release()
         currentSpare?.normalizer?.release()
 
-        mediaSession?.run {
+        mediaLibrarySession?.run {
             release()
-            mediaSession = null
+            mediaLibrarySession = null
         }
         runCatching { currentActive?.player?.release() }
         runCatching { currentSpare?.player?.release() }
         super.onDestroy()
+    }
+
+    private suspend fun loadBrowseChildren(parentId: String): List<MediaItem> {
+        val userId = authRepository.currentUser.value?.uid ?: return emptyList()
+        return when {
+            parentId == MoodMediaBrowseTree.NODE_FAVORITES ->
+                libraryRepository.observeLikedTracks(userId).first()
+                    .map(MoodMediaBrowseTree::buildPlayableTrackItem)
+
+            parentId == MoodMediaBrowseTree.NODE_PLAYLISTS ->
+                libraryRepository.observePlaylists(userId).first()
+                    .map(MoodMediaBrowseTree::buildPlaylistFolderItem)
+
+            parentId == MoodMediaBrowseTree.NODE_DOWNLOADS ->
+                downloadRepository.observeDownloadedTracks(userId).first()
+                    .map(MoodMediaBrowseTree::buildPlayableTrackItem)
+
+            parentId == MoodMediaBrowseTree.NODE_RECENT ->
+                libraryRepository.observeHistory(userId).first()
+                    .map(MoodMediaBrowseTree::buildPlayableTrackItem)
+
+            else -> {
+                val playlistId = MoodMediaBrowseTree.parsePlaylistId(parentId) ?: return emptyList()
+                val playlist = libraryRepository.observePlaylistDetail(userId, playlistId).first()
+                    ?: return emptyList()
+                playlist.tracks.map(MoodMediaBrowseTree::buildPlayableTrackItem)
+            }
+        }
+    }
+
+    private suspend fun resolveBrowseItem(mediaId: String): MediaItem? {
+        val userId = authRepository.currentUser.value?.uid ?: return null
+        val playlistId = MoodMediaBrowseTree.parsePlaylistId(mediaId)
+        if (playlistId != null) {
+            val playlist = libraryRepository.observePlaylistDetail(userId, playlistId).first()
+                ?: return null
+            return MoodMediaBrowseTree.buildPlaylistFolderItem(playlist)
+        }
+        return resolveTrackById(mediaId)?.let(MoodMediaBrowseTree::buildPlayableTrackItem)
+    }
+
+    private suspend fun resolveTrackById(trackId: String): Track? {
+        if (trackId.isBlank()) return null
+        val userId = authRepository.currentUser.value?.uid ?: return null
+        libraryRepository.observeLikedTracks(userId).first()
+            .firstOrNull { it.id == trackId }
+            ?.let { return it }
+        downloadRepository.observeDownloadedTracks(userId).first()
+            .firstOrNull { it.id == trackId }
+            ?.let { return it }
+        libraryRepository.observeHistory(userId).first()
+            .firstOrNull { it.id == trackId }
+            ?.let { return it }
+        libraryRepository.observePlaylists(userId).first()
+            .asSequence()
+            .flatMap { it.tracks.asSequence() }
+            .firstOrNull { it.id == trackId }
+            ?.let { return it }
+        return null
     }
 
     private fun createPlayerSlot(handleAudioFocus: Boolean): ManagedPlayerSlot {
@@ -375,7 +536,7 @@ class MoodPlaybackService : MediaSessionService() {
 
         outgoing.player.removeListener(activePlayerListener)
         incoming.player.addListener(activePlayerListener)
-        mediaSession?.setPlayer(incoming.player)
+        mediaLibrarySession?.setPlayer(incoming.player)
         activeSlot = incoming
         spareSlot = outgoing
 
