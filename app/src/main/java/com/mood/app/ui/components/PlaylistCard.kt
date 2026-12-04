@@ -25,17 +25,23 @@ import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.remember
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.graphics.Brush
+import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.hapticfeedback.HapticFeedbackType
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.platform.LocalHapticFeedback
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import coil3.compose.SubcomposeAsyncImage
 import coil3.request.ImageRequest
 import coil3.request.crossfade
 import com.mood.app.domain.model.Playlist
+import com.mood.app.feature.player.deterministicTitlePalette
 
 /** Horizontal carousel card for curated Jamendo playlists on Home. */
 @Composable
@@ -59,6 +65,7 @@ fun CuratedPlaylistCard(
             val artShape = RoundedCornerShape(10.dp)
             if (playlist.artworkUrl.isNullOrBlank()) {
                 PlaylistArtworkFallback(
+                    title = playlist.name,
                     modifier = Modifier
                         .size(132.dp)
                         .clip(artShape),
@@ -69,13 +76,17 @@ fun CuratedPlaylistCard(
                         .data(playlist.artworkUrl)
                         .crossfade(true)
                         .build(),
-                    contentDescription = "${playlist.name} cover",
+                    contentDescription = "Sampul ${playlist.name}",
                     contentScale = ContentScale.Crop,
                     modifier = Modifier
                         .size(132.dp)
                         .clip(artShape),
-                    loading = { PlaylistArtworkFallback(modifier = Modifier.matchParentSize()) },
-                    error = { PlaylistArtworkFallback(modifier = Modifier.matchParentSize()) },
+                    loading = {
+                        PlaylistArtworkFallback(title = playlist.name, modifier = Modifier.matchParentSize())
+                    },
+                    error = {
+                        PlaylistArtworkFallback(title = playlist.name, modifier = Modifier.matchParentSize())
+                    },
                 )
             }
 
@@ -89,7 +100,7 @@ fun CuratedPlaylistCard(
                 overflow = TextOverflow.Ellipsis,
             )
             Text(
-                text = if (playlist.trackCount > 0) "${playlist.trackCount} tracks" else "Curated playlist",
+                text = if (playlist.trackCount > 0) "${playlist.trackCount} lagu" else "Playlist kurasi",
                 style = MaterialTheme.typography.bodyMedium,
                 color = MaterialTheme.colorScheme.onSurfaceVariant,
                 maxLines = 1,
@@ -112,6 +123,7 @@ fun UserPlaylistRow(
     modifier: Modifier = Modifier,
 ) {
     val shape = RoundedCornerShape(12.dp)
+    val haptic = LocalHapticFeedback.current
     Row(
         modifier = modifier
             .fillMaxWidth()
@@ -120,12 +132,19 @@ fun UserPlaylistRow(
                 if (selectionMode && isSelected) {
                     MaterialTheme.colorScheme.primary.copy(alpha = 0.14f)
                 } else {
-                    androidx.compose.ui.graphics.Color.Transparent
+                    Color.Transparent
                 },
             )
             .combinedClickable(
                 onClick = onClick,
-                onLongClick = if (selectionMode) null else onLongClick,
+                onLongClick = if (selectionMode || onLongClick == null) {
+                    null
+                } else {
+                    {
+                        haptic.performHapticFeedback(HapticFeedbackType.LongPress)
+                        onLongClick()
+                    }
+                },
             )
             .padding(horizontal = 16.dp, vertical = 10.dp),
         verticalAlignment = Alignment.CenterVertically,
@@ -139,7 +158,8 @@ fun UserPlaylistRow(
         }
         TrackArtwork(
             artworkUrl = playlist.artworkUrl ?: playlist.tracks.firstOrNull()?.artworkUrl,
-            contentDescription = "${playlist.name} artwork",
+            contentDescription = "Sampul ${playlist.name}",
+            fallbackTitle = playlist.name,
             sizeDp = 56,
             cornerDp = 10,
         )
@@ -155,7 +175,7 @@ fun UserPlaylistRow(
                 maxLines = 1,
                 overflow = TextOverflow.Ellipsis,
             )
-            val countText = "${playlist.trackCount} ${if (playlist.trackCount == 1) "track" else "tracks"}"
+            val countText = "${playlist.trackCount} lagu"
             val subtitle = if (playlist.description.isNotBlank()) {
                 "$countText • ${playlist.description}"
             } else {
@@ -173,7 +193,7 @@ fun UserPlaylistRow(
             IconButton(onClick = onDeleteClick) {
                 Icon(
                     imageVector = Icons.Rounded.DeleteOutline,
-                    contentDescription = "Delete ${playlist.name}",
+                    contentDescription = "Hapus ${playlist.name}",
                     tint = MaterialTheme.colorScheme.onSurfaceVariant,
                 )
             }
@@ -182,15 +202,27 @@ fun UserPlaylistRow(
 }
 
 @Composable
-private fun PlaylistArtworkFallback(modifier: Modifier = Modifier) {
+private fun PlaylistArtworkFallback(
+    title: String = "",
+    modifier: Modifier = Modifier,
+) {
+    val palette = remember(title) { deterministicTitlePalette(title) }
+    val gradient = remember(palette) {
+        Brush.linearGradient(
+            colors = listOf(
+                palette.accent.copy(alpha = 0.58f),
+                palette.backgroundTint,
+            ),
+        )
+    }
     Box(
-        modifier = modifier.background(MaterialTheme.colorScheme.surfaceVariant),
+        modifier = modifier.background(gradient),
         contentAlignment = Alignment.Center,
     ) {
         Icon(
             imageVector = Icons.AutoMirrored.Rounded.QueueMusic,
             contentDescription = null,
-            tint = MaterialTheme.colorScheme.primary,
+            tint = Color.White.copy(alpha = 0.9f),
             modifier = Modifier.size(36.dp),
         )
     }

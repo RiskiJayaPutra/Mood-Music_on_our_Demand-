@@ -10,6 +10,7 @@ import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.WindowInsets
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
@@ -17,9 +18,12 @@ import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.lazy.LazyColumn
+import androidx.compose.foundation.lazy.LazyRow
+import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.rounded.ArrowBack
+import androidx.compose.material.icons.automirrored.rounded.KeyboardArrowRight
 import androidx.compose.material.icons.automirrored.rounded.Logout
 import androidx.compose.material.icons.automirrored.rounded.QueueMusic
 import androidx.compose.material.icons.rounded.BlurOn
@@ -38,6 +42,7 @@ import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Button
 import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.CircularProgressIndicator
+import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.FilterChip
 import androidx.compose.material3.FilterChipDefaults
 import androidx.compose.material3.HorizontalDivider
@@ -50,6 +55,8 @@ import androidx.compose.material3.Surface
 import androidx.compose.material3.Switch
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
+import androidx.compose.material3.TopAppBar
+import androidx.compose.material3.TopAppBarDefaults
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
@@ -76,10 +83,12 @@ import java.util.Locale
 /**
  * Settings screen managing Autoplay, streaming bitrate quality, Wi-Fi downloads, cache, and account sign-out.
  */
+@OptIn(ExperimentalMaterial3Api::class)
 @Composable
 fun SettingsScreen(
     onBack: () -> Unit,
     onShowMessage: (String) -> Unit,
+    onOpenOfflineLibrary: () -> Unit = {},
     contentPadding: PaddingValues = PaddingValues(),
     viewModel: SettingsViewModel = hiltViewModel(),
 ) {
@@ -134,35 +143,38 @@ fun SettingsScreen(
         }
     }
 
-    LazyColumn(
-        modifier = Modifier.fillMaxSize(),
-        contentPadding = PaddingValues(
-            top = contentPadding.calculateTopPadding(),
-            bottom = contentPadding.calculateBottomPadding() + 28.dp,
-        ),
-    ) {
-        item(key = "settings-topbar") {
-            Row(
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .padding(horizontal = 8.dp, vertical = 12.dp),
-                verticalAlignment = Alignment.CenterVertically,
-            ) {
+    Column(modifier = Modifier.fillMaxSize()) {
+        TopAppBar(
+            windowInsets = WindowInsets(top = contentPadding.calculateTopPadding()),
+            colors = TopAppBarDefaults.topAppBarColors(
+                containerColor = MaterialTheme.colorScheme.background,
+            ),
+            navigationIcon = {
                 IconButton(onClick = onBack) {
                     Icon(
                         imageVector = Icons.AutoMirrored.Rounded.ArrowBack,
-                        contentDescription = "Back",
+                        contentDescription = "Kembali",
                         tint = MaterialTheme.colorScheme.onBackground,
                     )
                 }
+            },
+            title = {
                 Text(
-                    text = "Settings",
+                    text = "Pengaturan",
                     style = MaterialTheme.typography.headlineSmall,
                     color = MaterialTheme.colorScheme.onBackground,
                 )
-            }
-        }
+            },
+        )
 
+        LazyColumn(
+            modifier = Modifier
+                .weight(1f)
+                .fillMaxWidth(),
+            contentPadding = PaddingValues(
+                bottom = contentPadding.calculateBottomPadding() + 28.dp,
+            ),
+        ) {
         item(key = "settings-account") {
             SettingsSectionLabel(title = "Akun")
             Surface(
@@ -205,7 +217,7 @@ fun SettingsScreen(
                             modifier = Modifier.size(18.dp),
                         )
                         Spacer(modifier = Modifier.width(6.dp))
-                        Text("Sign out")
+                        Text("Keluar")
                     }
                 }
             }
@@ -229,10 +241,7 @@ fun SettingsScreen(
                         onCheckedChange = viewModel::setAutoplayEnabled,
                     )
 
-                    HorizontalDivider(
-                        color = MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.4f),
-                        modifier = Modifier.padding(horizontal = 16.dp, vertical = 4.dp),
-                    )
+                    SettingsDivider()
 
                     SettingsToggleRow(
                         icon = Icons.Rounded.Equalizer,
@@ -242,20 +251,14 @@ fun SettingsScreen(
                         onCheckedChange = viewModel::setLoudnessNormalizationEnabled,
                     )
 
-                    HorizontalDivider(
-                        color = MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.4f),
-                        modifier = Modifier.padding(horizontal = 16.dp, vertical = 4.dp),
-                    )
+                    SettingsDivider()
 
                     CrossfadeSelectorRow(
                         selectedSeconds = uiState.settings.crossfadeDurationSec,
                         onSelectSeconds = viewModel::setCrossfadeDurationSec,
                     )
 
-                    HorizontalDivider(
-                        color = MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.4f),
-                        modifier = Modifier.padding(horizontal = 16.dp, vertical = 4.dp),
-                    )
+                    SettingsDivider()
 
                     Row(
                         modifier = Modifier
@@ -353,14 +356,11 @@ fun SettingsScreen(
                         }
                     }
 
-                    HorizontalDivider(
-                        color = MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.4f),
-                        modifier = Modifier.padding(horizontal = 16.dp, vertical = 4.dp),
-                    )
+                    SettingsDivider()
 
                     SettingsToggleRow(
                         icon = Icons.Rounded.Wifi,
-                        title = "Download lewat Wi-Fi Saja",
+                        title = "Unduh lewat Wi-Fi Saja",
                         subtitle = "Tunda unduhan offline ketika memakai jaringan seluler",
                         checked = uiState.settings.downloadOverWifiOnly,
                         onCheckedChange = viewModel::setDownloadOverWifiOnly,
@@ -378,41 +378,60 @@ fun SettingsScreen(
                     .fillMaxWidth()
                     .padding(horizontal = 16.dp),
             ) {
-                Column(
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .padding(16.dp),
-                ) {
+                Column(modifier = Modifier.fillMaxWidth()) {
                     Row(
-                        modifier = Modifier.fillMaxWidth(),
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .clickable(onClick = onOpenOfflineLibrary)
+                            .padding(horizontal = 16.dp, vertical = 14.dp),
                         verticalAlignment = Alignment.CenterVertically,
                         horizontalArrangement = Arrangement.SpaceBetween,
                     ) {
-                        Row(verticalAlignment = Alignment.CenterVertically) {
+                        Row(
+                            modifier = Modifier.weight(1f),
+                            verticalAlignment = Alignment.CenterVertically,
+                        ) {
                             Icon(
                                 imageVector = Icons.Rounded.DownloadDone,
                                 contentDescription = null,
                                 tint = MaterialTheme.colorScheme.primary,
                                 modifier = Modifier.size(20.dp),
                             )
-                            Spacer(modifier = Modifier.width(10.dp))
-                            Text(
-                                text = "Lagu Offline",
-                                style = MaterialTheme.typography.bodyLarge,
-                                color = MaterialTheme.colorScheme.onSurface,
-                            )
+                            Spacer(modifier = Modifier.width(12.dp))
+                            Column(modifier = Modifier.weight(1f)) {
+                                Text(
+                                    text = "Lagu Offline",
+                                    style = MaterialTheme.typography.bodyLarge,
+                                    color = MaterialTheme.colorScheme.onSurface,
+                                )
+                                Text(
+                                    text = "Ketuk untuk kelola daftar lagu offline",
+                                    style = MaterialTheme.typography.bodySmall,
+                                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                )
+                            }
                         }
+                        Spacer(modifier = Modifier.width(8.dp))
                         Text(
                             text = formatByteSize(uiState.storageUsage.offlineDownloadsBytes),
                             style = MaterialTheme.typography.titleSmall,
                             color = MaterialTheme.colorScheme.onSurface,
                         )
+                        Spacer(modifier = Modifier.width(4.dp))
+                        Icon(
+                            imageVector = Icons.AutoMirrored.Rounded.KeyboardArrowRight,
+                            contentDescription = "Kelola lagu offline",
+                            tint = MaterialTheme.colorScheme.onSurfaceVariant,
+                            modifier = Modifier.size(20.dp),
+                        )
                     }
 
-                    Spacer(modifier = Modifier.height(12.dp))
+                    SettingsDivider()
 
                     Row(
-                        modifier = Modifier.fillMaxWidth(),
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .padding(horizontal = 16.dp, vertical = 14.dp),
                         verticalAlignment = Alignment.CenterVertically,
                         horizontalArrangement = Arrangement.SpaceBetween,
                     ) {
@@ -475,10 +494,7 @@ fun SettingsScreen(
                         onCheckedChange = viewModel::setCrossDeviceResumeEnabled,
                     )
 
-                    HorizontalDivider(
-                        color = MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.4f),
-                        modifier = Modifier.padding(horizontal = 16.dp, vertical = 4.dp),
-                    )
+                    SettingsDivider()
 
                     Row(
                         modifier = Modifier
@@ -517,10 +533,7 @@ fun SettingsScreen(
                         }
                     }
 
-                    HorizontalDivider(
-                        color = MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.4f),
-                        modifier = Modifier.padding(horizontal = 16.dp, vertical = 4.dp),
-                    )
+                    SettingsDivider()
 
                     Row(
                         modifier = Modifier
@@ -601,7 +614,7 @@ fun SettingsScreen(
                             )
                         }
                     }
-                    HorizontalDivider(color = MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.6f))
+                    SettingsDivider()
                     Row(
                         modifier = Modifier
                             .fillMaxWidth()
@@ -643,6 +656,7 @@ fun SettingsScreen(
                     }
                 }
             }
+        }
         }
     }
 
@@ -742,6 +756,14 @@ fun SettingsScreen(
 }
 
 @Composable
+private fun SettingsDivider() {
+    HorizontalDivider(
+        color = MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.4f),
+        modifier = Modifier.padding(horizontal = 16.dp, vertical = 2.dp),
+    )
+}
+
+@Composable
 private fun SettingsSectionLabel(title: String) {
     Text(
         text = title,
@@ -829,13 +851,16 @@ private fun CrossfadeSelectorRow(
             }
         }
         Spacer(modifier = Modifier.height(10.dp))
-        Row(
+        LazyRow(
             modifier = Modifier.fillMaxWidth(),
             horizontalArrangement = Arrangement.spacedBy(8.dp),
         ) {
-            UserSettings.CROSSFADE_OPTIONS_SEC.forEach { seconds ->
+            items(
+                items = UserSettings.CROSSFADE_OPTIONS_SEC,
+                key = { it },
+            ) { seconds ->
                 val selected = seconds == selectedSeconds
-                val label = if (seconds == 0) "Mati" else "${seconds}s"
+                val label = if (seconds == 0) "Mati" else "${seconds}d"
                 FilterChip(
                     selected = selected,
                     onClick = { onSelectSeconds(seconds) },

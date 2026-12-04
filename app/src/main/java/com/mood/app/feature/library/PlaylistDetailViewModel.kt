@@ -229,6 +229,26 @@ class PlaylistDetailViewModel @Inject constructor(
         }
     }
 
+    fun shufflePlay() {
+        val tracks = _uiState.value.playlist?.tracks.orEmpty()
+        if (tracks.isEmpty()) return
+        viewModelScope.launch {
+            playerRepository.playQueue(tracks = tracks.shuffled(), startIndex = 0)
+        }
+    }
+
+    fun reorderTrack(fromIndex: Int, toIndex: Int) {
+        if (!isEditable) return
+        val user = authRepository.currentUser.value ?: return
+        val tracks = _uiState.value.playlist?.tracks.orEmpty()
+        if (fromIndex !in tracks.indices || toIndex !in tracks.indices || fromIndex == toIndex) return
+        viewModelScope.launch {
+            libraryRepository.reorderPlaylistTracks(user.uid, playlistId, fromIndex, toIndex).onFailure {
+                _events.trySend(it.toReadableMessage())
+            }
+        }
+    }
+
     fun playFrom(index: Int) {
         val tracks = _uiState.value.playlist?.tracks.orEmpty()
         if (tracks.isEmpty()) return
@@ -311,12 +331,12 @@ class PlaylistDetailViewModel @Inject constructor(
         val user = authRepository.currentUser.value ?: return
         val trimmed = newName.trim()
         if (trimmed.isEmpty()) {
-            _events.trySend("Playlist name cannot be empty.")
+            _events.trySend("Nama playlist tidak boleh kosong.")
             return
         }
         viewModelScope.launch {
             libraryRepository.renamePlaylist(user.uid, playlistId, trimmed).fold(
-                onSuccess = { _events.trySend("Renamed playlist to \"$trimmed\"") },
+                onSuccess = { _events.trySend("Playlist diubah menjadi \"$trimmed\"") },
                 onFailure = { _events.trySend(it.toReadableMessage()) },
             )
         }
@@ -385,7 +405,7 @@ class PlaylistDetailViewModel @Inject constructor(
     fun downloadOrRemove(track: Track) {
         val user = authRepository.currentUser.value
         if (user == null) {
-            _events.trySend("Please sign in to manage downloads.")
+            _events.trySend("Silakan masuk terlebih dahulu untuk mengelola unduhan.")
             return
         }
         val state = _uiState.value.downloadStates[track.id] ?: DownloadState.NotDownloaded
@@ -396,7 +416,7 @@ class PlaylistDetailViewModel @Inject constructor(
                 is DownloadState.Downloading,
                 -> {
                     downloadRepository.removeDownload(user.uid, track.id).fold(
-                        onSuccess = { _events.trySend("Removed offline download") },
+                        onSuccess = { _events.trySend("Unduhan offline dihapus") },
                         onFailure = { _events.trySend(it.toReadableMessage()) },
                     )
                 }
@@ -404,7 +424,7 @@ class PlaylistDetailViewModel @Inject constructor(
                 is DownloadState.Failed,
                 -> {
                     downloadTrackUseCase(track).fold(
-                        onSuccess = { _events.trySend("Downloading ${track.title}") },
+                        onSuccess = { _events.trySend("Mengunduh ${track.title}") },
                         onFailure = { _events.trySend(it.toReadableMessage()) },
                     )
                 }
@@ -430,7 +450,7 @@ class PlaylistDetailViewModel @Inject constructor(
         val user = authRepository.currentUser.value ?: return
         viewModelScope.launch {
             libraryRepository.addTrackToPlaylist(user.uid, targetPlaylistId, track).fold(
-                onSuccess = { _events.trySend("Added \"${track.title}\" to playlist") },
+                onSuccess = { _events.trySend("\"${track.title}\" ditambahkan ke playlist") },
                 onFailure = { _events.trySend(it.toReadableMessage()) },
             )
         }

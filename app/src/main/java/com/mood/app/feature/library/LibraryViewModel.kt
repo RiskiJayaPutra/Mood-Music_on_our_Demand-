@@ -32,10 +32,10 @@ import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.launch
 
 enum class LibraryTab(val label: String) {
-    LIKED("Liked"),
-    PLAYLISTS("Playlists"),
+    LIKED("Disukai"),
+    PLAYLISTS("Playlist"),
     DOWNLOADS("Offline"),
-    LOCAL("Device"),
+    LOCAL("Perangkat"),
 }
 
 data class LibraryUiState(
@@ -252,7 +252,7 @@ class LibraryViewModel @Inject constructor(
         val user = authRepository.currentUser.value ?: return
         val trimmedName = name.trim()
         if (trimmedName.isEmpty()) {
-            _events.trySend("Playlist name cannot be empty.")
+            _events.trySend("Nama playlist tidak boleh kosong.")
             return
         }
         if (createPlaylistJob?.isActive == true) return
@@ -262,7 +262,7 @@ class LibraryViewModel @Inject constructor(
                 name = trimmedName,
                 description = description.trim(),
             ).fold(
-                onSuccess = { _events.trySend("Created playlist \"$trimmedName\"") },
+                onSuccess = { _events.trySend("Playlist \"$trimmedName\" berhasil dibuat") },
                 onFailure = { _events.trySend(it.toReadableMessage()) },
             )
         }
@@ -274,7 +274,7 @@ class LibraryViewModel @Inject constructor(
         viewModelScope.launch {
             try {
                 libraryRepository.deletePlaylist(user.uid, playlistId).fold(
-                    onSuccess = { _events.trySend("Playlist deleted") },
+                    onSuccess = { _events.trySend("Playlist dihapus") },
                     onFailure = { _events.trySend(it.toReadableMessage()) },
                 )
             } finally {
@@ -304,7 +304,7 @@ class LibraryViewModel @Inject constructor(
         val user = authRepository.currentUser.value ?: return
         viewModelScope.launch {
             downloadRepository.removeDownload(user.uid, trackId).fold(
-                onSuccess = { _events.trySend("Removed offline download") },
+                onSuccess = { _events.trySend("Unduhan offline dihapus") },
                 onFailure = { _events.trySend(it.toReadableMessage()) },
             )
         }
@@ -322,7 +322,7 @@ class LibraryViewModel @Inject constructor(
                     is DownloadState.Downloading,
                     -> {
                         downloadRepository.removeDownload(user.uid, track.id).fold(
-                            onSuccess = { _events.trySend("Removed offline download") },
+                            onSuccess = { _events.trySend("Unduhan offline dihapus") },
                             onFailure = { _events.trySend(it.toReadableMessage()) },
                         )
                     }
@@ -330,7 +330,7 @@ class LibraryViewModel @Inject constructor(
                     is DownloadState.Failed,
                     -> {
                         downloadTrackUseCase(track).fold(
-                            onSuccess = { _events.trySend("Downloading ${track.title}") },
+                            onSuccess = { _events.trySend("Mengunduh ${track.title}") },
                             onFailure = { _events.trySend(it.toReadableMessage()) },
                         )
                     }

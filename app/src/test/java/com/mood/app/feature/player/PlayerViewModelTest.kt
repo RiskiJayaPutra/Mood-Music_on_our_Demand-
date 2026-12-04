@@ -231,9 +231,9 @@ class PlayerViewModelTest {
 
             val message = awaitItem()
             assertTrue(
-                "Expected licensing/download-not-allowed message, got: $message",
-                message.contains("cannot be downloaded", ignoreCase = true) ||
-                    message.contains("licensing", ignoreCase = true),
+                "Expected download-not-allowed message, got: $message",
+                message.contains("tidak tersedia untuk diunduh", ignoreCase = true) ||
+                    message.contains("cannot be downloaded", ignoreCase = true),
             )
             cancelAndIgnoreRemainingEvents()
         }

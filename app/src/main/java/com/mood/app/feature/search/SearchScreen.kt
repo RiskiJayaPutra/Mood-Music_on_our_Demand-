@@ -17,6 +17,7 @@ import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.lazy.LazyColumn
+import androidx.compose.foundation.lazy.LazyRow
 import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.lazy.rememberLazyListState
 import androidx.compose.foundation.shape.CircleShape
@@ -129,7 +130,7 @@ fun SearchScreen(
             .padding(top = contentPadding.calculateTopPadding()),
     ) {
         Text(
-            text = "Search",
+            text = "Cari",
             style = MaterialTheme.typography.headlineMedium,
             color = MaterialTheme.colorScheme.onBackground,
             modifier = Modifier.padding(start = 16.dp, end = 16.dp, top = 16.dp, bottom = 12.dp),
@@ -138,7 +139,7 @@ fun SearchScreen(
         OutlinedTextField(
             value = uiState.query,
             onValueChange = viewModel::onQueryChange,
-            placeholder = { Text("Artists, tracks, playlists, or vibes") },
+            placeholder = { Text("Cari lagu, artis, playlist, atau suasana") },
             leadingIcon = {
                 Icon(
                     imageVector = Icons.Rounded.Search,
@@ -150,7 +151,7 @@ fun SearchScreen(
                     IconButton(onClick = { viewModel.onQueryChange("") }) {
                         Icon(
                             imageVector = Icons.Rounded.Close,
-                            contentDescription = "Clear search query",
+                            contentDescription = "Hapus kata pencarian",
                         )
                     }
                 }
@@ -229,18 +230,18 @@ fun SearchScreen(
                         )
                     } else {
                         MoodEmptyState(
-                            title = "Find your next favorite track",
-                            subtitle = "Search by song title, playlist, or artist, or tap a mood chip.",
+                            title = "Temukan lagu favorit berikutnya",
+                            subtitle = "Cari berdasarkan judul lagu, playlist, artis, atau pilih suasana.",
                             icon = Icons.Rounded.Search,
                         )
                     }
                 }
                 uiState.hasSearched && !uiState.hasAnyResultsForActiveFilter -> {
                     MoodEmptyState(
-                        title = "No matching ${uiState.selectedFilter.label.lowercase()}",
-                        subtitle = "Try a different keyword or switch search filters.",
+                        title = "Tidak ada ${uiState.selectedFilter.label.lowercase()} yang cocok",
+                        subtitle = "Coba kata kunci lain atau ubah filter pencarian.",
                         icon = Icons.Rounded.SearchOff,
-                        actionLabel = if (uiState.selectedMood != null) "Clear mood filter" else null,
+                        actionLabel = if (uiState.selectedMood != null) "Hapus filter suasana" else null,
                         onAction = if (uiState.selectedMood != null) {
                             { viewModel.onMoodFilterToggle(null) }
                         } else {
@@ -355,13 +356,15 @@ private fun SearchCategoryFilterRow(
     selectedFilter: SearchFilterType,
     onFilterSelected: (SearchFilterType) -> Unit,
 ) {
-    Row(
-        modifier = Modifier
-            .fillMaxWidth()
-            .padding(horizontal = 16.dp),
+    LazyRow(
+        modifier = Modifier.fillMaxWidth(),
+        contentPadding = PaddingValues(horizontal = 16.dp),
         horizontalArrangement = Arrangement.spacedBy(8.dp),
     ) {
-        SearchFilterType.entries.forEach { filter ->
+        items(
+            items = SearchFilterType.entries,
+            key = { it.name },
+        ) { filter ->
             FilterChip(
                 selected = filter == selectedFilter,
                 onClick = { onFilterSelected(filter) },
@@ -437,7 +440,7 @@ private fun RecentSearchesSection(
                 IconButton(onClick = { onDeleteQuery(query) }) {
                     Icon(
                         imageVector = Icons.Rounded.Close,
-                        contentDescription = "Remove $query from recent searches",
+                        contentDescription = "Hapus $query dari riwayat pencarian",
                         tint = MaterialTheme.colorScheme.onSurfaceVariant,
                     )
                 }
@@ -474,7 +477,8 @@ private fun SearchPlaylistRow(
     ) {
         TrackArtwork(
             artworkUrl = playlist.artworkUrl,
-            contentDescription = "${playlist.name} cover",
+            contentDescription = "Sampul ${playlist.name}",
+            fallbackTitle = playlist.name,
             sizeDp = 56,
             cornerDp = 10,
         )

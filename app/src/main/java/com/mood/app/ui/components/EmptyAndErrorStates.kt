@@ -16,7 +16,6 @@ import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
-import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.LazyRow
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
@@ -73,20 +72,20 @@ fun Modifier.shimmer(): Modifier = composed {
     }
 }
 
-/** Skeleton placeholder list mirroring [TrackRow] geometry with scrolling disabled. */
+/** Skeleton placeholder list mirroring [TrackRow] geometry (non-lazy so it embeds safely inside scrolling lists). */
 @Composable
 fun TrackListSkeleton(
     itemCount: Int = 6,
     modifier: Modifier = Modifier,
 ) {
     val baseColor = LocalMoodSemanticColors.current.shimmerBase
-    LazyColumn(
-        modifier = modifier.fillMaxWidth(),
-        userScrollEnabled = false,
-        contentPadding = PaddingValues(vertical = 8.dp),
+    Column(
+        modifier = modifier
+            .fillMaxWidth()
+            .padding(vertical = 8.dp),
         verticalArrangement = Arrangement.spacedBy(12.dp),
     ) {
-        items(count = itemCount, key = { index -> "track-skeleton-$index" }) {
+        repeat(itemCount) {
             Row(
                 modifier = Modifier
                     .fillMaxWidth()
@@ -254,7 +253,7 @@ fun MoodErrorState(
             modifier = Modifier.size(36.dp),
         )
         Text(
-            text = "Something went wrong",
+            text = "Terjadi kesalahan",
             style = MaterialTheme.typography.titleMedium,
             color = MaterialTheme.colorScheme.onBackground,
             textAlign = TextAlign.Center,
@@ -268,23 +267,23 @@ fun MoodErrorState(
         if (onRetry != null) {
             Spacer(modifier = Modifier.height(4.dp))
             Button(onClick = onRetry) {
-                Text(text = "Retry")
+                Text(text = "Coba Lagi")
             }
         }
     }
 }
 
-/** Maps domain [AppError] and generic exceptions into concise user-facing text. */
+/** Maps domain [AppError] and generic exceptions into concise Indonesian user-facing text. */
 fun Throwable.toReadableMessage(): String = when (this) {
     is AppError.MissingApiKey ->
-        "Jamendo API key is missing. Add JAMENDO_CLIENT_ID in local.properties."
+        "Konfigurasi layanan musik belum tersedia. Coba periksa pengaturan aplikasi."
     is AppError.DownloadNotAllowed ->
-        "This track cannot be downloaded due to artist licensing."
+        "Lagu ini tidak tersedia untuk diunduh offline."
     is AppError.NotAuthenticated ->
-        "Please sign in to continue."
+        "Silakan masuk terlebih dahulu untuk melanjutkan."
     is AppError.NetworkError ->
-        "Network unavailable. Check your connection and try again."
+        "Koneksi internet tidak tersedia. Periksa jaringan lalu coba lagi."
     is AppError.UnknownError ->
-        cause?.localizedMessage?.takeIf { it.isNotBlank() } ?: message ?: "Unexpected error occurred."
-    else -> localizedMessage?.takeIf { it.isNotBlank() } ?: "Unexpected error occurred."
+        cause?.localizedMessage?.takeIf { it.isNotBlank() } ?: message ?: "Terjadi kesalahan tak terduga."
+    else -> localizedMessage?.takeIf { it.isNotBlank() } ?: "Terjadi kesalahan tak terduga."
 }

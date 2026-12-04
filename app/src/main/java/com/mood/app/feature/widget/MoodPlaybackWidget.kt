@@ -181,10 +181,10 @@ private fun MoodWidgetContent(
         ) {
             WidgetTransportButton(
                 drawableRes = R.drawable.ic_widget_prev,
-                contentDescription = "Previous",
+                contentDescription = "Lagu sebelumnya",
                 enabled = hasTrack,
                 tint = if (hasTrack) primaryText else disabledTint,
-                modifier = GlanceModifier.size(38.dp),
+                modifier = GlanceModifier.size(48.dp),
                 onClickAction = actionRunCallback<WidgetPrevAction>(),
             )
             Spacer(modifier = GlanceModifier.defaultWeight())
@@ -194,19 +194,19 @@ private fun MoodWidgetContent(
                 } else {
                     R.drawable.ic_widget_play
                 },
-                contentDescription = if (playbackState.isPlaying) "Pause" else "Play",
+                contentDescription = if (playbackState.isPlaying) "Jeda" else "Putar",
                 enabled = hasTrack,
                 tint = if (hasTrack) accentTint else disabledTint,
-                modifier = GlanceModifier.size(44.dp),
+                modifier = GlanceModifier.size(48.dp),
                 onClickAction = actionRunCallback<WidgetPlayPauseAction>(),
             )
             Spacer(modifier = GlanceModifier.defaultWeight())
             WidgetTransportButton(
                 drawableRes = R.drawable.ic_widget_next,
-                contentDescription = "Next",
+                contentDescription = "Lagu berikutnya",
                 enabled = hasTrack,
                 tint = if (hasTrack) primaryText else disabledTint,
-                modifier = GlanceModifier.size(38.dp),
+                modifier = GlanceModifier.size(48.dp),
                 onClickAction = actionRunCallback<WidgetNextAction>(),
             )
         }

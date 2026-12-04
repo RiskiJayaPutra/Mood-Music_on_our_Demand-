@@ -33,19 +33,19 @@ enum class BottomNavTab(
 ) {
     HOME(
         route = MoodRoute.Home,
-        label = "Home",
+        label = "Beranda",
         icon = Icons.Outlined.Home,
         selectedIcon = Icons.Rounded.Home,
     ),
     SEARCH(
         route = MoodRoute.Search,
-        label = "Search",
+        label = "Cari",
         icon = Icons.Outlined.Search,
         selectedIcon = Icons.Rounded.Search,
     ),
     LIBRARY(
         route = MoodRoute.Library,
-        label = "Library",
+        label = "Koleksi",
         icon = Icons.Outlined.LibraryMusic,
         selectedIcon = Icons.Rounded.LibraryMusic,
     ),

@@ -38,8 +38,8 @@ android {
         applicationId = "com.mood.app"
         minSdk = 26
         targetSdk = 35
-        versionCode = 8
-        versionName = "3.3.2"
+        versionCode = 9
+        versionName = "3.4.0"
 
         testInstrumentationRunner = "androidx.test.runner.AndroidJUnitRunner"
         buildConfigField("String", "JAMENDO_CLIENT_ID", "\"$jamendoClientId\"")
