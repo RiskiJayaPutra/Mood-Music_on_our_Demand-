@@ -6,6 +6,7 @@ package com.mood.app.domain.model
 enum class PlaylistSource {
     REMOTE_JAMENDO,
     USER_LIBRARY,
+    SHARED_SNAPSHOT,
 }
 
 /**

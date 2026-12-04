@@ -78,6 +78,7 @@ import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableFloatStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
@@ -85,6 +86,7 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.draw.shadow
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.toArgb
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.text.font.FontWeight
@@ -105,12 +107,15 @@ import com.mood.app.domain.model.TrackShareHelper
 import com.mood.app.ui.components.AddToPlaylistSheet
 import com.mood.app.ui.components.AudioEffectsBottomSheet
 import com.mood.app.ui.components.MoodEmptyState
+import com.mood.app.ui.components.ShareCardRenderer
+import com.mood.app.ui.components.ShareCardSharer
 import com.mood.app.ui.theme.LocalMoodSemanticColors
 import com.mood.app.ui.theme.MoodColors
 import java.util.Locale
 import kotlin.math.abs
 import kotlin.math.roundToLong
 import kotlinx.coroutines.delay
+import kotlinx.coroutines.launch
 
 /**
  * Full-screen Now Playing route with dynamic artwork-derived palette, non-snapping scrubber,
@@ -138,6 +143,8 @@ fun NowPlayingScreen(
     var showAddToPlaylistSheet by remember { mutableStateOf(false) }
     var showSleepTimerSheet by remember { mutableStateOf(false) }
     var showAudioEffectsSheet by remember { mutableStateOf(false) }
+    var showShareSheet by remember { mutableStateOf(false) }
+    val coroutineScope = rememberCoroutineScope()
 
     val backgroundBrush = remember(paletteColors.backgroundTint) {
         smoothVerticalGradientBrush(
@@ -186,7 +193,7 @@ fun NowPlayingScreen(
                         NowPlayingTopBar(
                             subtitle = track.albumName.ifBlank { "Now Playing" },
                             onBack = onBack,
-                            onShareTrack = { shareTrackLink(context, track) },
+                            onShareTrack = { showShareSheet = true },
                             onOpenQueue = { showQueueSheet = true },
                         )
                         Row(
@@ -257,7 +264,7 @@ fun NowPlayingScreen(
                         NowPlayingTopBar(
                             subtitle = track.albumName.ifBlank { "Now Playing" },
                             onBack = onBack,
-                            onShareTrack = { shareTrackLink(context, track) },
+                            onShareTrack = { showShareSheet = true },
                             onOpenQueue = { showQueueSheet = true },
                         )
                         Spacer(modifier = Modifier.height(8.dp))
@@ -316,7 +323,7 @@ fun NowPlayingScreen(
                         NowPlayingTopBar(
                             subtitle = track.albumName.ifBlank { "Now Playing" },
                             onBack = onBack,
-                            onShareTrack = { shareTrackLink(context, track) },
+                            onShareTrack = { showShareSheet = true },
                             onOpenQueue = { showQueueSheet = true },
                         )
                         Spacer(modifier = Modifier.weight(0.5f))
@@ -436,6 +443,43 @@ fun NowPlayingScreen(
             onPitchChange = viewModel::setPlaybackPitch,
             onResetSpeedAndPitch = viewModel::resetSpeedAndPitch,
             onDismiss = { showAudioEffectsSheet = false },
+        )
+    }
+
+    if (showShareSheet && track != null) {
+        val activeQuote = (uiState.lyricsState as? LyricsState.Available)?.let { available ->
+            available.lyrics.syncedLines.getOrNull(uiState.activeLyricIndex)?.text
+                ?.takeIf { it.isNotBlank() }
+        }
+        ShareTrackBottomSheet(
+            trackTitle = track.title,
+            activeLyricQuote = activeQuote,
+            accentColor = paletteColors.accent,
+            onShareVisualCard = {
+                showShareSheet = false
+                coroutineScope.launch {
+                    val artwork = ShareCardSharer.loadArtworkBitmap(context, track.artworkUrl)
+                    val logo = ShareCardSharer.loadBrandLogoBitmap(context)
+                    val cardBitmap = ShareCardRenderer.renderTrackCard(
+                        track = track,
+                        lyricQuote = activeQuote,
+                        accentColorArgb = paletteColors.accent.toArgb(),
+                        artworkBitmap = artwork,
+                        brandLogoBitmap = logo,
+                    )
+                    ShareCardSharer.shareBitmapCard(
+                        context = context,
+                        bitmap = cardBitmap,
+                        filePrefix = "track_${track.id}",
+                        shareText = TrackShareHelper.formatShareText(track),
+                    )
+                }
+            },
+            onShareTextLink = {
+                showShareSheet = false
+                shareTrackLink(context, track)
+            },
+            onDismiss = { showShareSheet = false },
         )
     }
 }
@@ -1373,6 +1417,59 @@ private fun SleepTimerOptionRow(
             color = MoodColors.TextPrimary,
             modifier = Modifier.padding(horizontal = 16.dp, vertical = 14.dp),
         )
+    }
+}
+
+@OptIn(ExperimentalMaterial3Api::class)
+@Composable
+private fun ShareTrackBottomSheet(
+    trackTitle: String,
+    activeLyricQuote: String?,
+    accentColor: Color,
+    onShareVisualCard: () -> Unit,
+    onShareTextLink: () -> Unit,
+    onDismiss: () -> Unit,
+) {
+    val sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true)
+    ModalBottomSheet(
+        onDismissRequest = onDismiss,
+        sheetState = sheetState,
+        containerColor = MoodColors.ElevatedSurface,
+        contentColor = MoodColors.TextPrimary,
+    ) {
+        Column(
+            modifier = Modifier
+                .fillMaxWidth()
+                .padding(horizontal = 20.dp)
+                .padding(bottom = 28.dp),
+            verticalArrangement = Arrangement.spacedBy(10.dp),
+        ) {
+            Text(
+                text = "Bagikan \"$trackTitle\"",
+                style = MaterialTheme.typography.titleMedium,
+                fontWeight = FontWeight.SemiBold,
+                maxLines = 1,
+                overflow = TextOverflow.Ellipsis,
+            )
+            SleepTimerOptionRow(
+                label = if (!activeLyricQuote.isNullOrBlank()) {
+                    "Bagikan Kartu Visual + Kutipan Lirik (PNG)"
+                } else {
+                    "Bagikan Kartu Visual Now Playing (PNG)"
+                },
+                onClick = onShareVisualCard,
+            )
+            SleepTimerOptionRow(
+                label = "Bagikan Tautan Lagu (mood://track)",
+                onClick = onShareTextLink,
+            )
+            TextButton(
+                onClick = onDismiss,
+                modifier = Modifier.align(Alignment.End),
+            ) {
+                Text("Tutup", color = accentColor)
+            }
+        }
     }
 }
 

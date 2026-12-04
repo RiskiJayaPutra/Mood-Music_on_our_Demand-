@@ -27,6 +27,8 @@ import androidx.navigation.NavDestination.Companion.hasRoute
 import androidx.navigation.compose.currentBackStackEntryAsState
 import androidx.navigation.compose.rememberNavController
 import com.mood.app.domain.model.MoodCategory
+import com.mood.app.domain.model.PlaylistShareHelper
+import com.mood.app.domain.model.PlaylistSource
 import com.mood.app.domain.model.TrackShareHelper
 import com.mood.app.domain.model.UserProfile
 import com.mood.app.domain.repository.AuthRepository
@@ -74,6 +76,8 @@ class MainSessionViewModel @Inject constructor(
     val activeMood: StateFlow<MoodCategory> = _activeMood.asStateFlow()
 
     private val pendingDeepLinkTrackId = MutableStateFlow<String?>(null)
+    private val _pendingSharedPlaylistId = MutableStateFlow<String?>(null)
+    val pendingSharedPlaylistId: StateFlow<String?> = _pendingSharedPlaylistId.asStateFlow()
     private val _events = Channel<String>(Channel.BUFFERED)
     val events: Flow<String> = _events.receiveAsFlow()
 
@@ -114,8 +118,20 @@ class MainSessionViewModel @Inject constructor(
 
     fun handleIncomingIntent(intent: Intent?) {
         if (intent?.action != Intent.ACTION_VIEW) return
-        val trackId = TrackShareHelper.parseDeepLinkTrackId(intent.dataString) ?: return
-        pendingDeepLinkTrackId.value = trackId
+        val dataString = intent.dataString
+        val trackId = TrackShareHelper.parseDeepLinkTrackId(dataString)
+        if (trackId != null) {
+            pendingDeepLinkTrackId.value = trackId
+            return
+        }
+        val shareId = PlaylistShareHelper.parseDeepLinkShareId(dataString)
+        if (shareId != null) {
+            _pendingSharedPlaylistId.value = shareId
+        }
+    }
+
+    fun consumePendingSharedPlaylistId() {
+        _pendingSharedPlaylistId.value = null
     }
 
     private suspend fun openSharedTrack(trackId: String) {
@@ -155,11 +171,14 @@ class MainActivity : ComponentActivity() {
         setContent {
             val currentUser by sessionViewModel.currentUser.collectAsStateWithLifecycle()
             val activeMood by sessionViewModel.activeMood.collectAsStateWithLifecycle()
+            val pendingSharedPlaylistId by sessionViewModel.pendingSharedPlaylistId.collectAsStateWithLifecycle()
 
             MoodTheme(activeMoodAccent = activeMood.accentColor()) {
                 AuthGate(
                     currentUser = currentUser,
                     sessionEvents = sessionViewModel.events,
+                    pendingSharedPlaylistId = pendingSharedPlaylistId,
+                    onConsumeSharedPlaylistId = sessionViewModel::consumePendingSharedPlaylistId,
                     onMoodChanged = sessionViewModel::onMoodChanged,
                 )
             }
@@ -177,6 +196,8 @@ class MainActivity : ComponentActivity() {
 private fun AuthGate(
     currentUser: UserProfile?,
     sessionEvents: Flow<String>,
+    pendingSharedPlaylistId: String?,
+    onConsumeSharedPlaylistId: () -> Unit,
     onMoodChanged: (MoodCategory) -> Unit,
 ) {
     if (currentUser == null) {
@@ -202,6 +223,19 @@ private fun AuthGate(
                 sessionEvents.collect { message ->
                     snackbarHostState.currentSnackbarData?.dismiss()
                     snackbarHostState.showSnackbar(message)
+                }
+            }
+
+            LaunchedEffect(pendingSharedPlaylistId) {
+                val shareId = pendingSharedPlaylistId ?: return@LaunchedEffect
+                onConsumeSharedPlaylistId()
+                navController.navigate(
+                    MoodRoute.PlaylistDetail(
+                        playlistId = shareId,
+                        source = PlaylistSource.SHARED_SNAPSHOT.name,
+                    ),
+                ) {
+                    launchSingleTop = true
                 }
             }
 

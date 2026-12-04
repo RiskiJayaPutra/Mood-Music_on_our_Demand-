@@ -16,6 +16,7 @@ import com.mood.app.data.remote.firebase.RemoteTrackAffinity
 import com.mood.app.di.ApplicationScope
 import com.mood.app.domain.model.AppError
 import com.mood.app.domain.model.Playlist
+import com.mood.app.domain.model.PlaylistShareHelper
 import com.mood.app.domain.model.PlaylistSource
 import com.mood.app.domain.model.Track
 import com.mood.app.domain.model.TrackAffinity
@@ -110,6 +111,83 @@ class LibraryRepositoryImpl @Inject constructor(
 
     override suspend fun clearRecentSearches(userId: String) {
         runCatching { libraryDao.clearRecentSearches(userId) }
+    }
+
+    override suspend fun publishSharedPlaylist(
+        ownerUid: String,
+        ownerName: String?,
+        playlist: Playlist,
+    ): Result<String> {
+        val shareableTracks = PlaylistShareHelper.filterShareableTracks(playlist.tracks)
+        if (shareableTracks.isEmpty()) {
+            return Result.failure(
+                AppError.UnknownError(
+                    IllegalStateException("Playlist belum memiliki lagu streaming yang bisa dibagikan."),
+                ),
+            )
+        }
+        val shareId = "pl_${UUID.randomUUID().toString().replace("-", "").take(16)}"
+        val snapshot = playlist.copy(
+            id = shareId,
+            source = PlaylistSource.SHARED_SNAPSHOT,
+            tracks = shareableTracks,
+            trackCount = shareableTracks.size,
+        )
+        return try {
+            remoteDataSource.publishSharedPlaylist(
+                ownerUid = ownerUid,
+                ownerName = ownerName,
+                playlist = snapshot,
+                shareId = shareId,
+                sharedAt = System.currentTimeMillis(),
+            )
+            Result.success(shareId)
+        } catch (cancelled: CancellationException) {
+            throw cancelled
+        } catch (t: Throwable) {
+            Result.failure(mapError(t))
+        }
+    }
+
+    override suspend fun fetchSharedPlaylist(shareId: String): Result<Playlist?> {
+        if (!PlaylistShareHelper.isValidShareId(shareId)) {
+            return Result.success(null)
+        }
+        return try {
+            Result.success(remoteDataSource.fetchSharedPlaylist(shareId.trim()))
+        } catch (cancelled: CancellationException) {
+            throw cancelled
+        } catch (t: Throwable) {
+            Result.failure(mapError(t))
+        }
+    }
+
+    override suspend fun importSharedPlaylist(
+        userId: String,
+        sharedPlaylist: Playlist,
+    ): Result<Playlist> = writeMutex.withLock {
+        val trimmedName = sharedPlaylist.name.trim().ifBlank { "Shared Playlist" }
+        val now = System.currentTimeMillis()
+        val entity = UserPlaylistEntity(
+            playlistId = UUID.randomUUID().toString(),
+            userId = userId,
+            name = trimmedName,
+            description = sharedPlaylist.description.trim(),
+            tracksJson = sharedPlaylist.tracks.toSnapshotJson(json),
+            updatedAt = now,
+        )
+        executeLockedWithRollback(
+            writeOptimistic = {
+                libraryDao.upsertPlaylist(entity)
+                entity.toDomain()
+            },
+            remoteCall = { playlist ->
+                remoteDataSource.upsertPlaylist(userId, playlist, now)
+            },
+            rollback = {
+                libraryDao.deletePlaylist(userId, entity.playlistId)
+            },
+        )
     }
 
     override suspend fun toggleLike(userId: String, track: Track): Result<Boolean> =

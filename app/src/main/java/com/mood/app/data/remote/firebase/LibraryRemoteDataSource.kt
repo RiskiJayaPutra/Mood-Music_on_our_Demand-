@@ -33,4 +33,14 @@ interface LibraryRemoteDataSource {
     fun observeAffinities(userId: String): Flow<List<RemoteTrackAffinity>> = flowOf(emptyList())
 
     suspend fun upsertAffinity(userId: String, affinity: RemoteTrackAffinity) = Unit
+
+    suspend fun publishSharedPlaylist(
+        ownerUid: String,
+        ownerName: String?,
+        playlist: Playlist,
+        shareId: String,
+        sharedAt: Long,
+    ) = Unit
+
+    suspend fun fetchSharedPlaylist(shareId: String): Playlist? = null
 }

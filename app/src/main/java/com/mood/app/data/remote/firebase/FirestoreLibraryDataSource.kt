@@ -9,6 +9,7 @@ import javax.inject.Singleton
 import kotlinx.coroutines.channels.awaitClose
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.callbackFlow
+import kotlinx.coroutines.tasks.await
 
 /**
  * [LibraryRemoteDataSource] backed by Cloud Firestore with persistent offline local cache.
@@ -174,11 +175,72 @@ class FirestoreLibraryDataSource @Inject constructor(
         docRef.set(payload)
     }
 
+    override suspend fun publishSharedPlaylist(
+        ownerUid: String,
+        ownerName: String?,
+        playlist: Playlist,
+        shareId: String,
+        sharedAt: Long,
+    ) {
+        val docRef = firestore
+            .collection(COLLECTION_SHARED_PLAYLISTS)
+            .document(shareId)
+
+        val payload = mapOf(
+            FIELD_ID to shareId,
+            FIELD_OWNER_UID to ownerUid,
+            FIELD_OWNER_NAME to ownerName.orEmpty(),
+            FIELD_NAME to playlist.name,
+            FIELD_DESCRIPTION to playlist.description,
+            FIELD_ARTWORK_URL to playlist.artworkUrl,
+            FIELD_TRACKS to playlist.tracks.map { it.toFirestoreMap() },
+            FIELD_TRACK_COUNT to playlist.tracks.size,
+            FIELD_UPDATED_AT to sharedAt,
+        )
+        docRef.set(payload).await()
+    }
+
+    override suspend fun fetchSharedPlaylist(shareId: String): Playlist? {
+        val snapshot = firestore
+            .collection(COLLECTION_SHARED_PLAYLISTS)
+            .document(shareId)
+            .get()
+            .await()
+        val data = snapshot.data ?: return null
+        val name = (data[FIELD_NAME] as? String)?.takeIf { it.isNotBlank() } ?: return null
+        val ownerName = (data[FIELD_OWNER_NAME] as? String)?.trim().orEmpty()
+        val rawDescription = (data[FIELD_DESCRIPTION] as? String).orEmpty()
+        val description = when {
+            rawDescription.isNotBlank() -> rawDescription
+            ownerName.isNotBlank() -> "Dibagikan oleh $ownerName"
+            else -> ""
+        }
+        val rawTracks = data[FIELD_TRACKS] as? List<*>
+        val tracks = rawTracks.orEmpty().mapNotNull { entry ->
+            (entry as? Map<*, *>)?.toTrackOrNull()
+        }
+        val artworkUrl = (data[FIELD_ARTWORK_URL] as? String)?.takeIf { it.isNotBlank() }
+            ?: tracks.firstOrNull { it.artworkUrl.isNotBlank() }?.artworkUrl
+        return Playlist(
+            id = shareId,
+            name = name,
+            description = description,
+            artworkUrl = artworkUrl,
+            source = PlaylistSource.SHARED_SNAPSHOT,
+            tracks = tracks,
+            trackCount = tracks.size,
+        )
+    }
+
     private companion object {
         const val COLLECTION_USERS = "users"
         const val COLLECTION_LIKED_TRACKS = "liked_tracks"
         const val COLLECTION_PLAYLISTS = "playlists"
         const val COLLECTION_AFFINITIES = "affinities"
+        const val COLLECTION_SHARED_PLAYLISTS = "shared_playlists"
+
+        const val FIELD_OWNER_UID = "ownerUid"
+        const val FIELD_OWNER_NAME = "ownerName"
 
         const val FIELD_POSITIVE_PLAY_COUNT = "positivePlayCount"
         const val FIELD_EARLY_SKIP_COUNT = "earlySkipCount"

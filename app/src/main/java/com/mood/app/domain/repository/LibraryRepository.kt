@@ -71,5 +71,18 @@ interface LibraryRepository {
 
     suspend fun clearRecentSearches(userId: String) = Unit
 
+    suspend fun publishSharedPlaylist(
+        ownerUid: String,
+        ownerName: String?,
+        playlist: Playlist,
+    ): Result<String> = Result.failure(UnsupportedOperationException("Playlist sharing unavailable"))
+
+    suspend fun fetchSharedPlaylist(shareId: String): Result<Playlist?> = Result.success(null)
+
+    suspend fun importSharedPlaylist(
+        userId: String,
+        sharedPlaylist: Playlist,
+    ): Result<Playlist> = Result.failure(UnsupportedOperationException("Playlist import unavailable"))
+
     suspend fun syncFromRemote(userId: String): Result<Unit>
 }
