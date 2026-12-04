@@ -8,6 +8,8 @@ import androidx.test.core.app.ApplicationProvider
 import app.cash.turbine.test
 import com.mood.app.data.local.prefs.UserSettingsDataSource
 import com.mood.app.domain.model.AudioQualityPreference
+import com.mood.app.domain.model.EqualizerPreset
+import com.mood.app.domain.model.EqualizerSettings
 import com.mood.app.domain.model.StorageUsageSummary
 import com.mood.app.domain.model.UserProfile
 import com.mood.app.domain.model.UserSettings
@@ -96,6 +98,40 @@ class SettingsViewModelAndPrefsTest {
         // Unsupported crossfade seconds are sanitized to 0 (Off)
         dataSource.setCrossfadeDurationSec(99)
         assertEquals(0, dataSource.settings.first().crossfadeDurationSec)
+    }
+
+    @Test
+    fun userSettingsDataSource_persistsEqualizerPresetsCustomBandsAndSpeedPitch() = runTest {
+        dataSource.selectEqualizerPreset(EqualizerPreset.BASS_BOOST)
+        dataSource.setEqualizerBandGain(bandIndex = 3, gainDb = 42.0f)
+        dataSource.setBassBoostDb(99.0f)
+        dataSource.setPlaybackSpeed(2.5f)
+        dataSource.setPlaybackPitch(0.5f)
+
+        val clamped = dataSource.settings.first()
+        assertTrue(clamped.equalizer.enabled)
+        assertEquals(EqualizerPreset.CUSTOM, clamped.equalizer.preset)
+        assertEquals(EqualizerSettings.MAX_GAIN_DB, clamped.equalizer.bandGainsDb[3], 0.01f)
+        assertEquals(EqualizerSettings.MAX_BASS_BOOST_DB, clamped.equalizer.bassBoostDb, 0.01f)
+        assertEquals(UserSettings.MAX_SPEED, clamped.playbackSpeed, 0.01f)
+        assertEquals(UserSettings.MIN_PITCH, clamped.playbackPitch, 0.01f)
+
+        dataSource.setPlaybackSpeed(1.25f)
+        dataSource.setPlaybackPitch(1.1f)
+        dataSource.selectEqualizerPreset(EqualizerPreset.VOCAL)
+        val activePreset = dataSource.settings.first()
+        assertEquals(EqualizerPreset.VOCAL, activePreset.equalizer.preset)
+        assertEquals(1.25f, activePreset.playbackSpeed, 0.01f)
+        assertEquals(1.1f, activePreset.playbackPitch, 0.01f)
+
+        dataSource.resetEqualizer()
+        dataSource.resetSpeedAndPitch()
+        val reset = dataSource.settings.first()
+        assertFalse(reset.equalizer.enabled)
+        assertEquals(EqualizerPreset.FLAT, reset.equalizer.preset)
+        assertEquals(0f, reset.equalizer.bassBoostDb, 0.01f)
+        assertEquals(1.0f, reset.playbackSpeed, 0.01f)
+        assertEquals(1.0f, reset.playbackPitch, 0.01f)
     }
 
     @Test

@@ -10,6 +10,7 @@ import com.mood.app.domain.diagnostics.DiagnosticReportFormatter
 import com.mood.app.domain.diagnostics.DiagnosticSeverity
 import com.mood.app.domain.model.AppUpdateStatus
 import com.mood.app.domain.model.AudioQualityPreference
+import com.mood.app.domain.model.EqualizerPreset
 import com.mood.app.domain.model.StorageUsageSummary
 import com.mood.app.domain.model.UserSettings
 import com.mood.app.domain.repository.AppUpdateChecker
@@ -137,6 +138,55 @@ class SettingsViewModel @Inject constructor(
             settingsRepository.setCrossfadeDurationSec(seconds)
             val label = if (seconds <= 0) "Mati" else "$seconds detik"
             _events.trySend("Crossfade diatur ke $label")
+        }
+    }
+
+    fun setEqualizerEnabled(enabled: Boolean) {
+        viewModelScope.launch {
+            settingsRepository.setEqualizerEnabled(enabled)
+        }
+    }
+
+    fun selectEqualizerPreset(preset: EqualizerPreset) {
+        viewModelScope.launch {
+            settingsRepository.selectEqualizerPreset(preset)
+        }
+    }
+
+    fun setEqualizerBandGain(bandIndex: Int, gainDb: Float) {
+        viewModelScope.launch {
+            settingsRepository.setEqualizerBandGain(bandIndex, gainDb)
+        }
+    }
+
+    fun setBassBoostDb(gainDb: Float) {
+        viewModelScope.launch {
+            settingsRepository.setBassBoostDb(gainDb)
+        }
+    }
+
+    fun resetEqualizer() {
+        viewModelScope.launch {
+            settingsRepository.resetEqualizer()
+            _events.trySend("Equalizer direset ke Flat")
+        }
+    }
+
+    fun setPlaybackSpeed(speed: Float) {
+        viewModelScope.launch {
+            settingsRepository.setPlaybackSpeed(speed)
+        }
+    }
+
+    fun setPlaybackPitch(pitch: Float) {
+        viewModelScope.launch {
+            settingsRepository.setPlaybackPitch(pitch)
+        }
+    }
+
+    fun resetSpeedAndPitch() {
+        viewModelScope.launch {
+            settingsRepository.resetSpeedAndPitch()
         }
     }
 

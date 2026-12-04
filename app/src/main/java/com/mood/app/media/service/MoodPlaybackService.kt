@@ -7,6 +7,7 @@ import androidx.annotation.OptIn
 import androidx.media3.common.AudioAttributes
 import androidx.media3.common.C
 import androidx.media3.common.MediaItem
+import androidx.media3.common.PlaybackParameters
 import androidx.media3.common.Player
 import androidx.media3.common.util.UnstableApi
 import androidx.media3.exoplayer.DefaultRenderersFactory
@@ -31,6 +32,8 @@ import kotlinx.coroutines.Job
 import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.cancel
 import kotlinx.coroutines.delay
+import kotlinx.coroutines.flow.combine
+import kotlinx.coroutines.flow.distinctUntilChanged
 import kotlinx.coroutines.flow.launchIn
 import kotlinx.coroutines.flow.onEach
 import kotlinx.coroutines.isActive
@@ -177,6 +180,19 @@ class MoodPlaybackService : MediaSessionService() {
                 }
             }
             .launchIn(serviceScope)
+
+        combine(
+            audioCoordinator.playbackSpeed,
+            audioCoordinator.playbackPitch,
+        ) { speed, pitch ->
+            PlaybackParameters(speed, pitch)
+        }
+            .distinctUntilChanged()
+            .onEach { params ->
+                activeSlot?.player?.playbackParameters = params
+                spareSlot?.player?.playbackParameters = params
+            }
+            .launchIn(serviceScope)
     }
 
     override fun onGetSession(controllerInfo: MediaSession.ControllerInfo): MediaSession? = mediaSession
@@ -224,7 +240,12 @@ class MoodPlaybackService : MediaSessionService() {
                 enableAudioTrackPlaybackParams: Boolean,
             ): AudioSink = DefaultAudioSink.Builder(context)
                 .setEnableFloatOutput(enableFloatOutput)
-                .setAudioProcessors(arrayOf(audioCoordinator.createFadeAudioProcessor()))
+                .setAudioProcessors(
+                    arrayOf(
+                        audioCoordinator.createEqualizerAudioProcessor(),
+                        audioCoordinator.createFadeAudioProcessor(),
+                    ),
+                )
                 .build()
         }
         val mediaSourceFactory = DefaultMediaSourceFactory(this)
@@ -235,6 +256,10 @@ class MoodPlaybackService : MediaSessionService() {
             .setAudioAttributes(musicAudioAttributes, handleAudioFocus)
             .setHandleAudioBecomingNoisy(handleAudioFocus)
             .build()
+        exoPlayer.playbackParameters = PlaybackParameters(
+            audioCoordinator.playbackSpeed.value,
+            audioCoordinator.playbackPitch.value,
+        )
 
         return ManagedPlayerSlot(
             player = exoPlayer,

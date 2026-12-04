@@ -54,6 +54,7 @@ import androidx.compose.material.icons.rounded.Share
 import androidx.compose.material.icons.rounded.Shuffle
 import androidx.compose.material.icons.rounded.SkipNext
 import androidx.compose.material.icons.rounded.SkipPrevious
+import androidx.compose.material.icons.rounded.Tune
 import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.ExperimentalMaterial3Api
@@ -102,6 +103,7 @@ import com.mood.app.domain.model.SleepTimerState
 import com.mood.app.domain.model.Track
 import com.mood.app.domain.model.TrackShareHelper
 import com.mood.app.ui.components.AddToPlaylistSheet
+import com.mood.app.ui.components.AudioEffectsBottomSheet
 import com.mood.app.ui.components.MoodEmptyState
 import com.mood.app.ui.theme.LocalMoodSemanticColors
 import com.mood.app.ui.theme.MoodColors
@@ -135,6 +137,7 @@ fun NowPlayingScreen(
     var showQueueSheet by remember { mutableStateOf(false) }
     var showAddToPlaylistSheet by remember { mutableStateOf(false) }
     var showSleepTimerSheet by remember { mutableStateOf(false) }
+    var showAudioEffectsSheet by remember { mutableStateOf(false) }
 
     val backgroundBrush = remember(paletteColors.backgroundTint) {
         smoothVerticalGradientBrush(
@@ -233,6 +236,7 @@ fun NowPlayingScreen(
                                     onAddToPlaylistClick = { showAddToPlaylistSheet = true },
                                     onOpenQueueClick = { showQueueSheet = true },
                                     onOpenSleepTimerClick = { showSleepTimerSheet = true },
+                                    onOpenAudioEffectsClick = { showAudioEffectsSheet = true },
                                     onArtistClick = {
                                         if (viewModel.openArtistSearch(track.artistName)) {
                                             onOpenArtistSearch()
@@ -293,6 +297,7 @@ fun NowPlayingScreen(
                             onAddToPlaylistClick = { showAddToPlaylistSheet = true },
                             onOpenQueueClick = { showQueueSheet = true },
                             onOpenSleepTimerClick = { showSleepTimerSheet = true },
+                            onOpenAudioEffectsClick = { showAudioEffectsSheet = true },
                             onArtistClick = {
                                 if (viewModel.openArtistSearch(track.artistName)) {
                                     onOpenArtistSearch()
@@ -360,6 +365,7 @@ fun NowPlayingScreen(
                             onAddToPlaylistClick = { showAddToPlaylistSheet = true },
                             onOpenQueueClick = { showQueueSheet = true },
                             onOpenSleepTimerClick = { showSleepTimerSheet = true },
+                            onOpenAudioEffectsClick = { showAudioEffectsSheet = true },
                             onArtistClick = {
                                 if (viewModel.openArtistSearch(track.artistName)) {
                                     onOpenArtistSearch()
@@ -414,6 +420,24 @@ fun NowPlayingScreen(
             onDismiss = { showSleepTimerSheet = false },
         )
     }
+
+    if (showAudioEffectsSheet) {
+        AudioEffectsBottomSheet(
+            equalizer = uiState.audioSettings.equalizer,
+            playbackSpeed = uiState.audioSettings.playbackSpeed,
+            playbackPitch = uiState.audioSettings.playbackPitch,
+            accentColor = paletteColors.accent,
+            onToggleEqualizer = viewModel::setEqualizerEnabled,
+            onSelectPreset = viewModel::selectEqualizerPreset,
+            onBandGainChange = viewModel::setEqualizerBandGain,
+            onBassBoostChange = viewModel::setBassBoostDb,
+            onResetEqualizer = viewModel::resetEqualizer,
+            onSpeedChange = viewModel::setPlaybackSpeed,
+            onPitchChange = viewModel::setPlaybackPitch,
+            onResetSpeedAndPitch = viewModel::resetSpeedAndPitch,
+            onDismiss = { showAudioEffectsSheet = false },
+        )
+    }
 }
 
 @Composable
@@ -434,6 +458,7 @@ private fun NowPlayingControlsSection(
     onAddToPlaylistClick: () -> Unit,
     onOpenQueueClick: () -> Unit,
     onOpenSleepTimerClick: () -> Unit,
+    onOpenAudioEffectsClick: () -> Unit,
     onArtistClick: () -> Unit,
 ) {
     val track = uiState.currentTrack ?: return
@@ -472,6 +497,10 @@ private fun NowPlayingControlsSection(
 
     Spacer(modifier = Modifier.height(18.dp))
 
+    val audioEffectsActive = uiState.audioSettings.equalizer.isEffectivelyActive ||
+        abs(uiState.audioSettings.playbackSpeed - 1.0f) >= 0.02f ||
+        abs(uiState.audioSettings.playbackPitch - 1.0f) >= 0.02f
+
     SecondaryActionsRow(
         trackTitle = track.title,
         isDownloadAllowed = track.isDownloadAllowed,
@@ -479,9 +508,11 @@ private fun NowPlayingControlsSection(
         queueCount = uiState.queue.size,
         showLyrics = showLyrics,
         sleepTimerActive = uiState.sleepTimer !is SleepTimerState.Off,
+        audioEffectsActive = audioEffectsActive,
         accentColor = accentColor,
         onToggleLyricsClick = onToggleLyricsClick,
         onOpenSleepTimerClick = onOpenSleepTimerClick,
+        onOpenAudioEffectsClick = onOpenAudioEffectsClick,
         onDownloadClick = onDownloadClick,
         onAddToPlaylistClick = onAddToPlaylistClick,
         onOpenQueueClick = onOpenQueueClick,
@@ -1128,9 +1159,11 @@ private fun SecondaryActionsRow(
     queueCount: Int,
     showLyrics: Boolean,
     sleepTimerActive: Boolean,
+    audioEffectsActive: Boolean,
     accentColor: Color,
     onToggleLyricsClick: () -> Unit,
     onOpenSleepTimerClick: () -> Unit,
+    onOpenAudioEffectsClick: () -> Unit,
     onDownloadClick: () -> Unit,
     onAddToPlaylistClick: () -> Unit,
     onOpenQueueClick: () -> Unit,
@@ -1149,6 +1182,14 @@ private fun SecondaryActionsRow(
                     "Show lyrics for $trackTitle"
                 },
                 tint = if (showLyrics) accentColor else MoodColors.TextSecondary,
+            )
+        }
+
+        IconButton(onClick = onOpenAudioEffectsClick) {
+            Icon(
+                imageVector = Icons.Rounded.Tune,
+                contentDescription = "Equalizer and playback speed",
+                tint = if (audioEffectsActive) accentColor else MoodColors.TextSecondary,
             )
         }
 

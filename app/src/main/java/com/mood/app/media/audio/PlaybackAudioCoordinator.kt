@@ -2,8 +2,10 @@ package com.mood.app.media.audio
 
 import com.mood.app.data.local.prefs.UserSettingsDataSource
 import com.mood.app.di.ApplicationScope
+import com.mood.app.domain.model.EqualizerSettings
 import com.mood.app.domain.model.RepeatMode
 import com.mood.app.domain.model.SleepTimerState
+import com.mood.app.domain.model.UserSettings
 import javax.inject.Inject
 import javax.inject.Singleton
 import kotlin.math.PI
@@ -80,6 +82,9 @@ object CrossfadePolicy {
 class PlaybackAudioCoordinator internal constructor(
     val loudnessNormalizationEnabled: StateFlow<Boolean>,
     val crossfadeDurationSec: StateFlow<Int>,
+    val equalizer: StateFlow<EqualizerSettings> = MutableStateFlow(EqualizerSettings()),
+    val playbackSpeed: StateFlow<Float> = MutableStateFlow(1.0f),
+    val playbackPitch: StateFlow<Float> = MutableStateFlow(1.0f),
 ) {
     @Inject
     constructor(
@@ -92,6 +97,15 @@ class PlaybackAudioCoordinator internal constructor(
         crossfadeDurationSec = userSettingsDataSource.settings
             .map { it.crossfadeDurationSec }
             .stateIn(scope, SharingStarted.Eagerly, 0),
+        equalizer = userSettingsDataSource.settings
+            .map { it.equalizer }
+            .stateIn(scope, SharingStarted.Eagerly, EqualizerSettings()),
+        playbackSpeed = userSettingsDataSource.settings
+            .map { UserSettings.sanitizeSpeed(it.playbackSpeed) }
+            .stateIn(scope, SharingStarted.Eagerly, 1.0f),
+        playbackPitch = userSettingsDataSource.settings
+            .map { UserSettings.sanitizePitch(it.playbackPitch) }
+            .stateIn(scope, SharingStarted.Eagerly, 1.0f),
     )
 
     @Volatile
@@ -106,6 +120,9 @@ class PlaybackAudioCoordinator internal constructor(
 
     fun createFadeAudioProcessor(): MoodFadeAudioProcessor =
         MoodFadeAudioProcessor(gainSupplier = { sleepFadeGain })
+
+    fun createEqualizerAudioProcessor(): MoodEqualizerAudioProcessor =
+        MoodEqualizerAudioProcessor(configSupplier = { equalizer.value })
 
     fun updateSleepTimerState(state: SleepTimerState) {
         _sleepTimerState.value = state

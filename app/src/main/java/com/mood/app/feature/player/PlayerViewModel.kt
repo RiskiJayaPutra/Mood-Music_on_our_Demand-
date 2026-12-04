@@ -4,17 +4,20 @@ import androidx.lifecycle.ViewModel
 import androidx.lifecycle.viewModelScope
 import com.mood.app.domain.lyrics.LrcParser
 import com.mood.app.domain.model.DownloadState
+import com.mood.app.domain.model.EqualizerPreset
 import com.mood.app.domain.model.LyricsState
 import com.mood.app.domain.model.PlaybackState
 import com.mood.app.domain.model.Playlist
 import com.mood.app.domain.model.RepeatMode
 import com.mood.app.domain.model.SleepTimerState
 import com.mood.app.domain.model.Track
+import com.mood.app.domain.model.UserSettings
 import com.mood.app.domain.repository.AuthRepository
 import com.mood.app.domain.repository.DownloadRepository
 import com.mood.app.domain.repository.LibraryRepository
 import com.mood.app.domain.repository.LyricsRepository
 import com.mood.app.domain.repository.PlayerRepository
+import com.mood.app.domain.repository.SettingsRepository
 import com.mood.app.domain.usecase.DownloadTrackUseCase
 import com.mood.app.domain.usecase.ToggleLikeTrackUseCase
 import com.mood.app.feature.search.SearchNavigationCoordinator
@@ -54,6 +57,7 @@ data class PlayerUiState(
     val pendingSeekTargetMs: Long? = null,
     val lyricsState: LyricsState = LyricsState.Unavailable,
     val activeLyricIndex: Int = -1,
+    val audioSettings: UserSettings = UserSettings(),
 ) {
     val currentTrack: Track? get() = playbackState.currentTrack
     val queue: List<Track> get() = playbackState.queue
@@ -101,7 +105,29 @@ class PlayerViewModel @Inject constructor(
     private val downloadTrackUseCase: DownloadTrackUseCase,
     private val lyricsRepository: LyricsRepository,
     private val searchNavigationCoordinator: SearchNavigationCoordinator = SearchNavigationCoordinator(),
+    private val settingsRepository: SettingsRepository?,
 ) : ViewModel() {
+
+    constructor(
+        playerRepository: PlayerRepository,
+        authRepository: AuthRepository,
+        libraryRepository: LibraryRepository,
+        downloadRepository: DownloadRepository,
+        toggleLikeTrackUseCase: ToggleLikeTrackUseCase,
+        downloadTrackUseCase: DownloadTrackUseCase,
+        lyricsRepository: LyricsRepository,
+        searchNavigationCoordinator: SearchNavigationCoordinator = SearchNavigationCoordinator(),
+    ) : this(
+        playerRepository = playerRepository,
+        authRepository = authRepository,
+        libraryRepository = libraryRepository,
+        downloadRepository = downloadRepository,
+        toggleLikeTrackUseCase = toggleLikeTrackUseCase,
+        downloadTrackUseCase = downloadTrackUseCase,
+        lyricsRepository = lyricsRepository,
+        searchNavigationCoordinator = searchNavigationCoordinator,
+        settingsRepository = null,
+    )
 
     private val scrubberState = MutableStateFlow(ScrubberState())
     private val lyricsRetryTrigger = MutableStateFlow(0)
@@ -148,7 +174,8 @@ class PlayerViewModel @Inject constructor(
         userSnapshotFlow,
         scrubberState,
         lyricsFlow,
-    ) { playback, userSnapshot, scrubber, lyricsState ->
+        settingsRepository?.settings ?: flowOf(UserSettings()),
+    ) { playback, userSnapshot, scrubber, lyricsState, audioSettings ->
         val trackId = playback.currentTrack?.id
         val hasActiveDownload = userSnapshot.downloadStates.values.any { state ->
             state is DownloadState.Queued || state is DownloadState.Downloading
@@ -172,6 +199,7 @@ class PlayerViewModel @Inject constructor(
             pendingSeekTargetMs = scrubber.pendingSeekTargetMs,
             lyricsState = lyricsState,
             activeLyricIndex = activeLyricIndex,
+            audioSettings = audioSettings,
         )
     }.stateIn(
         scope = viewModelScope,
@@ -361,6 +389,41 @@ class PlayerViewModel @Inject constructor(
     fun cancelSleepTimer() {
         playerRepository.cancelSleepTimer()
         _events.trySend("Sleep timer dibatalkan")
+    }
+
+    fun setEqualizerEnabled(enabled: Boolean) {
+        viewModelScope.launch { settingsRepository?.setEqualizerEnabled(enabled) }
+    }
+
+    fun selectEqualizerPreset(preset: EqualizerPreset) {
+        viewModelScope.launch { settingsRepository?.selectEqualizerPreset(preset) }
+    }
+
+    fun setEqualizerBandGain(bandIndex: Int, gainDb: Float) {
+        viewModelScope.launch { settingsRepository?.setEqualizerBandGain(bandIndex, gainDb) }
+    }
+
+    fun setBassBoostDb(gainDb: Float) {
+        viewModelScope.launch { settingsRepository?.setBassBoostDb(gainDb) }
+    }
+
+    fun resetEqualizer() {
+        viewModelScope.launch {
+            settingsRepository?.resetEqualizer()
+            _events.trySend("Equalizer direset ke Flat")
+        }
+    }
+
+    fun setPlaybackSpeed(speed: Float) {
+        viewModelScope.launch { settingsRepository?.setPlaybackSpeed(speed) }
+    }
+
+    fun setPlaybackPitch(pitch: Float) {
+        viewModelScope.launch { settingsRepository?.setPlaybackPitch(pitch) }
+    }
+
+    fun resetSpeedAndPitch() {
+        viewModelScope.launch { settingsRepository?.resetSpeedAndPitch() }
     }
 
     fun openArtistSearch(artistName: String): Boolean {

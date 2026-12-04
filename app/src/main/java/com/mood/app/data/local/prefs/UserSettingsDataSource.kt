@@ -5,9 +5,12 @@ import androidx.datastore.preferences.core.Preferences
 import androidx.datastore.preferences.core.booleanPreferencesKey
 import androidx.datastore.preferences.core.edit
 import androidx.datastore.preferences.core.emptyPreferences
+import androidx.datastore.preferences.core.floatPreferencesKey
 import androidx.datastore.preferences.core.intPreferencesKey
 import androidx.datastore.preferences.core.stringPreferencesKey
 import com.mood.app.domain.model.AudioQualityPreference
+import com.mood.app.domain.model.EqualizerPreset
+import com.mood.app.domain.model.EqualizerSettings
 import com.mood.app.domain.model.UserSettings
 import java.io.IOException
 import kotlinx.coroutines.flow.Flow
@@ -15,7 +18,7 @@ import kotlinx.coroutines.flow.catch
 import kotlinx.coroutines.flow.map
 
 /**
- * Preferences DataStore wrapper managing app-wide playback, streaming, and download settings.
+ * Preferences DataStore wrapper managing app-wide playback, streaming, DSP audio effects, and download settings.
  */
 class UserSettingsDataSource(
     private val dataStore: DataStore<Preferences>,
@@ -39,12 +42,24 @@ class UserSettingsDataSource(
             } else {
                 0
             }
+            val eqPreset = EqualizerPreset.entries.firstOrNull { it.name == prefs[EQ_PRESET_KEY] }
+                ?: EqualizerPreset.FLAT
+            val eqBands = parseBandGains(prefs[EQ_BANDS_KEY])
+            val eqSettings = EqualizerSettings(
+                enabled = prefs[EQ_ENABLED_KEY] ?: false,
+                preset = eqPreset,
+                bandGainsDb = eqBands,
+                bassBoostDb = prefs[EQ_BASS_BOOST_DB_KEY] ?: 0f,
+            ).sanitized()
             UserSettings(
                 autoplayEnabled = prefs[AUTOPLAY_KEY] ?: true,
                 audioQuality = quality,
                 downloadOverWifiOnly = prefs[WIFI_ONLY_KEY] ?: false,
                 loudnessNormalizationEnabled = prefs[LOUDNESS_NORMALIZATION_KEY] ?: true,
                 crossfadeDurationSec = crossfadeSec,
+                equalizer = eqSettings,
+                playbackSpeed = UserSettings.sanitizeSpeed(prefs[PLAYBACK_SPEED_KEY] ?: 1.0f),
+                playbackPitch = UserSettings.sanitizePitch(prefs[PLAYBACK_PITCH_KEY] ?: 1.0f),
             )
         }
 
@@ -79,11 +94,111 @@ class UserSettingsDataSource(
         }
     }
 
+    suspend fun setEqualizerEnabled(enabled: Boolean) {
+        dataStore.edit { prefs ->
+            prefs[EQ_ENABLED_KEY] = enabled
+        }
+    }
+
+    suspend fun selectEqualizerPreset(preset: EqualizerPreset) {
+        val resolved = if (preset == EqualizerPreset.CUSTOM) {
+            EqualizerSettings(enabled = true, preset = EqualizerPreset.CUSTOM)
+        } else {
+            EqualizerSettings.fromPreset(preset = preset, enabled = true)
+        }
+        dataStore.edit { prefs ->
+            prefs[EQ_ENABLED_KEY] = resolved.enabled
+            prefs[EQ_PRESET_KEY] = resolved.preset.name
+            if (preset != EqualizerPreset.CUSTOM) {
+                prefs[EQ_BANDS_KEY] = encodeBandGains(resolved.bandGainsDb)
+                prefs[EQ_BASS_BOOST_DB_KEY] = resolved.bassBoostDb
+            }
+        }
+    }
+
+    suspend fun setEqualizerBandGain(bandIndex: Int, gainDb: Float) {
+        if (bandIndex !in 0 until EqualizerSettings.BAND_COUNT) return
+        dataStore.edit { prefs ->
+            val current = parseBandGains(prefs[EQ_BANDS_KEY]).toMutableList()
+            current[bandIndex] = gainDb
+            val sanitized = EqualizerSettings(
+                enabled = true,
+                preset = EqualizerPreset.CUSTOM,
+                bandGainsDb = current,
+                bassBoostDb = prefs[EQ_BASS_BOOST_DB_KEY] ?: 0f,
+            ).sanitized()
+            prefs[EQ_ENABLED_KEY] = true
+            prefs[EQ_PRESET_KEY] = EqualizerPreset.CUSTOM.name
+            prefs[EQ_BANDS_KEY] = encodeBandGains(sanitized.bandGainsDb)
+        }
+    }
+
+    suspend fun setBassBoostDb(gainDb: Float) {
+        dataStore.edit { prefs ->
+            val currentBands = parseBandGains(prefs[EQ_BANDS_KEY])
+            val sanitized = EqualizerSettings(
+                enabled = true,
+                preset = EqualizerPreset.CUSTOM,
+                bandGainsDb = currentBands,
+                bassBoostDb = gainDb,
+            ).sanitized()
+            prefs[EQ_ENABLED_KEY] = true
+            prefs[EQ_PRESET_KEY] = EqualizerPreset.CUSTOM.name
+            prefs[EQ_BASS_BOOST_DB_KEY] = sanitized.bassBoostDb
+        }
+    }
+
+    suspend fun resetEqualizer() {
+        val flat = EqualizerSettings.fromPreset(EqualizerPreset.FLAT, enabled = false)
+        dataStore.edit { prefs ->
+            prefs[EQ_ENABLED_KEY] = flat.enabled
+            prefs[EQ_PRESET_KEY] = flat.preset.name
+            prefs[EQ_BANDS_KEY] = encodeBandGains(flat.bandGainsDb)
+            prefs[EQ_BASS_BOOST_DB_KEY] = flat.bassBoostDb
+        }
+    }
+
+    suspend fun setPlaybackSpeed(speed: Float) {
+        dataStore.edit { prefs ->
+            prefs[PLAYBACK_SPEED_KEY] = UserSettings.sanitizeSpeed(speed)
+        }
+    }
+
+    suspend fun setPlaybackPitch(pitch: Float) {
+        dataStore.edit { prefs ->
+            prefs[PLAYBACK_PITCH_KEY] = UserSettings.sanitizePitch(pitch)
+        }
+    }
+
+    suspend fun resetSpeedAndPitch() {
+        dataStore.edit { prefs ->
+            prefs[PLAYBACK_SPEED_KEY] = 1.0f
+            prefs[PLAYBACK_PITCH_KEY] = 1.0f
+        }
+    }
+
     private companion object {
         val AUTOPLAY_KEY = booleanPreferencesKey("settings_autoplay_enabled")
         val AUDIO_QUALITY_KEY = stringPreferencesKey("settings_audio_quality")
         val WIFI_ONLY_KEY = booleanPreferencesKey("settings_download_wifi_only")
         val LOUDNESS_NORMALIZATION_KEY = booleanPreferencesKey("settings_loudness_normalization")
         val CROSSFADE_DURATION_SEC_KEY = intPreferencesKey("settings_crossfade_duration_sec")
+        val EQ_ENABLED_KEY = booleanPreferencesKey("settings_eq_enabled")
+        val EQ_PRESET_KEY = stringPreferencesKey("settings_eq_preset")
+        val EQ_BANDS_KEY = stringPreferencesKey("settings_eq_bands_csv")
+        val EQ_BASS_BOOST_DB_KEY = floatPreferencesKey("settings_eq_bass_boost_db")
+        val PLAYBACK_SPEED_KEY = floatPreferencesKey("settings_playback_speed")
+        val PLAYBACK_PITCH_KEY = floatPreferencesKey("settings_playback_pitch")
+
+        fun parseBandGains(raw: String?): List<Float> {
+            val parsed = raw.orEmpty()
+                .split(',')
+                .mapNotNull { it.trim().toFloatOrNull() }
+            return List(EqualizerSettings.BAND_COUNT) { idx -> parsed.getOrElse(idx) { 0f } }
+        }
+
+        fun encodeBandGains(gains: List<Float>): String =
+            List(EqualizerSettings.BAND_COUNT) { idx -> gains.getOrElse(idx) { 0f }.toString() }
+                .joinToString(",")
     }
 }

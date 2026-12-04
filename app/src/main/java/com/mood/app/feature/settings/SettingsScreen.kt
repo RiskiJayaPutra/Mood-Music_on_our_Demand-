@@ -27,6 +27,7 @@ import androidx.compose.material.icons.rounded.DownloadDone
 import androidx.compose.material.icons.rounded.Equalizer
 import androidx.compose.material.icons.rounded.GraphicEq
 import androidx.compose.material.icons.rounded.SystemUpdate
+import androidx.compose.material.icons.rounded.Tune
 import androidx.compose.material.icons.rounded.Wifi
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Button
@@ -60,6 +61,7 @@ import androidx.hilt.navigation.compose.hiltViewModel
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import com.mood.app.domain.model.AudioQualityPreference
 import com.mood.app.domain.model.UserSettings
+import com.mood.app.ui.components.AudioEffectsBottomSheet
 import java.util.Locale
 
 /**
@@ -75,6 +77,7 @@ fun SettingsScreen(
     val uiState by viewModel.uiState.collectAsStateWithLifecycle()
     val context = LocalContext.current
     var showSignOutDialog by remember { mutableStateOf(false) }
+    var showAudioEffectsSheet by remember { mutableStateOf(false) }
 
     LaunchedEffect(viewModel) {
         viewModel.refreshStorageUsage()
@@ -200,6 +203,45 @@ fun SettingsScreen(
                         selectedSeconds = uiState.settings.crossfadeDurationSec,
                         onSelectSeconds = viewModel::setCrossfadeDurationSec,
                     )
+
+                    HorizontalDivider(
+                        color = MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.4f),
+                        modifier = Modifier.padding(horizontal = 16.dp, vertical = 4.dp),
+                    )
+
+                    Row(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .clickable { showAudioEffectsSheet = true }
+                            .padding(horizontal = 16.dp, vertical = 14.dp),
+                        verticalAlignment = Alignment.CenterVertically,
+                    ) {
+                        Icon(
+                            imageVector = Icons.Rounded.Tune,
+                            contentDescription = null,
+                            tint = MaterialTheme.colorScheme.primary,
+                            modifier = Modifier.size(20.dp),
+                        )
+                        Spacer(modifier = Modifier.width(12.dp))
+                        Column(modifier = Modifier.weight(1f)) {
+                            Text(
+                                text = "Equalizer, Bass Boost & Speed",
+                                style = MaterialTheme.typography.bodyLarge,
+                                color = MaterialTheme.colorScheme.onSurface,
+                            )
+                            val eqSummary = if (uiState.settings.equalizer.enabled) {
+                                "${uiState.settings.equalizer.preset.displayTitle} · Bass +${String.format(Locale.US, "%.1f", uiState.settings.equalizer.bassBoostDb)} dB"
+                            } else {
+                                "EQ Mati"
+                            }
+                            val speedSummary = String.format(Locale.US, "%.2fx", uiState.settings.playbackSpeed)
+                            Text(
+                                text = "$eqSummary · Tempo $speedSummary",
+                                style = MaterialTheme.typography.bodySmall,
+                                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                            )
+                        }
+                    }
                 }
             }
         }
@@ -513,6 +555,24 @@ fun SettingsScreen(
                     Text("Batal")
                 }
             },
+        )
+    }
+
+    if (showAudioEffectsSheet) {
+        AudioEffectsBottomSheet(
+            equalizer = uiState.settings.equalizer,
+            playbackSpeed = uiState.settings.playbackSpeed,
+            playbackPitch = uiState.settings.playbackPitch,
+            accentColor = MaterialTheme.colorScheme.primary,
+            onToggleEqualizer = viewModel::setEqualizerEnabled,
+            onSelectPreset = viewModel::selectEqualizerPreset,
+            onBandGainChange = viewModel::setEqualizerBandGain,
+            onBassBoostChange = viewModel::setBassBoostDb,
+            onResetEqualizer = viewModel::resetEqualizer,
+            onSpeedChange = viewModel::setPlaybackSpeed,
+            onPitchChange = viewModel::setPlaybackPitch,
+            onResetSpeedAndPitch = viewModel::resetSpeedAndPitch,
+            onDismiss = { showAudioEffectsSheet = false },
         )
     }
 }
