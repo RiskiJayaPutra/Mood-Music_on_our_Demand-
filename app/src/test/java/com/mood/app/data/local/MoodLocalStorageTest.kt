@@ -9,10 +9,12 @@ import androidx.datastore.preferences.core.longPreferencesKey
 import androidx.datastore.preferences.core.stringPreferencesKey
 import androidx.room.Room
 import androidx.test.core.app.ApplicationProvider
+import com.mood.app.data.local.db.CachedLyricsEntity
 import com.mood.app.data.local.db.DownloadOwnershipDao
 import com.mood.app.data.local.db.HistoryEntity
 import com.mood.app.data.local.db.LibraryDao
 import com.mood.app.data.local.db.LikedTrackEntity
+import com.mood.app.data.local.db.LyricsDao
 import com.mood.app.data.local.db.MoodDatabase
 import com.mood.app.data.local.db.UserDownloadEntity
 import com.mood.app.data.local.db.UserPlaylistEntity
@@ -53,6 +55,7 @@ class MoodLocalStorageTest {
     private lateinit var database: MoodDatabase
     private lateinit var libraryDao: LibraryDao
     private lateinit var downloadOwnershipDao: DownloadOwnershipDao
+    private lateinit var lyricsDao: LyricsDao
     private lateinit var dataStoreScope: CoroutineScope
     private lateinit var dataStore: DataStore<Preferences>
     private lateinit var playbackPreferences: PlaybackPreferencesDataSource
@@ -72,6 +75,7 @@ class MoodLocalStorageTest {
             .build()
         libraryDao = database.libraryDao()
         downloadOwnershipDao = database.downloadOwnershipDao()
+        lyricsDao = database.lyricsDao()
 
         dataStoreScope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
         dataStore = PreferenceDataStoreFactory.create(
@@ -348,6 +352,92 @@ class MoodLocalStorageTest {
         assertEquals(1, userAAffinities.last().earlySkipCount)
         assertEquals(1, userBAffinities.size)
         assertEquals(1, userBAffinities.first().positivePlayCount)
+    }
+
+    @Test
+    fun lyricsDao_roundTripsCachedLyricsAndOverwritesOnUpsert() = runTest {
+        assertNull(lyricsDao.getLyrics("yt_1"))
+
+        val initial = CachedLyricsEntity(
+            trackId = "yt_1",
+            syncedLrc = "[00:01.00] Hello",
+            plainLyrics = "Hello",
+            isInstrumental = false,
+            fetchedAt = 1_000L,
+        )
+        lyricsDao.upsertLyrics(initial)
+        assertEquals(initial, lyricsDao.getLyrics("yt_1"))
+
+        val updated = initial.copy(
+            syncedLrc = null,
+            plainLyrics = null,
+            isInstrumental = true,
+            fetchedAt = 2_000L,
+        )
+        lyricsDao.upsertLyrics(updated)
+        assertEquals(updated, lyricsDao.getLyrics("yt_1"))
+    }
+
+    @Test
+    fun libraryDao_recentSearchesDedupesTrimsToCapAndSupportsDeleteAndClear() = runTest {
+        for (i in 1..18) {
+            libraryDao.recordRecentSearchAndTrim(
+                userId = "user-a",
+                queryKey = "query $i",
+                queryText = "Query $i",
+                searchedAt = i * 1_000L,
+                limit = 15,
+            )
+        }
+        // Duplicate with different case updates timestamp cleanly without extra row
+        libraryDao.recordRecentSearchAndTrim(
+            userId = "user-a",
+            queryKey = "query 1",
+            queryText = "Query 1 Updated",
+            searchedAt = 25_000L,
+            limit = 15,
+        )
+        libraryDao.recordRecentSearchAndTrim(
+            userId = "user-b",
+            queryKey = "other",
+            queryText = "Other",
+            searchedAt = 1_000L,
+            limit = 15,
+        )
+
+        val recentA = libraryDao.observeRecentSearches("user-a").first()
+        assertEquals(15, recentA.size)
+        assertEquals("Query 1 Updated", recentA.first().queryText)
+        assertFalse(recentA.any { it.queryKey == "query 2" })
+
+        libraryDao.deleteRecentSearch("user-a", "query 18")
+        assertEquals(14, libraryDao.observeRecentSearches("user-a").first().size)
+
+        libraryDao.clearRecentSearches("user-a")
+        assertTrue(libraryDao.observeRecentSearches("user-a").first().isEmpty())
+        assertEquals(1, libraryDao.observeRecentSearches("user-b").first().size)
+    }
+
+    @Test
+    fun libraryDao_observeAllTrackAffinitiesReturnsUnboundedTailWhileCappedQueryStopsAt100() = runTest {
+        for (i in 1..105) {
+            val track = sampleTrack("aff-$i", "Title $i")
+            libraryDao.recordAffinitySignal(
+                userId = "user-unbounded",
+                trackId = track.id,
+                artistKey = "artist $i",
+                trackSnapshotJson = track.toSnapshotJson(json),
+                isPositivePlay = true,
+                isEarlySkip = false,
+                playedDurationMs = 30_000L,
+                timestampMs = i * 1_000L,
+            )
+        }
+
+        val capped = libraryDao.observeTrackAffinities("user-unbounded").first()
+        val unbounded = libraryDao.observeAllTrackAffinities("user-unbounded").first()
+        assertEquals(100, capped.size)
+        assertEquals(105, unbounded.size)
     }
 
     private fun sampleTrack(id: String, title: String) = Track(

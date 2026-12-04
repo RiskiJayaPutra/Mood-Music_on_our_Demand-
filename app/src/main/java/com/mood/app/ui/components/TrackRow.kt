@@ -14,6 +14,8 @@ import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.rounded.PlaylistAdd
+import androidx.compose.material.icons.automirrored.rounded.PlaylistPlay
+import androidx.compose.material.icons.automirrored.rounded.QueueMusic
 import androidx.compose.material.icons.rounded.Block
 import androidx.compose.material.icons.rounded.CheckCircle
 import androidx.compose.material.icons.rounded.DeleteOutline
@@ -58,6 +60,8 @@ fun TrackRow(
     onClick: () -> Unit,
     onToggleLike: () -> Unit,
     onDownloadClick: () -> Unit,
+    onPlayNextClick: (() -> Unit)? = null,
+    onAddToQueueClick: (() -> Unit)? = null,
     onAddToPlaylistClick: (() -> Unit)? = null,
     onRemoveFromPlaylistClick: (() -> Unit)? = null,
     modifier: Modifier = Modifier,
@@ -116,7 +120,11 @@ fun TrackRow(
             onClick = onDownloadClick,
         )
 
-        if (onAddToPlaylistClick != null || onRemoveFromPlaylistClick != null) {
+        if (onPlayNextClick != null ||
+            onAddToQueueClick != null ||
+            onAddToPlaylistClick != null ||
+            onRemoveFromPlaylistClick != null
+        ) {
             Box {
                 IconButton(onClick = { menuExpanded = true }) {
                     Icon(
@@ -129,6 +137,36 @@ fun TrackRow(
                     expanded = menuExpanded,
                     onDismissRequest = { menuExpanded = false },
                 ) {
+                    if (onPlayNextClick != null) {
+                        DropdownMenuItem(
+                            text = { Text("Putar Berikutnya") },
+                            leadingIcon = {
+                                Icon(
+                                    imageVector = Icons.AutoMirrored.Rounded.PlaylistPlay,
+                                    contentDescription = null,
+                                )
+                            },
+                            onClick = {
+                                menuExpanded = false
+                                onPlayNextClick()
+                            },
+                        )
+                    }
+                    if (onAddToQueueClick != null) {
+                        DropdownMenuItem(
+                            text = { Text("Tambah ke Antrean") },
+                            leadingIcon = {
+                                Icon(
+                                    imageVector = Icons.AutoMirrored.Rounded.QueueMusic,
+                                    contentDescription = null,
+                                )
+                            },
+                            onClick = {
+                                menuExpanded = false
+                                onAddToQueueClick()
+                            },
+                        )
+                    }
                     if (onAddToPlaylistClick != null) {
                         DropdownMenuItem(
                             text = { Text("Add to playlist") },

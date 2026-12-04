@@ -2,10 +2,12 @@ package com.mood.app.feature
 
 import androidx.lifecycle.SavedStateHandle
 import app.cash.turbine.test
+import com.mood.app.domain.model.ArtistSummary
 import com.mood.app.domain.model.DownloadState
 import com.mood.app.domain.model.MoodCategory
 import com.mood.app.domain.model.Playlist
 import com.mood.app.domain.model.PlaylistSource
+import com.mood.app.domain.model.SearchFilterType
 import com.mood.app.domain.model.Track
 import com.mood.app.domain.model.TrackAffinity
 import com.mood.app.domain.model.UserProfile
@@ -21,7 +23,10 @@ import com.mood.app.domain.usecase.ToggleLikeTrackUseCase
 import com.mood.app.feature.auth.AuthViewModel
 import com.mood.app.feature.home.HomeViewModel
 import com.mood.app.feature.library.PlaylistDetailViewModel
+import com.mood.app.feature.search.SearchNavigationCoordinator
 import com.mood.app.feature.search.SearchViewModel
+import com.mood.app.domain.recommendation.TimeOfDayBucket
+import com.mood.app.domain.recommendation.TimeOfDayRecommender
 import io.mockk.coEvery
 import io.mockk.coVerify
 import io.mockk.every
@@ -470,6 +475,134 @@ class FeatureViewModelsTest {
         viewModel.playRecommendedTrack(discoveryTrack)
         advanceUntilIdle()
         coVerify(exactly = 1) { playerRepository.playQueue(listOf(discoveryTrack), 0) }
+    }
+
+    @Test
+    fun searchViewModel_filtersPlaylistsArtistsAndExternalArtistQueryWithHistory() = runTest {
+        val artistSong = sampleTrack(id = "song-cp-1", title = "Yellow")
+        val playlistHit = samplePlaylist(
+            id = "pl-cp-1",
+            name = "Coldplay Essentials",
+            source = PlaylistSource.REMOTE_JAMENDO,
+        )
+        val artistHit = ArtistSummary(id = "ar-cp", name = "Coldplay", subtitle = "25M subscribers")
+        val coordinator = SearchNavigationCoordinator()
+
+        every { libraryRepository.observeRecentSearches("user-1") } returns flowOf(listOf("lofi", "ambient"))
+        coEvery { musicRepository.searchTracks("Coldplay", null, 0, any()) } returns Result.success(listOf(artistSong))
+        coEvery { musicRepository.searchPlaylists("Coldplay", null, 0, any()) } returns Result.success(listOf(playlistHit))
+        coEvery { musicRepository.searchArtists("Coldplay", 0, any()) } returns Result.success(listOf(artistHit))
+
+        val viewModel = SearchViewModel(
+            searchTracksUseCase = searchTracksUseCase,
+            musicRepository = musicRepository,
+            authRepository = authRepository,
+            libraryRepository = libraryRepository,
+            downloadRepository = downloadRepository,
+            playerRepository = playerRepository,
+            toggleLikeTrackUseCase = toggleLikeTrackUseCase,
+            downloadTrackUseCase = downloadTrackUseCase,
+            searchNavigationCoordinator = coordinator,
+        )
+        advanceUntilIdle()
+        assertEquals(listOf("lofi", "ambient"), viewModel.uiState.value.recentSearches)
+
+        // External artist tap request triggers SONGS search & saves recent history
+        coordinator.requestSearch("Coldplay")
+        advanceUntilIdle()
+        assertEquals("Coldplay", viewModel.uiState.value.query)
+        assertEquals(SearchFilterType.SONGS, viewModel.uiState.value.selectedFilter)
+        assertEquals(listOf(artistSong), viewModel.uiState.value.results)
+        coVerify(atLeast = 1) { libraryRepository.recordRecentSearch("user-1", "Coldplay") }
+
+        // Switch to Playlists filter
+        viewModel.onFilterSelected(SearchFilterType.PLAYLISTS)
+        advanceUntilIdle()
+        assertEquals(listOf(playlistHit), viewModel.uiState.value.playlistResults)
+
+        // Switch to Artists filter & tap artist -> back to SONGS search
+        viewModel.onFilterSelected(SearchFilterType.ARTISTS)
+        advanceUntilIdle()
+        assertEquals(listOf(artistHit), viewModel.uiState.value.artistResults)
+
+        viewModel.selectArtistResult(artistHit)
+        advanceUntilIdle()
+        assertEquals(SearchFilterType.SONGS, viewModel.uiState.value.selectedFilter)
+
+        viewModel.deleteRecentSearch("lofi")
+        viewModel.clearRecentSearches()
+        advanceUntilIdle()
+        coVerify(exactly = 1) { libraryRepository.deleteRecentSearch("user-1", "lofi") }
+        coVerify(exactly = 1) { libraryRepository.clearRecentSearches("user-1") }
+    }
+
+    @Test
+    fun playlistDetailViewModel_downloadAll_enqueuesMissingTracksAndReportsSummary() = runTest {
+        val tDone = sampleTrack(id = "t-done", title = "Already Done")
+        val tMissing = sampleTrack(id = "t-missing", title = "Need Download")
+        val playlist = samplePlaylist(
+            id = "jam-batch",
+            name = "Workout Mix",
+            source = PlaylistSource.REMOTE_JAMENDO,
+            tracks = listOf(tDone, tMissing),
+        )
+        every { downloadRepository.observeDownloadStates("user-1") } returns flowOf(
+            mapOf("t-done" to DownloadState.Completed),
+        )
+        coEvery { musicRepository.getCuratedPlaylistDetail("jam-batch") } returns Result.success(playlist)
+        coEvery { downloadRepository.enqueueDownload("user-1", tMissing) } returns Result.success(Unit)
+
+        val viewModel = PlaylistDetailViewModel(
+            savedStateHandle = SavedStateHandle(
+                mapOf("playlistId" to "jam-batch", "source" to PlaylistSource.REMOTE_JAMENDO.name),
+            ),
+            musicRepository = musicRepository,
+            libraryRepository = libraryRepository,
+            downloadRepository = downloadRepository,
+            authRepository = authRepository,
+            playerRepository = playerRepository,
+            toggleLikeTrackUseCase = toggleLikeTrackUseCase,
+            downloadTrackUseCase = downloadTrackUseCase,
+        )
+        advanceUntilIdle()
+
+        viewModel.events.test {
+            viewModel.downloadAll()
+            advanceUntilIdle()
+            val message = awaitItem()
+            assertTrue(message.contains("1"))
+            cancelAndIgnoreRemainingEvents()
+        }
+        coVerify(exactly = 0) { downloadRepository.enqueueDownload("user-1", tDone) }
+        coVerify(exactly = 1) { downloadRepository.enqueueDownload("user-1", tMissing) }
+    }
+
+    @Test
+    fun homeViewModel_buildsTimeOfDayMixAndPlaysSelectedTrack() = runTest {
+        val moodTrack = sampleTrack(id = "mood-1", title = "Afternoon Focus Beat")
+        coEvery { musicRepository.getTracksByMood(MoodCategory.CHILL, 0, any()) } returns
+            Result.success(listOf(moodTrack))
+        coEvery { musicRepository.getCuratedPlaylists(0, any()) } returns Result.success(emptyList())
+
+        val viewModel = HomeViewModel(
+            getTracksByMoodUseCase = getTracksByMoodUseCase,
+            musicRepository = musicRepository,
+            authRepository = authRepository,
+            libraryRepository = libraryRepository,
+            downloadRepository = downloadRepository,
+            playerRepository = playerRepository,
+            toggleLikeTrackUseCase = toggleLikeTrackUseCase,
+            downloadTrackUseCase = downloadTrackUseCase,
+            timeOfDayRecommender = TimeOfDayRecommender(hourProvider = { 14 }),
+        )
+        advanceUntilIdle()
+
+        assertEquals(TimeOfDayBucket.AFTERNOON.title, viewModel.uiState.value.timeOfDayTitle)
+        assertEquals(listOf(moodTrack), viewModel.uiState.value.timeOfDayTracks)
+
+        viewModel.playTimeOfDayTrack(moodTrack)
+        advanceUntilIdle()
+        coVerify(exactly = 1) { playerRepository.playQueue(listOf(moodTrack), 0) }
     }
 
     private fun sampleTrack(

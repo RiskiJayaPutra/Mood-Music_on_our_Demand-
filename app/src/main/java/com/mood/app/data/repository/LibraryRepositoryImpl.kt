@@ -12,6 +12,7 @@ import com.mood.app.data.local.db.toSnapshotJson
 import com.mood.app.data.local.db.toTrack
 import com.mood.app.data.local.db.toTrackList
 import com.mood.app.data.remote.firebase.LibraryRemoteDataSource
+import com.mood.app.data.remote.firebase.RemoteTrackAffinity
 import com.mood.app.di.ApplicationScope
 import com.mood.app.domain.model.AppError
 import com.mood.app.domain.model.Playlist
@@ -81,6 +82,35 @@ class LibraryRepositoryImpl @Inject constructor(
         libraryDao.observeHistory(userId).map { entities ->
             entities.map { it.trackSnapshotJson.toTrack(json) }
         }
+
+    override fun observeRecentSearches(userId: String): Flow<List<String>> =
+        libraryDao.observeRecentSearches(userId).map { entities ->
+            entities.map { it.queryText }
+        }
+
+    override suspend fun recordRecentSearch(userId: String, query: String) {
+        val cleaned = query.trim()
+        if (cleaned.length < 2) return
+        val key = cleaned.lowercase(Locale.ROOT)
+        runCatching {
+            libraryDao.recordRecentSearchAndTrim(
+                userId = userId,
+                queryKey = key,
+                queryText = cleaned,
+                searchedAt = System.currentTimeMillis(),
+            )
+        }
+    }
+
+    override suspend fun deleteRecentSearch(userId: String, query: String) {
+        val key = query.trim().lowercase(Locale.ROOT)
+        if (key.isEmpty()) return
+        runCatching { libraryDao.deleteRecentSearch(userId, key) }
+    }
+
+    override suspend fun clearRecentSearches(userId: String) {
+        runCatching { libraryDao.clearRecentSearches(userId) }
+    }
 
     override suspend fun toggleLike(userId: String, track: Track): Result<Boolean> =
         writeMutex.withLock {
@@ -283,6 +313,11 @@ class LibraryRepositoryImpl @Inject constructor(
             rows.mapNotNull { entity -> entity.toDomainOrNull() }
         }
 
+    override fun observeAllTrackAffinities(userId: String): Flow<List<TrackAffinity>> =
+        libraryDao.observeAllTrackAffinities(userId).map { rows ->
+            rows.mapNotNull { entity -> entity.toDomainOrNull() }
+        }
+
     override suspend fun recordTrackOutcome(
         userId: String,
         track: Track,
@@ -305,6 +340,19 @@ class LibraryRepositoryImpl @Inject constructor(
             playedDurationMs = playedDurationMs,
             timestampMs = System.currentTimeMillis(),
         )
+        val updatedLocal = libraryDao.getTrackAffinity(userId, track.id) ?: return
+        runCatching {
+            remoteDataSource.upsertAffinity(
+                userId = userId,
+                affinity = RemoteTrackAffinity(
+                    track = track,
+                    positivePlayCount = updatedLocal.positivePlayCount,
+                    earlySkipCount = updatedLocal.earlySkipCount,
+                    totalListenMs = updatedLocal.totalListenMs,
+                    lastPlayedAt = updatedLocal.lastPlayedAt,
+                ),
+            )
+        }
     }
 
     override suspend fun syncFromRemote(userId: String): Result<Unit> {
@@ -331,6 +379,9 @@ class LibraryRepositoryImpl @Inject constructor(
                     ) { items ->
                         projectPlaylists(userId, items, generation)
                     }
+                }
+                launch {
+                    syncAffinitiesStream(userId, generation)
                 }
             }
         }
@@ -419,6 +470,75 @@ class LibraryRepositoryImpl @Inject constructor(
                 )
             }
             libraryDao.replacePlaylistsForUser(userId, entities)
+        }
+    }
+
+    private suspend fun syncAffinitiesStream(userId: String, expectedGeneration: Long) {
+        var didBackfillLocal = false
+        runCatching {
+            remoteDataSource.observeAffinities(userId).collect { remoteItems ->
+                writeMutex.withLock {
+                    if (syncGeneration.get() != expectedGeneration) return@withLock
+                    val entities = remoteItems.map { remote ->
+                        TrackAffinityEntity(
+                            userId = userId,
+                            trackId = remote.track.id,
+                            artistKey = remote.track.artistName.lowercase(Locale.ROOT)
+                                .replace(Regex("\\s*-\\s*topic$", RegexOption.IGNORE_CASE), "")
+                                .replace(Regex("[^a-z0-9]+"), " ")
+                                .trim(),
+                            trackSnapshotJson = remote.track.toSnapshotJson(json),
+                            positivePlayCount = remote.positivePlayCount,
+                            earlySkipCount = remote.earlySkipCount,
+                            totalListenMs = remote.totalListenMs,
+                            lastPlayedAt = remote.lastPlayedAt,
+                        )
+                    }
+                    libraryDao.mergeRemoteAffinities(userId, entities)
+                }
+
+                if (!didBackfillLocal) {
+                    didBackfillLocal = true
+                    backfillLocalAffinitiesToRemote(userId, remoteItems, expectedGeneration)
+                }
+            }
+        }.onFailure { throwable ->
+            if (throwable is CancellationException) throw throwable
+            Log.w(TAG, "Cloud taste affinity sync failed", throwable)
+        }
+    }
+
+    private suspend fun backfillLocalAffinitiesToRemote(
+        userId: String,
+        remoteItems: List<RemoteTrackAffinity>,
+        expectedGeneration: Long,
+    ) {
+        val remoteMap = remoteItems.associateBy { it.track.id }
+        val localRows = runCatching { libraryDao.observeTrackAffinities(userId, limit = 100).first() }
+            .getOrDefault(emptyList())
+        // Sequential backfill avoids flooding Firestore rate limits on sign-in.
+        for (local in localRows) {
+            if (syncGeneration.get() != expectedGeneration) return
+            val remote = remoteMap[local.trackId]
+            val localAhead = remote == null ||
+                local.positivePlayCount > remote.positivePlayCount ||
+                local.totalListenMs > remote.totalListenMs ||
+                local.lastPlayedAt > remote.lastPlayedAt
+            if (localAhead) {
+                val track = runCatching { local.trackSnapshotJson.toTrack(json) }.getOrNull() ?: continue
+                runCatching {
+                    remoteDataSource.upsertAffinity(
+                        userId = userId,
+                        affinity = RemoteTrackAffinity(
+                            track = track,
+                            positivePlayCount = local.positivePlayCount,
+                            earlySkipCount = local.earlySkipCount,
+                            totalListenMs = local.totalListenMs,
+                            lastPlayedAt = local.lastPlayedAt,
+                        ),
+                    )
+                }
+            }
         }
     }
 

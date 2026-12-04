@@ -15,13 +15,16 @@ import androidx.sqlite.db.SupportSQLiteDatabase
         HistoryEntity::class,
         UserDownloadEntity::class,
         TrackAffinityEntity::class,
+        CachedLyricsEntity::class,
+        RecentSearchEntity::class,
     ],
-    version = 2,
+    version = 4,
     exportSchema = false,
 )
 abstract class MoodDatabase : RoomDatabase() {
     abstract fun libraryDao(): LibraryDao
     abstract fun downloadOwnershipDao(): DownloadOwnershipDao
+    abstract fun lyricsDao(): LyricsDao
 
     companion object {
         const val DATABASE_NAME = "mood_app.db"
@@ -40,6 +43,39 @@ abstract class MoodDatabase : RoomDatabase() {
                         `totalListenMs` INTEGER NOT NULL,
                         `lastPlayedAt` INTEGER NOT NULL,
                         PRIMARY KEY(`userId`, `trackId`)
+                    )
+                    """.trimIndent(),
+                )
+            }
+        }
+
+        val MIGRATION_2_3 = object : Migration(2, 3) {
+            override fun migrate(db: SupportSQLiteDatabase) {
+                db.execSQL(
+                    """
+                    CREATE TABLE IF NOT EXISTS `cached_lyrics` (
+                        `trackId` TEXT NOT NULL,
+                        `syncedLrc` TEXT,
+                        `plainLyrics` TEXT,
+                        `isInstrumental` INTEGER NOT NULL,
+                        `fetchedAt` INTEGER NOT NULL,
+                        PRIMARY KEY(`trackId`)
+                    )
+                    """.trimIndent(),
+                )
+            }
+        }
+
+        val MIGRATION_3_4 = object : Migration(3, 4) {
+            override fun migrate(db: SupportSQLiteDatabase) {
+                db.execSQL(
+                    """
+                    CREATE TABLE IF NOT EXISTS `recent_searches` (
+                        `userId` TEXT NOT NULL,
+                        `queryKey` TEXT NOT NULL,
+                        `queryText` TEXT NOT NULL,
+                        `searchedAt` INTEGER NOT NULL,
+                        PRIMARY KEY(`userId`, `queryKey`)
                     )
                     """.trimIndent(),
                 )

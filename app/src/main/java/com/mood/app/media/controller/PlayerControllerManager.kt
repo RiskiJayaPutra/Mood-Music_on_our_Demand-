@@ -16,6 +16,7 @@ import com.mood.app.data.local.prefs.PlaybackPreferencesDataSource
 import com.mood.app.di.ApplicationScope
 import com.mood.app.domain.model.PlaybackState
 import com.mood.app.domain.model.RepeatMode
+import com.mood.app.domain.model.SleepTimerState
 import com.mood.app.domain.model.Track
 import com.mood.app.domain.model.TrackAffinity
 import com.mood.app.domain.recommendation.RecommendationContext
@@ -23,6 +24,8 @@ import com.mood.app.domain.recommendation.SpotifyStyleTrackRecommender
 import com.mood.app.domain.repository.AuthRepository
 import com.mood.app.domain.repository.LibraryRepository
 import com.mood.app.domain.repository.MusicRepository
+import com.mood.app.domain.repository.SettingsRepository
+import com.mood.app.media.audio.PlaybackAudioCoordinator
 import com.mood.app.media.service.MoodPlaybackService
 import dagger.hilt.android.qualifiers.ApplicationContext
 import java.util.concurrent.ExecutionException
@@ -41,7 +44,11 @@ import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
+import kotlinx.coroutines.flow.distinctUntilChanged
 import kotlinx.coroutines.flow.first
+import kotlinx.coroutines.flow.launchIn
+import kotlinx.coroutines.flow.map
+import kotlinx.coroutines.flow.onEach
 import kotlinx.coroutines.isActive
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.suspendCancellableCoroutine
@@ -66,6 +73,8 @@ class PlayerControllerManager internal constructor(
     private val mainDispatcher: CoroutineDispatcher = Dispatchers.Main.immediate,
     private val musicRepository: MusicRepository? = null,
     private val recommender: SpotifyStyleTrackRecommender = SpotifyStyleTrackRecommender(),
+    private val settingsRepository: SettingsRepository? = null,
+    private val audioCoordinator: PlaybackAudioCoordinator? = null,
     private val playerConnector: suspend () -> Player,
 ) {
 
@@ -79,6 +88,8 @@ class PlayerControllerManager internal constructor(
         libraryRepository: LibraryRepository,
         musicRepository: MusicRepository,
         recommender: SpotifyStyleTrackRecommender,
+        settingsRepository: SettingsRepository,
+        audioCoordinator: PlaybackAudioCoordinator,
         json: Json,
         @ApplicationScope scope: CoroutineScope,
     ) : this(
@@ -92,9 +103,26 @@ class PlayerControllerManager internal constructor(
         mainDispatcher = Dispatchers.Main.immediate,
         musicRepository = musicRepository,
         recommender = recommender,
+        settingsRepository = settingsRepository,
+        audioCoordinator = audioCoordinator,
         playerConnector = { error("Replaced in init") },
     ) {
         this.mediaControllerConnector = { connectMediaController(context, ::onControllerDisconnected) }
+    }
+
+    @Volatile
+    private var autoplayEnabled: Boolean =
+        (settingsRepository?.settings as? StateFlow<com.mood.app.domain.model.UserSettings>)
+            ?.value
+            ?.autoplayEnabled
+            ?: true
+
+    init {
+        settingsRepository?.settings
+            ?.map { it.autoplayEnabled }
+            ?.distinctUntilChanged()
+            ?.onEach { autoplayEnabled = it }
+            ?.launchIn(scope)
     }
 
     private var mediaControllerConnector: (suspend () -> Player)? = null
@@ -108,6 +136,7 @@ class PlayerControllerManager internal constructor(
     private var activeQueue: List<Track> = emptyList()
     private var activeUserId: String? = null
     private var progressJob: Job? = null
+    private var sleepTimerJob: Job? = null
     private var isQueueRebuilding: Boolean = false
     private var isRestoring: Boolean = false
 
@@ -142,6 +171,11 @@ class PlayerControllerManager internal constructor(
                 stopPositionTicker()
             }
             if (playbackState == Player.STATE_ENDED) {
+                val endOfTrackActive = _playbackState.value.sleepTimer is SleepTimerState.EndOfTrack
+                if (endOfTrackActive) {
+                    cancelSleepTimerInternal(resetGain = true)
+                    return
+                }
                 val player = activeConnectedPlayerOrNull()
                 if (player != null && !player.hasNextMediaItem() && shouldAutoRecommendLocked()) {
                     scope.launch(mainDispatcher) {
@@ -161,6 +195,19 @@ class PlayerControllerManager internal constructor(
             syncStateFromPlayer()
 
             val nextTrack = _playbackState.value.currentTrack
+            val endOfTrackTimer = _playbackState.value.sleepTimer as? SleepTimerState.EndOfTrack
+            if (!isQueueRebuilding &&
+                !isRestoring &&
+                endOfTrackTimer != null &&
+                previousTrack != null &&
+                nextTrack?.id != previousTrack.id
+            ) {
+                if (completedNaturally && endOfTrackTimer.trackId == previousTrack.id) {
+                    activeConnectedPlayerOrNull()?.pause()
+                }
+                cancelSleepTimerInternal(resetGain = true)
+            }
+
             if (!isQueueRebuilding && !isRestoring && previousTrack != null && previousTrack.id != nextTrack?.id) {
                 val effectivePlayedMs = if (completedNaturally) {
                     maxOf(
@@ -186,12 +233,12 @@ class PlayerControllerManager internal constructor(
 
             if (!isQueueRebuilding &&
                 !isRestoring &&
-                reason != Player.MEDIA_ITEM_TRANSITION_REASON_PLAYLIST_CHANGED
+                nextTrack != null &&
+                (reason != Player.MEDIA_ITEM_TRANSITION_REASON_PLAYLIST_CHANGED ||
+                    (previousTrack != null && previousTrack.id != nextTrack.id))
             ) {
-                if (nextTrack != null) {
-                    recordHistoryAsync(nextTrack)
-                    saveCurrentSnapshotAsync(overridePositionMs = 0L)
-                }
+                recordHistoryAsync(nextTrack)
+                saveCurrentSnapshotAsync(overridePositionMs = 0L)
             }
 
             activeConnectedPlayerOrNull()?.let(::maybePrefetchRecommendationsLocked)
@@ -252,6 +299,11 @@ class PlayerControllerManager internal constructor(
                 }
 
                 val selectedTrack = tracks[safeIndex]
+                if (_playbackState.value.sleepTimer is SleepTimerState.EndOfTrack) {
+                    cancelSleepTimerInternal(resetGain = true)
+                } else {
+                    audioCoordinator?.resetSleepFadeGain()
+                }
                 _playbackState.value = PlaybackState(
                     queue = tracks,
                     currentIndex = safeIndex,
@@ -262,6 +314,7 @@ class PlayerControllerManager internal constructor(
                     durationMs = selectedTrack.durationSec.coerceAtLeast(0) * 1000L,
                     shuffleEnabled = currentPreferences.shuffleEnabled,
                     repeatMode = currentPreferences.repeatMode,
+                    sleepTimer = _playbackState.value.sleepTimer,
                     errorMessage = null,
                 )
                 startTrackingTrack(selectedTrack)
@@ -278,18 +331,22 @@ class PlayerControllerManager internal constructor(
     fun togglePlayPause() {
         scope.launch(mainDispatcher) {
             commandMutex.withLock {
-                val (player, reconnected) = ensureConnectedAndPrepared(autoPlay = true) ?: return@withLock
-                if (reconnected) return@withLock
+                try {
+                    val (player, reconnected) = ensureConnectedAndPrepared(autoPlay = true) ?: return@withLock
+                    if (reconnected) return@withLock
 
-                if (player.isPlaying) {
-                    player.pause()
-                } else {
-                    if (player.playbackState == Player.STATE_ENDED) {
-                        player.seekTo(0L)
-                    } else if (player.playbackState == Player.STATE_IDLE) {
-                        player.prepare()
+                    if (player.isPlaying) {
+                        player.pause()
+                    } else {
+                        if (player.playbackState == Player.STATE_ENDED) {
+                            player.seekTo(0L)
+                        } else if (player.playbackState == Player.STATE_IDLE) {
+                            player.prepare()
+                        }
+                        player.play()
                     }
-                    player.play()
+                } finally {
+                    audioCoordinator?.resetSleepFadeGain()
                 }
             }
         }
@@ -335,6 +392,293 @@ class PlayerControllerManager internal constructor(
                 player.seekToPrevious()
             }
         }
+    }
+
+    fun playNext(track: Track) {
+        scope.launch(mainDispatcher) {
+            var startEmptyQueue = false
+            commandMutex.withLock {
+                if (activeQueue.isEmpty()) {
+                    startEmptyQueue = true
+                    return@withLock
+                }
+                val (player, _) = ensureConnectedAndPrepared(autoPlay = false) ?: return@withLock
+                val currentIndex = _playbackState.value.currentIndex.coerceIn(0, activeQueue.lastIndex)
+                val insertIndex = (currentIndex + 1).coerceAtMost(activeQueue.size)
+                autoAppendedTrackIds -= track.id
+                val updatedQueue = activeQueue.toMutableList().apply { add(insertIndex, track) }
+                activeQueue = updatedQueue
+                val wasRebuilding = isQueueRebuilding
+                isQueueRebuilding = true
+                try {
+                    player.addMediaItem(insertIndex, track.toMediaItem())
+                } finally {
+                    isQueueRebuilding = wasRebuilding
+                }
+                _playbackState.value = _playbackState.value.copy(queue = updatedQueue)
+            }
+            if (startEmptyQueue) {
+                playQueue(listOf(track), startIndex = 0)
+            }
+        }
+    }
+
+    fun addToQueue(track: Track) {
+        scope.launch(mainDispatcher) {
+            var startEmptyQueue = false
+            commandMutex.withLock {
+                if (activeQueue.isEmpty()) {
+                    startEmptyQueue = true
+                    return@withLock
+                }
+                val (player, _) = ensureConnectedAndPrepared(autoPlay = false) ?: return@withLock
+                autoAppendedTrackIds -= track.id
+                val updatedQueue = activeQueue + track
+                activeQueue = updatedQueue
+                val wasRebuilding = isQueueRebuilding
+                isQueueRebuilding = true
+                try {
+                    player.addMediaItem(track.toMediaItem())
+                } finally {
+                    isQueueRebuilding = wasRebuilding
+                }
+                _playbackState.value = _playbackState.value.copy(queue = updatedQueue)
+            }
+            if (startEmptyQueue) {
+                playQueue(listOf(track), startIndex = 0)
+            }
+        }
+    }
+
+    fun moveQueueItem(fromIndex: Int, toIndex: Int) {
+        scope.launch(mainDispatcher) {
+            commandMutex.withLock {
+                if (fromIndex !in activeQueue.indices || toIndex !in activeQueue.indices || fromIndex == toIndex) {
+                    return@withLock
+                }
+                val (player, _) = ensureConnectedAndPrepared(autoPlay = false) ?: return@withLock
+                val wasRebuilding = isQueueRebuilding
+                isQueueRebuilding = true
+                try {
+                    player.moveMediaItem(fromIndex, toIndex)
+                } finally {
+                    isQueueRebuilding = wasRebuilding
+                }
+
+                val updatedQueue = activeQueue.toMutableList().apply {
+                    val moved = removeAt(fromIndex)
+                    autoAppendedTrackIds -= moved.id
+                    add(toIndex, moved)
+                }
+                activeQueue = updatedQueue
+
+                val oldIndex = _playbackState.value.currentIndex
+                val newIndex = when {
+                    oldIndex == fromIndex -> toIndex
+                    fromIndex < oldIndex && toIndex >= oldIndex -> oldIndex - 1
+                    fromIndex > oldIndex && toIndex <= oldIndex -> oldIndex + 1
+                    else -> oldIndex
+                }.coerceIn(0, updatedQueue.lastIndex)
+
+                _playbackState.value = _playbackState.value.copy(
+                    queue = updatedQueue,
+                    currentIndex = newIndex,
+                    currentTrack = updatedQueue.getOrNull(newIndex),
+                )
+                maybePrefetchRecommendationsLocked(player)
+            }
+        }
+    }
+
+    fun removeQueueItem(index: Int) {
+        scope.launch(mainDispatcher) {
+            commandMutex.withLock {
+                if (index !in activeQueue.indices) return@withLock
+                val (player, _) = ensureConnectedAndPrepared(autoPlay = false) ?: return@withLock
+
+                if (activeQueue.size == 1) {
+                    stopPositionTicker()
+                    activeQueue = emptyList()
+                    autoAppendedTrackIds.clear()
+                    trackedTrack = null
+                    trackedAccumulatedPlayMs = 0L
+                    trackedFeedbackSubmitted = false
+                    val wasRebuilding = isQueueRebuilding
+                    isQueueRebuilding = true
+                    try {
+                        player.stop()
+                        player.clearMediaItems()
+                    } finally {
+                        isQueueRebuilding = wasRebuilding
+                    }
+                    _playbackState.value = PlaybackState(
+                        shuffleEnabled = _playbackState.value.shuffleEnabled,
+                        repeatMode = _playbackState.value.repeatMode,
+                    )
+                    return@withLock
+                }
+
+                val wasRebuilding = isQueueRebuilding
+                isQueueRebuilding = true
+                try {
+                    player.removeMediaItem(index)
+                } finally {
+                    isQueueRebuilding = wasRebuilding
+                }
+
+                val updatedQueue = activeQueue.toMutableList().apply { removeAt(index) }
+                activeQueue = updatedQueue
+
+                val oldIndex = _playbackState.value.currentIndex
+                val removedCurrent = index == oldIndex
+                val newIndex = when {
+                    index < oldIndex -> oldIndex - 1
+                    removedCurrent -> oldIndex.coerceAtMost(updatedQueue.lastIndex)
+                    else -> oldIndex
+                }.coerceIn(0, updatedQueue.lastIndex)
+                val nextTrack = updatedQueue[newIndex]
+                if (removedCurrent) {
+                    startTrackingTrack(nextTrack)
+                }
+                _playbackState.value = _playbackState.value.copy(
+                    queue = updatedQueue,
+                    currentIndex = newIndex,
+                    currentTrack = nextTrack,
+                    durationMs = if (removedCurrent) {
+                        nextTrack.durationSec.coerceAtLeast(0) * 1000L
+                    } else {
+                        _playbackState.value.durationMs
+                    },
+                    positionMs = if (removedCurrent) 0L else _playbackState.value.positionMs,
+                )
+                if (removedCurrent) {
+                    recordHistoryAsync(nextTrack)
+                    saveCurrentSnapshotAsync(overridePositionMs = 0L)
+                }
+                maybePrefetchRecommendationsLocked(player)
+            }
+        }
+    }
+
+    fun setSleepTimerMinutes(minutes: Int) {
+        if (minutes <= 0) {
+            cancelSleepTimer()
+            return
+        }
+        val totalMs = minutes * 60_000L
+        cancelSleepTimerInternal(resetGain = true)
+        updateSleepTimerState(SleepTimerState.Countdown(remainingMs = totalMs, totalDurationMs = totalMs))
+        sleepTimerJob = scope.launch(mainDispatcher) {
+            var remainingMs = totalMs
+            var stoppedPlayback = false
+            try {
+                while (remainingMs > PlaybackAudioCoordinator.SLEEP_FADE_WINDOW_MS) {
+                    updateSleepTimerState(
+                        SleepTimerState.Countdown(
+                            remainingMs = remainingMs,
+                            totalDurationMs = totalMs,
+                        ),
+                    )
+                    val stepMs = minOf(
+                        1_000L,
+                        remainingMs - PlaybackAudioCoordinator.SLEEP_FADE_WINDOW_MS,
+                    )
+                    delay(stepMs)
+                    remainingMs = (remainingMs - stepMs).coerceAtLeast(0L)
+                }
+                updateSleepTimerState(
+                    SleepTimerState.Countdown(
+                        remainingMs = remainingMs.coerceAtLeast(0L),
+                        totalDurationMs = totalMs,
+                    ),
+                )
+                stoppedPlayback = executeSleepTimerFadeAndPause(availableWindowMs = remainingMs)
+            } finally {
+                if (!stoppedPlayback) {
+                    audioCoordinator?.resetSleepFadeGain()
+                }
+                updateSleepTimerState(SleepTimerState.Off)
+            }
+        }
+    }
+
+    fun setSleepTimerEndOfTrack() {
+        val currentTrack = _playbackState.value.currentTrack ?: return
+        cancelSleepTimerInternal(resetGain = true)
+        updateSleepTimerState(
+            SleepTimerState.EndOfTrack(
+                trackId = currentTrack.id,
+                trackTitle = currentTrack.title,
+            ),
+        )
+        sleepTimerJob = scope.launch(mainDispatcher) {
+            var stoppedPlayback = false
+            try {
+                while (isActive) {
+                    val activeTimer = _playbackState.value.sleepTimer as? SleepTimerState.EndOfTrack ?: break
+                    val state = _playbackState.value
+                    val player = activeConnectedPlayerOrNull()
+                    if (state.currentTrack?.id != activeTimer.trackId) break
+                    val durationMs = player?.duration?.takeIf { it > 0L } ?: state.durationMs
+                    val positionMs = (player?.currentPosition ?: state.positionMs).coerceAtLeast(0L)
+                    val speed = player?.playbackParameters?.speed?.coerceAtLeast(0.1f) ?: 1f
+                    val remainingWallMs = if (durationMs > 0L) {
+                        ((durationMs - positionMs).coerceAtLeast(0L) / speed).toLong()
+                    } else {
+                        Long.MAX_VALUE
+                    }
+                    if (state.isPlaying && remainingWallMs <= PlaybackAudioCoordinator.SLEEP_FADE_WINDOW_MS) {
+                        stoppedPlayback = executeSleepTimerFadeAndPause(availableWindowMs = remainingWallMs)
+                        break
+                    }
+                    delay(250L)
+                }
+            } finally {
+                if (!stoppedPlayback) {
+                    audioCoordinator?.resetSleepFadeGain()
+                }
+                updateSleepTimerState(SleepTimerState.Off)
+            }
+        }
+    }
+
+    fun cancelSleepTimer() {
+        cancelSleepTimerInternal(resetGain = true)
+    }
+
+    private fun cancelSleepTimerInternal(resetGain: Boolean) {
+        sleepTimerJob?.cancel()
+        sleepTimerJob = null
+        if (resetGain) {
+            audioCoordinator?.resetSleepFadeGain()
+        }
+        updateSleepTimerState(SleepTimerState.Off)
+    }
+
+    private suspend fun executeSleepTimerFadeAndPause(availableWindowMs: Long): Boolean {
+        val safeWindow = availableWindowMs.coerceAtLeast(0L)
+        if (audioCoordinator != null) {
+            audioCoordinator.fadeOutAndHoldTail(totalWindowMs = safeWindow)
+        } else if (safeWindow > 0L) {
+            delay(safeWindow)
+        }
+        var stopped = false
+        try {
+            commandMutex.withLock {
+                activeConnectedPlayerOrNull()?.pause()
+                stopped = true
+            }
+        } finally {
+            if (stopped) {
+                audioCoordinator?.resetSleepFadeGain()
+            }
+        }
+        return stopped
+    }
+
+    private fun updateSleepTimerState(state: SleepTimerState) {
+        audioCoordinator?.updateSleepTimerState(state)
+        _playbackState.value = _playbackState.value.copy(sleepTimer = state)
     }
 
     private suspend fun ensureConnectedAndPrepared(autoPlay: Boolean): Pair<Player, Boolean>? {
@@ -398,6 +742,7 @@ class PlayerControllerManager internal constructor(
 
             withContext(mainDispatcher) {
                 stopPositionTicker()
+                cancelSleepTimerInternal(resetGain = true)
                 sessionEpoch += 1L
                 inFlightRecommendationKey = null
                 inFlightRecommendationJob = null
@@ -483,6 +828,7 @@ class PlayerControllerManager internal constructor(
 
             withContext(mainDispatcher) {
                 stopPositionTicker()
+                cancelSleepTimerInternal(resetGain = true)
                 sessionEpoch += 1L
                 trackedTrack = null
                 trackedAccumulatedPlayMs = 0L
@@ -601,6 +947,7 @@ class PlayerControllerManager internal constructor(
             durationMs = player.duration,
             shuffleEnabled = player.shuffleModeEnabled,
             repeatMode = player.repeatMode,
+            sleepTimer = previous.sleepTimer,
             errorMessage = errorMessage ?: if (player.playerError == null) null else previous.errorMessage,
             previousDurationMs = previousDuration,
         )
@@ -741,9 +1088,16 @@ class PlayerControllerManager internal constructor(
         }
     }
 
+    private fun isAutoplayCurrentlyEnabled(): Boolean =
+        (settingsRepository?.settings as? StateFlow<com.mood.app.domain.model.UserSettings>)
+            ?.value
+            ?.autoplayEnabled
+            ?: autoplayEnabled
+
     private fun shouldAutoRecommendLocked(): Boolean {
-        if (musicRepository == null) return false
+        if (musicRepository == null || !isAutoplayCurrentlyEnabled()) return false
         if (isQueueRebuilding || isRestoring) return false
+        if (_playbackState.value.sleepTimer is SleepTimerState.EndOfTrack) return false
         val queue = activeQueue
         if (queue.isEmpty()) return false
         val repeatMode = _playbackState.value.repeatMode
@@ -920,6 +1274,9 @@ class PlayerControllerManager internal constructor(
         val repo = musicRepository
         val job = scope.async(Dispatchers.IO) {
             if (repo == null) return@async emptyList()
+            if (settingsRepository?.settings?.first()?.autoplayEnabled == false) {
+                return@async emptyList()
+            }
             try {
                 val candidates = repo.getRelatedTracks(seedTrack, limit = CANDIDATE_FETCH_LIMIT)
                     .getOrDefault(emptyList())

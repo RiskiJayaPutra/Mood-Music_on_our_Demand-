@@ -2,6 +2,7 @@ package com.mood.app.data.repository
 
 import com.mood.app.data.remote.youtube.YouTubeMusicClient
 import com.mood.app.domain.model.AppError
+import com.mood.app.domain.model.ArtistSummary
 import com.mood.app.domain.model.MoodCategory
 import com.mood.app.domain.model.Playlist
 import com.mood.app.domain.model.Track
@@ -57,6 +58,32 @@ class MusicRepositoryImpl @Inject constructor(
         )
     }
 
+    override suspend fun searchPlaylists(
+        query: String,
+        mood: MoodCategory?,
+        page: Int,
+        pageSize: Int,
+    ): Result<List<Playlist>> = safeCall {
+        youTubeMusicClient.searchPlaylists(
+            query = query,
+            mood = mood,
+            page = page.coerceAtLeast(0),
+            pageSize = pageSize.coerceAtLeast(1),
+        )
+    }
+
+    override suspend fun searchArtists(
+        query: String,
+        page: Int,
+        pageSize: Int,
+    ): Result<List<ArtistSummary>> = safeCall {
+        youTubeMusicClient.searchArtists(
+            query = query,
+            page = page.coerceAtLeast(0),
+            pageSize = pageSize.coerceAtLeast(1),
+        )
+    }
+
     override suspend fun getCuratedPlaylists(
         page: Int,
         pageSize: Int,
@@ -76,6 +103,10 @@ class MusicRepositoryImpl @Inject constructor(
             track = track,
             limit = limit.coerceAtLeast(1),
         )
+    }
+
+    override suspend fun getTrackById(trackId: String): Result<Track?> = safeCall {
+        youTubeMusicClient.getTrackById(trackId = trackId)
     }
 
     private inline fun <T> safeCall(block: () -> T): Result<T> {

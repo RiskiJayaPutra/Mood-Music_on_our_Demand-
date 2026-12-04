@@ -1,0 +1,250 @@
+package com.mood.app.feature.widget
+
+import android.content.Context
+import androidx.annotation.DrawableRes
+import androidx.compose.runtime.Composable
+import androidx.compose.runtime.collectAsState
+import androidx.compose.runtime.getValue
+import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.unit.dp
+import androidx.compose.ui.unit.sp
+import androidx.glance.ColorFilter
+import androidx.glance.GlanceId
+import androidx.glance.GlanceModifier
+import androidx.glance.Image
+import androidx.glance.ImageProvider
+import androidx.glance.action.ActionParameters
+import androidx.glance.action.actionStartActivity
+import androidx.glance.action.clickable
+import androidx.glance.appwidget.GlanceAppWidget
+import androidx.glance.appwidget.GlanceAppWidgetReceiver
+import androidx.glance.appwidget.SizeMode
+import androidx.glance.appwidget.action.ActionCallback
+import androidx.glance.appwidget.action.actionRunCallback
+import androidx.glance.appwidget.provideContent
+import androidx.glance.background
+import androidx.glance.layout.Alignment
+import androidx.glance.layout.Box
+import androidx.glance.layout.Column
+import androidx.glance.layout.Row
+import androidx.glance.layout.Spacer
+import androidx.glance.layout.fillMaxSize
+import androidx.glance.layout.fillMaxWidth
+import androidx.glance.layout.height
+import androidx.glance.layout.padding
+import androidx.glance.layout.size
+import androidx.glance.layout.width
+import androidx.glance.text.FontWeight
+import androidx.glance.text.Text
+import androidx.glance.text.TextStyle
+import androidx.glance.unit.ColorProvider
+import com.mood.app.MainActivity
+import com.mood.app.R
+import com.mood.app.domain.model.PlaybackState
+import com.mood.app.domain.repository.PlayerRepository
+import dagger.hilt.EntryPoint
+import dagger.hilt.InstallIn
+import dagger.hilt.android.EntryPointAccessors
+import dagger.hilt.components.SingletonComponent
+
+@EntryPoint
+@InstallIn(SingletonComponent::class)
+interface MoodWidgetEntryPoint {
+    fun playerRepository(): PlayerRepository
+    fun widgetUpdater(): MoodWidgetUpdater
+}
+
+/**
+ * Jetpack Glance home-screen widget rendering live MOOD playback state from the shared
+ * [PlayerRepository] singleton and dispatching transport commands directly without parallel state.
+ */
+class MoodPlaybackWidget : GlanceAppWidget() {
+
+    override val sizeMode: SizeMode = SizeMode.Exact
+
+    override suspend fun provideGlance(context: Context, id: GlanceId) {
+        val entryPoint = EntryPointAccessors.fromApplication(
+            context.applicationContext,
+            MoodWidgetEntryPoint::class.java,
+        )
+        val playerRepository = entryPoint.playerRepository()
+        entryPoint.widgetUpdater().ensureObserving()
+
+        provideContent {
+            val playbackState by playerRepository.playbackState.collectAsState()
+            MoodWidgetContent(playbackState = playbackState)
+        }
+    }
+}
+
+@Composable
+private fun MoodWidgetContent(playbackState: PlaybackState) {
+    val track = playbackState.currentTrack
+    val hasTrack = track != null
+    val primaryText = ColorProvider(Color(0xFFF3F5F8))
+    val secondaryText = ColorProvider(Color(0xFFA2AAB8))
+    val accentTint = ColorProvider(Color(0xFF1DB954))
+    val disabledTint = ColorProvider(Color(0x55A2AAB8))
+
+    Column(
+        modifier = GlanceModifier
+            .fillMaxSize()
+            .background(ImageProvider(R.drawable.widget_bg_rounded))
+            .clickable(actionStartActivity<MainActivity>())
+            .padding(14.dp),
+        verticalAlignment = Alignment.CenterVertically,
+    ) {
+        Row(
+            modifier = GlanceModifier
+                .fillMaxWidth()
+                .defaultWeight(),
+            verticalAlignment = Alignment.CenterVertically,
+        ) {
+            Box(
+                modifier = GlanceModifier
+                    .size(44.dp)
+                    .background(ColorProvider(Color(0xFF212631))),
+                contentAlignment = Alignment.Center,
+            ) {
+                Image(
+                    provider = ImageProvider(R.drawable.ic_widget_music),
+                    contentDescription = "MOOD",
+                    colorFilter = ColorFilter.tint(accentTint),
+                    modifier = GlanceModifier.size(24.dp),
+                )
+            }
+
+            Spacer(modifier = GlanceModifier.width(12.dp))
+
+            Column(
+                modifier = GlanceModifier.defaultWeight(),
+                verticalAlignment = Alignment.CenterVertically,
+            ) {
+                Text(
+                    text = track?.title ?: "MOOD Music",
+                    style = TextStyle(
+                        color = primaryText,
+                        fontSize = 15.sp,
+                        fontWeight = FontWeight.Bold,
+                    ),
+                    maxLines = 1,
+                )
+                Spacer(modifier = GlanceModifier.height(2.dp))
+                Text(
+                    text = track?.artistName ?: "Ketuk untuk putar musik favoritmu",
+                    style = TextStyle(
+                        color = secondaryText,
+                        fontSize = 12.sp,
+                    ),
+                    maxLines = 1,
+                )
+            }
+        }
+
+        Spacer(modifier = GlanceModifier.height(8.dp))
+
+        Row(
+            modifier = GlanceModifier.fillMaxWidth(),
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalAlignment = Alignment.CenterHorizontally,
+        ) {
+            WidgetTransportButton(
+                drawableRes = R.drawable.ic_widget_prev,
+                contentDescription = "Previous",
+                enabled = hasTrack,
+                tint = if (hasTrack) primaryText else disabledTint,
+                modifier = GlanceModifier.size(38.dp),
+                onClickAction = actionRunCallback<WidgetPrevAction>(),
+            )
+            Spacer(modifier = GlanceModifier.defaultWeight())
+            WidgetTransportButton(
+                drawableRes = if (playbackState.isPlaying) {
+                    R.drawable.ic_widget_pause
+                } else {
+                    R.drawable.ic_widget_play
+                },
+                contentDescription = if (playbackState.isPlaying) "Pause" else "Play",
+                enabled = hasTrack,
+                tint = if (hasTrack) accentTint else disabledTint,
+                modifier = GlanceModifier.size(44.dp),
+                onClickAction = actionRunCallback<WidgetPlayPauseAction>(),
+            )
+            Spacer(modifier = GlanceModifier.defaultWeight())
+            WidgetTransportButton(
+                drawableRes = R.drawable.ic_widget_next,
+                contentDescription = "Next",
+                enabled = hasTrack,
+                tint = if (hasTrack) primaryText else disabledTint,
+                modifier = GlanceModifier.size(38.dp),
+                onClickAction = actionRunCallback<WidgetNextAction>(),
+            )
+        }
+    }
+}
+
+@Composable
+private fun WidgetTransportButton(
+    @DrawableRes drawableRes: Int,
+    contentDescription: String,
+    enabled: Boolean,
+    tint: ColorProvider,
+    modifier: GlanceModifier,
+    onClickAction: androidx.glance.action.Action,
+) {
+    val boxModifier = if (enabled) {
+        modifier.clickable(onClickAction)
+    } else {
+        modifier
+    }
+    Box(
+        modifier = boxModifier,
+        contentAlignment = Alignment.Center,
+    ) {
+        Image(
+            provider = ImageProvider(drawableRes),
+            contentDescription = contentDescription,
+            colorFilter = ColorFilter.tint(tint),
+            modifier = GlanceModifier.size(26.dp),
+        )
+    }
+}
+
+class WidgetPlayPauseAction : ActionCallback {
+    override suspend fun onAction(context: Context, glanceId: GlanceId, parameters: ActionParameters) {
+        val repo = EntryPointAccessors.fromApplication(
+            context.applicationContext,
+            MoodWidgetEntryPoint::class.java,
+        ).playerRepository()
+        if (repo.playbackState.value.currentTrack != null) {
+            repo.togglePlayPause()
+        }
+    }
+}
+
+class WidgetNextAction : ActionCallback {
+    override suspend fun onAction(context: Context, glanceId: GlanceId, parameters: ActionParameters) {
+        val repo = EntryPointAccessors.fromApplication(
+            context.applicationContext,
+            MoodWidgetEntryPoint::class.java,
+        ).playerRepository()
+        if (repo.playbackState.value.currentTrack != null) {
+            repo.skipNext()
+        }
+    }
+}
+
+class WidgetPrevAction : ActionCallback {
+    override suspend fun onAction(context: Context, glanceId: GlanceId, parameters: ActionParameters) {
+        val repo = EntryPointAccessors.fromApplication(
+            context.applicationContext,
+            MoodWidgetEntryPoint::class.java,
+        ).playerRepository()
+        if (repo.playbackState.value.currentTrack != null) {
+            repo.skipPrevious()
+        }
+    }
+}
+
+class MoodPlaybackWidgetReceiver : GlanceAppWidgetReceiver() {
+    override val glanceAppWidget: GlanceAppWidget = MoodPlaybackWidget()
+}

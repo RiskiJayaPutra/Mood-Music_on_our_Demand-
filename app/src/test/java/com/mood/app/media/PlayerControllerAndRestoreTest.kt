@@ -19,12 +19,16 @@ import com.mood.app.data.local.prefs.PlaybackSnapshot
 import com.mood.app.data.repository.PlayerRepositoryImpl
 import com.mood.app.domain.model.PlaybackState
 import com.mood.app.domain.model.RepeatMode
+import com.mood.app.domain.model.SleepTimerState
 import com.mood.app.domain.model.Track
 import com.mood.app.domain.model.UserProfile
+import com.mood.app.domain.model.UserSettings
 import com.mood.app.domain.recommendation.SpotifyStyleTrackRecommender
 import com.mood.app.domain.repository.AuthRepository
 import com.mood.app.domain.repository.LibraryRepository
 import com.mood.app.domain.repository.MusicRepository
+import com.mood.app.domain.repository.SettingsRepository
+import com.mood.app.media.audio.PlaybackAudioCoordinator
 import com.mood.app.media.controller.PlaybackStateMapper
 import com.mood.app.media.controller.PlayerControllerManager
 import com.mood.app.media.controller.toMediaItem
@@ -896,6 +900,227 @@ class PlayerControllerAndRestoreTest {
             // Even though badFollowUp was ranked #0 by YouTube related order, Fresh Artist must outrank Bad Artist.
             val appended = repository.playbackState.value.queue.drop(2).map { it.id }
             assertEquals(listOf(freshFollowUp.id, badFollowUp.id), appended)
+        } finally {
+            repository.stopAndClearOnLogout()
+            managerScope.cancel()
+        }
+    }
+
+    @Test
+    fun skipNextAtLastTrack_whenAutoplayDisabled_doesNotFetchRecommendations() = runTest {
+        val seed = sampleTrack(id = "seed-no-autoplay", title = "Solo Track", durationSec = 180)
+        val fakePlayer = mockk<Player>(relaxed = true)
+        every { fakePlayer.playbackState } returns Player.STATE_READY
+        every { fakePlayer.isPlaying } returns false
+        every { fakePlayer.hasNextMediaItem() } returns false
+
+        val authRepository = mockk<AuthRepository>()
+        every { authRepository.currentUser } returns MutableStateFlow(
+            UserProfile(uid = "user-no-autoplay", email = "na@mood.test", displayName = "NA"),
+        )
+        val libraryRepository = mockk<LibraryRepository>(relaxed = true)
+        val musicRepository = mockk<MusicRepository>(relaxed = true)
+        val settingsRepository = mockk<SettingsRepository>()
+        every { settingsRepository.settings } returns MutableStateFlow(UserSettings(autoplayEnabled = false))
+
+        val managerScope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
+        val controllerManager = PlayerControllerManager(
+            preferencesDataSource = playbackPreferences,
+            libraryDao = libraryDao,
+            downloadOwnershipDao = downloadOwnershipDao,
+            authRepository = authRepository,
+            libraryRepository = libraryRepository,
+            json = json,
+            scope = managerScope,
+            mainDispatcher = Dispatchers.Unconfined,
+            musicRepository = musicRepository,
+            settingsRepository = settingsRepository,
+            playerConnector = { fakePlayer },
+        )
+        val repository = PlayerRepositoryImpl(controllerManager)
+
+        try {
+            repository.playQueue(listOf(seed), startIndex = 0)
+            repository.skipNext()
+            withContext(Dispatchers.IO) { delay(50L) }
+
+            coVerify(exactly = 0) { musicRepository.getRelatedTracks(any(), any()) }
+            assertEquals(listOf(seed.id), repository.playbackState.value.queue.map { it.id })
+        } finally {
+            repository.stopAndClearOnLogout()
+            managerScope.cancel()
+        }
+    }
+
+    @Test
+    fun playNext_andAddToQueue_insertAfterCurrentOrAppendAndStartWhenEmpty() = runTest {
+        val t1 = sampleTrack(id = "t1")
+        val t2 = sampleTrack(id = "t2")
+        val nextTrack = sampleTrack(id = "next")
+        val tailTrack = sampleTrack(id = "tail")
+
+        val fakePlayer = mockk<Player>(relaxed = true)
+        every { fakePlayer.playbackState } returns Player.STATE_READY
+        every { fakePlayer.isPlaying } returns false
+
+        val authRepository = mockk<AuthRepository>()
+        every { authRepository.currentUser } returns MutableStateFlow(
+            UserProfile(uid = "user-q", email = "q@mood.test", displayName = "Q"),
+        )
+        val libraryRepository = mockk<LibraryRepository>(relaxed = true)
+
+        val managerScope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
+        val controllerManager = PlayerControllerManager(
+            preferencesDataSource = playbackPreferences,
+            libraryDao = libraryDao,
+            downloadOwnershipDao = downloadOwnershipDao,
+            authRepository = authRepository,
+            libraryRepository = libraryRepository,
+            json = json,
+            scope = managerScope,
+            mainDispatcher = Dispatchers.Unconfined,
+            playerConnector = { fakePlayer },
+        )
+        val repository = PlayerRepositoryImpl(controllerManager)
+
+        try {
+            // Queue is empty -> playNext starts playback immediately.
+            repository.playNext(t1)
+            assertEquals(listOf("t1"), repository.playbackState.value.queue.map { it.id })
+
+            // Play [t1, t2] at index 0 -> playNext(nextTrack) inserts at index 1; addToQueue(tailTrack) appends.
+            repository.playQueue(listOf(t1, t2), startIndex = 0)
+            repository.playNext(nextTrack)
+            repository.addToQueue(tailTrack)
+
+            assertEquals(
+                listOf("t1", "next", "t2", "tail"),
+                repository.playbackState.value.queue.map { it.id },
+            )
+            verify { fakePlayer.addMediaItem(1, any()) }
+            verify { fakePlayer.addMediaItem(any()) }
+        } finally {
+            repository.stopAndClearOnLogout()
+            managerScope.cancel()
+        }
+    }
+
+    @Test
+    fun moveQueueItem_andRemoveQueueItem_syncEngineAndTrackCurrentIndexAcrossShifts() = runTest {
+        val t1 = sampleTrack(id = "t1")
+        val t2 = sampleTrack(id = "t2")
+        val t3 = sampleTrack(id = "t3")
+
+        val fakePlayer = mockk<Player>(relaxed = true)
+        every { fakePlayer.playbackState } returns Player.STATE_READY
+        every { fakePlayer.isPlaying } returns false
+
+        val authRepository = mockk<AuthRepository>()
+        every { authRepository.currentUser } returns MutableStateFlow(
+            UserProfile(uid = "user-qr", email = "qr@mood.test", displayName = "QR"),
+        )
+        val libraryRepository = mockk<LibraryRepository>(relaxed = true)
+
+        val managerScope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
+        val controllerManager = PlayerControllerManager(
+            preferencesDataSource = playbackPreferences,
+            libraryDao = libraryDao,
+            downloadOwnershipDao = downloadOwnershipDao,
+            authRepository = authRepository,
+            libraryRepository = libraryRepository,
+            json = json,
+            scope = managerScope,
+            mainDispatcher = Dispatchers.Unconfined,
+            playerConnector = { fakePlayer },
+        )
+        val repository = PlayerRepositoryImpl(controllerManager)
+
+        try {
+            repository.playQueue(listOf(t1, t2, t3), startIndex = 1) // current = t2 (index 1)
+
+            // Move t3 (index 2) before current t2 (to index 0) -> current shifts to index 2!
+            repository.moveQueueItem(fromIndex = 2, toIndex = 0)
+            assertEquals(listOf("t3", "t1", "t2"), repository.playbackState.value.queue.map { it.id })
+            assertEquals(2, repository.playbackState.value.currentIndex)
+            assertEquals("t2", repository.playbackState.value.currentTrack?.id)
+            verify { fakePlayer.moveMediaItem(2, 0) }
+
+            // Remove t3 (index 0, before current) -> current shifts back to index 1!
+            repository.removeQueueItem(index = 0)
+            assertEquals(listOf("t1", "t2"), repository.playbackState.value.queue.map { it.id })
+            assertEquals(1, repository.playbackState.value.currentIndex)
+            assertEquals("t2", repository.playbackState.value.currentTrack?.id)
+            verify { fakePlayer.removeMediaItem(0) }
+        } finally {
+            repository.stopAndClearOnLogout()
+            managerScope.cancel()
+        }
+    }
+
+    @Test
+    fun sleepTimer_countdownAndEndOfTrack_updateStateSuppressCrossfadeAndRestoreFadeGain() = runTest {
+        val t1 = sampleTrack(id = "t1", title = "Song One")
+        val t2 = sampleTrack(id = "t2", title = "Song Two")
+        val t3 = sampleTrack(id = "t3", title = "Song Three")
+        val listenerSlot = slot<Player.Listener>()
+        val fakePlayer = mockk<Player>(relaxed = true)
+        every { fakePlayer.addListener(capture(listenerSlot)) } returns Unit
+        every { fakePlayer.playbackState } returns Player.STATE_READY
+        every { fakePlayer.isPlaying } returns true
+        every { fakePlayer.hasNextMediaItem() } returns false
+
+        val authRepository = mockk<AuthRepository>()
+        every { authRepository.currentUser } returns MutableStateFlow(
+            UserProfile(uid = "user-s", email = "s@mood.test", displayName = "Sleep"),
+        )
+        val libraryRepository = mockk<LibraryRepository>(relaxed = true)
+        val musicRepository = mockk<MusicRepository>(relaxed = true)
+        val audioCoordinator = PlaybackAudioCoordinator(
+            loudnessNormalizationEnabled = MutableStateFlow(true),
+            crossfadeDurationSec = MutableStateFlow(5),
+        )
+
+        val managerScope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
+        val controllerManager = PlayerControllerManager(
+            preferencesDataSource = playbackPreferences,
+            libraryDao = libraryDao,
+            downloadOwnershipDao = downloadOwnershipDao,
+            authRepository = authRepository,
+            libraryRepository = libraryRepository,
+            json = json,
+            scope = managerScope,
+            mainDispatcher = Dispatchers.Unconfined,
+            musicRepository = musicRepository,
+            audioCoordinator = audioCoordinator,
+            playerConnector = { fakePlayer },
+        )
+        val repository = PlayerRepositoryImpl(controllerManager)
+
+        try {
+            repository.playQueue(listOf(t1, t2, t3), startIndex = 0)
+
+            // 1. Minutes timer activates countdown state and cancels cleanly back to gain 1f
+            repository.setSleepTimerMinutes(15)
+            val countdown = repository.playbackState.value.sleepTimer as? SleepTimerState.Countdown
+            assertTrue(countdown != null && countdown.remainingMs > 0L)
+            assertFalse(audioCoordinator.suppressCrossfadeForSleepTimer)
+
+            audioCoordinator.setSleepFadeGain(0.3f)
+            repository.cancelSleepTimer()
+            assertEquals(SleepTimerState.Off, repository.playbackState.value.sleepTimer)
+            assertEquals(1f, audioCoordinator.sleepFadeGain, 1e-5f)
+
+            // 2. EndOfTrack timer sets trackId, suppresses crossfade, and blocks Autoplay on STATE_ENDED
+            repository.setSleepTimerEndOfTrack()
+            val eot = repository.playbackState.value.sleepTimer as? SleepTimerState.EndOfTrack
+            assertEquals("t1", eot?.trackId)
+            assertTrue(audioCoordinator.suppressCrossfadeForSleepTimer)
+
+            listenerSlot.captured.onPlaybackStateChanged(Player.STATE_ENDED)
+            assertEquals(SleepTimerState.Off, repository.playbackState.value.sleepTimer)
+            assertFalse(audioCoordinator.suppressCrossfadeForSleepTimer)
+            coVerify(exactly = 0) { musicRepository.getRelatedTracks(any(), any()) }
+            coVerify(exactly = 0) { musicRepository.searchTracks(any(), any(), any(), any()) }
         } finally {
             repository.stopAndClearOnLogout()
             managerScope.cancel()

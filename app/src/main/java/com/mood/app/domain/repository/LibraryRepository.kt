@@ -52,6 +52,9 @@ interface LibraryRepository {
 
     fun observeTrackAffinities(userId: String): Flow<List<TrackAffinity>> = flowOf(emptyList())
 
+    fun observeAllTrackAffinities(userId: String): Flow<List<TrackAffinity>> =
+        observeTrackAffinities(userId)
+
     suspend fun recordTrackOutcome(
         userId: String,
         track: Track,
@@ -59,6 +62,14 @@ interface LibraryRepository {
         isPositivePlay: Boolean,
         isEarlySkip: Boolean,
     ) = Unit
+
+    fun observeRecentSearches(userId: String): Flow<List<String>> = flowOf(emptyList())
+
+    suspend fun recordRecentSearch(userId: String, query: String) = Unit
+
+    suspend fun deleteRecentSearch(userId: String, query: String) = Unit
+
+    suspend fun clearRecentSearches(userId: String) = Unit
 
     suspend fun syncFromRemote(userId: String): Result<Unit>
 }

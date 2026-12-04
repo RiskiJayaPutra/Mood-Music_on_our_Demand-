@@ -9,6 +9,7 @@ import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
@@ -17,10 +18,14 @@ import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.rounded.Logout
 import androidx.compose.material.icons.automirrored.rounded.QueueMusic
 import androidx.compose.material.icons.rounded.Add
+import androidx.compose.material.icons.rounded.BarChart
+import androidx.compose.material.icons.rounded.Download
 import androidx.compose.material.icons.rounded.DownloadDone
 import androidx.compose.material.icons.rounded.FavoriteBorder
+import androidx.compose.material.icons.rounded.Settings
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Button
+import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
@@ -57,6 +62,8 @@ import com.mood.app.ui.components.UserPlaylistRow
 fun LibraryScreen(
     onPlaylistClick: (playlistId: String, source: PlaylistSource) -> Unit,
     onShowMessage: (String) -> Unit,
+    onOpenInsights: () -> Unit = {},
+    onOpenSettings: () -> Unit = {},
     contentPadding: PaddingValues = PaddingValues(),
     viewModel: LibraryViewModel = hiltViewModel(),
 ) {
@@ -103,12 +110,28 @@ fun LibraryScreen(
                     overflow = TextOverflow.Ellipsis,
                 )
             }
-            IconButton(onClick = { showSignOutDialog = true }) {
-                Icon(
-                    imageVector = Icons.AutoMirrored.Rounded.Logout,
-                    contentDescription = "Sign out",
-                    tint = MaterialTheme.colorScheme.onSurfaceVariant,
-                )
+            Row(verticalAlignment = Alignment.CenterVertically) {
+                IconButton(onClick = onOpenInsights) {
+                    Icon(
+                        imageVector = Icons.Rounded.BarChart,
+                        contentDescription = "Open MOOD Insights",
+                        tint = MaterialTheme.colorScheme.primary,
+                    )
+                }
+                IconButton(onClick = onOpenSettings) {
+                    Icon(
+                        imageVector = Icons.Rounded.Settings,
+                        contentDescription = "Open settings",
+                        tint = MaterialTheme.colorScheme.onSurfaceVariant,
+                    )
+                }
+                IconButton(onClick = { showSignOutDialog = true }) {
+                    Icon(
+                        imageVector = Icons.AutoMirrored.Rounded.Logout,
+                        contentDescription = "Sign out",
+                        tint = MaterialTheme.colorScheme.onSurfaceVariant,
+                    )
+                }
             }
         }
 
@@ -146,6 +169,39 @@ fun LibraryScreen(
                         icon = Icons.Rounded.FavoriteBorder,
                     )
                 } else {
+                    Row(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .padding(horizontal = 16.dp, vertical = 4.dp),
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.SpaceBetween,
+                    ) {
+                        Text(
+                            text = "${uiState.likedTracks.size} lagu favorit",
+                            style = MaterialTheme.typography.bodyMedium,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant,
+                        )
+                        OutlinedButton(
+                            onClick = viewModel::downloadAllLiked,
+                            enabled = !uiState.isDownloadingAllLiked,
+                        ) {
+                            if (uiState.isDownloadingAllLiked) {
+                                CircularProgressIndicator(
+                                    modifier = Modifier.size(16.dp),
+                                    strokeWidth = 2.dp,
+                                )
+                            } else {
+                                Icon(
+                                    imageVector = Icons.Rounded.Download,
+                                    contentDescription = null,
+                                    modifier = Modifier.size(18.dp),
+                                )
+                            }
+                            Spacer(modifier = Modifier.width(6.dp))
+                            Text("Download All")
+                        }
+                    }
+
                     LazyColumn(
                         modifier = Modifier.fillMaxSize(),
                         contentPadding = PaddingValues(bottom = listBottomPadding),
@@ -161,6 +217,8 @@ fun LibraryScreen(
                                 onClick = { viewModel.playTrackList(uiState.likedTracks, index) },
                                 onToggleLike = { viewModel.toggleLike(track) },
                                 onDownloadClick = { viewModel.downloadOrRemove(track) },
+                                onPlayNextClick = { viewModel.playNext(track) },
+                                onAddToQueueClick = { viewModel.addToQueue(track) },
                                 onAddToPlaylistClick = { playlistTargetTrack = track },
                             )
                         }
@@ -235,6 +293,8 @@ fun LibraryScreen(
                                 onClick = { viewModel.playTrackList(uiState.downloadedTracks, index) },
                                 onToggleLike = { viewModel.toggleLike(track) },
                                 onDownloadClick = { viewModel.removeDownload(track.id) },
+                                onPlayNextClick = { viewModel.playNext(track) },
+                                onAddToQueueClick = { viewModel.addToQueue(track) },
                                 onAddToPlaylistClick = { playlistTargetTrack = track },
                             )
                         }

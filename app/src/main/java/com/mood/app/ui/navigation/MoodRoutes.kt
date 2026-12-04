@@ -27,4 +27,10 @@ sealed interface MoodRoute {
 
     @Serializable
     data object NowPlaying : MoodRoute
+
+    @Serializable
+    data object Settings : MoodRoute
+
+    @Serializable
+    data object Insights : MoodRoute
 }

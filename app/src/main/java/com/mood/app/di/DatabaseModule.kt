@@ -8,8 +8,10 @@ import androidx.datastore.preferences.preferencesDataStoreFile
 import androidx.room.Room
 import com.mood.app.data.local.db.DownloadOwnershipDao
 import com.mood.app.data.local.db.LibraryDao
+import com.mood.app.data.local.db.LyricsDao
 import com.mood.app.data.local.db.MoodDatabase
 import com.mood.app.data.local.prefs.PlaybackPreferencesDataSource
+import com.mood.app.data.local.prefs.UserSettingsDataSource
 import dagger.Module
 import dagger.Provides
 import dagger.hilt.InstallIn
@@ -35,7 +37,11 @@ object DatabaseModule {
         MoodDatabase::class.java,
         MoodDatabase.DATABASE_NAME,
     )
-        .addMigrations(MoodDatabase.MIGRATION_1_2)
+        .addMigrations(
+            MoodDatabase.MIGRATION_1_2,
+            MoodDatabase.MIGRATION_2_3,
+            MoodDatabase.MIGRATION_3_4,
+        )
         .build()
 
     @Provides
@@ -50,6 +56,11 @@ object DatabaseModule {
 
     @Provides
     @Singleton
+    fun provideLyricsDao(database: MoodDatabase): LyricsDao =
+        database.lyricsDao()
+
+    @Provides
+    @Singleton
     fun providePlaybackDataStore(
         @ApplicationContext context: Context,
     ): DataStore<Preferences> = PreferenceDataStoreFactory.create(
@@ -61,4 +72,10 @@ object DatabaseModule {
     fun providePlaybackPreferencesDataSource(
         dataStore: DataStore<Preferences>,
     ): PlaybackPreferencesDataSource = PlaybackPreferencesDataSource(dataStore)
+
+    @Provides
+    @Singleton
+    fun provideUserSettingsDataSource(
+        dataStore: DataStore<Preferences>,
+    ): UserSettingsDataSource = UserSettingsDataSource(dataStore)
 }

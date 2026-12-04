@@ -3,6 +3,7 @@ package com.mood.app.media.controller
 import androidx.media3.common.Player
 import com.mood.app.domain.model.PlaybackState
 import com.mood.app.domain.model.RepeatMode
+import com.mood.app.domain.model.SleepTimerState
 import com.mood.app.domain.model.Track
 
 /**
@@ -65,6 +66,7 @@ object PlaybackStateMapper {
         durationMs: Long,
         shuffleEnabled: Boolean,
         repeatMode: Int,
+        sleepTimer: SleepTimerState = SleepTimerState.Off,
         errorMessage: String? = null,
         previousDurationMs: Long = 0L,
     ): PlaybackState {
@@ -103,6 +105,7 @@ object PlaybackStateMapper {
             durationMs = resolvedDurationMs,
             shuffleEnabled = shuffleEnabled,
             repeatMode = toDomainRepeatMode(repeatMode),
+            sleepTimer = sleepTimer,
             errorMessage = errorMessage,
         )
     }

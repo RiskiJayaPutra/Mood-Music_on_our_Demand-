@@ -1,6 +1,14 @@
 package com.mood.app.feature.player
 
+import android.content.Context
+import android.content.Intent
+import androidx.compose.animation.AnimatedContent
+import androidx.compose.animation.animateColorAsState
+import androidx.compose.animation.fadeIn
+import androidx.compose.animation.fadeOut
+import androidx.compose.animation.togetherWith
 import androidx.compose.foundation.background
+import androidx.compose.foundation.clickable
 import androidx.compose.foundation.interaction.MutableInteractionSource
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
@@ -10,6 +18,7 @@ import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.aspectRatio
+import androidx.compose.foundation.layout.fillMaxHeight
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
@@ -17,44 +26,58 @@ import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.layout.widthIn
+import androidx.compose.foundation.lazy.LazyColumn
+import androidx.compose.foundation.lazy.itemsIndexed
+import androidx.compose.foundation.lazy.rememberLazyListState
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.automirrored.rounded.KeyboardArrowRight
 import androidx.compose.material.icons.automirrored.rounded.PlaylistAdd
 import androidx.compose.material.icons.automirrored.rounded.QueueMusic
+import androidx.compose.material.icons.rounded.Bedtime
 import androidx.compose.material.icons.rounded.Block
 import androidx.compose.material.icons.rounded.CheckCircle
 import androidx.compose.material.icons.rounded.Download
 import androidx.compose.material.icons.rounded.Favorite
 import androidx.compose.material.icons.rounded.FavoriteBorder
 import androidx.compose.material.icons.rounded.KeyboardArrowDown
+import androidx.compose.material.icons.rounded.Lyrics
 import androidx.compose.material.icons.rounded.MusicNote
 import androidx.compose.material.icons.rounded.Pause
 import androidx.compose.material.icons.rounded.PlayArrow
 import androidx.compose.material.icons.rounded.Repeat
 import androidx.compose.material.icons.rounded.RepeatOne
+import androidx.compose.material.icons.rounded.Share
 import androidx.compose.material.icons.rounded.Shuffle
 import androidx.compose.material.icons.rounded.SkipNext
 import androidx.compose.material.icons.rounded.SkipPrevious
+import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.FilledIconButton
+import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.IconButtonDefaults
 import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.ModalBottomSheet
+import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.Slider
 import androidx.compose.material3.SliderDefaults
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
+import androidx.compose.material3.TextButton
+import androidx.compose.material3.rememberModalBottomSheetState
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableFloatStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
@@ -63,6 +86,7 @@ import androidx.compose.ui.draw.shadow
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.DpSize
@@ -72,7 +96,11 @@ import coil3.compose.SubcomposeAsyncImage
 import coil3.request.ImageRequest
 import coil3.request.crossfade
 import com.mood.app.domain.model.DownloadState
+import com.mood.app.domain.model.LyricsState
 import com.mood.app.domain.model.RepeatMode
+import com.mood.app.domain.model.SleepTimerState
+import com.mood.app.domain.model.Track
+import com.mood.app.domain.model.TrackShareHelper
 import com.mood.app.ui.components.AddToPlaylistSheet
 import com.mood.app.ui.components.MoodEmptyState
 import com.mood.app.ui.theme.LocalMoodSemanticColors
@@ -91,18 +119,22 @@ import kotlinx.coroutines.delay
 fun NowPlayingScreen(
     viewModel: PlayerViewModel,
     onBack: () -> Unit,
+    onOpenArtistSearch: () -> Unit = {},
     modifier: Modifier = Modifier,
     contentPadding: PaddingValues = PaddingValues(0.dp),
 ) {
     val uiState by viewModel.uiState.collectAsStateWithLifecycle()
     val track = uiState.currentTrack
+    val context = LocalContext.current
     val paletteColors = rememberAnimatedArtworkPalette(
         artworkUrl = track?.artworkUrl,
         fallbackAccent = MaterialTheme.colorScheme.primary,
     )
 
+    var showLyrics by rememberSaveable { mutableStateOf(false) }
     var showQueueSheet by remember { mutableStateOf(false) }
     var showAddToPlaylistSheet by remember { mutableStateOf(false) }
+    var showSleepTimerSheet by remember { mutableStateOf(false) }
 
     val backgroundBrush = remember(paletteColors.backgroundTint) {
         smoothVerticalGradientBrush(
@@ -151,6 +183,7 @@ fun NowPlayingScreen(
                         NowPlayingTopBar(
                             subtitle = track.albumName.ifBlank { "Now Playing" },
                             onBack = onBack,
+                            onShareTrack = { shareTrackLink(context, track) },
                             onOpenQueue = { showQueueSheet = true },
                         )
                         Row(
@@ -161,10 +194,22 @@ fun NowPlayingScreen(
                             verticalAlignment = Alignment.CenterVertically,
                             horizontalArrangement = Arrangement.spacedBy(24.dp),
                         ) {
-                            NowPlayingArtwork(
+                            NowPlayingMediaSlot(
+                                showLyrics = showLyrics,
                                 artworkUrl = track.artworkUrl,
                                 title = track.title,
-                                modifier = Modifier.size(artworkSize),
+                                lyricsState = uiState.lyricsState,
+                                activeLyricIndex = uiState.activeLyricIndex,
+                                accentColor = paletteColors.accent,
+                                onSeekToLine = viewModel::onScrubCommit,
+                                onRetryLyrics = viewModel::retryLyrics,
+                                modifier = if (showLyrics) {
+                                    Modifier
+                                        .width(maxOf(artworkSize, 260.dp))
+                                        .height(artworkSize)
+                                } else {
+                                    Modifier.size(artworkSize)
+                                },
                             )
                             Column(
                                 modifier = Modifier
@@ -174,6 +219,7 @@ fun NowPlayingScreen(
                                 NowPlayingControlsSection(
                                     uiState = uiState,
                                     accentColor = paletteColors.accent,
+                                    showLyrics = showLyrics,
                                     onToggleLike = viewModel::onToggleLike,
                                     onScrubChange = viewModel::onScrubChange,
                                     onScrubCommit = viewModel::onScrubCommit,
@@ -182,9 +228,16 @@ fun NowPlayingScreen(
                                     onTogglePlayPause = viewModel::togglePlayPause,
                                     onSkipNext = viewModel::skipNext,
                                     onCycleRepeat = viewModel::cycleRepeatMode,
+                                    onToggleLyricsClick = { showLyrics = !showLyrics },
                                     onDownloadClick = viewModel::onDownloadClick,
                                     onAddToPlaylistClick = { showAddToPlaylistSheet = true },
                                     onOpenQueueClick = { showQueueSheet = true },
+                                    onOpenSleepTimerClick = { showSleepTimerSheet = true },
+                                    onArtistClick = {
+                                        if (viewModel.openArtistSearch(track.artistName)) {
+                                            onOpenArtistSearch()
+                                        }
+                                    },
                                 )
                             }
                         }
@@ -200,18 +253,33 @@ fun NowPlayingScreen(
                         NowPlayingTopBar(
                             subtitle = track.albumName.ifBlank { "Now Playing" },
                             onBack = onBack,
+                            onShareTrack = { shareTrackLink(context, track) },
                             onOpenQueue = { showQueueSheet = true },
                         )
                         Spacer(modifier = Modifier.height(8.dp))
-                        NowPlayingArtwork(
+                        NowPlayingMediaSlot(
+                            showLyrics = showLyrics,
                             artworkUrl = track.artworkUrl,
                             title = track.title,
-                            modifier = Modifier.size(180.dp),
+                            lyricsState = uiState.lyricsState,
+                            activeLyricIndex = uiState.activeLyricIndex,
+                            accentColor = paletteColors.accent,
+                            onSeekToLine = viewModel::onScrubCommit,
+                            onRetryLyrics = viewModel::retryLyrics,
+                            modifier = if (showLyrics) {
+                                Modifier
+                                    .fillMaxWidth()
+                                    .widthIn(max = 440.dp)
+                                    .height(220.dp)
+                            } else {
+                                Modifier.size(180.dp)
+                            },
                         )
                         Spacer(modifier = Modifier.height(16.dp))
                         NowPlayingControlsSection(
                             uiState = uiState,
                             accentColor = paletteColors.accent,
+                            showLyrics = showLyrics,
                             onToggleLike = viewModel::onToggleLike,
                             onScrubChange = viewModel::onScrubChange,
                             onScrubCommit = viewModel::onScrubCommit,
@@ -220,9 +288,16 @@ fun NowPlayingScreen(
                             onTogglePlayPause = viewModel::togglePlayPause,
                             onSkipNext = viewModel::skipNext,
                             onCycleRepeat = viewModel::cycleRepeatMode,
+                            onToggleLyricsClick = { showLyrics = !showLyrics },
                             onDownloadClick = viewModel::onDownloadClick,
                             onAddToPlaylistClick = { showAddToPlaylistSheet = true },
                             onOpenQueueClick = { showQueueSheet = true },
+                            onOpenSleepTimerClick = { showSleepTimerSheet = true },
+                            onArtistClick = {
+                                if (viewModel.openArtistSearch(track.artistName)) {
+                                    onOpenArtistSearch()
+                                }
+                            },
                         )
                         Spacer(modifier = Modifier.height(16.dp))
                     }
@@ -236,27 +311,42 @@ fun NowPlayingScreen(
                         NowPlayingTopBar(
                             subtitle = track.albumName.ifBlank { "Now Playing" },
                             onBack = onBack,
+                            onShareTrack = { shareTrackLink(context, track) },
                             onOpenQueue = { showQueueSheet = true },
                         )
                         Spacer(modifier = Modifier.weight(0.5f))
                         Box(
                             modifier = Modifier
-                                .weight(1f, fill = false)
+                                .weight(1f, fill = showLyrics)
                                 .fillMaxWidth(),
                             contentAlignment = Alignment.Center,
                         ) {
-                            NowPlayingArtwork(
+                            NowPlayingMediaSlot(
+                                showLyrics = showLyrics,
                                 artworkUrl = track.artworkUrl,
                                 title = track.title,
-                                modifier = Modifier
-                                    .widthIn(max = 360.dp)
-                                    .aspectRatio(1f, matchHeightConstraintsFirst = true),
+                                lyricsState = uiState.lyricsState,
+                                activeLyricIndex = uiState.activeLyricIndex,
+                                accentColor = paletteColors.accent,
+                                onSeekToLine = viewModel::onScrubCommit,
+                                onRetryLyrics = viewModel::retryLyrics,
+                                modifier = if (showLyrics) {
+                                    Modifier
+                                        .widthIn(max = 440.dp)
+                                        .fillMaxWidth()
+                                        .fillMaxHeight()
+                                } else {
+                                    Modifier
+                                        .widthIn(max = 360.dp)
+                                        .aspectRatio(1f, matchHeightConstraintsFirst = true)
+                                },
                             )
                         }
                         Spacer(modifier = Modifier.weight(0.5f))
                         NowPlayingControlsSection(
                             uiState = uiState,
                             accentColor = paletteColors.accent,
+                            showLyrics = showLyrics,
                             onToggleLike = viewModel::onToggleLike,
                             onScrubChange = viewModel::onScrubChange,
                             onScrubCommit = viewModel::onScrubCommit,
@@ -265,9 +355,16 @@ fun NowPlayingScreen(
                             onTogglePlayPause = viewModel::togglePlayPause,
                             onSkipNext = viewModel::skipNext,
                             onCycleRepeat = viewModel::cycleRepeatMode,
+                            onToggleLyricsClick = { showLyrics = !showLyrics },
                             onDownloadClick = viewModel::onDownloadClick,
                             onAddToPlaylistClick = { showAddToPlaylistSheet = true },
                             onOpenQueueClick = { showQueueSheet = true },
+                            onOpenSleepTimerClick = { showSleepTimerSheet = true },
+                            onArtistClick = {
+                                if (viewModel.openArtistSearch(track.artistName)) {
+                                    onOpenArtistSearch()
+                                }
+                            },
                         )
                         Spacer(modifier = Modifier.height(16.dp))
                     }
@@ -283,6 +380,8 @@ fun NowPlayingScreen(
             isPlaying = uiState.isPlaying,
             accentColor = paletteColors.accent,
             onSelectIndex = { index -> viewModel.onJumpToQueueIndex(index) },
+            onMoveItem = { from, to -> viewModel.onMoveQueueItem(from, to) },
+            onRemoveIndex = { index -> viewModel.onRemoveQueueItem(index) },
             onDismiss = { showQueueSheet = false },
         )
     }
@@ -295,12 +394,33 @@ fun NowPlayingScreen(
             onDismiss = { showAddToPlaylistSheet = false },
         )
     }
+
+    if (showSleepTimerSheet) {
+        SleepTimerBottomSheet(
+            sleepTimerState = uiState.sleepTimer,
+            accentColor = paletteColors.accent,
+            onSelectMinutes = { minutes ->
+                viewModel.setSleepTimerMinutes(minutes)
+                showSleepTimerSheet = false
+            },
+            onSelectEndOfTrack = {
+                viewModel.setSleepTimerEndOfTrack()
+                showSleepTimerSheet = false
+            },
+            onCancelTimer = {
+                viewModel.cancelSleepTimer()
+                showSleepTimerSheet = false
+            },
+            onDismiss = { showSleepTimerSheet = false },
+        )
+    }
 }
 
 @Composable
 private fun NowPlayingControlsSection(
     uiState: PlayerUiState,
     accentColor: Color,
+    showLyrics: Boolean,
     onToggleLike: () -> Unit,
     onScrubChange: (Long) -> Unit,
     onScrubCommit: (Long) -> Unit,
@@ -309,9 +429,12 @@ private fun NowPlayingControlsSection(
     onTogglePlayPause: () -> Unit,
     onSkipNext: () -> Unit,
     onCycleRepeat: () -> Unit,
+    onToggleLyricsClick: () -> Unit,
     onDownloadClick: () -> Unit,
     onAddToPlaylistClick: () -> Unit,
     onOpenQueueClick: () -> Unit,
+    onOpenSleepTimerClick: () -> Unit,
+    onArtistClick: () -> Unit,
 ) {
     val track = uiState.currentTrack ?: return
     TrackHeaderRow(
@@ -319,6 +442,7 @@ private fun NowPlayingControlsSection(
         artistName = track.artistName,
         isLiked = uiState.isLiked,
         onToggleLike = onToggleLike,
+        onArtistClick = onArtistClick,
     )
 
     Spacer(modifier = Modifier.height(16.dp))
@@ -353,7 +477,11 @@ private fun NowPlayingControlsSection(
         isDownloadAllowed = track.isDownloadAllowed,
         downloadState = uiState.downloadState,
         queueCount = uiState.queue.size,
+        showLyrics = showLyrics,
+        sleepTimerActive = uiState.sleepTimer !is SleepTimerState.Off,
         accentColor = accentColor,
+        onToggleLyricsClick = onToggleLyricsClick,
+        onOpenSleepTimerClick = onOpenSleepTimerClick,
         onDownloadClick = onDownloadClick,
         onAddToPlaylistClick = onAddToPlaylistClick,
         onOpenQueueClick = onOpenQueueClick,
@@ -365,6 +493,7 @@ private fun NowPlayingTopBar(
     subtitle: String,
     onBack: () -> Unit,
     onOpenQueue: (() -> Unit)?,
+    onShareTrack: (() -> Unit)? = null,
     modifier: Modifier = Modifier,
 ) {
     Row(
@@ -401,16 +530,277 @@ private fun NowPlayingTopBar(
             )
         }
 
-        if (onOpenQueue != null) {
-            IconButton(onClick = onOpenQueue) {
-                Icon(
-                    imageVector = Icons.AutoMirrored.Rounded.QueueMusic,
-                    contentDescription = "Open queue",
-                    tint = MoodColors.TextPrimary,
+        Row(verticalAlignment = Alignment.CenterVertically) {
+            if (onShareTrack != null) {
+                IconButton(onClick = onShareTrack) {
+                    Icon(
+                        imageVector = Icons.Rounded.Share,
+                        contentDescription = "Share track",
+                        tint = MoodColors.TextPrimary,
+                    )
+                }
+            }
+            if (onOpenQueue != null) {
+                IconButton(onClick = onOpenQueue) {
+                    Icon(
+                        imageVector = Icons.AutoMirrored.Rounded.QueueMusic,
+                        contentDescription = "Open queue",
+                        tint = MoodColors.TextPrimary,
+                    )
+                }
+            } else if (onShareTrack == null) {
+                Spacer(modifier = Modifier.width(48.dp))
+            }
+        }
+    }
+}
+
+private fun shareTrackLink(context: Context, track: Track) {
+    val shareIntent = Intent(Intent.ACTION_SEND).apply {
+        type = "text/plain"
+        putExtra(Intent.EXTRA_SUBJECT, "${track.title} — ${track.artistName}")
+        putExtra(Intent.EXTRA_TEXT, TrackShareHelper.formatShareText(track))
+    }
+    val chooser = Intent.createChooser(shareIntent, "Bagikan lagu via")
+    context.startActivity(chooser)
+}
+
+@Composable
+private fun NowPlayingMediaSlot(
+    showLyrics: Boolean,
+    artworkUrl: String?,
+    title: String,
+    lyricsState: LyricsState,
+    activeLyricIndex: Int,
+    accentColor: Color,
+    onSeekToLine: (Long) -> Unit,
+    onRetryLyrics: () -> Unit,
+    modifier: Modifier = Modifier,
+) {
+    AnimatedContent(
+        targetState = showLyrics,
+        transitionSpec = { fadeIn() togetherWith fadeOut() },
+        modifier = modifier,
+        label = "NowPlayingMediaSlot",
+    ) { displayingLyrics ->
+        if (displayingLyrics) {
+            NowPlayingLyricsPanel(
+                lyricsState = lyricsState,
+                activeLyricIndex = activeLyricIndex,
+                accentColor = accentColor,
+                onSeekToLine = onSeekToLine,
+                onRetryLyrics = onRetryLyrics,
+                modifier = Modifier.fillMaxSize(),
+            )
+        } else {
+            NowPlayingArtwork(
+                artworkUrl = artworkUrl,
+                title = title,
+                modifier = Modifier.fillMaxSize(),
+            )
+        }
+    }
+}
+
+@Composable
+private fun NowPlayingLyricsPanel(
+    lyricsState: LyricsState,
+    activeLyricIndex: Int,
+    accentColor: Color,
+    onSeekToLine: (Long) -> Unit,
+    onRetryLyrics: () -> Unit,
+    modifier: Modifier = Modifier,
+) {
+    val shape = RoundedCornerShape(20.dp)
+    Surface(
+        modifier = modifier,
+        shape = shape,
+        color = MoodColors.SurfaceVariant.copy(alpha = 0.65f),
+    ) {
+        when (lyricsState) {
+            is LyricsState.Loading -> {
+                Box(
+                    modifier = Modifier.fillMaxSize(),
+                    contentAlignment = Alignment.Center,
+                ) {
+                    Column(
+                        horizontalAlignment = Alignment.CenterHorizontally,
+                        verticalArrangement = Arrangement.spacedBy(12.dp),
+                    ) {
+                        CircularProgressIndicator(
+                            color = accentColor,
+                            modifier = Modifier.size(32.dp),
+                        )
+                        Text(
+                            text = "Finding lyrics...",
+                            style = MaterialTheme.typography.bodyMedium,
+                            color = MoodColors.TextSecondary,
+                        )
+                    }
+                }
+            }
+            is LyricsState.Unavailable -> {
+                LyricsStatusMessage(
+                    title = "No lyrics available",
+                    subtitle = "We couldn't find lyrics for this track yet.",
+                    actionLabel = null,
+                    accentColor = accentColor,
+                    onAction = null,
                 )
             }
-        } else {
-            Spacer(modifier = Modifier.width(48.dp))
+            is LyricsState.Error -> {
+                LyricsStatusMessage(
+                    title = "Couldn't load lyrics",
+                    subtitle = lyricsState.message,
+                    actionLabel = "Retry",
+                    accentColor = accentColor,
+                    onAction = onRetryLyrics,
+                )
+            }
+            is LyricsState.Available -> {
+                val lyrics = lyricsState.lyrics
+                when {
+                    lyrics.isInstrumental -> {
+                        LyricsStatusMessage(
+                            title = "Instrumental",
+                            subtitle = "Enjoy the music.",
+                            actionLabel = null,
+                            accentColor = accentColor,
+                            onAction = null,
+                        )
+                    }
+                    lyrics.syncedLines.isNotEmpty() -> {
+                        val listState = rememberLazyListState()
+                        LaunchedEffect(activeLyricIndex, lyrics.trackId) {
+                            if (activeLyricIndex in lyrics.syncedLines.indices &&
+                                !listState.isScrollInProgress
+                            ) {
+                                val viewportHeight = listState.layoutInfo.viewportSize.height
+                                val centerOffset = if (viewportHeight > 0) -(viewportHeight / 3) else 0
+                                listState.animateScrollToItem(
+                                    index = activeLyricIndex,
+                                    scrollOffset = centerOffset,
+                                )
+                            }
+                        }
+                        LazyColumn(
+                            state = listState,
+                            modifier = Modifier.fillMaxSize(),
+                            contentPadding = PaddingValues(horizontal = 18.dp, vertical = 40.dp),
+                            verticalArrangement = Arrangement.spacedBy(10.dp),
+                        ) {
+                            itemsIndexed(
+                                items = lyrics.syncedLines,
+                                key = { index, line -> "${lyrics.trackId}_${line.timestampMs}_$index" },
+                            ) { index, line ->
+                                val isActive = index == activeLyricIndex
+                                val textColor by animateColorAsState(
+                                    targetValue = if (isActive) {
+                                        MoodColors.TextPrimary
+                                    } else {
+                                        MoodColors.TextSecondary.copy(alpha = 0.55f)
+                                    },
+                                    label = "lyricLineColor",
+                                )
+                                Box(
+                                    modifier = Modifier
+                                        .fillMaxWidth()
+                                        .clip(RoundedCornerShape(12.dp))
+                                        .background(
+                                            if (isActive) accentColor.copy(alpha = 0.14f) else Color.Transparent,
+                                        )
+                                        .clickable { onSeekToLine(line.timestampMs) }
+                                        .padding(horizontal = 12.dp, vertical = 8.dp),
+                                ) {
+                                    Text(
+                                        text = line.text.ifBlank { "♪" },
+                                        style = if (isActive) {
+                                            MaterialTheme.typography.titleLarge.copy(fontWeight = FontWeight.Bold)
+                                        } else {
+                                            MaterialTheme.typography.bodyLarge.copy(fontWeight = FontWeight.Medium)
+                                        },
+                                        color = textColor,
+                                    )
+                                }
+                            }
+                        }
+                    }
+                    !lyrics.plainLyrics.isNullOrBlank() -> {
+                        Column(
+                            modifier = Modifier
+                                .fillMaxSize()
+                                .verticalScroll(rememberScrollState())
+                                .padding(horizontal = 20.dp, vertical = 20.dp),
+                            verticalArrangement = Arrangement.spacedBy(10.dp),
+                        ) {
+                            Text(
+                                text = "Unsynced lyrics",
+                                style = MaterialTheme.typography.labelMedium,
+                                color = accentColor,
+                            )
+                            Text(
+                                text = lyrics.plainLyrics,
+                                style = MaterialTheme.typography.bodyLarge,
+                                color = MoodColors.TextPrimary,
+                            )
+                        }
+                    }
+                    else -> {
+                        LyricsStatusMessage(
+                            title = "No lyrics available",
+                            subtitle = "We couldn't find lyrics for this track yet.",
+                            actionLabel = null,
+                            accentColor = accentColor,
+                            onAction = null,
+                        )
+                    }
+                }
+            }
+        }
+    }
+}
+
+@Composable
+private fun LyricsStatusMessage(
+    title: String,
+    subtitle: String,
+    actionLabel: String?,
+    accentColor: Color,
+    onAction: (() -> Unit)?,
+) {
+    Box(
+        modifier = Modifier
+            .fillMaxSize()
+            .padding(24.dp),
+        contentAlignment = Alignment.Center,
+    ) {
+        Column(
+            horizontalAlignment = Alignment.CenterHorizontally,
+            verticalArrangement = Arrangement.spacedBy(8.dp),
+        ) {
+            Icon(
+                imageVector = Icons.Rounded.Lyrics,
+                contentDescription = null,
+                tint = MoodColors.TextSecondary,
+                modifier = Modifier.size(36.dp),
+            )
+            Text(
+                text = title,
+                style = MaterialTheme.typography.titleMedium,
+                color = MoodColors.TextPrimary,
+                textAlign = TextAlign.Center,
+            )
+            Text(
+                text = subtitle,
+                style = MaterialTheme.typography.bodyMedium,
+                color = MoodColors.TextSecondary,
+                textAlign = TextAlign.Center,
+            )
+            if (actionLabel != null && onAction != null) {
+                TextButton(onClick = onAction) {
+                    Text(text = actionLabel, color = accentColor)
+                }
+            }
         }
     }
 }
@@ -471,6 +861,7 @@ private fun TrackHeaderRow(
     artistName: String,
     isLiked: Boolean,
     onToggleLike: () -> Unit,
+    onArtistClick: () -> Unit,
 ) {
     val semanticColors = LocalMoodSemanticColors.current
     Row(
@@ -488,13 +879,29 @@ private fun TrackHeaderRow(
                 maxLines = 1,
                 overflow = TextOverflow.Ellipsis,
             )
-            Text(
-                text = artistName,
-                style = MaterialTheme.typography.bodyLarge,
-                color = MoodColors.TextSecondary,
-                maxLines = 1,
-                overflow = TextOverflow.Ellipsis,
-            )
+            Row(
+                modifier = Modifier
+                    .clip(RoundedCornerShape(8.dp))
+                    .clickable(onClick = onArtistClick)
+                    .padding(vertical = 2.dp),
+                verticalAlignment = Alignment.CenterVertically,
+            ) {
+                Text(
+                    text = artistName,
+                    style = MaterialTheme.typography.bodyLarge,
+                    color = MoodColors.TextSecondary,
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis,
+                    modifier = Modifier.weight(1f, fill = false),
+                )
+                Spacer(modifier = Modifier.width(2.dp))
+                Icon(
+                    imageVector = Icons.AutoMirrored.Rounded.KeyboardArrowRight,
+                    contentDescription = "Search artist $artistName",
+                    tint = MoodColors.TextSecondary,
+                    modifier = Modifier.size(18.dp),
+                )
+            }
         }
 
         IconButton(onClick = onToggleLike) {
@@ -719,7 +1126,11 @@ private fun SecondaryActionsRow(
     isDownloadAllowed: Boolean,
     downloadState: DownloadState,
     queueCount: Int,
+    showLyrics: Boolean,
+    sleepTimerActive: Boolean,
     accentColor: Color,
+    onToggleLyricsClick: () -> Unit,
+    onOpenSleepTimerClick: () -> Unit,
     onDownloadClick: () -> Unit,
     onAddToPlaylistClick: () -> Unit,
     onOpenQueueClick: () -> Unit,
@@ -729,6 +1140,30 @@ private fun SecondaryActionsRow(
         horizontalArrangement = Arrangement.SpaceEvenly,
         verticalAlignment = Alignment.CenterVertically,
     ) {
+        IconButton(onClick = onToggleLyricsClick) {
+            Icon(
+                imageVector = Icons.Rounded.Lyrics,
+                contentDescription = if (showLyrics) {
+                    "Show artwork for $trackTitle"
+                } else {
+                    "Show lyrics for $trackTitle"
+                },
+                tint = if (showLyrics) accentColor else MoodColors.TextSecondary,
+            )
+        }
+
+        IconButton(onClick = onOpenSleepTimerClick) {
+            Icon(
+                imageVector = Icons.Rounded.Bedtime,
+                contentDescription = if (sleepTimerActive) {
+                    "Manage active sleep timer"
+                } else {
+                    "Set sleep timer"
+                },
+                tint = if (sleepTimerActive) accentColor else MoodColors.TextSecondary,
+            )
+        }
+
         IconButton(onClick = onDownloadClick) {
             when {
                 !isDownloadAllowed -> {
@@ -790,6 +1225,113 @@ private fun SecondaryActionsRow(
                 tint = MoodColors.TextSecondary,
             )
         }
+    }
+}
+
+@OptIn(ExperimentalMaterial3Api::class)
+@Composable
+private fun SleepTimerBottomSheet(
+    sleepTimerState: SleepTimerState,
+    accentColor: Color,
+    onSelectMinutes: (Int) -> Unit,
+    onSelectEndOfTrack: () -> Unit,
+    onCancelTimer: () -> Unit,
+    onDismiss: () -> Unit,
+) {
+    val sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true)
+    ModalBottomSheet(
+        onDismissRequest = onDismiss,
+        sheetState = sheetState,
+        containerColor = MoodColors.ElevatedSurface,
+        contentColor = MoodColors.TextPrimary,
+    ) {
+        Column(
+            modifier = Modifier
+                .fillMaxWidth()
+                .padding(horizontal = 24.dp, vertical = 8.dp),
+            verticalArrangement = Arrangement.spacedBy(8.dp),
+        ) {
+            Text(
+                text = "Sleep Timer",
+                style = MaterialTheme.typography.titleLarge,
+                color = MoodColors.TextPrimary,
+            )
+            when (sleepTimerState) {
+                is SleepTimerState.Countdown -> {
+                    Text(
+                        text = "Aktif — berhenti dalam ${formatPlaybackMillis(sleepTimerState.remainingMs)}",
+                        style = MaterialTheme.typography.bodyMedium,
+                        color = accentColor,
+                    )
+                }
+                is SleepTimerState.EndOfTrack -> {
+                    Text(
+                        text = "Aktif — berhenti setelah \"${sleepTimerState.trackTitle}\" selesai",
+                        style = MaterialTheme.typography.bodyMedium,
+                        color = accentColor,
+                    )
+                }
+                SleepTimerState.Off -> {
+                    Text(
+                        text = "Hentikan pemutaran secara otomatis dengan fade-out halus",
+                        style = MaterialTheme.typography.bodySmall,
+                        color = MoodColors.TextSecondary,
+                    )
+                }
+            }
+
+            Spacer(modifier = Modifier.height(4.dp))
+
+            listOf(15, 30, 60).forEach { minutes ->
+                SleepTimerOptionRow(
+                    label = "$minutes menit",
+                    onClick = { onSelectMinutes(minutes) },
+                )
+            }
+
+            SleepTimerOptionRow(
+                label = "Akhir lagu ini",
+                onClick = onSelectEndOfTrack,
+            )
+
+            if (sleepTimerState !is SleepTimerState.Off) {
+                HorizontalDivider(
+                    color = MoodColors.SurfaceVariant,
+                    modifier = Modifier.padding(vertical = 4.dp),
+                )
+                OutlinedButton(
+                    onClick = onCancelTimer,
+                    modifier = Modifier.fillMaxWidth(),
+                    colors = ButtonDefaults.outlinedButtonColors(contentColor = accentColor),
+                ) {
+                    Text("Batalkan Sleep Timer")
+                }
+            }
+
+            Spacer(modifier = Modifier.height(16.dp))
+        }
+    }
+}
+
+@Composable
+private fun SleepTimerOptionRow(
+    label: String,
+    onClick: () -> Unit,
+) {
+    Surface(
+        modifier = Modifier
+            .fillMaxWidth()
+            .clip(RoundedCornerShape(12.dp))
+            .clickable(onClick = onClick),
+        color = MoodColors.SurfaceVariant.copy(alpha = 0.55f),
+        shape = RoundedCornerShape(12.dp),
+    ) {
+        Text(
+            text = label,
+            style = MaterialTheme.typography.bodyLarge,
+            color = MoodColors.TextPrimary,
+            modifier = Modifier.padding(horizontal = 16.dp, vertical = 14.dp),
+        )
     }
 }
 

@@ -9,6 +9,7 @@ import com.mood.app.data.local.db.LibraryDao
 import com.mood.app.data.local.db.MoodDatabase
 import com.mood.app.data.remote.firebase.AuthDataSource
 import com.mood.app.data.remote.firebase.LibraryRemoteDataSource
+import com.mood.app.data.remote.firebase.RemoteTrackAffinity
 import com.mood.app.domain.model.Playlist
 import com.mood.app.domain.model.PlaylistSource
 import com.mood.app.domain.model.Track
@@ -400,6 +401,56 @@ class LibraryAndAuthRepositoryTest {
         assertTrue(repoScope.isActive)
     }
 
+    @Test
+    fun libraryRepository_syncsAndMergesCloudAffinitiesIdempotentlyWithoutOverwritingLocalProgress() = runTest {
+        val localTrack = sampleTrack(id = "loc-1", title = "Local Hit")
+        val sharedTrack = sampleTrack(id = "shared-1", title = "Shared Hit")
+        val remoteOnlyTrack = sampleTrack(id = "rem-1", title = "Remote Hit")
+
+        // Local user played localTrack twice and sharedTrack once locally
+        libraryRepository.recordTrackOutcome("user-a", localTrack, 90_000L, isPositivePlay = true, isEarlySkip = false)
+        libraryRepository.recordTrackOutcome("user-a", localTrack, 90_000L, isPositivePlay = true, isEarlySkip = false)
+        libraryRepository.recordTrackOutcome("user-a", sharedTrack, 50_000L, isPositivePlay = true, isEarlySkip = false)
+
+        // Remote cloud has higher counts for sharedTrack + a track from another device
+        fakeRemoteDataSource.setAffinities(
+            "user-a",
+            listOf(
+                RemoteTrackAffinity(
+                    track = sharedTrack,
+                    positivePlayCount = 5,
+                    earlySkipCount = 1,
+                    totalListenMs = 240_000L,
+                    lastPlayedAt = 9_999L,
+                ),
+                RemoteTrackAffinity(
+                    track = remoteOnlyTrack,
+                    positivePlayCount = 3,
+                    earlySkipCount = 0,
+                    totalListenMs = 180_000L,
+                    lastPlayedAt = 8_888L,
+                ),
+            ),
+        )
+
+        val result = libraryRepository.syncFromRemote("user-a")
+        assertTrue(result.isSuccess)
+
+        val merged = libraryRepository.observeTrackAffinities("user-a").first()
+        val byId = merged.associateBy { it.track.id }
+
+        // Local track survived and was backfilled cleanly to remote
+        assertEquals(2, byId["loc-1"]?.positivePlayCount)
+        assertTrue(fakeRemoteDataSource.latestAffinities("user-a").any { it.track.id == "loc-1" })
+
+        // Shared track merged monotonically with maxOf(...)
+        assertEquals(5, byId["shared-1"]?.positivePlayCount)
+        assertEquals(240_000L, byId["shared-1"]?.totalListenMs)
+
+        // Remote-only track materialized locally
+        assertEquals(3, byId["rem-1"]?.positivePlayCount)
+    }
+
     private fun sampleTrack(id: String, title: String) = Track(
         id = id,
         title = title,
@@ -462,6 +513,7 @@ class LibraryAndAuthRepositoryTest {
     private class FakeLibraryRemoteDataSource : LibraryRemoteDataSource {
         private val likedByUser = mutableMapOf<String, MutableStateFlow<List<Pair<Track, Long>>>>()
         private val playlistsByUser = mutableMapOf<String, MutableStateFlow<List<Playlist>>>()
+        private val affinitiesByUser = mutableMapOf<String, MutableStateFlow<List<RemoteTrackAffinity>>>()
 
         var writeError: Throwable? = null
         var writeDelayMs: Long = 0L
@@ -476,6 +528,13 @@ class LibraryAndAuthRepositoryTest {
         fun setPlaylists(userId: String, items: List<Playlist>) {
             playlistsByUser.getOrPut(userId) { MutableStateFlow(emptyList()) }.value = items
         }
+
+        fun setAffinities(userId: String, items: List<RemoteTrackAffinity>) {
+            affinitiesByUser.getOrPut(userId) { MutableStateFlow(emptyList()) }.value = items
+        }
+
+        fun latestAffinities(userId: String): List<RemoteTrackAffinity> =
+            affinitiesByUser[userId]?.value.orEmpty()
 
         override fun observeLikedTracks(userId: String): Flow<List<Pair<Track, Long>>> =
             likedByUser.getOrPut(userId) { MutableStateFlow(emptyList()) }
@@ -516,6 +575,16 @@ class LibraryAndAuthRepositoryTest {
             writeError?.let { throw it }
             val flow = playlistsByUser.getOrPut(userId) { MutableStateFlow(emptyList()) }
             flow.value = flow.value.filterNot { it.id == playlistId }
+        }
+
+        override fun observeAffinities(userId: String): Flow<List<RemoteTrackAffinity>> =
+            affinitiesByUser.getOrPut(userId) { MutableStateFlow(emptyList()) }
+
+        override suspend fun upsertAffinity(userId: String, affinity: RemoteTrackAffinity) {
+            if (writeDelayMs > 0L) delay(writeDelayMs)
+            writeError?.let { throw it }
+            val flow = affinitiesByUser.getOrPut(userId) { MutableStateFlow(emptyList()) }
+            flow.value = flow.value.filterNot { it.track.id == affinity.track.id } + affinity
         }
     }
 }

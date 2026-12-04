@@ -132,10 +132,58 @@ class FirestoreLibraryDataSource @Inject constructor(
             .delete()
     }
 
+    override fun observeAffinities(userId: String): Flow<List<RemoteTrackAffinity>> = callbackFlow {
+        val registration = firestore
+            .collection(COLLECTION_USERS)
+            .document(userId)
+            .collection(COLLECTION_AFFINITIES)
+            .addSnapshotListener { snapshot, error ->
+                if (error != null) {
+                    close(error)
+                    return@addSnapshotListener
+                }
+                val items = snapshot?.documents.orEmpty().mapNotNull { doc ->
+                    val data = doc.data ?: return@mapNotNull null
+                    val track = data.toTrackOrNull() ?: return@mapNotNull null
+                    RemoteTrackAffinity(
+                        track = track,
+                        positivePlayCount = (data[FIELD_POSITIVE_PLAY_COUNT] as? Number)?.toInt() ?: 0,
+                        earlySkipCount = (data[FIELD_EARLY_SKIP_COUNT] as? Number)?.toInt() ?: 0,
+                        totalListenMs = (data[FIELD_TOTAL_LISTEN_MS] as? Number)?.toLong() ?: 0L,
+                        lastPlayedAt = (data[FIELD_LAST_PLAYED_AT] as? Number)?.toLong() ?: 0L,
+                    )
+                }
+                trySend(items)
+            }
+        awaitClose { registration.remove() }
+    }
+
+    override suspend fun upsertAffinity(userId: String, affinity: RemoteTrackAffinity) {
+        val docRef = firestore
+            .collection(COLLECTION_USERS)
+            .document(userId)
+            .collection(COLLECTION_AFFINITIES)
+            .document(affinity.track.id)
+
+        val payload = affinity.track.toFirestoreMap() + mapOf(
+            FIELD_POSITIVE_PLAY_COUNT to affinity.positivePlayCount,
+            FIELD_EARLY_SKIP_COUNT to affinity.earlySkipCount,
+            FIELD_TOTAL_LISTEN_MS to affinity.totalListenMs,
+            FIELD_LAST_PLAYED_AT to affinity.lastPlayedAt,
+        )
+        docRef.set(payload)
+    }
+
     private companion object {
         const val COLLECTION_USERS = "users"
         const val COLLECTION_LIKED_TRACKS = "liked_tracks"
         const val COLLECTION_PLAYLISTS = "playlists"
+        const val COLLECTION_AFFINITIES = "affinities"
+
+        const val FIELD_POSITIVE_PLAY_COUNT = "positivePlayCount"
+        const val FIELD_EARLY_SKIP_COUNT = "earlySkipCount"
+        const val FIELD_TOTAL_LISTEN_MS = "totalListenMs"
+        const val FIELD_LAST_PLAYED_AT = "lastPlayedAt"
 
         const val FIELD_ID = "id"
         const val FIELD_TITLE = "title"

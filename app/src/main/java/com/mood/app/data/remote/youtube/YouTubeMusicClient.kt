@@ -1,5 +1,6 @@
 package com.mood.app.data.remote.youtube
 
+import com.mood.app.domain.model.ArtistSummary
 import com.mood.app.domain.model.MoodCategory
 import com.mood.app.domain.model.Playlist
 import com.mood.app.domain.model.Track
@@ -12,6 +13,7 @@ import kotlinx.coroutines.withContext
 import org.schabi.newpipe.extractor.InfoItem
 import org.schabi.newpipe.extractor.Page
 import org.schabi.newpipe.extractor.ServiceList
+import org.schabi.newpipe.extractor.channel.ChannelInfoItem
 import org.schabi.newpipe.extractor.playlist.PlaylistInfo
 import org.schabi.newpipe.extractor.playlist.PlaylistInfoItem
 import org.schabi.newpipe.extractor.search.SearchInfo
@@ -26,9 +28,12 @@ interface YouTubeMusicClient {
     suspend fun getTracksByMood(mood: MoodCategory, page: Int, pageSize: Int): List<Track>
     suspend fun getTrendingTracks(page: Int, pageSize: Int): List<Track>
     suspend fun searchTracks(query: String, mood: MoodCategory?, page: Int, pageSize: Int): List<Track>
+    suspend fun searchPlaylists(query: String, mood: MoodCategory?, page: Int, pageSize: Int): List<Playlist> = emptyList()
+    suspend fun searchArtists(query: String, page: Int, pageSize: Int): List<ArtistSummary> = emptyList()
     suspend fun getCuratedPlaylists(page: Int, pageSize: Int): List<Playlist>
     suspend fun getCuratedPlaylistDetail(playlistId: String): Playlist
     suspend fun getRelatedTracks(track: Track, limit: Int = 20): List<Track> = emptyList()
+    suspend fun getTrackById(trackId: String): Track? = null
 }
 
 /**
@@ -132,6 +137,94 @@ class NewPipeYouTubeMusicClient @Inject constructor(
         videoSongs
     }
 
+    override suspend fun searchPlaylists(
+        query: String,
+        mood: MoodCategory?,
+        page: Int,
+        pageSize: Int,
+    ): List<Playlist> = withContext(Dispatchers.IO) {
+        val combinedQuery = listOfNotNull(
+            query.trim().takeIf { it.isNotEmpty() },
+            mood?.label?.lowercase(),
+        ).joinToString(" ")
+        if (combinedQuery.isBlank()) return@withContext emptyList()
+
+        val cacheKey = "pl:$combinedQuery"
+        val rememberedFilter = if (page > 0) activeSearchFilter[cacheKey] else null
+        if (rememberedFilter != null) {
+            return@withContext executePlaylistSearch(
+                query = combinedQuery,
+                filter = rememberedFilter,
+                page = page,
+                pageSize = pageSize,
+            )
+        }
+
+        val musicPlaylists = executePlaylistSearch(
+            query = combinedQuery,
+            filter = YoutubeSearchQueryHandlerFactory.MUSIC_PLAYLISTS,
+            page = page,
+            pageSize = pageSize,
+        )
+        if (musicPlaylists.isNotEmpty()) {
+            activeSearchFilter[cacheKey] = YoutubeSearchQueryHandlerFactory.MUSIC_PLAYLISTS
+            return@withContext musicPlaylists
+        }
+
+        val fallback = executePlaylistSearch(
+            query = combinedQuery,
+            filter = YoutubeSearchQueryHandlerFactory.PLAYLISTS,
+            page = page,
+            pageSize = pageSize,
+        )
+        if (fallback.isNotEmpty()) {
+            activeSearchFilter[cacheKey] = YoutubeSearchQueryHandlerFactory.PLAYLISTS
+        }
+        fallback
+    }
+
+    override suspend fun searchArtists(
+        query: String,
+        page: Int,
+        pageSize: Int,
+    ): List<ArtistSummary> = withContext(Dispatchers.IO) {
+        val trimmed = query.trim()
+        if (trimmed.isBlank()) return@withContext emptyList()
+
+        val cacheKey = "ar:$trimmed"
+        val rememberedFilter = if (page > 0) activeSearchFilter[cacheKey] else null
+        if (rememberedFilter != null) {
+            return@withContext executeArtistSearch(
+                query = trimmed,
+                filter = rememberedFilter,
+                page = page,
+                pageSize = pageSize,
+            )
+        }
+
+        val musicArtists = executeArtistSearch(
+            query = trimmed,
+            filter = YoutubeSearchQueryHandlerFactory.MUSIC_ARTISTS,
+            page = page,
+            pageSize = pageSize,
+        )
+        if (musicArtists.isNotEmpty()) {
+            activeSearchFilter[cacheKey] = YoutubeSearchQueryHandlerFactory.MUSIC_ARTISTS
+            return@withContext musicArtists
+        }
+
+        val fallbackChannels = executeArtistSearch(
+            query = trimmed,
+            filter = YoutubeSearchQueryHandlerFactory.CHANNELS,
+            page = page,
+            pageSize = pageSize,
+        )
+        if (fallbackChannels.isNotEmpty()) {
+            activeSearchFilter[cacheKey] = YoutubeSearchQueryHandlerFactory.CHANNELS
+        }
+        fallbackChannels
+    }
+
     override suspend fun getCuratedPlaylists(
         page: Int,
         pageSize: Int,
@@ -221,6 +314,28 @@ class NewPipeYouTubeMusicClient @Inject constructor(
         combined.values.take(safeLimit)
     }
 
+    override suspend fun getTrackById(trackId: String): Track? = withContext(Dispatchers.IO) {
+        val cleaned = trackId.trim()
+        if (cleaned.isBlank()) return@withContext null
+        initializer.ensureInitialized()
+        val watchUrl = YouTubeMapper.canonicalWatchUrl(cleaned)
+        val info = StreamInfo.getInfo(ServiceList.YouTube, watchUrl)
+        val artwork = YouTubeMapper.selectBestThumbnailUrl(info.thumbnails)
+            .ifBlank { "https://i.ytimg.com/vi/$cleaned/hqdefault.jpg" }
+        Track(
+            id = cleaned,
+            title = info.name.trim().ifBlank { "Shared Track" },
+            artistName = info.uploaderName.orEmpty().trim().ifBlank { "Unknown Artist" },
+            albumName = "YouTube Music",
+            albumId = "",
+            durationSec = info.duration.toInt().coerceAtLeast(0),
+            artworkUrl = artwork,
+            streamUrl = watchUrl,
+            downloadUrl = watchUrl,
+            isDownloadAllowed = true,
+        )
+    }
+
     private fun executeTrackSearch(
         query: String,
         filter: String,
@@ -246,6 +361,21 @@ class NewPipeYouTubeMusicClient @Inject constructor(
         return items.asSequence()
             .filterIsInstance<PlaylistInfoItem>()
             .mapNotNull { item -> YouTubeMapper.toPlaylist(item) }
+            .distinctBy { it.id }
+            .take(pageSize.coerceAtLeast(1))
+            .toList()
+    }
+
+    private fun executeArtistSearch(
+        query: String,
+        filter: String,
+        page: Int,
+        pageSize: Int,
+    ): List<ArtistSummary> {
+        val items = fetchSearchPageItems(query = query, filter = filter, page = page)
+        return items.asSequence()
+            .filterIsInstance<ChannelInfoItem>()
+            .mapNotNull { item -> YouTubeMapper.toArtistSummary(item) }
             .distinctBy { it.id }
             .take(pageSize.coerceAtLeast(1))
             .toList()

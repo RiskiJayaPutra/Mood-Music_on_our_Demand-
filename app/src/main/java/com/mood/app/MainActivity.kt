@@ -1,11 +1,13 @@
 package com.mood.app
 
+import android.content.Intent
 import android.graphics.Color as AndroidColor
 import android.os.Bundle
 import androidx.activity.ComponentActivity
 import androidx.activity.SystemBarStyle
 import androidx.activity.compose.setContent
 import androidx.activity.enableEdgeToEdge
+import androidx.activity.viewModels
 import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.animation.fadeIn
 import androidx.compose.animation.fadeOut
@@ -25,14 +27,17 @@ import androidx.navigation.NavDestination.Companion.hasRoute
 import androidx.navigation.compose.currentBackStackEntryAsState
 import androidx.navigation.compose.rememberNavController
 import com.mood.app.domain.model.MoodCategory
+import com.mood.app.domain.model.TrackShareHelper
 import com.mood.app.domain.model.UserProfile
 import com.mood.app.domain.repository.AuthRepository
 import com.mood.app.domain.repository.LibraryRepository
+import com.mood.app.domain.repository.MusicRepository
 import com.mood.app.domain.repository.PlayerRepository
 import com.mood.app.feature.auth.AuthScreen
 import com.mood.app.feature.player.MiniPlayerBar
 import com.mood.app.feature.player.NowPlayingScreen
 import com.mood.app.feature.player.PlayerViewModel
+import com.mood.app.feature.widget.MoodWidgetUpdater
 import com.mood.app.ui.navigation.MainScaffold
 import com.mood.app.ui.navigation.MoodNavHost
 import com.mood.app.ui.navigation.MoodRoute
@@ -43,18 +48,24 @@ import com.mood.app.ui.theme.accentColor
 import dagger.hilt.android.AndroidEntryPoint
 import dagger.hilt.android.lifecycle.HiltViewModel
 import javax.inject.Inject
+import kotlinx.coroutines.channels.Channel
+import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
+import kotlinx.coroutines.flow.combine
 import kotlinx.coroutines.flow.distinctUntilChangedBy
+import kotlinx.coroutines.flow.receiveAsFlow
 import kotlinx.coroutines.launch
 
-/** Coordinates app-level session lifecycle (sync & playback restore/clear) and active mood theme. */
+/** Coordinates app-level session lifecycle (sync, deep links, playback restore/clear) and active mood theme. */
 @HiltViewModel
 class MainSessionViewModel @Inject constructor(
     private val authRepository: AuthRepository,
     private val libraryRepository: LibraryRepository,
     private val playerRepository: PlayerRepository,
+    private val musicRepository: MusicRepository,
+    moodWidgetUpdater: MoodWidgetUpdater,
 ) : ViewModel() {
 
     val currentUser: StateFlow<UserProfile?> = authRepository.currentUser
@@ -62,9 +73,14 @@ class MainSessionViewModel @Inject constructor(
     private val _activeMood = MutableStateFlow(MoodCategory.CHILL)
     val activeMood: StateFlow<MoodCategory> = _activeMood.asStateFlow()
 
+    private val pendingDeepLinkTrackId = MutableStateFlow<String?>(null)
+    private val _events = Channel<String>(Channel.BUFFERED)
+    val events: Flow<String> = _events.receiveAsFlow()
+
     private var lastSyncedUid: String? = null
 
     init {
+        moodWidgetUpdater.ensureObserving()
         viewModelScope.launch {
             authRepository.currentUser
                 .distinctUntilChangedBy { it?.uid }
@@ -80,6 +96,42 @@ class MainSessionViewModel @Inject constructor(
                     }
                 }
         }
+
+        viewModelScope.launch {
+            combine(
+                authRepository.currentUser.distinctUntilChangedBy { it?.uid },
+                pendingDeepLinkTrackId,
+            ) { user, trackId ->
+                user?.uid to trackId
+            }.collect { (uid, trackId) ->
+                if (uid != null && trackId != null) {
+                    pendingDeepLinkTrackId.value = null
+                    launch { openSharedTrack(trackId) }
+                }
+            }
+        }
+    }
+
+    fun handleIncomingIntent(intent: Intent?) {
+        if (intent?.action != Intent.ACTION_VIEW) return
+        val trackId = TrackShareHelper.parseDeepLinkTrackId(intent.dataString) ?: return
+        pendingDeepLinkTrackId.value = trackId
+    }
+
+    private suspend fun openSharedTrack(trackId: String) {
+        musicRepository.getTrackById(trackId).fold(
+            onSuccess = { track ->
+                if (track != null) {
+                    playerRepository.playQueue(listOf(track), startIndex = 0)
+                    _events.trySend("Memutar \"${track.title}\"")
+                } else {
+                    _events.trySend("Lagu yang dibagikan tidak ditemukan.")
+                }
+            },
+            onFailure = {
+                _events.trySend("Gagal membuka tautan lagu.")
+            },
+        )
     }
 
     fun onMoodChanged(mood: MoodCategory) {
@@ -90,30 +142,41 @@ class MainSessionViewModel @Inject constructor(
 /** Single-activity host for the MOOD Compose UI. */
 @AndroidEntryPoint
 class MainActivity : ComponentActivity() {
+
+    private val sessionViewModel: MainSessionViewModel by viewModels()
+
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
         enableEdgeToEdge(
             statusBarStyle = SystemBarStyle.dark(AndroidColor.TRANSPARENT),
             navigationBarStyle = SystemBarStyle.dark(AndroidColor.TRANSPARENT),
         )
+        sessionViewModel.handleIncomingIntent(intent)
         setContent {
-            val sessionViewModel: MainSessionViewModel = hiltViewModel()
             val currentUser by sessionViewModel.currentUser.collectAsStateWithLifecycle()
             val activeMood by sessionViewModel.activeMood.collectAsStateWithLifecycle()
 
             MoodTheme(activeMoodAccent = activeMood.accentColor()) {
                 AuthGate(
                     currentUser = currentUser,
+                    sessionEvents = sessionViewModel.events,
                     onMoodChanged = sessionViewModel::onMoodChanged,
                 )
             }
         }
+    }
+
+    override fun onNewIntent(intent: Intent) {
+        super.onNewIntent(intent)
+        setIntent(intent)
+        sessionViewModel.handleIncomingIntent(intent)
     }
 }
 
 @Composable
 private fun AuthGate(
     currentUser: UserProfile?,
+    sessionEvents: Flow<String>,
     onMoodChanged: (MoodCategory) -> Unit,
 ) {
     if (currentUser == null) {
@@ -130,6 +193,13 @@ private fun AuthGate(
 
             LaunchedEffect(playerViewModel) {
                 playerViewModel.events.collect { message ->
+                    snackbarHostState.currentSnackbarData?.dismiss()
+                    snackbarHostState.showSnackbar(message)
+                }
+            }
+
+            LaunchedEffect(sessionEvents) {
+                sessionEvents.collect { message ->
                     snackbarHostState.currentSnackbarData?.dismiss()
                     snackbarHostState.showSnackbar(message)
                 }
@@ -178,6 +248,10 @@ private fun AuthGate(
                             viewModel = playerViewModel,
                             contentPadding = contentPadding,
                             onBack = onBack,
+                            onOpenArtistSearch = {
+                                navController.popBackStack()
+                                navController.navigateToBottomTab(MoodRoute.Search)
+                            },
                         )
                     },
                 )

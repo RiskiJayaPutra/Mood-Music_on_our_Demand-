@@ -79,6 +79,13 @@ interface LibraryDao {
     )
     fun observeTrackAffinities(userId: String, limit: Int = 100): Flow<List<TrackAffinityEntity>>
 
+    // Unbounded on purpose: Insights share percentages and totals divide by full history, never a capped head.
+    @Query(
+        "SELECT * FROM track_affinities WHERE userId = :userId " +
+            "ORDER BY positivePlayCount DESC, lastPlayedAt DESC",
+    )
+    fun observeAllTrackAffinities(userId: String): Flow<List<TrackAffinityEntity>>
+
     @Query("SELECT * FROM track_affinities WHERE userId = :userId AND trackId = :trackId LIMIT 1")
     suspend fun getTrackAffinity(userId: String, trackId: String): TrackAffinityEntity?
 
@@ -113,4 +120,65 @@ interface LibraryDao {
             ),
         )
     }
+
+    @Transaction
+    suspend fun mergeRemoteAffinities(userId: String, remoteItems: List<TrackAffinityEntity>) {
+        remoteItems.forEach { remote ->
+            val existing = getTrackAffinity(userId, remote.trackId)
+            val merged = if (existing == null) {
+                if (remote.userId == userId) remote else remote.copy(userId = userId)
+            } else {
+                existing.copy(
+                    artistKey = existing.artistKey.ifBlank { remote.artistKey },
+                    trackSnapshotJson = if (remote.lastPlayedAt >= existing.lastPlayedAt) {
+                        remote.trackSnapshotJson
+                    } else {
+                        existing.trackSnapshotJson
+                    },
+                    positivePlayCount = maxOf(existing.positivePlayCount, remote.positivePlayCount),
+                    earlySkipCount = maxOf(existing.earlySkipCount, remote.earlySkipCount),
+                    totalListenMs = maxOf(existing.totalListenMs, remote.totalListenMs),
+                    lastPlayedAt = maxOf(existing.lastPlayedAt, remote.lastPlayedAt),
+                )
+            }
+            upsertTrackAffinity(merged)
+        }
+    }
+
+    @Query("SELECT * FROM recent_searches WHERE userId = :userId ORDER BY searchedAt DESC LIMIT :limit")
+    fun observeRecentSearches(userId: String, limit: Int = 15): Flow<List<RecentSearchEntity>>
+
+    @Upsert
+    suspend fun upsertRecentSearch(entity: RecentSearchEntity)
+
+    @Query(
+        "DELETE FROM recent_searches WHERE userId = :userId AND queryKey NOT IN " +
+            "(SELECT queryKey FROM recent_searches WHERE userId = :userId ORDER BY searchedAt DESC LIMIT :limit)",
+    )
+    suspend fun trimRecentSearches(userId: String, limit: Int = 15)
+
+    @Transaction
+    suspend fun recordRecentSearchAndTrim(
+        userId: String,
+        queryKey: String,
+        queryText: String,
+        searchedAt: Long,
+        limit: Int = 15,
+    ) {
+        upsertRecentSearch(
+            RecentSearchEntity(
+                userId = userId,
+                queryKey = queryKey,
+                queryText = queryText,
+                searchedAt = searchedAt,
+            ),
+        )
+        trimRecentSearches(userId = userId, limit = limit)
+    }
+
+    @Query("DELETE FROM recent_searches WHERE userId = :userId AND queryKey = :queryKey")
+    suspend fun deleteRecentSearch(userId: String, queryKey: String)
+
+    @Query("DELETE FROM recent_searches WHERE userId = :userId")
+    suspend fun clearRecentSearches(userId: String)
 }

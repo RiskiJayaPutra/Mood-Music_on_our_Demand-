@@ -3,6 +3,8 @@ package com.mood.app.di
 import com.mood.app.BuildConfig
 import com.mood.app.data.remote.jamendo.JamendoApiService
 import com.mood.app.data.remote.jamendo.JamendoAuthInterceptor
+import com.mood.app.data.remote.lyrics.LrcLibClient
+import com.mood.app.data.remote.lyrics.OkHttpLrcLibClient
 import com.mood.app.data.remote.youtube.NewPipeYouTubeAudioStreamResolver
 import com.mood.app.data.remote.youtube.NewPipeYouTubeMusicClient
 import com.mood.app.data.remote.youtube.YouTubeAudioStreamResolver
@@ -43,6 +45,10 @@ abstract class NetworkModule {
     abstract fun bindYouTubeAudioStreamResolver(
         impl: NewPipeYouTubeAudioStreamResolver,
     ): YouTubeAudioStreamResolver
+
+    @Binds
+    @Singleton
+    abstract fun bindLrcLibClient(impl: OkHttpLrcLibClient): LrcLibClient
 
     companion object {
         private const val TIMEOUT_SECONDS = 20L
