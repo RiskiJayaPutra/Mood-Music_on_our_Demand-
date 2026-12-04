@@ -14,6 +14,9 @@ object TrackShareHelper {
     fun buildDeepLinkUri(trackId: String): String = "mood://track/${trackId.trim()}"
 
     fun formatShareText(track: Track): String {
+        if (track.isLocalDeviceTrack) {
+            return "Sedang mendengarkan \"${track.title}\" — ${track.artistName} di MOOD"
+        }
         val deepLink = buildDeepLinkUri(track.id)
         val webFallback = "https://music.youtube.com/watch?v=${track.id}"
         return "Dengarkan \"${track.title}\" — ${track.artistName} di MOOD:\n$deepLink\n$webFallback"

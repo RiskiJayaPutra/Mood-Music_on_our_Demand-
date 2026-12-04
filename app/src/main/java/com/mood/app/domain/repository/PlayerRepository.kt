@@ -32,6 +32,8 @@ interface PlayerRepository {
 
     fun removeQueueItem(index: Int) {}
 
+    fun clearQueue() {}
+
     fun setSleepTimerMinutes(minutes: Int) {}
 
     fun setSleepTimerEndOfTrack() {}

@@ -354,6 +354,11 @@ class PlayerViewModel @Inject constructor(
         playerRepository.removeQueueItem(index)
     }
 
+    fun onClearQueue() {
+        playerRepository.clearQueue()
+        _events.trySend("Antrean pemutaran dibersihkan")
+    }
+
     fun onToggleLike() {
         val track = uiState.value.currentTrack ?: return
         viewModelScope.launch {

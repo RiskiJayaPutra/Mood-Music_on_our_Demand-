@@ -6,6 +6,7 @@ import com.mood.app.domain.model.EqualizerSettings
 import com.mood.app.domain.model.Playlist
 import com.mood.app.domain.model.PlaylistSource
 import com.mood.app.domain.model.Track
+import com.mood.app.domain.model.TrackUrlSanitizer
 import com.mood.app.domain.model.UserSettings
 import kotlinx.serialization.Serializable
 import kotlinx.serialization.json.Json
@@ -62,10 +63,18 @@ data class DecodedMoodBackup(
     val settings: UserSettings?,
 )
 
+data class BackupPreview(
+    val likedTrackCount: Int,
+    val playlistCount: Int,
+    val hasSettings: Boolean,
+)
+
 data class BackupRestoreSummary(
     val likedTracksAdded: Int,
     val playlistsImported: Int,
     val settingsRestored: Boolean,
+    val playlistsMerged: Int = 0,
+    val failedOperations: Int = 0,
 )
 
 /**
@@ -96,7 +105,7 @@ object MoodBackupCodec {
             schemaVersion = CURRENT_SCHEMA_VERSION,
             exportedAtMs = exportedAtMs,
             likedTracks = likedTracks
-                .filterNot { it.isLocalDeviceTrack }
+                .mapNotNull(TrackUrlSanitizer::sanitizeRemoteTrack)
                 .take(MAX_LIKED_TRACKS)
                 .map { it.toBackupDto() },
             playlists = playlists
@@ -106,7 +115,8 @@ object MoodBackupCodec {
                         name = pl.name.trim(),
                         description = pl.description.trim(),
                         tracks = pl.tracks
-                            .filterNot { it.isLocalDeviceTrack }
+                            .mapNotNull(TrackUrlSanitizer::sanitizeRemoteTrack)
+                            .take(TrackUrlSanitizer.MAX_TRACKS_PER_PLAYLIST)
                             .map { it.toBackupDto() },
                     )
                 },
@@ -144,7 +154,10 @@ object MoodBackupCodec {
             .mapNotNull { dto ->
                 val name = dto.name.trim()
                 if (name.isEmpty()) return@mapNotNull null
-                val tracks = dto.tracks.mapNotNull { it.toDomainOrNull() }.distinctBy { it.id }
+                val tracks = dto.tracks
+                    .mapNotNull { it.toDomainOrNull() }
+                    .distinctBy { it.id }
+                    .take(TrackUrlSanitizer.MAX_TRACKS_PER_PLAYLIST)
                 Playlist(
                     id = "",
                     name = name,
@@ -191,7 +204,7 @@ object MoodBackupCodec {
         val cleanTitle = title.trim()
         val cleanStream = streamUrl.trim()
         if (cleanId.isEmpty() || cleanTitle.isEmpty() || cleanStream.isEmpty()) return null
-        return Track(
+        val candidate = Track(
             id = cleanId,
             title = cleanTitle,
             artistName = artistName.trim().ifBlank { "Unknown Artist" },
@@ -203,6 +216,7 @@ object MoodBackupCodec {
             downloadUrl = downloadUrl?.trim()?.takeIf { it.isNotEmpty() },
             isDownloadAllowed = isDownloadAllowed,
         )
+        return TrackUrlSanitizer.sanitizeRemoteTrack(candidate)
     }
 
     private fun UserSettings.toBackupDto(): BackupSettingsDto = BackupSettingsDto(

@@ -71,6 +71,7 @@ import com.mood.app.domain.model.SearchFilterType
 import com.mood.app.domain.model.Track
 import com.mood.app.ui.components.AddToPlaylistSheet
 import com.mood.app.ui.components.MoodChipRow
+import com.mood.app.ui.components.MoodConfirmDialog
 import com.mood.app.ui.components.MoodEmptyState
 import com.mood.app.ui.components.MoodErrorState
 import com.mood.app.ui.components.TrackArtwork
@@ -382,6 +383,8 @@ private fun RecentSearchesSection(
     onDeleteQuery: (String) -> Unit,
     onClearAll: () -> Unit,
 ) {
+    var showConfirmClearHistory by remember { mutableStateOf(false) }
+
     LazyColumn(
         modifier = Modifier.fillMaxSize(),
         contentPadding = PaddingValues(bottom = contentBottomPadding),
@@ -399,7 +402,7 @@ private fun RecentSearchesSection(
                     style = MaterialTheme.typography.titleMedium,
                     color = MaterialTheme.colorScheme.onBackground,
                 )
-                TextButton(onClick = onClearAll) {
+                TextButton(onClick = { showConfirmClearHistory = true }) {
                     Text("Hapus Semua")
                 }
             }
@@ -440,6 +443,20 @@ private fun RecentSearchesSection(
                 }
             }
         }
+    }
+
+    if (showConfirmClearHistory) {
+        MoodConfirmDialog(
+            title = "Hapus Semua Riwayat Pencarian?",
+            message = "Seluruh ${recentSearches.size} riwayat pencarian terakhir akan dihapus.",
+            confirmLabel = "Hapus Semua",
+            isDestructive = true,
+            onConfirm = {
+                showConfirmClearHistory = false
+                onClearAll()
+            },
+            onDismiss = { showConfirmClearHistory = false },
+        )
     }
 }
 

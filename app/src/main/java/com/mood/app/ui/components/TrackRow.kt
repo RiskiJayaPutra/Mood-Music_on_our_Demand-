@@ -1,7 +1,8 @@
 package com.mood.app.ui.components
 
+import androidx.compose.foundation.ExperimentalFoundationApi
 import androidx.compose.foundation.background
-import androidx.compose.foundation.clickable
+import androidx.compose.foundation.combinedClickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -25,6 +26,8 @@ import androidx.compose.material.icons.rounded.FavoriteBorder
 import androidx.compose.material.icons.rounded.MoreVert
 import androidx.compose.material.icons.rounded.MusicNote
 import androidx.compose.material.icons.rounded.Radio
+import androidx.compose.material.icons.rounded.Smartphone
+import androidx.compose.material3.Checkbox
 import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.DropdownMenu
 import androidx.compose.material3.DropdownMenuItem
@@ -52,7 +55,8 @@ import com.mood.app.domain.model.Track
 import com.mood.app.ui.theme.LocalMoodSemanticColors
 import java.util.Locale
 
-/** Reusable Spotify-style dark track row with artwork, like, download, and playlist actions. */
+/** Reusable Spotify-style dark track row with artwork, multi-select, like, confirmed download removal, and actions. */
+@OptIn(ExperimentalFoundationApi::class)
 @Composable
 fun TrackRow(
     track: Track,
@@ -66,9 +70,13 @@ fun TrackRow(
     onStartRadioClick: (() -> Unit)? = null,
     onAddToPlaylistClick: (() -> Unit)? = null,
     onRemoveFromPlaylistClick: (() -> Unit)? = null,
+    selectionMode: Boolean = false,
+    isSelected: Boolean = false,
+    onLongClick: (() -> Unit)? = null,
     modifier: Modifier = Modifier,
 ) {
     var menuExpanded by remember { mutableStateOf(false) }
+    var showConfirmRemoveDownload by remember { mutableStateOf(false) }
     val semanticColors = LocalMoodSemanticColors.current
     val rowShape = RoundedCornerShape(12.dp)
 
@@ -76,10 +84,28 @@ fun TrackRow(
         modifier = modifier
             .fillMaxWidth()
             .clip(rowShape)
-            .clickable(onClick = onClick)
+            .background(
+                if (selectionMode && isSelected) {
+                    MaterialTheme.colorScheme.primary.copy(alpha = 0.14f)
+                } else {
+                    androidx.compose.ui.graphics.Color.Transparent
+                },
+            )
+            .combinedClickable(
+                onClick = onClick,
+                onLongClick = if (selectionMode) null else onLongClick,
+            )
             .padding(horizontal = 16.dp, vertical = 8.dp),
         verticalAlignment = Alignment.CenterVertically,
     ) {
+        if (selectionMode) {
+            Checkbox(
+                checked = isSelected,
+                onCheckedChange = { onClick() },
+            )
+            Spacer(modifier = Modifier.width(6.dp))
+        }
+
         TrackArtwork(
             artworkUrl = track.artworkUrl,
             contentDescription = "${track.title} artwork",
@@ -107,32 +133,43 @@ fun TrackRow(
             )
         }
 
-        IconButton(onClick = onToggleLike) {
-            Icon(
-                imageVector = if (isLiked) Icons.Rounded.Favorite else Icons.Rounded.FavoriteBorder,
-                contentDescription = if (isLiked) "Unlike ${track.title}" else "Like ${track.title}",
-                tint = if (isLiked) semanticColors.likedHeart else MaterialTheme.colorScheme.onSurfaceVariant,
+        if (!selectionMode) {
+            IconButton(onClick = onToggleLike) {
+                Icon(
+                    imageVector = if (isLiked) Icons.Rounded.Favorite else Icons.Rounded.FavoriteBorder,
+                    contentDescription = if (isLiked) "Unlike ${track.title}" else "Like ${track.title}",
+                    tint = if (isLiked) semanticColors.likedHeart else MaterialTheme.colorScheme.onSurfaceVariant,
+                )
+            }
+
+            DownloadActionButton(
+                trackTitle = track.title,
+                isLocalDeviceTrack = track.isLocalDeviceTrack,
+                isDownloadAllowed = track.isDownloadAllowed,
+                downloadState = downloadState,
+                onClick = {
+                    val isRemovable = downloadState is DownloadState.Completed ||
+                        downloadState is DownloadState.Queued ||
+                        downloadState is DownloadState.Downloading
+                    if (isRemovable) {
+                        showConfirmRemoveDownload = true
+                    } else {
+                        onDownloadClick()
+                    }
+                },
             )
-        }
 
-        DownloadActionButton(
-            trackTitle = track.title,
-            isDownloadAllowed = track.isDownloadAllowed,
-            downloadState = downloadState,
-            onClick = onDownloadClick,
-        )
-
-        if (onPlayNextClick != null ||
-            onAddToQueueClick != null ||
-            onStartRadioClick != null ||
-            onAddToPlaylistClick != null ||
-            onRemoveFromPlaylistClick != null
-        ) {
-            Box {
-                IconButton(onClick = { menuExpanded = true }) {
-                    Icon(
-                        imageVector = Icons.Rounded.MoreVert,
-                        contentDescription = "More actions for ${track.title}",
+            if (onPlayNextClick != null ||
+                onAddToQueueClick != null ||
+                onStartRadioClick != null ||
+                onAddToPlaylistClick != null ||
+                onRemoveFromPlaylistClick != null
+            ) {
+                Box {
+                    IconButton(onClick = { menuExpanded = true }) {
+                        Icon(
+                            imageVector = Icons.Rounded.MoreVert,
+                            contentDescription = "More actions for ${track.title}",
                         tint = MaterialTheme.colorScheme.onSurfaceVariant,
                     )
                 }
@@ -218,18 +255,52 @@ fun TrackRow(
                 }
             }
         }
+        }
+    }
+
+    if (showConfirmRemoveDownload) {
+        val isCompleted = downloadState is DownloadState.Completed
+        MoodConfirmDialog(
+            title = if (isCompleted) "Hapus Unduhan Offline?" else "Batalkan Unduhan?",
+            message = if (isCompleted) {
+                "File audio offline \"${track.title}\" akan dihapus dari penyimpanan perangkat."
+            } else {
+                "Unduhan lagu \"${track.title}\" yang sedang berjalan akan dibatalkan."
+            },
+            confirmLabel = if (isCompleted) "Hapus" else "Batalkan",
+            isDestructive = true,
+            onConfirm = {
+                showConfirmRemoveDownload = false
+                onDownloadClick()
+            },
+            onDismiss = { showConfirmRemoveDownload = false },
+        )
     }
 }
 
 @Composable
 private fun DownloadActionButton(
     trackTitle: String,
+    isLocalDeviceTrack: Boolean,
     isDownloadAllowed: Boolean,
     downloadState: DownloadState,
     onClick: () -> Unit,
 ) {
     val enabled = isDownloadAllowed && !trackTitle.isBlank()
     when {
+        isLocalDeviceTrack -> {
+            Box(
+                modifier = Modifier.size(48.dp),
+                contentAlignment = Alignment.Center,
+            ) {
+                Icon(
+                    imageVector = Icons.Rounded.Smartphone,
+                    contentDescription = "Musik lokal perangkat",
+                    tint = MaterialTheme.colorScheme.primary.copy(alpha = 0.72f),
+                    modifier = Modifier.size(18.dp),
+                )
+            }
+        }
         !isDownloadAllowed -> {
             IconButton(
                 onClick = {},

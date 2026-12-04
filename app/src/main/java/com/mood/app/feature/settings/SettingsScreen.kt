@@ -67,6 +67,9 @@ import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import com.mood.app.domain.model.AudioQualityPreference
 import com.mood.app.domain.model.UserSettings
 import com.mood.app.ui.components.AudioEffectsBottomSheet
+import com.mood.app.ui.components.MoodConfirmDialog
+import java.io.ByteArrayOutputStream
+import java.io.InputStream
 import java.util.Locale
 
 /**
@@ -82,6 +85,7 @@ fun SettingsScreen(
     val uiState by viewModel.uiState.collectAsStateWithLifecycle()
     val context = LocalContext.current
     var showSignOutDialog by remember { mutableStateOf(false) }
+    var showClearCacheDialog by remember { mutableStateOf(false) }
     var showAudioEffectsSheet by remember { mutableStateOf(false) }
 
     val exportBackupLauncher = rememberLauncherForActivityResult(
@@ -105,16 +109,12 @@ fun SettingsScreen(
         contract = ActivityResultContracts.OpenDocument(),
     ) { uri ->
         if (uri != null) {
-            viewModel.importBackup {
+            viewModel.prepareImportBackup {
                 runCatching {
                     val stream = context.contentResolver.openInputStream(uri)
                         ?: error("Tidak bisa membuka file backup")
                     stream.use { input ->
-                        val bytes = input.readBytes()
-                        require(bytes.size <= MAX_BACKUP_FILE_BYTES) {
-                            "Ukuran file backup melebihi batas 5 MB"
-                        }
-                        bytes.toString(Charsets.UTF_8)
+                        readBoundedUtf8(input, MAX_BACKUP_FILE_BYTES)
                     }
                 }
             }
@@ -424,8 +424,8 @@ fun SettingsScreen(
                         }
                         Spacer(modifier = Modifier.width(12.dp))
                         Button(
-                            onClick = viewModel::clearStreamCache,
-                            enabled = !uiState.isClearingCache,
+                            onClick = { showClearCacheDialog = true },
+                            enabled = !uiState.isClearingCache && uiState.storageUsage.streamCacheBytes > 0L,
                             colors = ButtonDefaults.buttonColors(
                                 containerColor = MaterialTheme.colorScheme.surfaceVariant,
                                 contentColor = MaterialTheme.colorScheme.onSurface,
@@ -675,26 +675,44 @@ fun SettingsScreen(
         )
     }
 
+    uiState.pendingBackupImport?.let { pending ->
+        val preview = pending.preview
+        val settingsLine = if (preview.hasSettings) "Pengaturan audio & EQ juga akan dipulihkan." else "Hanya data pustaka yang dipulihkan."
+        MoodConfirmDialog(
+            title = "Impor Backup MOOD?",
+            message = "File berisi ${preview.likedTrackCount} lagu disukai dan ${preview.playlistCount} playlist. $settingsLine Playlist dengan nama sama akan digabung tanpa duplikasi.",
+            confirmLabel = "Impor Sekarang",
+            isDestructive = false,
+            onConfirm = viewModel::confirmImportBackup,
+            onDismiss = viewModel::dismissImportPreview,
+        )
+    }
+
+    if (showClearCacheDialog) {
+        MoodConfirmDialog(
+            title = "Bersihkan Cache Streaming?",
+            message = "Sebesar ${formatByteSize(uiState.storageUsage.streamCacheBytes)} cache segmen sementara akan dihapus. Lagu offline yang sudah diunduh tidak terpengaruh.",
+            confirmLabel = "Bersihkan",
+            isDestructive = true,
+            onConfirm = {
+                showClearCacheDialog = false
+                viewModel.clearStreamCache()
+            },
+            onDismiss = { showClearCacheDialog = false },
+        )
+    }
+
     if (showSignOutDialog) {
-        AlertDialog(
-            onDismissRequest = { showSignOutDialog = false },
-            title = { Text("Sign out?") },
-            text = { Text("Lagu offline yang sudah diunduh tetap tersimpan aman di akun Anda.") },
-            confirmButton = {
-                TextButton(
-                    onClick = {
-                        showSignOutDialog = false
-                        viewModel.signOut()
-                    },
-                ) {
-                    Text("Sign out")
-                }
+        MoodConfirmDialog(
+            title = "Keluar dari MOOD?",
+            message = "Pemutaran akan dihentikan. Lagu dan pustaka tersinkron tetap tersimpan aman di akun Anda.",
+            confirmLabel = "Keluar",
+            isDestructive = true,
+            onConfirm = {
+                showSignOutDialog = false
+                viewModel.signOut()
             },
-            dismissButton = {
-                TextButton(onClick = { showSignOutDialog = false }) {
-                    Text("Batal")
-                }
-            },
+            onDismiss = { showSignOutDialog = false },
         )
     }
 
@@ -827,6 +845,22 @@ private fun CrossfadeSelectorRow(
 }
 
 private const val MAX_BACKUP_FILE_BYTES = 5 * 1024 * 1024
+
+internal fun readBoundedUtf8(input: InputStream, maxBytes: Int): String {
+    val buffer = ByteArray(8192)
+    val output = ByteArrayOutputStream()
+    var total = 0
+    while (true) {
+        val read = input.read(buffer)
+        if (read <= 0) break
+        total += read
+        require(total <= maxBytes) {
+            "Ukuran file backup melebihi batas 5 MB"
+        }
+        output.write(buffer, 0, read)
+    }
+    return output.toString(Charsets.UTF_8.name())
+}
 
 internal fun formatByteSize(bytes: Long): String {
     val safe = bytes.coerceAtLeast(0L)

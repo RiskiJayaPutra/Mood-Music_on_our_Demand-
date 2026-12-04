@@ -365,6 +365,84 @@ class LibraryViewModel @Inject constructor(
         }
     }
 
+    fun removeDownloadsBatch(trackIds: List<String>) {
+        val user = authRepository.currentUser.value ?: return
+        val uniqueIds = trackIds.distinct()
+        if (uniqueIds.isEmpty()) return
+        viewModelScope.launch {
+            var removed = 0
+            for (id in uniqueIds) {
+                if (downloadRepository.removeDownload(user.uid, id).isSuccess) {
+                    removed++
+                }
+            }
+            _events.trySend(
+                if (removed > 0) "Menghapus $removed unduhan offline" else "Gagal menghapus unduhan",
+            )
+        }
+    }
+
+    fun unlikeTracksBatch(tracks: List<Track>) {
+        if (tracks.isEmpty()) return
+        val likedIds = _uiState.value.likedTrackIds
+        viewModelScope.launch {
+            var removed = 0
+            for (track in tracks.distinctBy { it.id }) {
+                if (track.id in likedIds && toggleLikeTrackUseCase(track).isSuccess) {
+                    removed++
+                }
+            }
+            _events.trySend(
+                if (removed > 0) "Menghapus $removed lagu dari favorit" else "Tidak ada lagu yang dihapus",
+            )
+        }
+    }
+
+    fun deletePlaylistsBatch(playlistIds: List<String>) {
+        val user = authRepository.currentUser.value ?: return
+        val uniqueIds = playlistIds.distinct()
+        if (uniqueIds.isEmpty()) return
+        viewModelScope.launch {
+            var deleted = 0
+            for (id in uniqueIds) {
+                if (libraryRepository.deletePlaylist(user.uid, id).isSuccess) {
+                    deleted++
+                }
+            }
+            _events.trySend(
+                if (deleted > 0) "Menghapus $deleted playlist" else "Gagal menghapus playlist",
+            )
+        }
+    }
+
+    fun addTracksToPlaylistBatch(playlistId: String, tracks: List<Track>) {
+        val user = authRepository.currentUser.value ?: return
+        if (tracks.isEmpty()) return
+        viewModelScope.launch {
+            var added = 0
+            for (track in tracks.distinctBy { it.id }) {
+                if (libraryRepository.addTrackToPlaylist(user.uid, playlistId, track).isSuccess) {
+                    added++
+                }
+            }
+            _events.trySend("Menambahkan $added lagu ke playlist")
+        }
+    }
+
+    fun downloadSelectedTracks(tracks: List<Track>) {
+        if (tracks.isEmpty()) return
+        viewModelScope.launch {
+            val result = downloadTrackBatchUseCase(tracks, _uiState.value.downloadStates)
+            val message = when {
+                result.requiresSignIn -> "Silakan login untuk mengunduh lagu."
+                result.enqueuedCount > 0 -> "Mengunduh ${result.enqueuedCount} lagu terpilih"
+                result.alreadyDownloadedOrActiveCount > 0 -> "Lagu terpilih sudah tersimpan offline"
+                else -> "Lagu terpilih tidak dapat diunduh"
+            }
+            _events.trySend(message)
+        }
+    }
+
     fun signOut() {
         viewModelScope.launch {
             playerRepository.stopAndClearOnLogout()

@@ -227,6 +227,38 @@ class LibraryRepositoryImpl @Inject constructor(
             )
         }
 
+    override suspend fun ensureTrackLiked(userId: String, track: Track): Result<Boolean> =
+        writeMutex.withLock {
+            val previousEntity = libraryDao.observeLikedTracks(userId)
+                .first()
+                .firstOrNull { it.trackId == track.id }
+            if (previousEntity != null) {
+                return@withLock Result.success(false)
+            }
+            val now = System.currentTimeMillis()
+            executeLockedWithRollback(
+                writeOptimistic = {
+                    libraryDao.upsertLikedTrack(
+                        LikedTrackEntity(
+                            userId = userId,
+                            trackId = track.id,
+                            trackSnapshotJson = track.toSnapshotJson(json),
+                            likedAt = now,
+                        ),
+                    )
+                    true
+                },
+                remoteCall = {
+                    if (!track.isLocalDeviceTrack) {
+                        remoteDataSource.setTrackLiked(userId, track, true, now)
+                    }
+                },
+                rollback = {
+                    libraryDao.deleteLikedTrack(userId, track.id)
+                },
+            )
+        }
+
     override suspend fun createPlaylist(
         userId: String,
         name: String,

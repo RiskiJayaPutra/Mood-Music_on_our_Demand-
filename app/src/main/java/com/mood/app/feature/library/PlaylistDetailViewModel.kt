@@ -318,9 +318,41 @@ class PlaylistDetailViewModel @Inject constructor(
         val user = authRepository.currentUser.value ?: return
         viewModelScope.launch {
             libraryRepository.removeTrackFromPlaylist(user.uid, playlistId, trackId).fold(
-                onSuccess = { _events.trySend("Removed track from playlist") },
+                onSuccess = { _events.trySend("Lagu dihapus dari playlist") },
                 onFailure = { _events.trySend(it.toReadableMessage()) },
             )
+        }
+    }
+
+    fun removeTracksBatch(trackIds: List<String>) {
+        if (!isEditable) return
+        val user = authRepository.currentUser.value ?: return
+        val uniqueIds = trackIds.distinct()
+        if (uniqueIds.isEmpty()) return
+        viewModelScope.launch {
+            var removed = 0
+            for (id in uniqueIds) {
+                if (libraryRepository.removeTrackFromPlaylist(user.uid, playlistId, id).isSuccess) {
+                    removed++
+                }
+            }
+            _events.trySend(
+                if (removed > 0) "Menghapus $removed lagu dari playlist" else "Gagal menghapus lagu",
+            )
+        }
+    }
+
+    fun downloadSelectedTracks(tracks: List<Track>) {
+        if (tracks.isEmpty()) return
+        viewModelScope.launch {
+            val result = downloadTrackBatchUseCase(tracks, _uiState.value.downloadStates)
+            val message = when {
+                result.requiresSignIn -> "Silakan login untuk mengunduh lagu."
+                result.enqueuedCount > 0 -> "Mengunduh ${result.enqueuedCount} lagu terpilih"
+                result.alreadyDownloadedOrActiveCount > 0 -> "Lagu terpilih sudah tersimpan offline"
+                else -> "Lagu terpilih tidak dapat diunduh"
+            }
+            _events.trySend(message)
         }
     }
 

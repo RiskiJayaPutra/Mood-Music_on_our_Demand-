@@ -37,6 +37,7 @@ import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.ModalBottomSheet
 import androidx.compose.material3.Text
+import androidx.compose.material3.TextButton
 import androidx.compose.material3.rememberModalBottomSheetState
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
@@ -58,6 +59,7 @@ import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.zIndex
 import com.mood.app.domain.model.Track
+import com.mood.app.ui.components.MoodConfirmDialog
 import com.mood.app.ui.components.TrackArtwork
 import com.mood.app.ui.components.formatDuration
 import com.mood.app.ui.theme.MoodColors
@@ -84,11 +86,13 @@ fun QueueBottomSheet(
     onSelectIndex: (Int) -> Unit,
     onMoveItem: (fromIndex: Int, toIndex: Int) -> Unit = { _, _ -> },
     onRemoveIndex: (Int) -> Unit = {},
+    onClearQueue: (() -> Unit)? = null,
     onDismiss: () -> Unit,
 ) {
     val sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true)
     val scope = rememberCoroutineScope()
     val listState = rememberLazyListState()
+    var showConfirmClearQueue by remember { mutableStateOf(false) }
 
     val uiEntries = remember { mutableStateListOf<QueueUiEntry>() }
     var overscrollJob by remember { mutableStateOf<Job?>(null) }
@@ -174,6 +178,15 @@ fun QueueBottomSheet(
                             style = MaterialTheme.typography.bodyMedium,
                             color = MoodColors.TextSecondary,
                         )
+                    }
+
+                    if (onClearQueue != null && uiEntries.isNotEmpty()) {
+                        TextButton(onClick = { showConfirmClearQueue = true }) {
+                            Text(
+                                text = "Bersihkan",
+                                color = MaterialTheme.colorScheme.error,
+                            )
+                        }
                     }
 
                     IconButton(onClick = { hideThen {} }) {
@@ -265,6 +278,20 @@ fun QueueBottomSheet(
                 }
             }
         }
+    }
+
+    if (showConfirmClearQueue && onClearQueue != null) {
+        MoodConfirmDialog(
+            title = "Bersihkan Antrean Pemutaran?",
+            message = "Seluruh ${uiEntries.size} lagu di antrean akan dihapus dan pemutaran dihentikan.",
+            confirmLabel = "Bersihkan",
+            isDestructive = true,
+            onConfirm = {
+                showConfirmClearQueue = false
+                hideThen { onClearQueue() }
+            },
+            onDismiss = { showConfirmClearQueue = false },
+        )
     }
 }
 

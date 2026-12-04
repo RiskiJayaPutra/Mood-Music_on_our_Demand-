@@ -4,6 +4,7 @@ import android.os.Build
 import androidx.lifecycle.ViewModel
 import androidx.lifecycle.viewModelScope
 import com.mood.app.BuildConfig
+import com.mood.app.domain.backup.BackupPreview
 import com.mood.app.domain.diagnostics.AppDiagnosticLogger
 import com.mood.app.domain.diagnostics.DiagnosticEntry
 import com.mood.app.domain.diagnostics.DiagnosticReportFormatter
@@ -34,6 +35,11 @@ import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 
+data class PendingBackupImport(
+    val rawJson: String,
+    val preview: BackupPreview,
+)
+
 data class SettingsUiState(
     val userDisplayName: String? = null,
     val userEmail: String? = null,
@@ -44,6 +50,7 @@ data class SettingsUiState(
     val isCheckingUpdate: Boolean = false,
     val availableUpdate: AppUpdateStatus.UpdateAvailable? = null,
     val isBackupBusy: Boolean = false,
+    val pendingBackupImport: PendingBackupImport? = null,
 )
 
 /**
@@ -277,6 +284,55 @@ class SettingsViewModel private constructor(
         }
     }
 
+    fun prepareImportBackup(readContent: suspend () -> Result<String>) {
+        val useCase = libraryBackupUseCase
+        if (useCase == null) {
+            _events.trySend("Fitur backup belum tersedia")
+            return
+        }
+        val uid = authRepository.currentUser.value?.uid
+        if (uid.isNullOrBlank()) {
+            _events.trySend("Masuk terlebih dahulu untuk mengimpor backup")
+            return
+        }
+        if (_uiState.value.isBackupBusy) return
+        viewModelScope.launch {
+            _uiState.update { it.copy(isBackupBusy = true) }
+            try {
+                val previewResult = withContext(Dispatchers.IO) {
+                    readContent().fold(
+                        onSuccess = { raw ->
+                            useCase.previewBackupJson(raw).map { preview ->
+                                PendingBackupImport(rawJson = raw, preview = preview)
+                            }
+                        },
+                        onFailure = { Result.failure(it) },
+                    )
+                }
+                previewResult.fold(
+                    onSuccess = { pending ->
+                        _uiState.update { it.copy(pendingBackupImport = pending) }
+                    },
+                    onFailure = { err ->
+                        _events.trySend(err.message ?: "File backup tidak valid")
+                    },
+                )
+            } finally {
+                _uiState.update { it.copy(isBackupBusy = false) }
+            }
+        }
+    }
+
+    fun dismissImportPreview() {
+        _uiState.update { it.copy(pendingBackupImport = null) }
+    }
+
+    fun confirmImportBackup() {
+        val pending = _uiState.value.pendingBackupImport ?: return
+        _uiState.update { it.copy(pendingBackupImport = null) }
+        importBackup { Result.success(pending.rawJson) }
+    }
+
     fun importBackup(readContent: suspend () -> Result<String>) {
         val useCase = libraryBackupUseCase
         if (useCase == null) {
@@ -291,23 +347,30 @@ class SettingsViewModel private constructor(
         if (_uiState.value.isBackupBusy) return
         viewModelScope.launch {
             _uiState.update { it.copy(isBackupBusy = true) }
-            val result = withContext(Dispatchers.IO) {
-                readContent().fold(
-                    onSuccess = { raw -> useCase.importBackupJson(uid, raw) },
-                    onFailure = { Result.failure(it) },
-                )
-            }
-            _uiState.update { it.copy(isBackupBusy = false) }
-            result.fold(
-                onSuccess = { summary ->
-                    _events.trySend(
-                        "Impor selesai: +${summary.likedTracksAdded} lagu disukai, ${summary.playlistsImported} playlist",
+            try {
+                val result = withContext(Dispatchers.IO) {
+                    readContent().fold(
+                        onSuccess = { raw -> useCase.importBackupJson(uid, raw) },
+                        onFailure = { Result.failure(it) },
                     )
-                },
-                onFailure = { err ->
-                    _events.trySend(err.message ?: "File backup tidak valid")
-                },
-            )
+                }
+                result.fold(
+                    onSuccess = { summary ->
+                        val parts = buildList {
+                            add("+${summary.likedTracksAdded} lagu disukai")
+                            if (summary.playlistsImported > 0) add("${summary.playlistsImported} playlist baru")
+                            if (summary.playlistsMerged > 0) add("${summary.playlistsMerged} playlist digabung")
+                            if (summary.failedOperations > 0) add("${summary.failedOperations} gagal")
+                        }
+                        _events.trySend("Impor selesai: ${parts.joinToString(", ")}")
+                    },
+                    onFailure = { err ->
+                        _events.trySend(err.message ?: "File backup tidak valid")
+                    },
+                )
+            } finally {
+                _uiState.update { it.copy(isBackupBusy = false) }
+            }
         }
     }
 
