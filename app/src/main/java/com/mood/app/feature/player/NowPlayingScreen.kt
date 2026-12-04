@@ -3,12 +3,21 @@ package com.mood.app.feature.player
 import android.content.Context
 import android.content.Intent
 import androidx.compose.animation.AnimatedContent
+import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.animation.animateColorAsState
+import androidx.compose.animation.core.Animatable
+import androidx.compose.animation.core.Spring
+import androidx.compose.animation.core.spring
+import androidx.compose.animation.core.tween
 import androidx.compose.animation.fadeIn
 import androidx.compose.animation.fadeOut
 import androidx.compose.animation.togetherWith
+import androidx.compose.foundation.ExperimentalFoundationApi
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
+import androidx.compose.foundation.combinedClickable
+import androidx.compose.foundation.gestures.detectHorizontalDragGestures
+import androidx.compose.foundation.gestures.detectTapGestures
 import androidx.compose.foundation.interaction.MutableInteractionSource
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
@@ -22,6 +31,7 @@ import androidx.compose.foundation.layout.fillMaxHeight
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.offset
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
@@ -41,6 +51,8 @@ import androidx.compose.material.icons.rounded.Bedtime
 import androidx.compose.material.icons.rounded.Block
 import androidx.compose.material.icons.rounded.CheckCircle
 import androidx.compose.material.icons.rounded.Download
+import androidx.compose.material.icons.rounded.FastForward
+import androidx.compose.material.icons.rounded.FastRewind
 import androidx.compose.material.icons.rounded.Favorite
 import androidx.compose.material.icons.rounded.FavoriteBorder
 import androidx.compose.material.icons.rounded.KeyboardArrowDown
@@ -77,23 +89,31 @@ import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableFloatStateOf
+import androidx.compose.runtime.mutableLongStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
+import androidx.compose.runtime.rememberUpdatedState
 import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.draw.drawBehind
 import androidx.compose.ui.draw.shadow
+import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.graphics.toArgb
+import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.layout.ContentScale
+import androidx.compose.ui.layout.onSizeChanged
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.DpSize
+import androidx.compose.ui.unit.IntOffset
 import androidx.compose.ui.unit.dp
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import coil3.compose.SubcomposeAsyncImage
@@ -114,6 +134,7 @@ import com.mood.app.ui.theme.LocalMoodSemanticColors
 import com.mood.app.ui.theme.MoodColors
 import java.util.Locale
 import kotlin.math.abs
+import kotlin.math.roundToInt
 import kotlin.math.roundToLong
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
@@ -137,6 +158,7 @@ fun NowPlayingScreen(
     val paletteColors = rememberAnimatedArtworkPalette(
         artworkUrl = track?.artworkUrl,
         fallbackAccent = MaterialTheme.colorScheme.primary,
+        title = track?.title.orEmpty(),
     )
 
     var showLyrics by rememberSaveable { mutableStateOf(false) }
@@ -145,6 +167,7 @@ fun NowPlayingScreen(
     var showSleepTimerSheet by remember { mutableStateOf(false) }
     var showAudioEffectsSheet by remember { mutableStateOf(false) }
     var showShareSheet by remember { mutableStateOf(false) }
+    var selectedLyricQuote by remember { mutableStateOf<String?>(null) }
     val coroutineScope = rememberCoroutineScope()
 
     val backgroundBrush = remember(paletteColors.backgroundTint) {
@@ -158,6 +181,16 @@ fun NowPlayingScreen(
         modifier = modifier
             .fillMaxSize()
             .background(backgroundBrush)
+            .drawBehind {
+                drawRect(
+                    brush = smoothRadialGlowBrush(
+                        glowColor = paletteColors.glowTint,
+                        center = Offset(size.width * 0.5f, size.height * 0.24f),
+                        radius = maxOf(size.width, size.height) * 0.72f,
+                        maxAlpha = 0.44f,
+                    ),
+                )
+            }
             .padding(contentPadding),
     ) {
         if (track == null) {
@@ -207,13 +240,23 @@ fun NowPlayingScreen(
                         ) {
                             NowPlayingMediaSlot(
                                 showLyrics = showLyrics,
+                                trackId = track.id,
                                 artworkUrl = track.artworkUrl,
                                 title = track.title,
+                                positionMs = uiState.displayPositionMs,
+                                durationMs = uiState.durationMs,
                                 lyricsState = uiState.lyricsState,
                                 activeLyricIndex = uiState.activeLyricIndex,
                                 accentColor = paletteColors.accent,
                                 onSeekToLine = viewModel::onScrubCommit,
                                 onRetryLyrics = viewModel::retryLyrics,
+                                onSwipeNext = viewModel::skipNext,
+                                onSwipePrevious = viewModel::skipPrevious,
+                                onSeekByDelta = viewModel::seekByDelta,
+                                onShareLyricQuote = { quote ->
+                                    selectedLyricQuote = quote
+                                    showShareSheet = true
+                                },
                                 modifier = if (showLyrics) {
                                     Modifier
                                         .width(maxOf(artworkSize, 260.dp))
@@ -272,13 +315,23 @@ fun NowPlayingScreen(
                         Spacer(modifier = Modifier.height(8.dp))
                         NowPlayingMediaSlot(
                             showLyrics = showLyrics,
+                            trackId = track.id,
                             artworkUrl = track.artworkUrl,
                             title = track.title,
+                            positionMs = uiState.displayPositionMs,
+                            durationMs = uiState.durationMs,
                             lyricsState = uiState.lyricsState,
                             activeLyricIndex = uiState.activeLyricIndex,
                             accentColor = paletteColors.accent,
                             onSeekToLine = viewModel::onScrubCommit,
                             onRetryLyrics = viewModel::retryLyrics,
+                            onSwipeNext = viewModel::skipNext,
+                            onSwipePrevious = viewModel::skipPrevious,
+                            onSeekByDelta = viewModel::seekByDelta,
+                            onShareLyricQuote = { quote ->
+                                selectedLyricQuote = quote
+                                showShareSheet = true
+                            },
                             modifier = if (showLyrics) {
                                 Modifier
                                     .fillMaxWidth()
@@ -338,13 +391,23 @@ fun NowPlayingScreen(
                         ) {
                             NowPlayingMediaSlot(
                                 showLyrics = showLyrics,
+                                trackId = track.id,
                                 artworkUrl = track.artworkUrl,
                                 title = track.title,
+                                positionMs = uiState.displayPositionMs,
+                                durationMs = uiState.durationMs,
                                 lyricsState = uiState.lyricsState,
                                 activeLyricIndex = uiState.activeLyricIndex,
                                 accentColor = paletteColors.accent,
                                 onSeekToLine = viewModel::onScrubCommit,
                                 onRetryLyrics = viewModel::retryLyrics,
+                                onSwipeNext = viewModel::skipNext,
+                                onSwipePrevious = viewModel::skipPrevious,
+                                onSeekByDelta = viewModel::seekByDelta,
+                                onShareLyricQuote = { quote ->
+                                    selectedLyricQuote = quote
+                                    showShareSheet = true
+                                },
                                 modifier = if (showLyrics) {
                                     Modifier
                                         .widthIn(max = 440.dp)
@@ -451,7 +514,7 @@ fun NowPlayingScreen(
     }
 
     if (showShareSheet && track != null) {
-        val activeQuote = (uiState.lyricsState as? LyricsState.Available)?.let { available ->
+        val activeQuote = selectedLyricQuote ?: (uiState.lyricsState as? LyricsState.Available)?.let { available ->
             available.lyrics.syncedLines.getOrNull(uiState.activeLyricIndex)?.text
                 ?.takeIf { it.isNotBlank() }
         }
@@ -461,6 +524,7 @@ fun NowPlayingScreen(
             accentColor = paletteColors.accent,
             onShareVisualCard = {
                 showShareSheet = false
+                selectedLyricQuote = null
                 coroutineScope.launch {
                     val artwork = ShareCardSharer.loadArtworkBitmap(context, track.artworkUrl)
                     val logo = ShareCardSharer.loadBrandLogoBitmap(context)
@@ -481,9 +545,13 @@ fun NowPlayingScreen(
             },
             onShareTextLink = {
                 showShareSheet = false
+                selectedLyricQuote = null
                 shareTrackLink(context, track)
             },
-            onDismiss = { showShareSheet = false },
+            onDismiss = {
+                showShareSheet = false
+                selectedLyricQuote = null
+            },
         )
     }
 }
@@ -649,13 +717,20 @@ private fun shareTrackLink(context: Context, track: Track) {
 @Composable
 private fun NowPlayingMediaSlot(
     showLyrics: Boolean,
+    trackId: String,
     artworkUrl: String?,
     title: String,
+    positionMs: Long,
+    durationMs: Long,
     lyricsState: LyricsState,
     activeLyricIndex: Int,
     accentColor: Color,
     onSeekToLine: (Long) -> Unit,
     onRetryLyrics: () -> Unit,
+    onSwipeNext: () -> Unit,
+    onSwipePrevious: () -> Unit,
+    onSeekByDelta: (Long) -> Unit,
+    onShareLyricQuote: (String) -> Unit,
     modifier: Modifier = Modifier,
 ) {
     AnimatedContent(
@@ -671,18 +746,27 @@ private fun NowPlayingMediaSlot(
                 accentColor = accentColor,
                 onSeekToLine = onSeekToLine,
                 onRetryLyrics = onRetryLyrics,
+                onShareLyricQuote = onShareLyricQuote,
                 modifier = Modifier.fillMaxSize(),
             )
         } else {
             NowPlayingArtwork(
+                trackId = trackId,
                 artworkUrl = artworkUrl,
                 title = title,
+                positionMs = positionMs,
+                durationMs = durationMs,
+                accentColor = accentColor,
+                onSwipeNext = onSwipeNext,
+                onSwipePrevious = onSwipePrevious,
+                onSeekByDelta = onSeekByDelta,
                 modifier = Modifier.fillMaxSize(),
             )
         }
     }
 }
 
+@OptIn(ExperimentalFoundationApi::class)
 @Composable
 private fun NowPlayingLyricsPanel(
     lyricsState: LyricsState,
@@ -690,6 +774,7 @@ private fun NowPlayingLyricsPanel(
     accentColor: Color,
     onSeekToLine: (Long) -> Unit,
     onRetryLyrics: () -> Unit,
+    onShareLyricQuote: (String) -> Unit,
     modifier: Modifier = Modifier,
 ) {
     val shape = RoundedCornerShape(20.dp)
@@ -767,9 +852,17 @@ private fun NowPlayingLyricsPanel(
                         LazyColumn(
                             state = listState,
                             modifier = Modifier.fillMaxSize(),
-                            contentPadding = PaddingValues(horizontal = 18.dp, vertical = 40.dp),
+                            contentPadding = PaddingValues(horizontal = 18.dp, vertical = 20.dp),
                             verticalArrangement = Arrangement.spacedBy(10.dp),
                         ) {
+                            item(key = "lyrics-quote-hint") {
+                                Text(
+                                    text = "Ketuk untuk loncat · Tahan baris untuk bagikan kutipan",
+                                    style = MaterialTheme.typography.labelSmall,
+                                    color = MoodColors.TextSecondary.copy(alpha = 0.78f),
+                                    modifier = Modifier.padding(horizontal = 12.dp, vertical = 2.dp),
+                                )
+                            }
                             itemsIndexed(
                                 items = lyrics.syncedLines,
                                 key = { index, line -> "${lyrics.trackId}_${line.timestampMs}_$index" },
@@ -783,15 +876,24 @@ private fun NowPlayingLyricsPanel(
                                     },
                                     label = "lyricLineColor",
                                 )
-                                Box(
+                                Row(
                                     modifier = Modifier
                                         .fillMaxWidth()
                                         .clip(RoundedCornerShape(12.dp))
                                         .background(
                                             if (isActive) accentColor.copy(alpha = 0.14f) else Color.Transparent,
                                         )
-                                        .clickable { onSeekToLine(line.timestampMs) }
+                                        .combinedClickable(
+                                            onClick = { onSeekToLine(line.timestampMs) },
+                                            onLongClick = {
+                                                val quote = line.text.trim()
+                                                if (quote.isNotEmpty()) {
+                                                    onShareLyricQuote(quote)
+                                                }
+                                            },
+                                        )
                                         .padding(horizontal = 12.dp, vertical = 8.dp),
+                                    verticalAlignment = Alignment.CenterVertically,
                                 ) {
                                     Text(
                                         text = line.text.ifBlank { "♪" },
@@ -801,7 +903,21 @@ private fun NowPlayingLyricsPanel(
                                             MaterialTheme.typography.bodyLarge.copy(fontWeight = FontWeight.Medium)
                                         },
                                         color = textColor,
+                                        modifier = Modifier.weight(1f),
                                     )
+                                    if (isActive && line.text.isNotBlank()) {
+                                        IconButton(
+                                            onClick = { onShareLyricQuote(line.text.trim()) },
+                                            modifier = Modifier.size(30.dp),
+                                        ) {
+                                            Icon(
+                                                imageVector = Icons.Rounded.Share,
+                                                contentDescription = "Bagikan kutipan lirik",
+                                                tint = accentColor,
+                                                modifier = Modifier.size(16.dp),
+                                            )
+                                        }
+                                    }
                                 }
                             }
                         }
@@ -888,49 +1004,218 @@ private fun LyricsStatusMessage(
 
 @Composable
 private fun NowPlayingArtwork(
+    trackId: String,
     artworkUrl: String?,
     title: String,
+    positionMs: Long,
+    durationMs: Long,
+    accentColor: Color,
+    onSwipeNext: () -> Unit,
+    onSwipePrevious: () -> Unit,
+    onSeekByDelta: (Long) -> Unit,
     modifier: Modifier = Modifier,
 ) {
     val context = LocalContext.current
     val shape = RoundedCornerShape(20.dp)
-    Surface(
-        modifier = modifier.shadow(elevation = 16.dp, shape = shape),
-        shape = shape,
-        color = MoodColors.SurfaceVariant,
+    val coroutineScope = rememberCoroutineScope()
+    val dragOffsetX = remember { Animatable(0f) }
+    var containerWidthPx by remember { mutableFloatStateOf(0f) }
+    var seekFeedbackDirection by remember { mutableStateOf<SeekDirection?>(null) }
+    var seekFeedbackToken by remember { mutableLongStateOf(0L) }
+
+    val latestPositionMs by rememberUpdatedState(positionMs)
+    val latestDurationMs by rememberUpdatedState(durationMs)
+    val latestOnSwipeNext by rememberUpdatedState(onSwipeNext)
+    val latestOnSwipePrevious by rememberUpdatedState(onSwipePrevious)
+    val latestOnSeekByDelta by rememberUpdatedState(onSeekByDelta)
+
+    LaunchedEffect(trackId) {
+        dragOffsetX.snapTo(0f)
+    }
+
+    LaunchedEffect(seekFeedbackToken) {
+        if (seekFeedbackToken > 0L) {
+            delay(650L)
+            seekFeedbackDirection = null
+        }
+    }
+
+    val swipeThresholdPx = (containerWidthPx * 0.24f).coerceAtLeast(96f)
+
+    Box(
+        modifier = modifier.onSizeChanged { containerWidthPx = it.width.toFloat() },
+        contentAlignment = Alignment.Center,
     ) {
-        if (artworkUrl.isNullOrBlank()) {
-            NowPlayingArtworkPlaceholder()
-        } else {
-            SubcomposeAsyncImage(
-                model = ImageRequest.Builder(context)
-                    .data(artworkUrl)
-                    .crossfade(true)
-                    .build(),
-                contentDescription = "$title album artwork",
-                contentScale = ContentScale.Crop,
-                modifier = Modifier
-                    .fillMaxSize()
-                    .clip(shape),
-                loading = { NowPlayingArtworkPlaceholder() },
-                error = { NowPlayingArtworkPlaceholder() },
-            )
+        Surface(
+            modifier = Modifier
+                .fillMaxSize()
+                .offset { IntOffset(dragOffsetX.value.roundToInt(), 0) }
+                .graphicsLayer {
+                    rotationZ = (dragOffsetX.value / 46f).coerceIn(-5.5f, 5.5f)
+                }
+                .shadow(elevation = 16.dp, shape = shape)
+                .pointerInput(trackId) {
+                    detectHorizontalDragGestures(
+                        onHorizontalDrag = { change, dragAmount ->
+                            change.consume()
+                            val maxTravel = (containerWidthPx * 0.42f).coerceAtLeast(140f)
+                            coroutineScope.launch {
+                                dragOffsetX.snapTo(
+                                    (dragOffsetX.value + dragAmount).coerceIn(-maxTravel, maxTravel),
+                                )
+                            }
+                        },
+                        onDragCancel = {
+                            coroutineScope.launch {
+                                dragOffsetX.animateTo(
+                                    targetValue = 0f,
+                                    animationSpec = spring(stiffness = Spring.StiffnessMediumLow),
+                                )
+                            }
+                        },
+                        onDragEnd = {
+                            val action = PlayerGesturePolicy.evaluateArtworkSwipe(
+                                totalDragPx = dragOffsetX.value,
+                                thresholdPx = swipeThresholdPx,
+                            )
+                            when (action) {
+                                SwipeTrackAction.NEXT -> latestOnSwipeNext()
+                                SwipeTrackAction.PREVIOUS -> latestOnSwipePrevious()
+                                SwipeTrackAction.NONE -> Unit
+                            }
+                            coroutineScope.launch {
+                                dragOffsetX.animateTo(
+                                    targetValue = 0f,
+                                    animationSpec = spring(stiffness = Spring.StiffnessMediumLow),
+                                )
+                            }
+                        },
+                    )
+                }
+                .pointerInput(trackId) {
+                    detectTapGestures(
+                        onDoubleTap = { tapOffset ->
+                            val decision = PlayerGesturePolicy.evaluateDoubleTapSeek(
+                                tapX = tapOffset.x,
+                                containerWidthPx = containerWidthPx,
+                                currentPositionMs = latestPositionMs,
+                                durationMs = latestDurationMs,
+                            ) ?: return@detectTapGestures
+                            latestOnSeekByDelta(decision.deltaMs)
+                            seekFeedbackDirection = decision.direction
+                            seekFeedbackToken += 1L
+                        },
+                    )
+                },
+            shape = shape,
+            color = MoodColors.SurfaceVariant,
+        ) {
+            Box(modifier = Modifier.fillMaxSize()) {
+                if (artworkUrl.isNullOrBlank()) {
+                    NowPlayingArtworkPlaceholder(title = title)
+                } else {
+                    SubcomposeAsyncImage(
+                        model = ImageRequest.Builder(context)
+                            .data(artworkUrl)
+                            .crossfade(true)
+                            .build(),
+                        contentDescription = "$title album artwork",
+                        contentScale = ContentScale.Crop,
+                        modifier = Modifier
+                            .fillMaxSize()
+                            .clip(shape),
+                        loading = { NowPlayingArtworkPlaceholder(title = title) },
+                        error = { NowPlayingArtworkPlaceholder(title = title) },
+                    )
+                }
+
+                // Subtle swipe hint pill while dragging artwork past 35% of threshold.
+                val dragHintAlpha = (abs(dragOffsetX.value) / swipeThresholdPx).coerceIn(0f, 1f)
+                if (dragHintAlpha > 0.35f) {
+                    val isSwipingNext = dragOffsetX.value < 0f
+                    Surface(
+                        shape = CircleShape,
+                        color = MoodColors.Background.copy(alpha = 0.72f * dragHintAlpha),
+                        modifier = Modifier
+                            .align(if (isSwipingNext) Alignment.CenterEnd else Alignment.CenterStart)
+                            .padding(horizontal = 16.dp),
+                    ) {
+                        Icon(
+                            imageVector = if (isSwipingNext) Icons.Rounded.SkipNext else Icons.Rounded.SkipPrevious,
+                            contentDescription = if (isSwipingNext) "Lagu berikutnya" else "Lagu sebelumnya",
+                            tint = accentColor.copy(alpha = dragHintAlpha),
+                            modifier = Modifier
+                                .padding(10.dp)
+                                .size(24.dp),
+                        )
+                    }
+                }
+
+                // Double-tap seek feedback pill (-10s / +10s).
+                AnimatedVisibility(
+                    visible = seekFeedbackDirection != null,
+                    enter = fadeIn(tween(120)),
+                    exit = fadeOut(tween(240)),
+                    modifier = Modifier
+                        .align(
+                            if (seekFeedbackDirection == SeekDirection.BACKWARD) {
+                                Alignment.CenterStart
+                            } else {
+                                Alignment.CenterEnd
+                            },
+                        )
+                        .padding(horizontal = 20.dp),
+                ) {
+                    val isBackward = seekFeedbackDirection == SeekDirection.BACKWARD
+                    Surface(
+                        shape = RoundedCornerShape(999.dp),
+                        color = MoodColors.Background.copy(alpha = 0.78f),
+                    ) {
+                        Row(
+                            modifier = Modifier.padding(horizontal = 14.dp, vertical = 10.dp),
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.spacedBy(6.dp),
+                        ) {
+                            Icon(
+                                imageVector = if (isBackward) Icons.Rounded.FastRewind else Icons.Rounded.FastForward,
+                                contentDescription = null,
+                                tint = accentColor,
+                                modifier = Modifier.size(20.dp),
+                            )
+                            Text(
+                                text = if (isBackward) "-10s" else "+10s",
+                                style = MaterialTheme.typography.titleSmall.copy(fontWeight = FontWeight.Bold),
+                                color = MoodColors.TextPrimary,
+                            )
+                        }
+                    }
+                }
+            }
         }
     }
 }
 
 @Composable
-private fun NowPlayingArtworkPlaceholder() {
+private fun NowPlayingArtworkPlaceholder(title: String = "") {
+    val fallbackPalette = remember(title) {
+        deterministicTitlePalette(title = title)
+    }
+    val placeholderBrush = remember(fallbackPalette) {
+        smoothVerticalGradientBrush(
+            from = fallbackPalette.glowTint,
+            to = fallbackPalette.backgroundTint,
+        )
+    }
     Box(
         modifier = Modifier
             .fillMaxSize()
-            .background(MoodColors.SurfaceVariant),
+            .background(placeholderBrush),
         contentAlignment = Alignment.Center,
     ) {
         Icon(
             imageVector = Icons.Rounded.MusicNote,
             contentDescription = null,
-            tint = MoodColors.TextSecondary,
+            tint = fallbackPalette.accent.copy(alpha = 0.85f),
             modifier = Modifier.size(72.dp),
         )
     }

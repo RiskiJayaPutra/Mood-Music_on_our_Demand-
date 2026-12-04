@@ -59,8 +59,10 @@ data class PlayerUiState(
     val lyricsState: LyricsState = LyricsState.Unavailable,
     val activeLyricIndex: Int = -1,
     val audioSettings: UserSettings = UserSettings(),
+    val isMiniPlayerDismissed: Boolean = false,
 ) {
     val currentTrack: Track? get() = playbackState.currentTrack
+    val isMiniPlayerVisible: Boolean get() = currentTrack != null && !isMiniPlayerDismissed
     val queue: List<Track> get() = playbackState.queue
     val currentIndex: Int get() = playbackState.currentIndex
     val isPlaying: Boolean get() = playbackState.isPlaying
@@ -133,6 +135,7 @@ class PlayerViewModel @Inject constructor(
     )
 
     private val scrubberState = MutableStateFlow(ScrubberState())
+    private val miniPlayerDismissed = MutableStateFlow(false)
     private val lyricsRetryTrigger = MutableStateFlow(0)
     private var pendingSeekClearJob: Job? = null
 
@@ -172,13 +175,18 @@ class PlayerViewModel @Inject constructor(
             }
         }
 
+    private val settingsAndOverlayFlow: Flow<Pair<UserSettings, Boolean>> = combine(
+        settingsRepository?.settings ?: flowOf(UserSettings()),
+        miniPlayerDismissed,
+    ) { settings, dismissed -> settings to dismissed }
+
     val uiState: StateFlow<PlayerUiState> = combine(
         playerRepository.playbackState,
         userSnapshotFlow,
         scrubberState,
         lyricsFlow,
-        settingsRepository?.settings ?: flowOf(UserSettings()),
-    ) { playback, userSnapshot, scrubber, lyricsState, audioSettings ->
+        settingsAndOverlayFlow,
+    ) { playback, userSnapshot, scrubber, lyricsState, (audioSettings, isMiniDismissed) ->
         val trackId = playback.currentTrack?.id
         val hasActiveDownload = userSnapshot.downloadStates.values.any { state ->
             state is DownloadState.Queued || state is DownloadState.Downloading
@@ -203,6 +211,7 @@ class PlayerViewModel @Inject constructor(
             lyricsState = lyricsState,
             activeLyricIndex = activeLyricIndex,
             audioSettings = audioSettings,
+            isMiniPlayerDismissed = isMiniDismissed,
         )
     }.stateIn(
         scope = viewModelScope,
@@ -217,6 +226,17 @@ class PlayerViewModel @Inject constructor(
             .onEach {
                 pendingSeekClearJob?.cancel()
                 scrubberState.value = ScrubberState()
+                miniPlayerDismissed.value = false
+            }
+            .launchIn(viewModelScope)
+
+        playerRepository.playbackState
+            .map { it.isPlaying }
+            .distinctUntilChanged()
+            .onEach { playing ->
+                if (playing) {
+                    miniPlayerDismissed.value = false
+                }
             }
             .launchIn(viewModelScope)
 
@@ -249,7 +269,23 @@ class PlayerViewModel @Inject constructor(
     }
 
     fun togglePlayPause() {
+        miniPlayerDismissed.value = false
         playerRepository.togglePlayPause()
+    }
+
+    fun dismissMiniPlayer() {
+        if (uiState.value.isPlaying) {
+            playerRepository.togglePlayPause()
+        }
+        miniPlayerDismissed.value = true
+    }
+
+    fun seekByDelta(deltaMs: Long) {
+        val state = uiState.value
+        val duration = state.durationMs.coerceAtLeast(0L)
+        if (duration <= 0L) return
+        val target = (state.displayPositionMs + deltaMs).coerceIn(0L, duration)
+        onScrubCommit(target)
     }
 
     fun skipNext() {

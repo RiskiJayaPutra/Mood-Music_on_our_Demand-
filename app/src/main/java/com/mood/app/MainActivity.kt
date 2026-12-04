@@ -250,7 +250,7 @@ private fun AuthGate(
                 showBottomBar = !isNowPlaying,
                 miniPlayerContent = {
                     AnimatedVisibility(
-                        visible = playerUiState.currentTrack != null && !isNowPlaying,
+                        visible = playerUiState.isMiniPlayerVisible && !isNowPlaying,
                         enter = slideInVertically(initialOffsetY = { it }) + fadeIn(),
                         exit = slideOutVertically(targetOffsetY = { it }) + fadeOut(),
                     ) {
@@ -263,6 +263,7 @@ private fun AuthGate(
                             },
                             onTogglePlayPause = playerViewModel::togglePlayPause,
                             onSkipNext = playerViewModel::skipNext,
+                            onDismiss = playerViewModel::dismissMiniPlayer,
                         )
                     }
                 },
