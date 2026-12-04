@@ -4,21 +4,32 @@ import android.Manifest
 import android.content.ContentUris
 import android.content.Context
 import android.content.pm.PackageManager
+import android.database.ContentObserver
+import android.graphics.Bitmap
 import android.net.Uri
 import android.os.Build
+import android.os.Handler
+import android.os.Looper
 import android.provider.MediaStore
+import android.util.Size
 import androidx.core.content.ContextCompat
+import com.mood.app.di.ApplicationScope
 import com.mood.app.domain.diagnostics.AppDiagnosticLogger
 import com.mood.app.domain.diagnostics.DiagnosticSeverity
 import com.mood.app.domain.model.Track
 import com.mood.app.domain.repository.LocalAudioRepository
 import dagger.hilt.android.qualifiers.ApplicationContext
+import java.util.concurrent.atomic.AtomicBoolean
 import javax.inject.Inject
 import javax.inject.Singleton
+import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.Job
+import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
+import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 
 /**
@@ -97,15 +108,91 @@ object MediaStoreTrackMapper {
  * Always checks runtime permission dynamically before querying and guards against [SecurityException].
  */
 @Singleton
-class MediaStoreLocalAudioRepository @Inject constructor(
-    @param:ApplicationContext private val context: Context,
+class MediaStoreLocalAudioRepository private constructor(
+    private val context: Context,
     private val diagnosticLogger: AppDiagnosticLogger,
+    private val applicationScope: CoroutineScope?,
+    @Suppress("UNUSED_PARAMETER") internalMarker: Unit,
 ) : LocalAudioRepository {
+
+    @Inject
+    constructor(
+        @ApplicationContext context: Context,
+        diagnosticLogger: AppDiagnosticLogger,
+        @ApplicationScope applicationScope: CoroutineScope,
+    ) : this(
+        context = context,
+        diagnosticLogger = diagnosticLogger,
+        applicationScope = applicationScope,
+        internalMarker = Unit,
+    )
+
+    constructor(
+        context: Context,
+        diagnosticLogger: AppDiagnosticLogger,
+    ) : this(
+        context = context,
+        diagnosticLogger = diagnosticLogger,
+        applicationScope = null,
+        internalMarker = Unit,
+    )
 
     private val _localTracks = MutableStateFlow<List<Track>>(emptyList())
     override val localTracks: StateFlow<List<Track>> = _localTracks.asStateFlow()
 
-    override fun hasReadAudioPermission(): Boolean = LocalAudioPermissionHelper.hasPermission(context)
+    private val observerRegistered = AtomicBoolean(false)
+    private var observerRefreshJob: Job? = null
+
+    private val mediaStoreObserver: ContentObserver by lazy {
+        object : ContentObserver(Handler(Looper.getMainLooper())) {
+            override fun onChange(selfChange: Boolean) {
+                val scope = applicationScope ?: return
+                observerRefreshJob?.cancel()
+                observerRefreshJob = scope.launch {
+                    delay(OBSERVER_DEBOUNCE_MS)
+                    refreshLocalTracks()
+                }
+            }
+        }
+    }
+
+    override fun hasReadAudioPermission(): Boolean {
+        val granted = LocalAudioPermissionHelper.hasPermission(context)
+        if (!granted && _localTracks.value.isNotEmpty()) {
+            _localTracks.value = emptyList()
+        } else if (granted) {
+            ensureObserverRegistered()
+        }
+        return granted
+    }
+
+    private fun ensureObserverRegistered() {
+        if (applicationScope == null) return
+        if (!observerRegistered.compareAndSet(false, true)) return
+        runCatching {
+            context.contentResolver.registerContentObserver(
+                MediaStore.Audio.Media.EXTERNAL_CONTENT_URI,
+                true,
+                mediaStoreObserver,
+            )
+        }.onFailure {
+            observerRegistered.set(false)
+        }
+    }
+
+    /**
+     * Loads embedded album artwork using Android 10+ [android.content.ContentResolver.loadThumbnail]
+     * when available, returning `null` safely if the file has no cover or permission is absent.
+     */
+    suspend fun loadCoverThumbnail(contentUriString: String, sizePx: Int = 256): Bitmap? =
+        withContext(Dispatchers.IO) {
+            if (Build.VERSION.SDK_INT < Build.VERSION_CODES.Q) return@withContext null
+            if (!hasReadAudioPermission()) return@withContext null
+            val uri = runCatching { Uri.parse(contentUriString) }.getOrNull() ?: return@withContext null
+            runCatching {
+                context.contentResolver.loadThumbnail(uri, Size(sizePx, sizePx), null)
+            }.getOrNull()
+        }
 
     override suspend fun refreshLocalTracks(): Result<List<Track>> = withContext(Dispatchers.IO) {
         if (!hasReadAudioPermission()) {
@@ -176,7 +263,10 @@ class MediaStoreLocalAudioRepository @Inject constructor(
     }
 
     override suspend fun searchLocalTracks(query: String): List<Track> {
-        if (!hasReadAudioPermission()) return emptyList()
+        if (!hasReadAudioPermission()) {
+            _localTracks.value = emptyList()
+            return emptyList()
+        }
         val current = _localTracks.value.ifEmpty {
             refreshLocalTracks().getOrDefault(emptyList())
         }
@@ -186,5 +276,6 @@ class MediaStoreLocalAudioRepository @Inject constructor(
     private companion object {
         const val TAG = "LocalAudio"
         const val MIN_DURATION_MS = 5_000L
+        const val OBSERVER_DEBOUNCE_MS = 750L
     }
 }

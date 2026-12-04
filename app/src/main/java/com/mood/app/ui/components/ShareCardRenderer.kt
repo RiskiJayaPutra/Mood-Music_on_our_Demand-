@@ -18,6 +18,7 @@ import android.graphics.Typeface
 import android.text.Layout
 import android.text.StaticLayout
 import android.text.TextPaint
+import android.text.TextUtils
 import androidx.core.content.FileProvider
 import coil3.SingletonImageLoader
 import coil3.request.ImageRequest
@@ -158,7 +159,7 @@ object ShareCardRenderer {
             color = COLOR_TEXT_SECONDARY
             textSize = 32f
         }
-        y += drawWrappedText(canvas, "${insights.totalListeningMinutes} menit", heroValuePaint, contentLeft, y, contentWidth, 1)
+        y += drawWrappedText(canvas, insights.formattedMinutesText(), heroValuePaint, contentLeft, y, contentWidth, 1)
         val peakLabel = insights.peakBucket?.title?.let { " · Puncak: $it" }.orEmpty()
         y += 8f
         y += drawWrappedText(
@@ -362,6 +363,7 @@ object ShareCardRenderer {
             .setAlignment(Layout.Alignment.ALIGN_NORMAL)
             .setLineSpacing(0f, 1.15f)
             .setIncludePad(false)
+            .setEllipsize(TextUtils.TruncateAt.END)
             .setMaxLines(maxLines)
             .build()
         canvas.save()
@@ -419,15 +421,21 @@ object ShareCardSharer {
         filePrefix: String,
         shareText: String,
     ): Result<Unit> = runCatching {
-        val file = withContext(Dispatchers.IO) {
-            val dir = File(context.cacheDir, SHARED_CARDS_DIR).apply { mkdirs() }
-            cleanupOldCards(dir)
-            val safePrefix = filePrefix.replace(Regex("[^A-Za-z0-9_-]"), "_").take(24).ifBlank { "mood_card" }
-            val target = File(dir, "${safePrefix}_${System.currentTimeMillis()}.png")
-            FileOutputStream(target).use { out ->
-                bitmap.compress(Bitmap.CompressFormat.PNG, 95, out)
+        val file = try {
+            withContext(Dispatchers.IO) {
+                val dir = File(context.cacheDir, SHARED_CARDS_DIR).apply { mkdirs() }
+                cleanupOldCards(dir)
+                val safePrefix = filePrefix.replace(Regex("[^A-Za-z0-9_-]"), "_").take(24).ifBlank { "mood_card" }
+                val target = File(dir, "${safePrefix}_${System.currentTimeMillis()}.png")
+                FileOutputStream(target).use { out ->
+                    bitmap.compress(Bitmap.CompressFormat.PNG, 95, out)
+                }
+                target
             }
-            target
+        } finally {
+            if (!bitmap.isRecycled) {
+                bitmap.recycle()
+            }
         }
 
         val uri = FileProvider.getUriForFile(

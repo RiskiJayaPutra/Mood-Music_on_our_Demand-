@@ -516,6 +516,8 @@ fun NowPlayingScreen(
         )
     }
 
+    var isSharingCard by remember { mutableStateOf(false) }
+
     if (showShareSheet && track != null) {
         val activeQuote = selectedLyricQuote ?: (uiState.lyricsState as? LyricsState.Available)?.let { available ->
             available.lyrics.syncedLines.getOrNull(uiState.activeLyricIndex)?.text
@@ -527,24 +529,40 @@ fun NowPlayingScreen(
             activeLyricQuote = activeQuote,
             accentColor = paletteColors.accent,
             onShareVisualCard = {
+                if (isSharingCard) return@ShareTrackBottomSheet
                 showShareSheet = false
                 selectedLyricQuote = null
                 coroutineScope.launch {
-                    val artwork = ShareCardSharer.loadArtworkBitmap(context, track.artworkUrl)
-                    val logo = ShareCardSharer.loadBrandLogoBitmap(context)
-                    val cardBitmap = ShareCardRenderer.renderTrackCard(
-                        track = track,
-                        lyricQuote = activeQuote,
-                        accentColorArgb = paletteColors.accent.toArgb(),
-                        artworkBitmap = artwork,
-                        brandLogoBitmap = logo,
-                    )
-                    ShareCardSharer.shareBitmapCard(
-                        context = context,
-                        bitmap = cardBitmap,
-                        filePrefix = "track_${track.id}",
-                        shareText = TrackShareHelper.formatShareText(track),
-                    )
+                    isSharingCard = true
+                    try {
+                        val artwork = ShareCardSharer.loadArtworkBitmap(context, track.artworkUrl)
+                        val cardBitmap = kotlinx.coroutines.withContext(kotlinx.coroutines.Dispatchers.Default) {
+                            val logo = ShareCardSharer.loadBrandLogoBitmap(context)
+                            try {
+                                ShareCardRenderer.renderTrackCard(
+                                    track = track,
+                                    lyricQuote = activeQuote,
+                                    accentColorArgb = paletteColors.accent.toArgb(),
+                                    artworkBitmap = artwork,
+                                    brandLogoBitmap = logo,
+                                )
+                            } finally {
+                                if (logo != null && !logo.isRecycled) logo.recycle()
+                            }
+                        }
+                        ShareCardSharer.shareBitmapCard(
+                            context = context,
+                            bitmap = cardBitmap,
+                            filePrefix = "track_${track.id}",
+                            shareText = TrackShareHelper.formatShareText(track),
+                        ).onFailure {
+                            viewModel.reportMessage("Gagal membagikan kartu lagu")
+                        }
+                    } catch (_: Throwable) {
+                        viewModel.reportMessage("Gagal membuat kartu lagu")
+                    } finally {
+                        isSharingCard = false
+                    }
                 }
             },
             onShareTextLink = {

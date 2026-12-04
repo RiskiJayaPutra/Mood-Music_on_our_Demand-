@@ -243,6 +243,11 @@ class LibraryViewModel @Inject constructor(
         }
     }
 
+    private var createPlaylistJob: kotlinx.coroutines.Job? = null
+    private val inFlightPlaylistDeletes = mutableSetOf<String>()
+    private val inFlightLikeTrackIds = mutableSetOf<String>()
+    private val inFlightDownloadTrackIds = mutableSetOf<String>()
+
     fun createPlaylist(name: String, description: String = "") {
         val user = authRepository.currentUser.value ?: return
         val trimmedName = name.trim()
@@ -250,7 +255,8 @@ class LibraryViewModel @Inject constructor(
             _events.trySend("Playlist name cannot be empty.")
             return
         }
-        viewModelScope.launch {
+        if (createPlaylistJob?.isActive == true) return
+        createPlaylistJob = viewModelScope.launch {
             libraryRepository.createPlaylist(
                 userId = user.uid,
                 name = trimmedName,
@@ -264,11 +270,16 @@ class LibraryViewModel @Inject constructor(
 
     fun deletePlaylist(playlistId: String) {
         val user = authRepository.currentUser.value ?: return
+        if (!inFlightPlaylistDeletes.add(playlistId)) return
         viewModelScope.launch {
-            libraryRepository.deletePlaylist(user.uid, playlistId).fold(
-                onSuccess = { _events.trySend("Playlist deleted") },
-                onFailure = { _events.trySend(it.toReadableMessage()) },
-            )
+            try {
+                libraryRepository.deletePlaylist(user.uid, playlistId).fold(
+                    onSuccess = { _events.trySend("Playlist deleted") },
+                    onFailure = { _events.trySend(it.toReadableMessage()) },
+                )
+            } finally {
+                inFlightPlaylistDeletes.remove(playlistId)
+            }
         }
     }
 
@@ -301,26 +312,31 @@ class LibraryViewModel @Inject constructor(
 
     fun downloadOrRemove(track: Track) {
         val user = authRepository.currentUser.value ?: return
+        if (!inFlightDownloadTrackIds.add(track.id)) return
         val state = _uiState.value.downloadStates[track.id] ?: DownloadState.NotDownloaded
         viewModelScope.launch {
-            when (state) {
-                is DownloadState.Completed,
-                is DownloadState.Queued,
-                is DownloadState.Downloading,
-                -> {
-                    downloadRepository.removeDownload(user.uid, track.id).fold(
-                        onSuccess = { _events.trySend("Removed offline download") },
-                        onFailure = { _events.trySend(it.toReadableMessage()) },
-                    )
+            try {
+                when (state) {
+                    is DownloadState.Completed,
+                    is DownloadState.Queued,
+                    is DownloadState.Downloading,
+                    -> {
+                        downloadRepository.removeDownload(user.uid, track.id).fold(
+                            onSuccess = { _events.trySend("Removed offline download") },
+                            onFailure = { _events.trySend(it.toReadableMessage()) },
+                        )
+                    }
+                    is DownloadState.NotDownloaded,
+                    is DownloadState.Failed,
+                    -> {
+                        downloadTrackUseCase(track).fold(
+                            onSuccess = { _events.trySend("Downloading ${track.title}") },
+                            onFailure = { _events.trySend(it.toReadableMessage()) },
+                        )
+                    }
                 }
-                is DownloadState.NotDownloaded,
-                is DownloadState.Failed,
-                -> {
-                    downloadTrackUseCase(track).fold(
-                        onSuccess = { _events.trySend("Downloading ${track.title}") },
-                        onFailure = { _events.trySend(it.toReadableMessage()) },
-                    )
-                }
+            } finally {
+                inFlightDownloadTrackIds.remove(track.id)
             }
         }
     }
@@ -340,9 +356,14 @@ class LibraryViewModel @Inject constructor(
     }
 
     fun toggleLike(track: Track) {
+        if (!inFlightLikeTrackIds.add(track.id)) return
         viewModelScope.launch {
-            toggleLikeTrackUseCase(track).onFailure { error ->
-                _events.trySend(error.toReadableMessage())
+            try {
+                toggleLikeTrackUseCase(track).onFailure { error ->
+                    _events.trySend(error.toReadableMessage())
+                }
+            } finally {
+                inFlightLikeTrackIds.remove(track.id)
             }
         }
     }

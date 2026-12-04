@@ -131,6 +131,7 @@ fun MoodNavHost(
                 onOpenArtistSearch = {
                     navController.navigateToArtistSearch()
                 },
+                onShowMessage = showSnackbar,
             )
         }
 

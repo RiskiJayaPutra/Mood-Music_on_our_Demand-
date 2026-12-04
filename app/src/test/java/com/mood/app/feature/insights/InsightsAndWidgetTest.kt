@@ -111,6 +111,7 @@ class InsightsAndWidgetTest {
             playerRepository = playerRepository,
             insightsCalculator = ListeningInsightsCalculator(ZoneId.of("UTC")),
             searchNavigationCoordinator = searchCoordinator,
+            computeDispatcher = UnconfinedTestDispatcher(testScheduler),
         )
         advanceUntilIdle()
 

@@ -141,6 +141,9 @@ class PlayerViewModel @Inject constructor(
 
     private val _events = Channel<String>(Channel.BUFFERED)
     val events: Flow<String> = _events.receiveAsFlow()
+    private var radioJob: Job? = null
+    private val inFlightLikeTrackIds = mutableSetOf<String>()
+    private val inFlightDownloadTrackIds = mutableSetOf<String>()
 
     private val userSnapshotFlow: Flow<UserLibrarySnapshot> = authRepository.currentUser
         .flatMapLatest { user ->
@@ -215,7 +218,7 @@ class PlayerViewModel @Inject constructor(
         )
     }.stateIn(
         scope = viewModelScope,
-        started = SharingStarted.Eagerly,
+        started = SharingStarted.WhileSubscribed(5_000L),
         initialValue = PlayerUiState(),
     )
 
@@ -361,9 +364,14 @@ class PlayerViewModel @Inject constructor(
 
     fun onToggleLike() {
         val track = uiState.value.currentTrack ?: return
+        if (!inFlightLikeTrackIds.add(track.id)) return
         viewModelScope.launch {
-            toggleLikeTrackUseCase(track).onFailure { error ->
-                _events.trySend(error.toReadableMessage())
+            try {
+                toggleLikeTrackUseCase(track).onFailure { error ->
+                    _events.trySend(error.toReadableMessage())
+                }
+            } finally {
+                inFlightLikeTrackIds.remove(track.id)
             }
         }
     }
@@ -375,26 +383,31 @@ class PlayerViewModel @Inject constructor(
             _events.trySend("Please sign in to manage downloads.")
             return
         }
+        if (!inFlightDownloadTrackIds.add(track.id)) return
         val state = uiState.value.downloadState
         viewModelScope.launch {
-            when (state) {
-                is DownloadState.Completed,
-                is DownloadState.Queued,
-                is DownloadState.Downloading,
-                -> {
-                    downloadRepository.removeDownload(user.uid, track.id).fold(
-                        onSuccess = { _events.trySend("Removed offline download") },
-                        onFailure = { _events.trySend(it.toReadableMessage()) },
-                    )
+            try {
+                when (state) {
+                    is DownloadState.Completed,
+                    is DownloadState.Queued,
+                    is DownloadState.Downloading,
+                    -> {
+                        downloadRepository.removeDownload(user.uid, track.id).fold(
+                            onSuccess = { _events.trySend("Removed offline download") },
+                            onFailure = { _events.trySend(it.toReadableMessage()) },
+                        )
+                    }
+                    is DownloadState.NotDownloaded,
+                    is DownloadState.Failed,
+                    -> {
+                        downloadTrackUseCase(track).fold(
+                            onSuccess = { _events.trySend("Downloading ${track.title}") },
+                            onFailure = { _events.trySend(it.toReadableMessage()) },
+                        )
+                    }
                 }
-                is DownloadState.NotDownloaded,
-                is DownloadState.Failed,
-                -> {
-                    downloadTrackUseCase(track).fold(
-                        onSuccess = { _events.trySend("Downloading ${track.title}") },
-                        onFailure = { _events.trySend(it.toReadableMessage()) },
-                    )
-                }
+            } finally {
+                inFlightDownloadTrackIds.remove(track.id)
             }
         }
     }
@@ -473,7 +486,8 @@ class PlayerViewModel @Inject constructor(
     fun startRadioFromCurrentTrack() {
         val track = uiState.value.currentTrack ?: return
         val useCase = startTrackRadioUseCase ?: return
-        viewModelScope.launch {
+        radioJob?.cancel()
+        radioJob = viewModelScope.launch {
             _events.trySend("Menyiapkan MOOD Radio dari \"${track.title}\"...")
             useCase(track).fold(
                 onSuccess = { totalCount ->
@@ -484,6 +498,10 @@ class PlayerViewModel @Inject constructor(
                 },
             )
         }
+    }
+
+    fun reportMessage(message: String) {
+        _events.trySend(message)
     }
 
     fun openArtistSearch(artistName: String): Boolean {

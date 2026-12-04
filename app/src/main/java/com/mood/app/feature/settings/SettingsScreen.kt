@@ -63,6 +63,7 @@ import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.hilt.navigation.compose.hiltViewModel
+import androidx.lifecycle.compose.LifecycleResumeEffect
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import com.mood.app.domain.model.AudioQualityPreference
 import com.mood.app.domain.model.UserSettings
@@ -119,6 +120,11 @@ fun SettingsScreen(
                 }
             }
         }
+    }
+
+    LifecycleResumeEffect(viewModel) {
+        viewModel.refreshStorageUsage()
+        onPauseOrDispose {}
     }
 
     LaunchedEffect(viewModel) {

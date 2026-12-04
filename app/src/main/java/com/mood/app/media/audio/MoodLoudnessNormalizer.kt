@@ -66,11 +66,14 @@ class MoodLoudnessNormalizer(
 
         val targetGainMb = computeTargetGainMb(loudnessDb)
         if (enhancer != null && attachedSessionId == audioSessionId) {
-            runCatching {
+            val updated = runCatching {
                 enhancer?.setTargetGain(targetGainMb)
                 enhancer?.setEnabled(true)
             }
-            return
+            if (updated.isSuccess) return
+            // Existing effect handle died on this session: release and recreate below.
+            releasePriorSafely()
+            attachedSessionId = AUDIO_SESSION_ID_UNSET
         }
 
         releasePriorSafely()
@@ -108,7 +111,7 @@ class MoodLoudnessNormalizer(
 
     companion object {
         const val AUDIO_SESSION_ID_UNSET: Int = C.AUDIO_SESSION_ID_UNSET
-        const val DEFAULT_COMPRESSOR_TARGET_MB: Int = 250
+        const val DEFAULT_COMPRESSOR_TARGET_MB: Int = 0
         private const val MIN_METADATA_MB = -2000
         private const val MAX_METADATA_MB = 2000
 

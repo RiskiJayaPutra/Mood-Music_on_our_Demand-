@@ -27,6 +27,9 @@ import io.mockk.mockk
 import io.mockk.verify
 import kotlinx.coroutines.ExperimentalCoroutinesApi
 import kotlinx.coroutines.flow.MutableStateFlow
+import kotlinx.coroutines.launch
+import kotlinx.coroutines.test.TestScope
+import kotlinx.coroutines.test.UnconfinedTestDispatcher
 import kotlinx.coroutines.test.advanceTimeBy
 import kotlinx.coroutines.test.advanceUntilIdle
 import kotlinx.coroutines.test.runCurrent
@@ -327,7 +330,7 @@ class PlayerViewModelTest {
         assertFalse(viewModel.openArtistSearch("Unknown Artist"))
     }
 
-    private fun createViewModel() = PlayerViewModel(
+    private fun TestScope.createViewModel() = PlayerViewModel(
         playerRepository = playerRepository,
         authRepository = authRepository,
         libraryRepository = libraryRepository,
@@ -336,7 +339,11 @@ class PlayerViewModelTest {
         downloadTrackUseCase = downloadTrackUseCase,
         lyricsRepository = lyricsRepository,
         searchNavigationCoordinator = searchNavigationCoordinator,
-    )
+    ).also { vm ->
+        backgroundScope.launch(UnconfinedTestDispatcher(testScheduler)) {
+            vm.uiState.collect {}
+        }
+    }
 
     private fun sampleTrack(
         id: String,

@@ -67,12 +67,12 @@ class PlaybackAudioEngineTest {
 
     @Test
     fun loudnessNormalizer_rejectsOutOfWindowMetadataInsteadOfClamping() {
-        assertEquals(250, MoodLoudnessNormalizer.computeTargetGainMb(null))
+        assertEquals(0, MoodLoudnessNormalizer.computeTargetGainMb(null))
         assertEquals(650, MoodLoudnessNormalizer.computeTargetGainMb(-6.5f))
         assertEquals(-400, MoodLoudnessNormalizer.computeTargetGainMb(4.0f))
         assertEquals(0, MoodLoudnessNormalizer.computeTargetGainMb(-25.0f))
         assertEquals(0, MoodLoudnessNormalizer.computeTargetGainMb(25.0f))
-        assertEquals(250, MoodLoudnessNormalizer.computeTargetGainMb(Float.NaN))
+        assertEquals(0, MoodLoudnessNormalizer.computeTargetGainMb(Float.NaN))
     }
 
     @Test

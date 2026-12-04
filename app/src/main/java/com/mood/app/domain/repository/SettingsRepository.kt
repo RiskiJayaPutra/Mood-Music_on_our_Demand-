@@ -43,4 +43,6 @@ interface SettingsRepository {
     suspend fun getStorageUsage(): StorageUsageSummary
 
     suspend fun clearStreamCache(): StorageUsageSummary
+
+    suspend fun clearStreamCache(excludeTrackId: String?): StorageUsageSummary = clearStreamCache()
 }

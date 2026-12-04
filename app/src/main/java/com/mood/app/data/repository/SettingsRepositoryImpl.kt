@@ -124,11 +124,14 @@ class SettingsRepositoryImpl @Inject constructor(
         )
     }
 
-    override suspend fun clearStreamCache(): StorageUsageSummary = withContext(Dispatchers.IO) {
-        mediaCacheProvider.clearStreamCache()
-        StorageUsageSummary(
-            streamCacheBytes = mediaCacheProvider.streamCacheSizeBytes(),
-            offlineDownloadsBytes = mediaCacheProvider.offlineDownloadsSizeBytes(),
-        )
-    }
+    override suspend fun clearStreamCache(): StorageUsageSummary = clearStreamCache(excludeTrackId = null)
+
+    override suspend fun clearStreamCache(excludeTrackId: String?): StorageUsageSummary =
+        withContext(Dispatchers.IO) {
+            mediaCacheProvider.clearStreamCache(excludeTrackId = excludeTrackId)
+            StorageUsageSummary(
+                streamCacheBytes = mediaCacheProvider.streamCacheSizeBytes(),
+                offlineDownloadsBytes = mediaCacheProvider.offlineDownloadsSizeBytes(),
+            )
+        }
 }
