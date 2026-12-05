@@ -6,9 +6,12 @@ import java.util.Locale
 import javax.inject.Inject
 import javax.inject.Singleton
 import kotlin.math.abs
+import kotlin.math.exp
+import kotlin.random.Random
 
 /**
- * Snapshot of the active user's local taste & feedback signals passed into [SpotifyStyleTrackRecommender].
+ * Snapshot of the active user's local taste, timing, & exploration controls passed into
+ * [SpotifyStyleTrackRecommender].
  */
 data class RecommendationContext(
     val seedTrack: Track,
@@ -19,9 +22,13 @@ data class RecommendationContext(
     val limit: Int = DEFAULT_RECOMMEND_LIMIT,
     val additionalSeeds: List<Track> = emptyList(),
     val excludedTracks: List<Track> = emptyList(),
+    val nowMs: Long = System.currentTimeMillis(),
+    val diversityTemperature: Double = 0.0,
+    val diversitySeed: Long? = null,
 ) {
     companion object {
         const val DEFAULT_RECOMMEND_LIMIT = 5
+        const val DEFAULT_LIVE_TEMPERATURE = 0.72
     }
 }
 
@@ -34,12 +41,13 @@ data class PlaybackOutcomeEvaluation(
 )
 
 /**
- * Spotify-inspired hybrid on-device track recommender combining:
- * 1. Candidate co-occurrence ordering (crowdsourced related items from YouTube Music),
- * 2. Sequential session context (recent tracks, shared artist/style tokens, duration cohesion),
- * 3. Long-term taste profile (user Likes and Room playback history),
- * 4. Multi-armed bandit / RL real-time feedback (>= 30s positive reward vs < 30s early-skip penalty),
- * 5. Explore vs. exploit balance with artist spacing & duplicate-upload filtering.
+ * Context-first hybrid on-device track recommender (`v3.5.0`) combining:
+ * 1. Crowdsourced co-occurrence ordering (YouTube Music related items),
+ * 2. Deep track context continuity (Mood/Vibe, Release Era e.g. Covid 2020-2021, Language, Style),
+ * 3. Cross-session 6h/24h cooldown & heavy-rotation fatigue penalty (prevents echo chamber),
+ * 4. Capped long-term taste tie-breaker (Likes/History capped at <= 1.6 so they never hijack vibe),
+ * 5. Multi-armed bandit / RL real-time feedback (>= 30s reward, < 30s skip penalty, & 2-skip Pivot),
+ * 6. Controlled temperature softmax sampling + strict artist spacing.
  */
 @Singleton
 class SpotifyStyleTrackRecommender @Inject constructor() {
@@ -51,6 +59,8 @@ class SpotifyStyleTrackRecommender @Inject constructor() {
     private val positiveTokenScores = mutableMapOf<String, Double>()
     private val earlySkippedTrackIds = mutableSetOf<String>()
     private val earlySkippedArtistCounts = mutableMapOf<String, Int>()
+    private val recentSkipPivotTokens = mutableSetOf<String>()
+    private var consecutiveEarlySkips: Int = 0
     private var positivePlayCounter: Int = 0
 
     /**
@@ -68,9 +78,10 @@ class SpotifyStyleTrackRecommender @Inject constructor() {
     }
 
     /**
-     * Evaluates listening engagement when leaving or staying on a track (Spotify's 30s rule):
-     * - Listening >= 30s (or >= 60% of a short track) reinforces the artist and vibe tokens.
-     * - Manual early skip (< 30s and < 50% of a track > 40s) penalizes the track and artist.
+     * Evaluates listening engagement when leaving or staying on a track (30s rule):
+     * - Listening >= 30s (or >= 60% of a short track) reinforces vibe & resets skip-pivot.
+     * - Manual early skip (< 30s and < 50% of a track > 40s) penalizes the track/artist and
+     *   increments [consecutiveEarlySkips] to trigger Skip-Pivot diversification after 2 skips.
      */
     fun recordPlaybackOutcome(
         track: Track,
@@ -92,13 +103,15 @@ class SpotifyStyleTrackRecommender @Inject constructor() {
 
             if (reachedPositiveThreshold) {
                 positivePlayCounter += 1
+                consecutiveEarlySkips = 0
+                recentSkipPivotTokens.clear()
                 if (artistKey.isNotEmpty()) {
                     positiveArtistScores[artistKey] =
-                        ((positiveArtistScores[artistKey] ?: 0.0) + 1.0).coerceAtMost(MAX_POSITIVE_ARTIST_WEIGHT)
+                        ((positiveArtistScores[artistKey] ?: 0.0) + 0.85).coerceAtMost(MAX_POSITIVE_ARTIST_WEIGHT)
                 }
                 extractStyleTokens(track).forEach { token ->
                     positiveTokenScores[token] =
-                        ((positiveTokenScores[token] ?: 0.0) + 0.5).coerceAtMost(MAX_POSITIVE_TOKEN_WEIGHT)
+                        ((positiveTokenScores[token] ?: 0.0) + 0.4).coerceAtMost(MAX_POSITIVE_TOKEN_WEIGHT)
                 }
                 earlySkippedArtistCounts[artistKey]?.let { count ->
                     if (count <= 1) {
@@ -109,11 +122,18 @@ class SpotifyStyleTrackRecommender @Inject constructor() {
                 }
             } else if (isEarlySkip) {
                 earlySkippedTrackIds += track.id
+                consecutiveEarlySkips += 1
+                recentSkipPivotTokens += extractStyleTokens(track)
+                if (recentSkipPivotTokens.size > 24) {
+                    val trimmed = recentSkipPivotTokens.toList().takeLast(16)
+                    recentSkipPivotTokens.clear()
+                    recentSkipPivotTokens.addAll(trimmed)
+                }
                 if (artistKey.isNotEmpty()) {
                     earlySkippedArtistCounts[artistKey] =
                         ((earlySkippedArtistCounts[artistKey] ?: 0) + 1).coerceAtMost(MAX_SKIP_COUNT)
                     positiveArtistScores[artistKey]?.let { current ->
-                        val decayed = current - 0.8
+                        val decayed = current - 0.85
                         if (decayed <= 0.0) positiveArtistScores.remove(artistKey)
                         else positiveArtistScores[artistKey] = decayed
                     }
@@ -136,12 +156,15 @@ class SpotifyStyleTrackRecommender @Inject constructor() {
             positiveTokenScores.clear()
             earlySkippedTrackIds.clear()
             earlySkippedArtistCounts.clear()
+            recentSkipPivotTokens.clear()
+            consecutiveEarlySkips = 0
             positivePlayCounter = 0
         }
     }
 
     /**
-     * Filters, scores, and diversity-spaces [candidates] for the next tracks after [RecommendationContext.seedTrack].
+     * Filters, context-scores, samples with optional temperature diversity, and artist-spaces
+     * [candidates] for the next tracks after [RecommendationContext.seedTrack].
      */
     fun recommendNext(
         context: RecommendationContext,
@@ -156,21 +179,27 @@ class SpotifyStyleTrackRecommender @Inject constructor() {
                 positiveTokens = positiveTokenScores.toMap(),
                 skippedIds = earlySkippedTrackIds.toSet(),
                 skippedArtists = earlySkippedArtistCounts.toMap(),
+                skipPivotTokens = recentSkipPivotTokens.toSet(),
+                consecutiveSkips = consecutiveEarlySkips,
                 playCount = positivePlayCounter,
             )
         }
 
+        val affinityByTrackId = HashMap<String, TrackAffinity>(context.persistedAffinities.size)
         val persistedPositiveArtists = mutableMapOf<String, Int>()
         val persistedSkippedArtists = mutableMapOf<String, Int>()
         val persistedDislikedTrackIds = mutableSetOf<String>()
+        val hardCooldownTrackIds = mutableSetOf<String>()
+
         context.persistedAffinities.forEach { affinity ->
+            affinityByTrackId[affinity.track.id] = affinity
             val artistKey = normalizeArtist(affinity.track.artistName)
             val netPositive = (affinity.positivePlayCount - affinity.earlySkipCount).coerceAtLeast(0)
             val netSkips = (affinity.earlySkipCount - affinity.positivePlayCount).coerceAtLeast(0)
             if (artistKey.isNotEmpty()) {
                 if (netPositive > 0) {
                     persistedPositiveArtists[artistKey] =
-                        ((persistedPositiveArtists[artistKey] ?: 0) + netPositive).coerceAtMost(6)
+                        ((persistedPositiveArtists[artistKey] ?: 0) + netPositive).coerceAtMost(4)
                 }
                 if (netSkips > 0) {
                     persistedSkippedArtists[artistKey] =
@@ -180,10 +209,17 @@ class SpotifyStyleTrackRecommender @Inject constructor() {
             if (affinity.earlySkipCount > affinity.positivePlayCount * 2) {
                 persistedDislikedTrackIds += affinity.track.id
             }
+            val ageMs = context.nowMs - affinity.lastPlayedAt
+            if (affinity.lastPlayedAt > 0L && ageMs in 0L until COOLDOWN_HARD_MS) {
+                hardCooldownTrackIds += affinity.track.id
+            }
         }
 
         val allSeeds = listOf(context.seedTrack) + context.additionalSeeds
-        val excludedIds = buildSet {
+        val seedContexts = allSeeds.map { TrackContextExtractor.extract(it) }
+        val primarySeedContext = seedContexts.first()
+
+        val hardExcludedIds = buildSet {
             allSeeds.forEach { add(it.id) }
             context.queueTracks.forEach { add(it.id) }
             context.excludedTracks.forEach { add(it.id) }
@@ -199,6 +235,7 @@ class SpotifyStyleTrackRecommender @Inject constructor() {
         }
 
         val likedIds = context.likedTracks.map { it.id }.toSet()
+        val historyTrackIds = context.historyTracks.take(HISTORY_LOOKBACK_LIMIT).map { it.id }.toSet()
         val likedArtistCounts = context.likedTracks
             .map { normalizeArtist(it.artistName) }
             .filter { it.isNotEmpty() }
@@ -212,102 +249,192 @@ class SpotifyStyleTrackRecommender @Inject constructor() {
             .eachCount()
 
         val seedArtist = normalizeArtist(context.seedTrack.artistName)
-        val recentArtistTail = (context.queueTracks.takeLast(3) + stateSnapshot.recentTracks.takeLast(3))
+        val recentArtistTail = (context.queueTracks.takeLast(4) + stateSnapshot.recentTracks.takeLast(4))
             .map { normalizeArtist(it.artistName) }
             .filter { it.isNotEmpty() }
             .groupingBy { it }
             .eachCount()
 
-        val seedTokenSets = allSeeds.map { extractStyleTokens(it) }
         val allowLongMixes = allSeeds.any { it.durationSec > MAX_STANDARD_SONG_SEC }
-        val exploreRound = stateSnapshot.playCount > 0 && stateSnapshot.playCount % EXPLORE_CADENCE == 0
+        val isSkipPivotActive = stateSnapshot.consecutiveSkips >= SKIP_PIVOT_THRESHOLD
+        val exploreRound = isSkipPivotActive ||
+            (stateSnapshot.playCount > 0 && stateSnapshot.playCount % EXPLORE_CADENCE == 0)
 
-        val scored = mutableListOf<Pair<Track, Double>>()
-        val seenSignatures = HashSet<String>(excludedNormalizedTitles)
-        val totalCandidates = candidates.size.coerceAtLeast(1)
+        fun scorePool(enforceHardCooldown: Boolean): List<Pair<Track, Double>> {
+            val scored = mutableListOf<Pair<Track, Double>>()
+            val seenSignatures = HashSet<String>(excludedNormalizedTitles)
+            val totalCandidates = candidates.size.coerceAtLeast(1)
 
-        candidates.forEachIndexed { index, candidate ->
-            if (candidate.id in excludedIds) return@forEachIndexed
-            val sig = normalizeSongSignature(candidate)
-            if (sig.isNotEmpty() && !seenSignatures.add(sig)) return@forEachIndexed
+            candidates.forEachIndexed { index, candidate ->
+                if (candidate.id in hardExcludedIds) return@forEachIndexed
+                if (enforceHardCooldown && candidate.id in hardCooldownTrackIds) return@forEachIndexed
 
-            val duration = candidate.durationSec
-            if (duration in 1 until MIN_TRACK_DURATION_SEC) return@forEachIndexed
-            if (!allowLongMixes && duration > MAX_STANDARD_SONG_SEC) return@forEachIndexed
+                val sig = normalizeSongSignature(candidate)
+                if (sig.isNotEmpty() && !seenSignatures.add(sig)) return@forEachIndexed
 
-            val artistKey = normalizeArtist(candidate.artistName)
-            val candidateTokens = extractStyleTokens(candidate)
+                val duration = candidate.durationSec
+                if (duration in 1 until MIN_TRACK_DURATION_SEC) return@forEachIndexed
+                if (!allowLongMixes && duration > MAX_STANDARD_SONG_SEC) return@forEachIndexed
 
-            // 1. Crowdsourced co-occurrence / related order score (0.0 .. 2.2)
-            val coOccurrenceScore = 2.2 * (1.0 - (index.toDouble() / totalCandidates.coerceAtLeast(10)))
+                val artistKey = normalizeArtist(candidate.artistName)
+                val candContext = TrackContextExtractor.extract(candidate)
 
-            // 2. Sequential session & content continuity across ALL active seeds (0.0 .. 2.2)
-            val bestSeedOverlap = if (candidateTokens.isNotEmpty()) {
-                seedTokenSets.maxOfOrNull { tokens ->
-                    if (tokens.isEmpty()) 0 else tokens.intersect(candidateTokens).size
-                } ?: 0
-            } else {
-                0
+                // 1. Crowdsourced co-occurrence / related order score (0.0 .. 2.2)
+                val coOccurrenceScore = 2.2 * (1.0 - (index.toDouble() / totalCandidates.coerceAtLeast(12)))
+
+                // 2. Context-First continuity: Mood/Vibe, Release Era, Language, Style (-4.7 .. +5.45)
+                val vibeScore = seedContexts.maxOf { seedCtx ->
+                    TrackContextExtractor.vibeAffinityScore(seedCtx, candContext)
+                }
+                val eraScore = seedContexts.maxOf { seedCtx ->
+                    TrackContextExtractor.eraAffinityScore(seedCtx.era, candContext.era)
+                }
+                val languageScore = TrackContextExtractor.languageAffinityScore(
+                    seed = primarySeedContext.language,
+                    candidate = candContext.language,
+                )
+                val styleScore = TrackContextExtractor.styleAffinityScore(
+                    seed = primarySeedContext.styleFlag,
+                    candidate = candContext.styleFlag,
+                )
+
+                val bestSeedTokenOverlap = if (candContext.tokens.isNotEmpty()) {
+                    seedContexts.maxOfOrNull { seedCtx ->
+                        if (seedCtx.tokens.isEmpty()) 0 else seedCtx.tokens.intersect(candContext.tokens).size
+                    } ?: 0
+                } else {
+                    0
+                }
+                val seedTokenOverlap = bestSeedTokenOverlap.coerceAtMost(3) * 0.35
+                val durationCohesion = if (duration > 0) {
+                    allSeeds
+                        .filter { it.durationSec > 0 }
+                        .maxOfOrNull { seed ->
+                            val diffRatio = abs(duration - seed.durationSec).toDouble() /
+                                seed.durationSec.coerceAtLeast(1)
+                            (1.0 - diffRatio.coerceIn(0.0, 1.0)) * 0.45
+                        }
+                        ?: 0.2
+                } else {
+                    0.2
+                }
+                val sessionTokenBonus = candContext.tokens.sumOf { token ->
+                    stateSnapshot.positiveTokens[token] ?: 0.0
+                }.coerceAtMost(0.8)
+
+                // 3. Cross-session Cooldown, Heavy-Rotation Fatigue & Fresh Discovery Bonus
+                val affinity = affinityByTrackId[candidate.id]
+                val playCount = affinity?.positivePlayCount ?: 0
+                val ageMs = if (affinity != null && affinity.lastPlayedAt > 0L) {
+                    (context.nowMs - affinity.lastPlayedAt).coerceAtLeast(0L)
+                } else {
+                    Long.MAX_VALUE
+                }
+                val cooldownPenalty = when {
+                    ageMs < COOLDOWN_HARD_MS -> 5.0
+                    ageMs < COOLDOWN_SOFT_MS -> 2.2
+                    else -> 0.0
+                }
+                val heavyRotationFatigue = if (playCount >= FATIGUE_PLAY_THRESHOLD) {
+                    ((playCount - (FATIGUE_PLAY_THRESHOLD - 1)) * 0.55).coerceAtMost(MAX_FATIGUE_PENALTY)
+                } else {
+                    0.0
+                }
+                val isNeverPlayed = playCount == 0 && candidate.id !in historyTrackIds
+                val isContextCompatible = vibeScore >= 0.0 && eraScore >= 0.0 && styleScore >= 0.0
+                val freshDiscoveryBonus = if (isNeverPlayed && isContextCompatible) {
+                    if (exploreRound) 1.65 else 1.25
+                } else {
+                    0.0
+                }
+
+                // 4. Personal Taste Soft-Nudge (STRICTLY CAPPED <= 1.6 so Likes/History never hijack vibe!)
+                val likedTrackBonus = if (candidate.id in likedIds && heavyRotationFatigue == 0.0 && cooldownPenalty == 0.0) {
+                    0.35
+                } else {
+                    0.0
+                }
+                val likedArtistBonus = ((likedArtistCounts[artistKey] ?: 0) * 0.85).coerceAtMost(1.15)
+                val historyArtistBonus = ((historyArtistCounts[artistKey] ?: 0) * 0.6).coerceAtMost(0.9)
+                val persistedArtistBonus = ((persistedPositiveArtists[artistKey] ?: 0) * 0.25).coerceAtMost(0.6)
+                val personalTasteScore = (likedTrackBonus + likedArtistBonus + historyArtistBonus + persistedArtistBonus)
+                    .coerceAtMost(MAX_PERSONAL_TASTE_BONUS)
+
+                // 5. Real-time Bandit feedback + Skip-Pivot
+                val sessionPositiveArtistBonus = (stateSnapshot.positiveArtists[artistKey] ?: 0.0) * 0.65
+                val combinedSkips = maxOf(
+                    stateSnapshot.skippedArtists[artistKey] ?: 0,
+                    persistedSkippedArtists[artistKey] ?: 0,
+                )
+                val earlySkipPenalty = combinedSkips * 2.4
+                val skipPivotPenalty = if (isSkipPivotActive && stateSnapshot.skipPivotTokens.isNotEmpty()) {
+                    val overlap = candContext.tokens.intersect(stateSnapshot.skipPivotTokens).size
+                    (overlap * 0.6).coerceAtMost(1.5)
+                } else {
+                    0.0
+                }
+
+                // 6. Anti-fatigue & Artist Freshness
+                val sameAsSeedPenalty = if (artistKey.isNotEmpty() && artistKey == seedArtist) 1.55 else 0.0
+                val recentRepeatPenalty = ((recentArtistTail[artistKey] ?: 0) * 0.95).coerceAtMost(2.4)
+                val isFreshArtist = artistKey.isNotEmpty() &&
+                    artistKey != seedArtist &&
+                    artistKey !in recentArtistTail &&
+                    combinedSkips == 0
+                val freshArtistBonus = when {
+                    isSkipPivotActive && isFreshArtist -> 0.95
+                    exploreRound && isFreshArtist -> 0.75
+                    isFreshArtist -> 0.3
+                    else -> 0.0
+                }
+
+                val totalScore = coOccurrenceScore +
+                    vibeScore +
+                    eraScore +
+                    languageScore +
+                    styleScore +
+                    seedTokenOverlap +
+                    durationCohesion +
+                    sessionTokenBonus +
+                    freshDiscoveryBonus +
+                    personalTasteScore +
+                    sessionPositiveArtistBonus +
+                    freshArtistBonus -
+                    cooldownPenalty -
+                    heavyRotationFatigue -
+                    earlySkipPenalty -
+                    skipPivotPenalty -
+                    sameAsSeedPenalty -
+                    recentRepeatPenalty
+
+                scored += candidate to totalScore
             }
-            val seedTokenOverlap = bestSeedOverlap.coerceAtMost(3) * 0.45
-            val durationCohesion = if (duration > 0) {
-                allSeeds
-                    .filter { it.durationSec > 0 }
-                    .maxOfOrNull { seed ->
-                        val diffRatio = abs(duration - seed.durationSec).toDouble() /
-                            seed.durationSec.coerceAtLeast(1)
-                        (1.0 - diffRatio.coerceIn(0.0, 1.0)) * 0.5
-                    }
-                    ?: 0.25
-            } else {
-                0.25
-            }
-            val sessionTokenBonus = candidateTokens.sumOf { token ->
-                stateSnapshot.positiveTokens[token] ?: 0.0
-            }.coerceAtMost(1.2)
-
-            // 3. Long-term taste profile: Likes, History & Persistent Positive Affinities
-            val likedTrackBonus = if (candidate.id in likedIds) 0.9 else 0.0
-            val likedArtistBonus = ((likedArtistCounts[artistKey] ?: 0) * 1.1).coerceAtMost(2.2)
-            val historyArtistBonus = ((historyArtistCounts[artistKey] ?: 0) * 0.85).coerceAtMost(1.7)
-            val persistedAffinityBonus = ((persistedPositiveArtists[artistKey] ?: 0) * 0.45).coerceAtMost(1.8)
-
-            // 4. Multi-armed bandit / RL real-time + persistent skip feedback
-            val sessionPositiveArtistBonus = (stateSnapshot.positiveArtists[artistKey] ?: 0.0) * 0.7
-            val combinedSkips = maxOf(
-                stateSnapshot.skippedArtists[artistKey] ?: 0,
-                persistedSkippedArtists[artistKey] ?: 0,
-            )
-            val earlySkipPenalty = combinedSkips * 2.2
-
-            // 5. Anti-fatigue & Explore/Exploit
-            val sameAsSeedPenalty = if (artistKey.isNotEmpty() && artistKey == seedArtist) 1.3 else 0.0
-            val recentRepeatPenalty = ((recentArtistTail[artistKey] ?: 0) * 0.75).coerceAtMost(2.0)
-            val isFreshArtist = artistKey.isNotEmpty() &&
-                artistKey != seedArtist &&
-                artistKey !in recentArtistTail &&
-                combinedSkips == 0
-            val exploreBonus = if (exploreRound && isFreshArtist) 0.75 else if (isFreshArtist) 0.25 else 0.0
-
-            val totalScore = coOccurrenceScore +
-                seedTokenOverlap +
-                durationCohesion +
-                sessionTokenBonus +
-                likedTrackBonus +
-                likedArtistBonus +
-                historyArtistBonus +
-                persistedAffinityBonus +
-                sessionPositiveArtistBonus -
-                earlySkipPenalty -
-                sameAsSeedPenalty -
-                recentRepeatPenalty +
-                exploreBonus
-
-            scored += candidate to totalScore
+            return scored
         }
 
-        val sorted = scored.sortedByDescending { it.second }.map { it.first }
-        return spaceByArtist(sorted = sorted, limit = context.limit, seedArtist = seedArtist)
+        // Enforce 6h hard cooldown first; fall back gracefully only if the entire candidate list was on cooldown.
+        val scored = scorePool(enforceHardCooldown = true)
+            .ifEmpty { scorePool(enforceHardCooldown = false) }
+        if (scored.isEmpty()) return emptyList()
+
+        val effectiveTemperature = if (context.diversityTemperature > 0.0) {
+            (context.diversityTemperature + if (isSkipPivotActive) 0.35 else 0.0).coerceAtMost(1.35)
+        } else {
+            0.0
+        }
+
+        val ordered = if (effectiveTemperature > 0.0 && scored.size > 1) {
+            sampleTopKWithTemperature(
+                scored = scored,
+                limit = (context.limit * 2).coerceAtMost(scored.size),
+                temperature = effectiveTemperature,
+                random = context.diversitySeed?.let { Random(it) } ?: Random.Default,
+            )
+        } else {
+            scored.sortedByDescending { it.second }.map { it.first }
+        }
+
+        return spaceByArtist(sorted = ordered, limit = context.limit, seedArtist = seedArtist)
     }
 
     /**
@@ -390,9 +517,69 @@ class SpotifyStyleTrackRecommender @Inject constructor() {
                 historyTracks = historyTracks,
                 persistedAffinities = affinities,
                 limit = limit,
+                diversityTemperature = 0.0,
             ),
             candidates = candidates,
         )
+    }
+
+    /**
+     * Samples without replacement from the top-scoring pool using Softmax temperature weights,
+     * ensuring variety across days/sessions while respecting a quality floor so poor matches
+     * cannot sneak into the queue.
+     */
+    private fun sampleTopKWithTemperature(
+        scored: List<Pair<Track, Double>>,
+        limit: Int,
+        temperature: Double,
+        random: Random,
+    ): List<Track> {
+        val sortedDesc = scored.sortedByDescending { it.second }
+        // For very small pools (<= 3 candidates), always preserve deterministic best-match order.
+        if (sortedDesc.size <= 3) {
+            return sortedDesc.take(limit).map { it.first }
+        }
+        val topScore = sortedDesc.first().second
+        // Keep only strong contenders within TOP_SCORE_WINDOW of the best match (top-12 cap).
+        val pool = sortedDesc
+            .take(SAMPLING_TOP_K)
+            .filter { (_, score) -> score >= topScore - TOP_SCORE_WINDOW }
+            .ifEmpty { sortedDesc.take(limit) }
+            .toMutableList()
+
+        val result = mutableListOf<Track>()
+        while (result.size < limit && pool.isNotEmpty()) {
+            val maxS = pool.maxOf { it.second }
+            val weights = pool.map { (_, score) ->
+                exp(((score - maxS) / temperature).coerceIn(-12.0, 0.0))
+            }
+            val totalWeight = weights.sum()
+            if (totalWeight <= 0.0) {
+                result += pool.removeAt(0).first
+                continue
+            }
+            var pick = random.nextDouble() * totalWeight
+            var chosenIndex = pool.lastIndex
+            for (i in weights.indices) {
+                pick -= weights[i]
+                if (pick <= 0.0) {
+                    chosenIndex = i
+                    break
+                }
+            }
+            result += pool.removeAt(chosenIndex).first
+        }
+
+        // Append any overflow beyond top-K in descending order if limit wasn't reached
+        if (result.size < limit) {
+            val chosenIds = result.map { it.id }.toSet()
+            sortedDesc.forEach { (track, _) ->
+                if (result.size < limit && track.id !in chosenIds) {
+                    result += track
+                }
+            }
+        }
+        return result
     }
 
     private fun spaceByArtist(
@@ -435,14 +622,8 @@ class SpotifyStyleTrackRecommender @Inject constructor() {
         return if (cleanTitle.isEmpty()) track.id else "$cleanTitle|$cleanArtist"
     }
 
-    private fun extractStyleTokens(track: Track): Set<String> {
-        val combined = "${track.title} ${track.artistName}".lowercase(Locale.ROOT)
-        return combined.split(NON_ALNUM_REGEX)
-            .asSequence()
-            .map { it.trim() }
-            .filter { it.length >= 2 && it !in STOP_WORDS }
-            .toSet()
-    }
+    private fun extractStyleTokens(track: Track): Set<String> =
+        TrackContextExtractor.extract(track).tokens
 
     private data class SessionStateSnapshot(
         val recentTracks: List<Track>,
@@ -450,21 +631,31 @@ class SpotifyStyleTrackRecommender @Inject constructor() {
         val positiveTokens: Map<String, Double>,
         val skippedIds: Set<String>,
         val skippedArtists: Map<String, Int>,
+        val skipPivotTokens: Set<String>,
+        val consecutiveSkips: Int,
         val playCount: Int,
     )
 
     companion object {
         const val POSITIVE_LISTEN_THRESHOLD_MS = 30_000L
+        const val COOLDOWN_HARD_MS = 6L * 60L * 60L * 1000L // 6 hours
+        const val COOLDOWN_SOFT_MS = 24L * 60L * 60L * 1000L // 24 hours
         private const val SHORT_TRACK_DURATION_MS = 45_000L
         private const val MIN_SKIP_PENALTY_DURATION_MS = 40_000L
         private const val MIN_TRACK_DURATION_SEC = 30
         private const val MAX_STANDARD_SONG_SEC = 720
         private const val MAX_SESSION_MEMORY = 25
         private const val HISTORY_LOOKBACK_LIMIT = 40
-        private const val EXPLORE_CADENCE = 4
-        private const val MAX_POSITIVE_ARTIST_WEIGHT = 4.0
-        private const val MAX_POSITIVE_TOKEN_WEIGHT = 2.0
+        private const val EXPLORE_CADENCE = 3
+        private const val SKIP_PIVOT_THRESHOLD = 2
+        private const val FATIGUE_PLAY_THRESHOLD = 3
+        private const val MAX_FATIGUE_PENALTY = 2.8
+        private const val MAX_PERSONAL_TASTE_BONUS = 1.6
+        private const val MAX_POSITIVE_ARTIST_WEIGHT = 3.0
+        private const val MAX_POSITIVE_TOKEN_WEIGHT = 1.6
         private const val MAX_SKIP_COUNT = 3
+        private const val SAMPLING_TOP_K = 12
+        private const val TOP_SCORE_WINDOW = 3.2
         private const val HOME_FREQUENT_LIMIT = 10
         private const val HOME_SEED_LIMIT = 3
         private const val HOME_DISCOVERY_LIMIT = 10
@@ -474,11 +665,5 @@ class SpotifyStyleTrackRecommender @Inject constructor() {
         private val BRACKETED_NOISE_REGEX = Regex("\\([^)]*\\)|\\[[^\\]]*\\]")
         private val NON_ALNUM_REGEX = Regex("[^\\p{L}\\p{N}]+")
         private val WHITESPACE_REGEX = Regex("\\s+")
-
-        private val STOP_WORDS = setOf(
-            "official", "video", "audio", "lyrics", "lyric", "music", "hd", "hq",
-            "feat", "ft", "the", "and", "with", "for", "from", "you", "your",
-            "version", "edit", "topic", "vevo", "mv", "visualizer",
-        )
     }
 }

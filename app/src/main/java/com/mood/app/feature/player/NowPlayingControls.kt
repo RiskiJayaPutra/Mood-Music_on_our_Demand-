@@ -22,6 +22,7 @@ import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.rounded.KeyboardArrowRight
 import androidx.compose.material.icons.automirrored.rounded.PlaylistAdd
 import androidx.compose.material.icons.automirrored.rounded.QueueMusic
+import androidx.compose.material.icons.rounded.AutoAwesome
 import androidx.compose.material.icons.rounded.Bedtime
 import androidx.compose.material.icons.rounded.Block
 import androidx.compose.material.icons.rounded.CheckCircle
@@ -70,6 +71,7 @@ import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import com.mood.app.domain.model.DownloadState
 import com.mood.app.domain.model.RepeatMode
+import com.mood.app.domain.model.ShuffleMode
 import com.mood.app.domain.model.SleepTimerState
 import com.mood.app.ui.components.MoodConfirmDialog
 import com.mood.app.ui.theme.LocalMoodSemanticColors
@@ -131,7 +133,7 @@ internal fun NowPlayingControlsSection(
     TransportControlsRow(
         isPlaying = uiState.isPlaying,
         isBuffering = uiState.isBuffering,
-        shuffleEnabled = uiState.shuffleEnabled,
+        shuffleMode = uiState.shuffleMode,
         repeatMode = uiState.repeatMode,
         accentColor = accentColor,
         onToggleShuffle = onToggleShuffle,
@@ -398,7 +400,7 @@ private fun PlaybackScrubber(
 private fun TransportControlsRow(
     isPlaying: Boolean,
     isBuffering: Boolean,
-    shuffleEnabled: Boolean,
+    shuffleMode: ShuffleMode,
     repeatMode: RepeatMode,
     accentColor: Color,
     onToggleShuffle: () -> Unit,
@@ -412,15 +414,37 @@ private fun TransportControlsRow(
         horizontalArrangement = Arrangement.SpaceBetween,
         verticalAlignment = Alignment.CenterVertically,
     ) {
-        IconButton(
-            onClick = onToggleShuffle,
+        val shuffleActive = shuffleMode != ShuffleMode.OFF
+        val shuffleDescription = when (shuffleMode) {
+            ShuffleMode.OFF -> "Mode acak: Mati"
+            ShuffleMode.BALANCED -> "Mode acak: Acak Seimbang"
+            ShuffleMode.SMART -> "Mode acak: Smart Shuffle"
+        }
+        Box(
             modifier = Modifier.size(48.dp),
+            contentAlignment = Alignment.Center,
         ) {
-            Icon(
-                imageVector = Icons.Rounded.Shuffle,
-                contentDescription = if (shuffleEnabled) "Matikan acak" else "Aktifkan acak",
-                tint = if (shuffleEnabled) accentColor else MoodColors.TextSecondary,
-            )
+            IconButton(
+                onClick = onToggleShuffle,
+                modifier = Modifier.size(48.dp),
+            ) {
+                Icon(
+                    imageVector = Icons.Rounded.Shuffle,
+                    contentDescription = shuffleDescription,
+                    tint = if (shuffleActive) accentColor else MoodColors.TextSecondary,
+                )
+            }
+            if (shuffleMode == ShuffleMode.SMART) {
+                Icon(
+                    imageVector = Icons.Rounded.AutoAwesome,
+                    contentDescription = null,
+                    tint = accentColor,
+                    modifier = Modifier
+                        .align(Alignment.TopEnd)
+                        .padding(top = 6.dp, end = 5.dp)
+                        .size(13.dp),
+                )
+            }
         }
 
         IconButton(

@@ -116,6 +116,7 @@ data class TrackSnapshotDto(
     val streamUrl: String = "",
     val downloadUrl: String? = null,
     val isDownloadAllowed: Boolean = false,
+    val releaseYear: Int? = null,
 )
 
 fun Track.toSnapshotDto(): TrackSnapshotDto = TrackSnapshotDto(
@@ -129,6 +130,7 @@ fun Track.toSnapshotDto(): TrackSnapshotDto = TrackSnapshotDto(
     streamUrl = streamUrl,
     downloadUrl = downloadUrl,
     isDownloadAllowed = isDownloadAllowed,
+    releaseYear = releaseYear,
 )
 
 fun TrackSnapshotDto.toDomain(): Track = Track(
@@ -142,6 +144,7 @@ fun TrackSnapshotDto.toDomain(): Track = Track(
     streamUrl = streamUrl,
     downloadUrl = downloadUrl,
     isDownloadAllowed = isDownloadAllowed,
+    releaseYear = releaseYear,
 )
 
 fun Track.toSnapshotJson(json: Json): String =
