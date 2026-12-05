@@ -19,6 +19,7 @@ import com.mood.app.data.local.prefs.PlaybackSnapshot
 import com.mood.app.data.repository.PlayerRepositoryImpl
 import com.mood.app.domain.model.PlaybackState
 import com.mood.app.domain.model.RepeatMode
+import com.mood.app.domain.model.ShuffleMode
 import com.mood.app.domain.model.SleepTimerState
 import com.mood.app.domain.model.Track
 import com.mood.app.domain.model.UserProfile
@@ -387,7 +388,9 @@ class PlayerControllerAndRestoreTest {
 
             repository.toggleShuffle()
             assertTrue(repository.playbackState.value.shuffleEnabled)
-            verify { fakePlayer.shuffleModeEnabled = true }
+            assertEquals(ShuffleMode.BALANCED, repository.playbackState.value.shuffleMode)
+            // MOOD owns shuffle ordering in activeQueue + timeline so pager/queue share one index space.
+            verify { fakePlayer.shuffleModeEnabled = false }
 
             repository.cycleRepeatMode()
             assertEquals(RepeatMode.ALL, repository.playbackState.value.repeatMode)
@@ -710,10 +713,11 @@ class PlayerControllerAndRestoreTest {
                 it.shuffleEnabled && it.repeatMode == RepeatMode.ALL
             }
             assertTrue(repository.playbackState.value.shuffleEnabled)
+            assertEquals(ShuffleMode.BALANCED, repository.playbackState.value.shuffleMode)
             assertEquals(RepeatMode.ALL, repository.playbackState.value.repeatMode)
             assertTrue(saved.shuffleEnabled)
             assertEquals(RepeatMode.ALL, saved.repeatMode)
-            verify { fakePlayer.shuffleModeEnabled = true }
+            verify { fakePlayer.shuffleModeEnabled = false }
             verify { fakePlayer.repeatMode = Player.REPEAT_MODE_ALL }
         } finally {
             repository.stopAndClearOnLogout()

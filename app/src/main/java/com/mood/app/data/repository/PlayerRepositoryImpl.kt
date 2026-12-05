@@ -43,6 +43,10 @@ class PlayerRepositoryImpl @Inject constructor(
         playerControllerManager.toggleShuffle()
     }
 
+    override fun refreshUpNext() {
+        playerControllerManager.refreshUpNext()
+    }
+
     override fun cycleRepeatMode() {
         playerControllerManager.cycleRepeatMode()
     }

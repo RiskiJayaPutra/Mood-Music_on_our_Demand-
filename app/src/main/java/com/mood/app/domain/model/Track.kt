@@ -14,6 +14,7 @@ data class Track(
     val streamUrl: String,
     val downloadUrl: String?,
     val isDownloadAllowed: Boolean,
+    val releaseYear: Int? = null,
 ) {
     val isLocalDeviceTrack: Boolean
         get() = id.startsWith(LOCAL_TRACK_ID_PREFIX) ||

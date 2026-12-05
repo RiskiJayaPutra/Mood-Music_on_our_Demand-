@@ -4,6 +4,7 @@ import com.mood.app.domain.model.ArtistSummary
 import com.mood.app.domain.model.MoodCategory
 import com.mood.app.domain.model.Playlist
 import com.mood.app.domain.model.Track
+import com.mood.app.domain.recommendation.TrackContextExtractor
 import java.util.LinkedHashMap
 import javax.inject.Inject
 import javax.inject.Singleton
@@ -346,32 +347,65 @@ class NewPipeYouTubeMusicClient @Inject constructor(
         }
 
         val combined = LinkedHashMap<String, Track>()
+        val seedArtistLower = track.artistName.lowercase().trim()
         relatedFromStream.forEach { candidate ->
             if (candidate.id != track.id && YouTubeMapper.isQualityMusicTrack(candidate)) {
                 combined.putIfAbsent(candidate.id, candidate)
             }
         }
 
-        // Supplement with YouTube Music song results for the seed artist/title when related pool is small
-        // so the Spotify-style ranker has diverse same-vibe candidates to choose from.
-        if (combined.size < MIN_RELATED_CANDIDATE_POOL) {
-            val query = track.artistName
-                .replace(Regex("\\s*-\\s*topic$", RegexOption.IGNORE_CASE), "")
-                .trim()
-                .ifBlank { track.title }
-            val supplemental = runCatching {
+        // Source 2: Contextual Vibe + Era + Language discovery query (replaces single-artist fallback
+        // so candidates stay diverse across artists in the same mood & release era).
+        val seedContext = TrackContextExtractor.extract(track)
+        val distinctArtistsInPool = combined.values
+            .map { it.artistName.lowercase().trim() }
+            .filter { it.isNotBlank() && it != seedArtistLower }
+            .toSet()
+        if (combined.size < safeLimit || distinctArtistsInPool.size < MIN_DISTINCT_ARTISTS_IN_POOL) {
+            val contextualQuery = TrackContextExtractor.buildContextualDiscoveryQuery(track, seedContext)
+            val contextualResults = runCatching {
                 executeTrackSearch(
-                    query = query,
+                    query = contextualQuery,
                     filter = YoutubeSearchQueryHandlerFactory.MUSIC_SONGS,
                     page = 0,
-                    pageSize = safeLimit,
+                    pageSize = (safeLimit / 2).coerceAtLeast(10),
+                    filterQualityMusic = true,
                 )
             }.onFailure { throwable ->
                 if (throwable is CancellationException) throw throwable
             }.getOrDefault(emptyList())
 
-            supplemental.forEach { candidate ->
-                if (candidate.id != track.id) {
+            contextualResults.forEach { candidate ->
+                if (candidate.id != track.id && YouTubeMapper.isQualityMusicTrack(candidate)) {
+                    combined.putIfAbsent(candidate.id, candidate)
+                }
+            }
+        }
+
+        // Source 3: 2-Hop Graph Expansion from a distinct-artist top related candidate so long
+        // sessions keep branching organically instead of looping within one narrow cluster.
+        val hopSeed = relatedFromStream.firstOrNull { candidate ->
+            candidate.id != track.id &&
+                !candidate.isLocalDeviceTrack &&
+                candidate.artistName.lowercase().trim() != seedArtistLower &&
+                YouTubeMapper.isQualityMusicTrack(candidate)
+        }
+        if (hopSeed != null && combined.size < safeLimit) {
+            val hopCandidates = audioStreamResolver.getCachedRelatedTracks(hopSeed.id)
+                ?: runCatching {
+                    val hopUrl = YouTubeMapper.extractYouTubeVideoId(hopSeed.streamUrl)
+                        ?.let(YouTubeMapper::canonicalWatchUrl)
+                        ?: YouTubeMapper.canonicalWatchUrl(hopSeed.id)
+                    StreamInfo.getInfo(ServiceList.YouTube, hopUrl)
+                        .relatedItems
+                        .filterIsInstance<StreamInfoItem>()
+                        .mapNotNull { YouTubeMapper.toTrack(it) }
+                }.onFailure { throwable ->
+                    if (throwable is CancellationException) throw throwable
+                }.getOrDefault(emptyList())
+
+            hopCandidates.take(8).forEach { candidate ->
+                if (candidate.id != track.id && YouTubeMapper.isQualityMusicTrack(candidate)) {
                     combined.putIfAbsent(candidate.id, candidate)
                 }
             }
@@ -394,6 +428,9 @@ class NewPipeYouTubeMusicClient @Inject constructor(
         }
         val artwork = YouTubeMapper.selectBestThumbnailUrl(info.thumbnails)
             .ifBlank { "https://i.ytimg.com/vi/$cleaned/hqdefault.jpg" }
+        val uploadYear = runCatching { info.uploadDate?.offsetDateTime()?.year }
+            .getOrNull()
+            ?.takeIf { it in 1960..2030 }
         Track(
             id = cleaned,
             title = info.name.trim().ifBlank { "Shared Track" },
@@ -405,6 +442,7 @@ class NewPipeYouTubeMusicClient @Inject constructor(
             streamUrl = watchUrl,
             downloadUrl = watchUrl,
             isDownloadAllowed = true,
+            releaseYear = uploadYear,
         )
     }
 
@@ -489,7 +527,7 @@ class NewPipeYouTubeMusicClient @Inject constructor(
     private companion object {
         const val TRENDING_MUSIC_QUERY = "lagu hits pop indonesia barat terpopuler 2025 2026"
         const val CURATED_PLAYLIST_QUERY = "playlist lagu pop hits indonesia akustik santai"
-        const val MIN_RELATED_CANDIDATE_POOL = 12
+        const val MIN_DISTINCT_ARTISTS_IN_POOL = 5
         const val MAX_PAGINATION_CACHE_ENTRIES = 64
     }
 }

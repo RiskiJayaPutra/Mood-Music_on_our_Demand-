@@ -9,9 +9,11 @@ import com.mood.app.domain.model.LyricsState
 import com.mood.app.domain.model.PlaybackState
 import com.mood.app.domain.model.Playlist
 import com.mood.app.domain.model.RepeatMode
+import com.mood.app.domain.model.ShuffleMode
 import com.mood.app.domain.model.SleepTimerState
 import com.mood.app.domain.model.Track
 import com.mood.app.domain.model.UserSettings
+import com.mood.app.domain.recommendation.SmartShuffleEngine
 import com.mood.app.domain.repository.AuthRepository
 import com.mood.app.domain.repository.DownloadRepository
 import com.mood.app.domain.repository.LibraryRepository
@@ -77,6 +79,9 @@ data class PlayerUiState(
             else -> playbackState.positionMs
         }
     val shuffleEnabled: Boolean get() = playbackState.shuffleEnabled
+    val shuffleMode: ShuffleMode get() = playbackState.shuffleMode
+    val recommendationSummary: String? get() = playbackState.recommendationSummary
+    val smartInjectedTrackIds: Set<String> get() = playbackState.smartInjectedTrackIds
     val repeatMode: RepeatMode get() = playbackState.repeatMode
     val sleepTimer: SleepTimerState get() = playbackState.sleepTimer
 }
@@ -300,7 +305,19 @@ class PlayerViewModel @Inject constructor(
     }
 
     fun toggleShuffle() {
+        val nextMode = SmartShuffleEngine.nextShuffleMode(uiState.value.shuffleMode)
         playerRepository.toggleShuffle()
+        val feedback = when (nextMode) {
+            ShuffleMode.BALANCED -> "Acak Seimbang aktif"
+            ShuffleMode.SMART -> "Smart Shuffle aktif — menyisipkan lagu se-vibe"
+            ShuffleMode.OFF -> "Mode acak dimatikan"
+        }
+        _events.trySend(feedback)
+    }
+
+    fun refreshUpNext() {
+        playerRepository.refreshUpNext()
+        _events.trySend("Menyegarkan rekomendasi lagu berikutnya...")
     }
 
     fun cycleRepeatMode() {

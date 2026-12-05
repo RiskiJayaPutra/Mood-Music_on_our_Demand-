@@ -130,6 +130,9 @@ object YouTubeMapper {
         val watchUrl = canonicalWatchUrl(videoId)
         val artwork = selectBestThumbnailUrl(item.thumbnails)
             .ifBlank { "https://i.ytimg.com/vi/$videoId/hqdefault.jpg" }
+        val uploadYear = runCatching { item.uploadDate?.offsetDateTime()?.year }
+            .getOrNull()
+            ?.takeIf { it in 1960..2030 }
         return Track(
             id = videoId,
             title = item.name.trim().ifBlank { "Unknown Track" },
@@ -141,6 +144,7 @@ object YouTubeMapper {
             streamUrl = watchUrl,
             downloadUrl = watchUrl,
             isDownloadAllowed = true,
+            releaseYear = uploadYear,
         )
     }
 

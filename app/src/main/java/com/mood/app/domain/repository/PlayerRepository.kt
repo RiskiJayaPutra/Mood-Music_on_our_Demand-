@@ -22,6 +22,8 @@ interface PlayerRepository {
 
     fun toggleShuffle()
 
+    fun refreshUpNext() {}
+
     fun cycleRepeatMode()
 
     fun playNext(track: Track) {}

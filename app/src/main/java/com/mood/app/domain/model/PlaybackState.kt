@@ -10,6 +10,18 @@ enum class RepeatMode {
 }
 
 /**
+ * 3-state shuffle mode:
+ * - [OFF]: linear queue order
+ * - [BALANCED]: artist-spaced, recency-weighted shuffle of the active queue
+ * - [SMART]: balanced shuffle with context-matched fresh recommendations woven in
+ */
+enum class ShuffleMode {
+    OFF,
+    BALANCED,
+    SMART,
+}
+
+/**
  * Sleep timer state controlling scheduled playback fade-out and pause.
  */
 sealed interface SleepTimerState {
@@ -38,7 +50,10 @@ data class PlaybackState(
     val positionMs: Long = 0L,
     val durationMs: Long = 0L,
     val shuffleEnabled: Boolean = false,
+    val shuffleMode: ShuffleMode = if (shuffleEnabled) ShuffleMode.BALANCED else ShuffleMode.OFF,
     val repeatMode: RepeatMode = RepeatMode.OFF,
     val sleepTimer: SleepTimerState = SleepTimerState.Off,
+    val recommendationSummary: String? = null,
+    val smartInjectedTrackIds: Set<String> = emptySet(),
     val errorMessage: String? = null,
 )

@@ -2,6 +2,7 @@ package com.mood.app.feature.player
 
 import androidx.compose.animation.core.Animatable
 import androidx.compose.animation.core.tween
+import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.gestures.animateScrollBy
 import androidx.compose.foundation.gestures.detectDragGesturesAfterLongPress
@@ -21,9 +22,11 @@ import androidx.compose.foundation.lazy.itemsIndexed
 import androidx.compose.foundation.lazy.rememberLazyListState
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.rounded.AutoAwesome
 import androidx.compose.material.icons.rounded.Close
 import androidx.compose.material.icons.rounded.DragHandle
 import androidx.compose.material.icons.rounded.GraphicEq
+import androidx.compose.material.icons.rounded.Refresh
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
@@ -80,6 +83,9 @@ fun QueueBottomSheet(
     onMoveItem: (fromIndex: Int, toIndex: Int) -> Unit = { _, _ -> },
     onRemoveIndex: (Int) -> Unit = {},
     onClearQueue: (() -> Unit)? = null,
+    recommendationSummary: String? = null,
+    smartInjectedTrackIds: Set<String> = emptySet(),
+    onRefreshUpNext: (() -> Unit)? = null,
     onDismiss: () -> Unit,
 ) {
     val scope = rememberCoroutineScope()
@@ -163,6 +169,47 @@ fun QueueBottomSheet(
             }
         }
 
+        if (!recommendationSummary.isNullOrBlank() && uiEntries.isNotEmpty()) {
+            Row(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .padding(horizontal = 16.dp, vertical = 4.dp)
+                    .clip(RoundedCornerShape(14.dp))
+                    .background(accentColor.copy(alpha = 0.12f))
+                    .padding(start = 12.dp, end = 4.dp, top = 4.dp, bottom = 4.dp),
+                verticalAlignment = Alignment.CenterVertically,
+            ) {
+                Icon(
+                    imageVector = Icons.Rounded.AutoAwesome,
+                    contentDescription = null,
+                    tint = accentColor,
+                    modifier = Modifier.size(16.dp),
+                )
+                Spacer(modifier = Modifier.width(8.dp))
+                Text(
+                    text = recommendationSummary,
+                    style = MaterialTheme.typography.labelMedium,
+                    color = MoodColors.TextPrimary,
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis,
+                    modifier = Modifier.weight(1f),
+                )
+                if (onRefreshUpNext != null) {
+                    IconButton(
+                        onClick = onRefreshUpNext,
+                        modifier = Modifier.size(40.dp),
+                    ) {
+                        Icon(
+                            imageVector = Icons.Rounded.Refresh,
+                            contentDescription = "Segarkan rekomendasi lagu berikutnya",
+                            tint = accentColor,
+                            modifier = Modifier.size(18.dp),
+                        )
+                    }
+                }
+            }
+        }
+
         if (uiEntries.isEmpty()) {
             Text(
                 text = "Antrean pemutaran masih kosong.",
@@ -231,6 +278,7 @@ fun QueueBottomSheet(
                         track = entry.track,
                         isCurrent = isCurrent,
                         isPlaying = isPlaying,
+                        isSmartRecommended = entry.track.id in smartInjectedTrackIds,
                         accentColor = accentColor,
                         onClick = { hideThen { onSelectIndex(index) } },
                         onRemoveClick = { onRemoveIndex(index) },
@@ -388,6 +436,7 @@ private fun QueueTrackRow(
     track: Track,
     isCurrent: Boolean,
     isPlaying: Boolean,
+    isSmartRecommended: Boolean,
     accentColor: Color,
     onClick: () -> Unit,
     onRemoveClick: () -> Unit,
@@ -430,13 +479,26 @@ private fun QueueTrackRow(
                 maxLines = 1,
                 overflow = TextOverflow.Ellipsis,
             )
-            Text(
-                text = "${track.artistName} • ${formatDuration(track.durationSec)}",
-                style = MaterialTheme.typography.bodyMedium,
-                color = MoodColors.TextSecondary,
-                maxLines = 1,
-                overflow = TextOverflow.Ellipsis,
-            )
+            Row(
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.spacedBy(4.dp),
+            ) {
+                if (isSmartRecommended) {
+                    Icon(
+                        imageVector = Icons.Rounded.AutoAwesome,
+                        contentDescription = "Disisipkan oleh Smart Shuffle",
+                        tint = accentColor,
+                        modifier = Modifier.size(13.dp),
+                    )
+                }
+                Text(
+                    text = "${track.artistName} • ${formatDuration(track.durationSec)}",
+                    style = MaterialTheme.typography.bodyMedium,
+                    color = MoodColors.TextSecondary,
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis,
+                )
+            }
         }
 
         if (isCurrent) {
