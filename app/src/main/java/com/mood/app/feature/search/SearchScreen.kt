@@ -16,7 +16,6 @@ import androidx.compose.animation.scaleIn
 import androidx.compose.animation.scaleOut
 import androidx.compose.animation.togetherWith
 import androidx.compose.foundation.BorderStroke
-import androidx.compose.foundation.Image
 import androidx.compose.foundation.LocalIndication
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
@@ -699,24 +698,43 @@ private fun SearchActiveModeContent(
                 .fillMaxWidth()
                 .imePadding(),
         ) {
+            val activeBottomPadding = contentPadding.calculateBottomPadding()
             when {
                 uiState.selectedFilter == SearchFilterType.LOCAL && !uiState.hasLocalAudioPermission -> {
-                    MoodEmptyState(
-                        title = "Izin Audio Diperlukan",
-                        subtitle = "Izinkan MOOD membaca file MP3, FLAC, dan M4A di perangkat untuk pencarian lokal.",
-                        icon = Icons.Rounded.FolderOpen,
-                        actionLabel = "Izinkan Akses Audio",
-                        onAction = onRequestLocalPermission,
-                    )
+                    Box(
+                        modifier = Modifier
+                            .fillMaxSize()
+                            .padding(bottom = activeBottomPadding),
+                    ) {
+                        MoodEmptyState(
+                            title = "Izin Audio Diperlukan",
+                            subtitle = "Izinkan MOOD membaca file MP3, FLAC, dan M4A di perangkat untuk pencarian lokal.",
+                            icon = Icons.Rounded.FolderOpen,
+                            actionLabel = "Izinkan Akses Audio",
+                            onAction = onRequestLocalPermission,
+                        )
+                    }
                 }
                 uiState.isLoading && !uiState.hasAnyResultsForActiveFilter -> {
-                    TrackListSkeleton()
+                    Box(
+                        modifier = Modifier
+                            .fillMaxSize()
+                            .padding(bottom = activeBottomPadding),
+                    ) {
+                        TrackListSkeleton()
+                    }
                 }
                 uiState.errorMessage != null && !uiState.hasAnyResultsForActiveFilter -> {
-                    MoodErrorState(
-                        message = uiState.errorMessage.orEmpty(),
-                        onRetry = onRetry,
-                    )
+                    Box(
+                        modifier = Modifier
+                            .fillMaxSize()
+                            .padding(bottom = activeBottomPadding),
+                    ) {
+                        MoodErrorState(
+                            message = uiState.errorMessage.orEmpty(),
+                            onRetry = onRetry,
+                        )
+                    }
                 }
                 !uiState.hasSearched && uiState.query.isBlank() && uiState.selectedMood == null -> {
                     SearchHistoryAndQuickRecSection(
@@ -725,7 +743,7 @@ private fun SearchActiveModeContent(
                         isLoadingRecommendations = uiState.isLoadingRecommendations,
                         likedTrackIds = uiState.likedTrackIds,
                         downloadStates = uiState.downloadStates,
-                        contentBottomPadding = contentPadding.calculateBottomPadding() + 24.dp,
+                        contentBottomPadding = activeBottomPadding + 24.dp,
                         onSelectQuery = onSelectRecentQuery,
                         onFillQuery = onFillRecentQuery,
                         onDeleteQuery = onDeleteRecentQuery,
@@ -739,23 +757,29 @@ private fun SearchActiveModeContent(
                     )
                 }
                 uiState.hasSearched && !uiState.hasAnyResultsForActiveFilter -> {
-                    MoodEmptyState(
-                        title = "Tidak ada ${uiState.selectedFilter.label.lowercase()} yang cocok",
-                        subtitle = "Coba kata kunci lain atau ubah filter pencarian.",
-                        icon = Icons.Rounded.SearchOff,
-                        actionLabel = if (uiState.selectedMood != null) "Hapus filter suasana" else null,
-                        onAction = if (uiState.selectedMood != null) {
-                            { onMoodFilterToggle(null) }
-                        } else {
-                            null
-                        },
-                    )
+                    Box(
+                        modifier = Modifier
+                            .fillMaxSize()
+                            .padding(bottom = activeBottomPadding),
+                    ) {
+                        MoodEmptyState(
+                            title = "Tidak ada ${uiState.selectedFilter.label.lowercase()} yang cocok",
+                            subtitle = "Coba kata kunci lain atau ubah filter pencarian.",
+                            icon = Icons.Rounded.SearchOff,
+                            actionLabel = if (uiState.selectedMood != null) "Hapus filter suasana" else null,
+                            onAction = if (uiState.selectedMood != null) {
+                                { onMoodFilterToggle(null) }
+                            } else {
+                                null
+                            },
+                        )
+                    }
                 }
                 else -> {
                     LazyColumn(
                         state = listState,
                         modifier = Modifier.fillMaxSize(),
-                        contentPadding = PaddingValues(bottom = contentPadding.calculateBottomPadding() + 24.dp),
+                        contentPadding = PaddingValues(bottom = activeBottomPadding + 24.dp),
                     ) {
                         when (uiState.selectedFilter) {
                             SearchFilterType.SONGS -> {
@@ -894,11 +918,17 @@ private fun SearchHistoryAndQuickRecSection(
     var showConfirmClearHistory by remember { mutableStateOf(false) }
 
     if (recentSearches.isEmpty() && recommendedTracks.isEmpty() && !isLoadingRecommendations) {
-        MoodEmptyState(
-            title = "Temukan lagu favorit berikutnya",
-            subtitle = "Ketik judul lagu, artis, atau cover spesifik yang kamu cari.",
-            icon = Icons.Rounded.Search,
-        )
+        Box(
+            modifier = Modifier
+                .fillMaxSize()
+                .padding(bottom = contentBottomPadding),
+        ) {
+            MoodEmptyState(
+                title = "Temukan lagu favorit berikutnya",
+                subtitle = "Ketik judul lagu, artis, atau cover spesifik yang kamu cari.",
+                icon = Icons.Rounded.Search,
+            )
+        }
         return
     }
 

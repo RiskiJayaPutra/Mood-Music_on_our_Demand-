@@ -288,4 +288,94 @@ class OfficialFilterAndDeduplicationTest {
             TrackVisibilityPolicy.countFullIntentMatches("terlalu cinta afgan", listOf(rossaOfficial)),
         )
     }
+
+    @Test
+    fun explicitSearch_hatiHatiDijalanCompactMatch_ranksOfficialTulusFirstAndDemotesLongAsmr() {
+        val tulusOfficial = track(
+            id = "tulus-off",
+            title = "Hati-Hati di Jalan",
+            artist = "Tulus",
+            channelName = "Tulus - Topic",
+            trustTier = ChannelTrustTier.OFFICIAL_ART_TRACK,
+            durationSec = 242,
+        )
+        val cinemaTujoehFan = track(
+            id = "cinema-fan",
+            title = "TULUS - HATI HATI DIJALAN (Lirik Lagu)",
+            artist = "CINEMA TUJOEH",
+            channelName = "CINEMA TUJOEH",
+            trustTier = ChannelTrustTier.NON_OFFICIAL,
+            catalogSource = TrackCatalogSource.YOUTUBE_WEB_VIDEOS,
+            durationSec = 245,
+        )
+        val mrNeinAsmr = track(
+            id = "mr-nein-asmr",
+            title = "Hati-Hati di Jalan · 33 Minutes Relaxing ASMR",
+            artist = "Mr. Nein ASMR",
+            channelName = "Mr. Nein ASMR",
+            trustTier = ChannelTrustTier.NON_OFFICIAL,
+            catalogSource = TrackCatalogSource.YOUTUBE_WEB_VIDEOS,
+            durationSec = 2029,
+        )
+        val otherTulusOfficial = track(
+            id = "tulus-monokrom",
+            title = "Monokrom",
+            artist = "Tulus",
+            channelName = "Tulus - Topic",
+            trustTier = ChannelTrustTier.OFFICIAL_ART_TRACK,
+            durationSec = 214,
+        )
+
+        val ranked = TrackVisibilityPolicy.rankExplicitSearchResults(
+            query = "hati hati dijalan",
+            tracks = listOf(mrNeinAsmr, cinemaTujoehFan, otherTulusOfficial, tulusOfficial),
+        )
+
+        assertEquals(
+            "Official Tulus 'Hati-Hati di Jalan' MUST rank #1 for space-omitted 'hati hati dijalan'",
+            tulusOfficial.id,
+            ranked.first().id,
+        )
+        assertEquals(
+            "Unofficial >12-min ASMR/compilation MUST be demoted to the bottom",
+            mrNeinAsmr.id,
+            ranked.last().id,
+        )
+        assertTrue(
+            "Official Tulus must outrank CINEMA TUJOEH fan upload",
+            ranked.indexOfFirst { it.id == tulusOfficial.id } <
+                ranked.indexOfFirst { it.id == cinemaTujoehFan.id },
+        )
+
+        // Explicit long-form query ('asmr' / '1 hour' / 'full album') must NOT demote long tracks
+        val asmrSearch = TrackVisibilityPolicy.rankExplicitSearchResults(
+            query = "hati hati dijalan asmr",
+            tracks = listOf(otherTulusOfficial, mrNeinAsmr),
+        )
+        assertEquals(mrNeinAsmr.id, asmrSearch.first().id)
+    }
+
+    @Test
+    fun explicitSearch_doesNotDemoteLongOfficialTracks() {
+        val longOfficial = track(
+            id = "long-official",
+            title = "Bohemian Suite",
+            artist = "Symphony Official",
+            trustTier = ChannelTrustTier.OFFICIAL_ART_TRACK,
+            durationSec = 960,
+        )
+        val shortUnofficial = track(
+            id = "short-unofficial",
+            title = "Bohemian Suite (Fan Upload)",
+            artist = "Random Fan",
+            trustTier = ChannelTrustTier.NON_OFFICIAL,
+            durationSec = 240,
+        )
+
+        val ranked = TrackVisibilityPolicy.rankExplicitSearchResults(
+            query = "bohemian suite",
+            tracks = listOf(shortUnofficial, longOfficial),
+        )
+        assertEquals(longOfficial.id, ranked.first().id)
+    }
 }

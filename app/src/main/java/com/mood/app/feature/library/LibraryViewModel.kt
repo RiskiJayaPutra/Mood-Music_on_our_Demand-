@@ -3,6 +3,7 @@ package com.mood.app.feature.library
 import androidx.lifecycle.ViewModel
 import androidx.lifecycle.viewModelScope
 import com.mood.app.data.local.media.MediaStoreTrackMapper
+import com.mood.app.domain.model.ActiveDownloadItem
 import com.mood.app.domain.model.DownloadState
 import com.mood.app.domain.model.Playlist
 import com.mood.app.domain.model.Track
@@ -34,6 +35,7 @@ import kotlinx.coroutines.flow.flowOf
 import kotlinx.coroutines.flow.launchIn
 import kotlinx.coroutines.flow.map
 import kotlinx.coroutines.flow.onEach
+import kotlinx.coroutines.flow.onStart
 import kotlinx.coroutines.flow.receiveAsFlow
 import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.launch
@@ -55,6 +57,8 @@ data class LibraryUiState(
     val smartAutoPlaylists: List<SmartAutoPlaylist> = emptyList(),
     val downloadedTracks: List<Track> = emptyList(),
     val downloadStates: Map<String, DownloadState> = emptyMap(),
+    val activeDownloads: List<ActiveDownloadItem> = emptyList(),
+    val downloadedTrackBytes: Map<String, Long> = emptyMap(),
     val localTracks: List<Track> = emptyList(),
     val discoveredLocalFolders: List<String> = emptyList(),
     val excludedLocalFolders: Set<String> = emptySet(),
@@ -82,6 +86,8 @@ private data class LibrarySnapshot(
     val playlists: List<Playlist>,
     val downloadedTracks: List<Track>,
     val downloadStates: Map<String, DownloadState>,
+    val activeDownloads: List<ActiveDownloadItem> = emptyList(),
+    val downloadedTrackBytes: Map<String, Long> = emptyMap(),
     val affinities: List<TrackAffinity>,
 )
 
@@ -265,8 +271,14 @@ class LibraryViewModel private constructor(
                     combine(
                         baseLibrary,
                         libraryRepository.observeAllTrackAffinities(user.uid),
-                    ) { snapshot, affinities ->
-                        snapshot.copy(affinities = affinities)
+                        downloadRepository.observeActiveDownloads(user.uid).onStart { emit(emptyList()) },
+                        downloadRepository.observeDownloadedSizes(user.uid).onStart { emit(emptyMap()) },
+                    ) { snapshot, affinities, activeDownloads, downloadedTrackBytes ->
+                        snapshot.copy(
+                            affinities = affinities,
+                            activeDownloads = activeDownloads,
+                            downloadedTrackBytes = downloadedTrackBytes,
+                        )
                     }
                 }
             }
@@ -285,6 +297,8 @@ class LibraryViewModel private constructor(
                         smartAutoPlaylists = smartMixes,
                         downloadedTracks = snapshot.downloadedTracks,
                         downloadStates = snapshot.downloadStates,
+                        activeDownloads = snapshot.activeDownloads,
+                        downloadedTrackBytes = snapshot.downloadedTrackBytes,
                         isLoading = false,
                     )
                 }
@@ -453,6 +467,35 @@ class LibraryViewModel private constructor(
                 onSuccess = { _events.trySend("Unduhan offline dihapus") },
                 onFailure = { _events.trySend(it.toReadableMessage()) },
             )
+        }
+    }
+
+    fun cancelOrRemoveDownload(trackId: String) {
+        val user = authRepository.currentUser.value ?: return
+        if (!inFlightDownloadTrackIds.add(trackId)) return
+        viewModelScope.launch {
+            try {
+                downloadRepository.removeDownload(user.uid, trackId).fold(
+                    onSuccess = { _events.trySend("Unduhan dibatalkan") },
+                    onFailure = { _events.trySend(it.toReadableMessage()) },
+                )
+            } finally {
+                inFlightDownloadTrackIds.remove(trackId)
+            }
+        }
+    }
+
+    fun retryDownload(track: Track) {
+        if (!inFlightDownloadTrackIds.add(track.id)) return
+        viewModelScope.launch {
+            try {
+                downloadTrackUseCase(track).fold(
+                    onSuccess = { _events.trySend("Mengulang unduhan ${track.title}") },
+                    onFailure = { _events.trySend(it.toReadableMessage()) },
+                )
+            } finally {
+                inFlightDownloadTrackIds.remove(track.id)
+            }
         }
     }
 

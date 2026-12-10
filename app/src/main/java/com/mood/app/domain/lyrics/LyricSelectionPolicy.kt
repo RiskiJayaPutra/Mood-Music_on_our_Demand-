@@ -73,6 +73,13 @@ object LyricSelectionPolicy {
     const val MAX_LINES = 5
     const val MAX_CHARS = 260
 
+    fun isContiguous(indices: Set<Int>): Boolean {
+        if (indices.size <= 1) return true
+        val min = indices.min()
+        val max = indices.max()
+        return (max - min + 1) == indices.size
+    }
+
     fun startWith(index: Int, lines: List<SelectableLyricLine>): LyricSelectionState {
         if (lines.isEmpty()) return LyricSelectionState(isActive = false)
         val safeIndex = index.coerceIn(0, lines.lastIndex)
@@ -89,8 +96,8 @@ object LyricSelectionPolicy {
         lines: List<SelectableLyricLine>,
     ): LyricSelectionState {
         if (index !in lines.indices) return state
-        val current = state.selectedIndices
-        if (current.isEmpty()) {
+        val sanitized = state.selectedIndices.filter { it in lines.indices }
+        if (sanitized.isEmpty()) {
             return state.copy(
                 isActive = true,
                 selectedIndices = setOf(index),
@@ -98,30 +105,44 @@ object LyricSelectionPolicy {
             )
         }
 
-        val minIdx = current.min()
-        val maxIdx = current.max()
+        val minIdx = sanitized.min()
+        val maxIdx = sanitized.max()
+        // Enforce contiguous baseline even if a non-contiguous state was somehow supplied.
+        val current = if ((maxIdx - minIdx + 1) <= MAX_LINES) {
+            (minIdx..maxIdx).toSet()
+        } else {
+            setOf(minIdx)
+        }
+        val activeMin = current.min()
+        val activeMax = current.max()
 
         // Tapping an already-selected line
         if (index in current) {
             return when {
                 current.size == 1 -> state.copy(selectedIndices = emptySet(), limitFeedback = null)
-                index == minIdx -> state.copy(selectedIndices = ((minIdx + 1)..maxIdx).toSet(), limitFeedback = null)
-                index == maxIdx -> state.copy(selectedIndices = (minIdx until maxIdx).toSet(), limitFeedback = null)
-                else -> state.copy(selectedIndices = (minIdx..index).toSet(), limitFeedback = null)
+                index == activeMin -> state.copy(
+                    selectedIndices = ((activeMin + 1)..activeMax).toSet(),
+                    limitFeedback = null,
+                )
+                index == activeMax -> state.copy(
+                    selectedIndices = (activeMin until activeMax).toSet(),
+                    limitFeedback = null,
+                )
+                else -> state.copy(selectedIndices = (activeMin..index).toSet(), limitFeedback = null)
             }
         }
 
         // Tapping an unselected line -> compute contiguous candidate range
-        val newMin = minOf(minIdx, index)
-        val newMax = maxOf(maxIdx, index)
+        val newMin = minOf(activeMin, index)
+        val newMax = maxOf(activeMax, index)
         val spanCount = newMax - newMin + 1
 
         if (spanCount > MAX_LINES) {
-            // Re-anchor cleanly to the newly tapped stanza
+            // Re-anchor cleanly to the newly tapped line so non-contiguous gaps are impossible.
             return state.copy(
                 isActive = true,
                 selectedIndices = setOf(index),
-                limitFeedback = "Maksimal $MAX_LINES baris — pindah pilihan ke baris baru",
+                limitFeedback = "Maksimal $MAX_LINES baris berurutan — pilihan dipindah ke baris baru",
             )
         }
 
@@ -129,6 +150,7 @@ object LyricSelectionPolicy {
         val totalChars = candidateRange.sumOf { lines[it].text.length } + (spanCount - 1)
         if (totalChars > MAX_CHARS) {
             return state.copy(
+                selectedIndices = current,
                 limitFeedback = "Maksimal $MAX_CHARS karakter agar teks kartu tetap tajam",
             )
         }

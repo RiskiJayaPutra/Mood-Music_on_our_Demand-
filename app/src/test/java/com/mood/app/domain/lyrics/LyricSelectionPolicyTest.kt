@@ -114,4 +114,49 @@ class LyricSelectionPolicyTest {
         assertEquals(setOf(0), blocked.selectedIndices)
         assertNotNull(blocked.limitFeedback)
     }
+
+    @Test
+    fun toggle_neverProducesNonContiguousSelectionAcrossArbitraryTapSequences() {
+        val lines = (0..14).map { idx -> SelectableLyricLine(idx, "Baris lirik #$idx") }
+        val tapSequence = listOf(3, 7, 5, 2, 12, 10, 14, 11, 13, 0, 4, 2, 1, 9, 9, 6, 8)
+
+        var state = LyricSelectionState(isActive = true)
+        for (tap in tapSequence) {
+            state = LyricSelectionPolicy.toggle(state, tap, lines)
+            assertTrue(
+                "Selection must always stay contiguous after tap=$tap, got ${state.selectedIndices}",
+                LyricSelectionPolicy.isContiguous(state.selectedIndices),
+            )
+            assertTrue(
+                "Selection must never exceed MAX_LINES after tap=$tap, got ${state.selectedIndices}",
+                state.selectedIndices.size <= LyricSelectionPolicy.MAX_LINES,
+            )
+            if (state.selectedIndices.isNotEmpty()) {
+                val expectedRange = (state.selectedIndices.min()..state.selectedIndices.max()).toSet()
+                assertEquals(expectedRange, state.selectedIndices)
+            }
+        }
+    }
+
+    @Test
+    fun toggle_expandsBackwardContiguouslyAndHealsCorruptedNonContiguousInput() {
+        val lines = (0..9).map { idx -> SelectableLyricLine(idx, "Baris $idx") }
+
+        // Backward expansion: start at 5, tap 2 -> selects 2..5
+        var state = LyricSelectionPolicy.startWith(5, lines)
+        state = LyricSelectionPolicy.toggle(state, 2, lines)
+        assertEquals(setOf(2, 3, 4, 5), state.selectedIndices)
+        assertTrue(LyricSelectionPolicy.isContiguous(state.selectedIndices))
+
+        // Corrupted non-contiguous state {1, 4} -> tapping 5 heals and yields 1..5
+        val corrupted = LyricSelectionState(isActive = true, selectedIndices = setOf(1, 4))
+        val healed = LyricSelectionPolicy.toggle(corrupted, 5, lines)
+        assertEquals(setOf(1, 2, 3, 4, 5), healed.selectedIndices)
+        assertTrue(LyricSelectionPolicy.isContiguous(healed.selectedIndices))
+
+        // Feedback copy for >5 span mentions "berurutan"
+        val jumped = LyricSelectionPolicy.toggle(LyricSelectionPolicy.startWith(0, lines), 7, lines)
+        assertEquals(setOf(7), jumped.selectedIndices)
+        assertTrue(jumped.limitFeedback?.contains("berurutan") == true)
+    }
 }

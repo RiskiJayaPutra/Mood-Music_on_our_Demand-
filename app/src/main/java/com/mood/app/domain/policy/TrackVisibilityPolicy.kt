@@ -29,6 +29,18 @@ object TrackVisibilityPolicy {
         "lagu", "song", "songs", "music", "musik", "official", "audio", "video", "mv",
         "lirik", "lyric", "lyrics", "the", "and", "dan", "yang", "di", "ke", "dari",
     )
+    private val LONG_FORM_INTENT_TOKENS = setOf(
+        "mix", "megamix", "mashup", "playlist", "asmr", "hour", "hours", "jam", "nonstop",
+        "compilation", "kompilasi", "medley",
+    )
+    private val LONG_FORM_INTENT_PHRASES = listOf(
+        "full album",
+        "1 hour",
+        "2 hour",
+        "3 hour",
+        "non stop",
+    )
+    private const val LONG_UNOFFICIAL_DURATION_THRESHOLD_SEC = 720
 
     /**
      * Returns `true` if [track] is allowed to appear on discovery, Home, recommendation,
@@ -116,10 +128,13 @@ object TrackVisibilityPolicy {
             keySelector = { track -> CoreSongTitleDeduplicator.searchDedupKey(track) },
         )
         val queryTokens = extractSearchTokens(query)
+        val wantsLongForm = hasLongFormQueryIntent(query)
         if (queryTokens.isEmpty()) {
             return deduped.withIndex()
                 .sortedWith(
-                    compareByDescending<IndexedValue<Track>> { it.value.channelTrustTier.priorityRank }
+                    compareBy<IndexedValue<Track>> { isLongUnofficialCompilation(it.value, wantsLongForm) }
+                        .thenByDescending { it.value.isOfficialMusic }
+                        .thenByDescending { it.value.channelTrustTier.priorityRank }
                         .thenByDescending { it.value.id in likedTrackIds }
                         .thenBy { it.index },
                 )
@@ -128,7 +143,9 @@ object TrackVisibilityPolicy {
 
         return deduped.withIndex()
             .sortedWith(
-                compareByDescending<IndexedValue<Track>> { computeQueryIntentTier(queryTokens, it.value) }
+                compareBy<IndexedValue<Track>> { isLongUnofficialCompilation(it.value, wantsLongForm) }
+                    .thenByDescending { computeQueryIntentTier(queryTokens, it.value) }
+                    .thenByDescending { it.value.isOfficialMusic }
                     .thenByDescending { it.value.channelTrustTier.priorityRank }
                     .thenByDescending { it.value.id in likedTrackIds }
                     .thenBy { it.index },
@@ -160,9 +177,17 @@ object TrackVisibilityPolicy {
             append(track.albumName)
         }.lowercase(Locale.ROOT).replace(NON_ALNUM_REGEX, " ")
         val haystackTokens = haystack.split(" ").filter { it.isNotBlank() }.toSet()
+        val haystackCompact = haystack.replace(" ", "")
+        val queryCompact = queryTokens.joinToString("")
+
+        if (queryCompact.length >= 6 && haystackCompact.contains(queryCompact)) {
+            return INTENT_TIER_FULL
+        }
 
         val matched = queryTokens.count { token ->
-            token in haystackTokens || (token.length >= 4 && haystack.contains(token))
+            token in haystackTokens ||
+                (token.length >= 4 && haystack.contains(token)) ||
+                (token.length >= 4 && haystackCompact.contains(token))
         }
         val ratio = matched.toDouble() / queryTokens.size.toDouble()
         return when {
@@ -171,6 +196,22 @@ object TrackVisibilityPolicy {
             else -> INTENT_TIER_WEAK
         }
     }
+
+    private fun hasLongFormQueryIntent(query: String): Boolean {
+        val normalized = query
+            .lowercase(Locale.ROOT)
+            .replace(NON_ALNUM_REGEX, " ")
+            .trim()
+        if (normalized.isEmpty()) return false
+        if (LONG_FORM_INTENT_PHRASES.any { phrase -> normalized.contains(phrase) }) {
+            return true
+        }
+        val tokens = normalized.split(" ").filter { it.isNotBlank() }
+        return tokens.any { it in LONG_FORM_INTENT_TOKENS }
+    }
+
+    private fun isLongUnofficialCompilation(track: Track, wantsLongForm: Boolean): Boolean =
+        !wantsLongForm && !track.isOfficialMusic && track.durationSec > LONG_UNOFFICIAL_DURATION_THRESHOLD_SEC
 
     private fun extractSearchTokens(query: String): List<String> = query
         .lowercase(Locale.ROOT)

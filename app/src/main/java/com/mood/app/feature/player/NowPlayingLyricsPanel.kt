@@ -1,17 +1,23 @@
 package com.mood.app.feature.player
 
 import androidx.activity.compose.BackHandler
+import androidx.compose.animation.AnimatedContent
 import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.animation.animateColorAsState
+import androidx.compose.animation.core.tween
 import androidx.compose.animation.fadeIn
 import androidx.compose.animation.fadeOut
 import androidx.compose.animation.slideInVertically
 import androidx.compose.animation.slideOutVertically
+import androidx.compose.animation.togetherWith
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.ExperimentalFoundationApi
+import androidx.compose.foundation.LocalIndication
 import androidx.compose.foundation.background
+import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.combinedClickable
+import androidx.compose.foundation.interaction.MutableInteractionSource
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -31,19 +37,30 @@ import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.rounded.Check
+import androidx.compose.material.icons.rounded.KeyboardArrowDown
 import androidx.compose.material.icons.rounded.Lyrics
+import androidx.compose.material.icons.rounded.OpenInFull
+import androidx.compose.material.icons.rounded.Pause
+import androidx.compose.material.icons.rounded.PlayArrow
 import androidx.compose.material.icons.rounded.Share
 import androidx.compose.material3.Button
 import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.CircularProgressIndicator
+import androidx.compose.material3.ExperimentalMaterial3Api
+import androidx.compose.material3.FilledIconButton
 import androidx.compose.material3.Icon
+import androidx.compose.material3.IconButton
+import androidx.compose.material3.IconButtonDefaults
 import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.Slider
+import androidx.compose.material3.SliderDefaults
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableFloatStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
@@ -51,19 +68,27 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.lerp
 import androidx.compose.ui.hapticfeedback.HapticFeedbackType
 import androidx.compose.ui.platform.LocalHapticFeedback
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
+import androidx.compose.ui.unit.DpSize
 import androidx.compose.ui.unit.dp
+import androidx.compose.ui.unit.sp
 import com.mood.app.domain.lyrics.LyricSelectionPolicy
 import com.mood.app.domain.lyrics.LyricSelectionState
+import com.mood.app.domain.lyrics.SelectableLyricLine
 import com.mood.app.domain.lyrics.toSelectableLines
 import com.mood.app.domain.model.LyricsState
+import com.mood.app.domain.model.TrackLyrics
 import com.mood.app.domain.model.UserSettings
 import com.mood.app.ui.theme.MoodColors
 import java.util.Locale
+import kotlin.math.abs
+import kotlin.math.roundToLong
+import kotlinx.coroutines.delay
 
 /**
  * Self-contained synced & plain lyrics panel for [NowPlayingScreen] with MOOD v4.0 Multi-Line
@@ -155,17 +180,8 @@ internal fun NowPlayingLyricsPanel(
                     }
                     else -> {
                         val isSynced = lyrics.syncedLines.isNotEmpty()
-                        val activeTimestampMs = if (isSynced) {
-                            lyrics.syncedLines.getOrNull(activeLyricIndex)?.timestampMs
-                        } else {
-                            null
-                        }
-                        val activeSelectableIndex = remember(selectableLines, activeTimestampMs) {
-                            if (activeTimestampMs == null) {
-                                -1
-                            } else {
-                                selectableLines.indexOfFirst { it.timestampMs == activeTimestampMs }
-                            }
+                        val activeSelectableIndex = remember(lyrics, selectableLines, activeLyricIndex) {
+                            resolveActiveSelectableLyricIndex(lyrics, selectableLines, activeLyricIndex)
                         }
 
                         var selectionState by remember(lyrics.trackId) {
@@ -538,6 +554,934 @@ private fun LyricTimingOffsetStepper(
                     .clip(RoundedCornerShape(topEnd = 50.dp, bottomEnd = 50.dp))
                     .clickable(enabled = canIncrement, onClick = onIncrement)
                     .padding(horizontal = 8.dp, vertical = 4.dp),
+            )
+        }
+    }
+}
+
+/**
+ * Resolves the active index inside [selectableLines] corresponding to [activeLyricIndex] in
+ * [TrackLyrics.syncedLines], gracefully falling back to the most recent selectable line when
+ * the active timestamp sits on a filtered filler glyph (`♪`).
+ */
+internal fun resolveActiveSelectableLyricIndex(
+    lyrics: TrackLyrics,
+    selectableLines: List<SelectableLyricLine>,
+    activeLyricIndex: Int,
+): Int {
+    if (lyrics.syncedLines.isEmpty() || selectableLines.isEmpty()) return -1
+    val activeTimestampMs = lyrics.syncedLines.getOrNull(activeLyricIndex)?.timestampMs ?: return -1
+    val exact = selectableLines.indexOfFirst { it.timestampMs == activeTimestampMs }
+    if (exact >= 0) return exact
+    return selectableLines.indexOfLast { (it.timestampMs ?: Long.MAX_VALUE) <= activeTimestampMs }
+}
+
+/**
+ * Spotify-style artwork-palette-tinted "Pratinjau lirik" card displayed below the playback controls
+ * on [NowPlayingScreen]. Shows up to 5 live lines and opens [FullScreenLyricsOverlay] on tap.
+ */
+@Composable
+internal fun NowPlayingLyricsPreviewCard(
+    lyricsState: LyricsState,
+    activeLyricIndex: Int,
+    accentColor: Color,
+    onOpenFullScreenLyrics: () -> Unit,
+    onRetryLyrics: () -> Unit,
+    modifier: Modifier = Modifier,
+) {
+    val cardShape = RoundedCornerShape(24.dp)
+    val cardColor = remember(accentColor) {
+        val tintedBase = lerp(MoodColors.ElevatedSurface, accentColor, 0.36f)
+        val lum = perceivedLuminance(tintedBase)
+        lerp(tintedBase, Color(0xFF0C1016), (0.16f + 0.44f * lum).coerceIn(0.18f, 0.72f))
+    }
+    val interactionSource = remember { MutableInteractionSource() }
+
+    Surface(
+        modifier = modifier
+            .fillMaxWidth()
+            .clip(cardShape)
+            .clickable(
+                interactionSource = interactionSource,
+                indication = LocalIndication.current,
+                onClick = onOpenFullScreenLyrics,
+            ),
+        shape = cardShape,
+        color = cardColor,
+        border = BorderStroke(1.dp, Color.White.copy(alpha = 0.12f)),
+    ) {
+        Column(
+            modifier = Modifier
+                .fillMaxWidth()
+                .padding(horizontal = 20.dp, vertical = 18.dp),
+            verticalArrangement = Arrangement.spacedBy(14.dp),
+        ) {
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.SpaceBetween,
+            ) {
+                Text(
+                    text = "Pratinjau lirik",
+                    style = MaterialTheme.typography.titleMedium,
+                    fontWeight = FontWeight.Bold,
+                    color = Color.White,
+                )
+                Box(
+                    modifier = Modifier
+                        .size(32.dp)
+                        .clip(CircleShape)
+                        .background(Color.Black.copy(alpha = 0.28f)),
+                    contentAlignment = Alignment.Center,
+                ) {
+                    Icon(
+                        imageVector = Icons.Rounded.OpenInFull,
+                        contentDescription = "Buka lirik layar penuh",
+                        tint = Color.White,
+                        modifier = Modifier.size(16.dp),
+                    )
+                }
+            }
+
+            when (lyricsState) {
+                is LyricsState.Loading -> {
+                    Row(
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(12.dp),
+                        modifier = Modifier.padding(vertical = 8.dp),
+                    ) {
+                        CircularProgressIndicator(
+                            color = Color.White,
+                            strokeWidth = 2.dp,
+                            modifier = Modifier.size(18.dp),
+                        )
+                        Text(
+                            text = "Mencari lirik lagu...",
+                            style = MaterialTheme.typography.bodyMedium,
+                            color = Color.White.copy(alpha = 0.80f),
+                        )
+                    }
+                }
+                is LyricsState.Unavailable -> {
+                    Text(
+                        text = "Lirik belum tersedia untuk lagu ini.",
+                        style = MaterialTheme.typography.bodyLarge,
+                        fontWeight = FontWeight.Medium,
+                        color = Color.White.copy(alpha = 0.78f),
+                        modifier = Modifier.padding(vertical = 4.dp),
+                    )
+                }
+                is LyricsState.Error -> {
+                    Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
+                        Text(
+                            text = "Gagal memuat lirik saat ini.",
+                            style = MaterialTheme.typography.bodyLarge,
+                            fontWeight = FontWeight.SemiBold,
+                            color = Color.White.copy(alpha = 0.90f),
+                        )
+                        Text(
+                            text = lyricsState.message,
+                            style = MaterialTheme.typography.bodySmall,
+                            color = Color.White.copy(alpha = 0.72f),
+                            maxLines = 2,
+                            overflow = TextOverflow.Ellipsis,
+                        )
+                    }
+                }
+                is LyricsState.Available -> {
+                    val lyrics = lyricsState.lyrics
+                    val selectableLines = remember(lyrics) { lyrics.toSelectableLines() }
+                    when {
+                        lyrics.isInstrumental -> {
+                            Text(
+                                text = "Musik instrumental — nikmati alunannya.",
+                                style = MaterialTheme.typography.bodyLarge,
+                                fontWeight = FontWeight.Medium,
+                                color = Color.White.copy(alpha = 0.80f),
+                                modifier = Modifier.padding(vertical = 4.dp),
+                            )
+                        }
+                        selectableLines.isEmpty() -> {
+                            Text(
+                                text = "Lirik belum tersedia untuk lagu ini.",
+                                style = MaterialTheme.typography.bodyLarge,
+                                fontWeight = FontWeight.Medium,
+                                color = Color.White.copy(alpha = 0.78f),
+                                modifier = Modifier.padding(vertical = 4.dp),
+                            )
+                        }
+                        else -> {
+                            val isSynced = lyrics.syncedLines.isNotEmpty()
+                            val activeSelectableIndex = remember(lyrics, selectableLines, activeLyricIndex) {
+                                resolveActiveSelectableLyricIndex(lyrics, selectableLines, activeLyricIndex)
+                            }
+                            val windowStart = if (isSynced && activeSelectableIndex in selectableLines.indices) {
+                                (activeSelectableIndex - 1).coerceIn(
+                                    0,
+                                    (selectableLines.size - 5).coerceAtLeast(0),
+                                )
+                            } else {
+                                0
+                            }
+                            val windowEnd = (windowStart + 4).coerceAtMost(selectableLines.lastIndex)
+                            val previewLines = selectableLines.subList(windowStart, windowEnd + 1)
+
+                            Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                                previewLines.forEachIndexed { offset, line ->
+                                    val absoluteIndex = windowStart + offset
+                                    val isActive = isSynced && absoluteIndex == activeSelectableIndex
+                                    val lineColor by animateColorAsState(
+                                        targetValue = when {
+                                            isActive -> Color.White
+                                            isSynced && activeSelectableIndex >= 0 && absoluteIndex < activeSelectableIndex ->
+                                                Color.White.copy(alpha = 0.52f)
+                                            isSynced -> Color.White.copy(alpha = 0.76f)
+                                            else -> Color.White.copy(alpha = 0.88f)
+                                        },
+                                        label = "previewLyricLineColor",
+                                    )
+                                    Text(
+                                        text = line.text,
+                                        style = MaterialTheme.typography.titleMedium.copy(
+                                            fontSize = if (isActive) 19.sp else 17.sp,
+                                            lineHeight = if (isActive) 25.sp else 23.sp,
+                                            fontWeight = if (isActive) FontWeight.ExtraBold else FontWeight.Bold,
+                                        ),
+                                        color = lineColor,
+                                        maxLines = 2,
+                                        overflow = TextOverflow.Ellipsis,
+                                    )
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+
+            Row(
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.spacedBy(10.dp),
+            ) {
+                Button(
+                    onClick = onOpenFullScreenLyrics,
+                    shape = RoundedCornerShape(50),
+                    contentPadding = PaddingValues(horizontal = 20.dp, vertical = 10.dp),
+                    colors = ButtonDefaults.buttonColors(
+                        containerColor = Color.White,
+                        contentColor = Color(0xFF0A0D10),
+                    ),
+                ) {
+                    Text(
+                        text = "Tampilkan lirik",
+                        style = MaterialTheme.typography.labelLarge,
+                        fontWeight = FontWeight.Bold,
+                    )
+                }
+
+                if (lyricsState is LyricsState.Error) {
+                    TextButton(onClick = onRetryLyrics) {
+                        Text(
+                            text = "Coba Lagi",
+                            color = Color.White,
+                            fontWeight = FontWeight.SemiBold,
+                        )
+                    }
+                }
+            }
+        }
+    }
+}
+
+/**
+ * Full-screen immersive Spotify-style lyrics overlay with generous 22–24sp typography,
+ * synced auto-scroll, playback scrubber + centered Play/Pause + Share controls, and strict
+ * contiguous 1–5 line selection mode that feeds directly into MOOD Share Studio HD.
+ */
+@OptIn(ExperimentalFoundationApi::class)
+@Composable
+internal fun FullScreenLyricsOverlay(
+    trackTitle: String,
+    artistName: String,
+    lyricsState: LyricsState,
+    activeLyricIndex: Int,
+    positionMs: Long,
+    durationMs: Long,
+    isPlaying: Boolean,
+    isBuffering: Boolean,
+    accentColor: Color,
+    lyricTimingOffsetMs: Int,
+    contentPadding: PaddingValues,
+    onScrubChange: (Long) -> Unit,
+    onScrubCommit: (Long) -> Unit,
+    onTogglePlayPause: () -> Unit,
+    onSeekToLine: (Long) -> Unit,
+    onRetryLyrics: () -> Unit,
+    onShareLyricLines: (List<String>) -> Unit,
+    onAdjustLyricOffset: (Int) -> Unit,
+    onResetLyricOffset: () -> Unit,
+    onDismiss: () -> Unit,
+    modifier: Modifier = Modifier,
+) {
+    val haptic = LocalHapticFeedback.current
+    val backdropBrush = remember(accentColor) {
+        val lum = perceivedLuminance(accentColor)
+        val topTone = lerp(accentColor, Color(0xFF0A0D12), (0.34f + 0.42f * lum).coerceIn(0.38f, 0.78f))
+        val bottomTone = lerp(topTone, Color(0xFF07090D), 0.56f)
+        smoothVerticalGradientBrush(from = topTone, to = bottomTone)
+    }
+
+    val availableLyrics = (lyricsState as? LyricsState.Available)?.lyrics
+    val selectableLines = remember(availableLyrics) {
+        availableLyrics?.toSelectableLines().orEmpty()
+    }
+    val isSynced = availableLyrics?.syncedLines?.isNotEmpty() == true && selectableLines.isNotEmpty()
+    val activeSelectableIndex = remember(availableLyrics, selectableLines, activeLyricIndex) {
+        if (availableLyrics == null) {
+            -1
+        } else {
+            resolveActiveSelectableLyricIndex(availableLyrics, selectableLines, activeLyricIndex)
+        }
+    }
+
+    var selectionState by remember(availableLyrics?.trackId) {
+        mutableStateOf(LyricSelectionState())
+    }
+    val listState = rememberLazyListState()
+
+    BackHandler(enabled = true) {
+        if (selectionState.isActive) {
+            selectionState = LyricSelectionState()
+        } else {
+            onDismiss()
+        }
+    }
+
+    // Auto-scroll active synced line ONLY when not selecting and user is not scrolling manually.
+    LaunchedEffect(activeSelectableIndex, availableLyrics?.trackId, selectionState.isActive) {
+        if (isSynced &&
+            !selectionState.isActive &&
+            activeSelectableIndex in selectableLines.indices &&
+            !listState.isScrollInProgress
+        ) {
+            val viewportHeight = listState.layoutInfo.viewportSize.height
+            val centerOffset = if (viewportHeight > 0) -(viewportHeight / 3) else 0
+            listState.animateScrollToItem(
+                index = activeSelectableIndex,
+                scrollOffset = centerOffset,
+            )
+        }
+    }
+
+    Box(
+        modifier = modifier
+            .fillMaxSize()
+            .background(backdropBrush)
+            .clickable(
+                interactionSource = remember { MutableInteractionSource() },
+                indication = null,
+                onClick = {},
+            )
+            .padding(contentPadding),
+    ) {
+        Column(modifier = Modifier.fillMaxSize()) {
+            // Top Bar: Collapse chevron + centered Track/Artist + optional timing offset pill
+            Row(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .padding(horizontal = 8.dp, vertical = 6.dp),
+                verticalAlignment = Alignment.CenterVertically,
+            ) {
+                IconButton(
+                    onClick = {
+                        selectionState = LyricSelectionState()
+                        onDismiss()
+                    },
+                    modifier = Modifier.size(48.dp),
+                ) {
+                    Icon(
+                        imageVector = Icons.Rounded.KeyboardArrowDown,
+                        contentDescription = "Tutup lirik layar penuh",
+                        tint = Color.White,
+                        modifier = Modifier.size(30.dp),
+                    )
+                }
+
+                Column(
+                    modifier = Modifier
+                        .weight(1f)
+                        .padding(horizontal = 6.dp),
+                    horizontalAlignment = Alignment.CenterHorizontally,
+                ) {
+                    Text(
+                        text = trackTitle,
+                        style = MaterialTheme.typography.titleMedium,
+                        fontWeight = FontWeight.Bold,
+                        color = Color.White,
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis,
+                        textAlign = TextAlign.Center,
+                    )
+                    Text(
+                        text = artistName,
+                        style = MaterialTheme.typography.bodySmall,
+                        color = Color.White.copy(alpha = 0.74f),
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis,
+                        textAlign = TextAlign.Center,
+                    )
+                }
+
+                if (isSynced && !selectionState.isActive) {
+                    LyricTimingOffsetStepper(
+                        offsetMs = lyricTimingOffsetMs,
+                        accentColor = accentColor,
+                        onDecrement = { onAdjustLyricOffset(-UserSettings.LYRIC_OFFSET_STEP_MS) },
+                        onIncrement = { onAdjustLyricOffset(UserSettings.LYRIC_OFFSET_STEP_MS) },
+                        onReset = onResetLyricOffset,
+                    )
+                } else {
+                    Spacer(modifier = Modifier.width(48.dp))
+                }
+            }
+
+            // Selection mode guidance banner
+            AnimatedVisibility(
+                visible = selectionState.isActive,
+                enter = fadeIn(tween(180)),
+                exit = fadeOut(tween(140)),
+            ) {
+                Surface(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .padding(horizontal = 20.dp, vertical = 6.dp),
+                    shape = RoundedCornerShape(14.dp),
+                    color = Color.Black.copy(alpha = 0.30f),
+                    border = BorderStroke(1.dp, Color.White.copy(alpha = 0.14f)),
+                ) {
+                    Text(
+                        text = selectionState.limitFeedback
+                            ?: "Pilih hingga ${LyricSelectionPolicy.MAX_LINES} baris berurutan (${selectionState.selectedCount}/${LyricSelectionPolicy.MAX_LINES})",
+                        style = MaterialTheme.typography.labelMedium,
+                        fontWeight = FontWeight.SemiBold,
+                        color = if (selectionState.limitFeedback != null) {
+                            Color(0xFFFFE082)
+                        } else {
+                            Color.White
+                        },
+                        textAlign = TextAlign.Center,
+                        maxLines = 2,
+                        overflow = TextOverflow.Ellipsis,
+                        modifier = Modifier.padding(horizontal = 14.dp, vertical = 9.dp),
+                    )
+                }
+            }
+
+            // Center Full-Height Lyrics Viewport
+            Box(
+                modifier = Modifier
+                    .weight(1f)
+                    .fillMaxWidth(),
+            ) {
+                when (lyricsState) {
+                    is LyricsState.Loading -> {
+                        Box(
+                            modifier = Modifier.fillMaxSize(),
+                            contentAlignment = Alignment.Center,
+                        ) {
+                            Column(
+                                horizontalAlignment = Alignment.CenterHorizontally,
+                                verticalArrangement = Arrangement.spacedBy(14.dp),
+                            ) {
+                                CircularProgressIndicator(
+                                    color = Color.White,
+                                    modifier = Modifier.size(34.dp),
+                                )
+                                Text(
+                                    text = "Mencari lirik...",
+                                    style = MaterialTheme.typography.bodyLarge,
+                                    color = Color.White.copy(alpha = 0.80f),
+                                )
+                            }
+                        }
+                    }
+                    is LyricsState.Unavailable -> {
+                        FullScreenLyricsStatusMessage(
+                            title = "Lirik belum tersedia",
+                            subtitle = "Kami belum menemukan lirik untuk lagu ini.",
+                            actionLabel = null,
+                            onAction = null,
+                        )
+                    }
+                    is LyricsState.Error -> {
+                        FullScreenLyricsStatusMessage(
+                            title = "Gagal memuat lirik",
+                            subtitle = lyricsState.message,
+                            actionLabel = "Coba Lagi",
+                            onAction = onRetryLyrics,
+                        )
+                    }
+                    is LyricsState.Available -> {
+                        when {
+                            lyricsState.lyrics.isInstrumental -> {
+                                FullScreenLyricsStatusMessage(
+                                    title = "Instrumental",
+                                    subtitle = "Nikmati alunan musiknya.",
+                                    actionLabel = null,
+                                    onAction = null,
+                                )
+                            }
+                            selectableLines.isEmpty() -> {
+                                FullScreenLyricsStatusMessage(
+                                    title = "Lirik belum tersedia",
+                                    subtitle = "Kami belum menemukan lirik untuk lagu ini.",
+                                    actionLabel = null,
+                                    onAction = null,
+                                )
+                            }
+                            else -> {
+                                LazyColumn(
+                                    state = listState,
+                                    modifier = Modifier.fillMaxSize(),
+                                    contentPadding = PaddingValues(horizontal = 20.dp, vertical = 20.dp),
+                                    verticalArrangement = Arrangement.spacedBy(14.dp),
+                                ) {
+                                    itemsIndexed(
+                                        items = selectableLines,
+                                        key = { idx, line ->
+                                            "fs_${lyricsState.lyrics.trackId}_${line.timestampMs ?: -1L}_$idx"
+                                        },
+                                    ) { index, line ->
+                                        val isActive = isSynced && index == activeSelectableIndex
+                                        val isSelected = selectionState.isActive &&
+                                            index in selectionState.selectedIndices
+
+                                        val textColor by animateColorAsState(
+                                            targetValue = when {
+                                                selectionState.isActive && isSelected -> Color.White
+                                                selectionState.isActive -> Color.White.copy(alpha = 0.38f)
+                                                isActive -> Color.White
+                                                isSynced -> Color.White.copy(alpha = 0.60f)
+                                                else -> Color.White.copy(alpha = 0.88f)
+                                            },
+                                            label = "fsLyricLineColor",
+                                        )
+                                        val rowBackground by animateColorAsState(
+                                            targetValue = if (isSelected) {
+                                                Color.White.copy(alpha = 0.18f)
+                                            } else {
+                                                Color.Transparent
+                                            },
+                                            label = "fsLyricRowBg",
+                                        )
+                                        val rowBorderColor by animateColorAsState(
+                                            targetValue = if (isSelected) {
+                                                Color.White.copy(alpha = 0.36f)
+                                            } else {
+                                                Color.Transparent
+                                            },
+                                            label = "fsLyricRowBorder",
+                                        )
+
+                                        val rowShape = RoundedCornerShape(16.dp)
+                                        Row(
+                                            modifier = Modifier
+                                                .fillMaxWidth()
+                                                .clip(rowShape)
+                                                .background(rowBackground)
+                                                .border(
+                                                    width = 1.dp,
+                                                    color = rowBorderColor,
+                                                    shape = rowShape,
+                                                )
+                                                .combinedClickable(
+                                                    onClick = {
+                                                        if (selectionState.isActive) {
+                                                            haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
+                                                            selectionState = LyricSelectionPolicy.toggle(
+                                                                state = selectionState,
+                                                                index = index,
+                                                                lines = selectableLines,
+                                                            )
+                                                        } else if (line.timestampMs != null) {
+                                                            onSeekToLine(line.timestampMs)
+                                                        }
+                                                    },
+                                                    onLongClick = {
+                                                        haptic.performHapticFeedback(HapticFeedbackType.LongPress)
+                                                        selectionState = if (selectionState.isActive) {
+                                                            LyricSelectionPolicy.toggle(
+                                                                state = selectionState,
+                                                                index = index,
+                                                                lines = selectableLines,
+                                                            )
+                                                        } else {
+                                                            LyricSelectionPolicy.startWith(index, selectableLines)
+                                                        }
+                                                    },
+                                                )
+                                                .padding(
+                                                    horizontal = if (selectionState.isActive) 14.dp else 6.dp,
+                                                    vertical = if (selectionState.isActive) 11.dp else 4.dp,
+                                                ),
+                                            verticalAlignment = Alignment.CenterVertically,
+                                            horizontalArrangement = Arrangement.spacedBy(12.dp),
+                                        ) {
+                                            if (selectionState.isActive) {
+                                                Box(
+                                                    modifier = Modifier
+                                                        .size(22.dp)
+                                                        .clip(CircleShape)
+                                                        .background(
+                                                            if (isSelected) {
+                                                                Color.White
+                                                            } else {
+                                                                Color.White.copy(alpha = 0.22f)
+                                                            },
+                                                        ),
+                                                    contentAlignment = Alignment.Center,
+                                                ) {
+                                                    if (isSelected) {
+                                                        Icon(
+                                                            imageVector = Icons.Rounded.Check,
+                                                            contentDescription = null,
+                                                            tint = Color(0xFF0A0D10),
+                                                            modifier = Modifier.size(14.dp),
+                                                        )
+                                                    }
+                                                }
+                                            }
+                                            Text(
+                                                text = line.text,
+                                                style = MaterialTheme.typography.headlineSmall.copy(
+                                                    fontSize = when {
+                                                        isSelected -> 23.sp
+                                                        !selectionState.isActive && isActive -> 24.sp
+                                                        else -> 22.sp
+                                                    },
+                                                    lineHeight = when {
+                                                        isSelected -> 31.sp
+                                                        !selectionState.isActive && isActive -> 32.sp
+                                                        else -> 30.sp
+                                                    },
+                                                    fontWeight = when {
+                                                        isSelected || (!selectionState.isActive && isActive) -> FontWeight.ExtraBold
+                                                        else -> FontWeight.Bold
+                                                    },
+                                                ),
+                                                color = textColor,
+                                                modifier = Modifier.weight(1f),
+                                            )
+                                        }
+
+                                        if (line.isStanzaBreakAfter) {
+                                            Spacer(modifier = Modifier.height(10.dp))
+                                        }
+                                    }
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+
+            // Bottom Control Bar: Normal playback + Share OR Multi-Line Selection CTA
+            AnimatedContent(
+                targetState = selectionState.isActive,
+                transitionSpec = { fadeIn(tween(180)) togetherWith fadeOut(tween(140)) },
+                label = "FullScreenLyricsBottomBar",
+            ) { isSelecting ->
+                if (isSelecting) {
+                    Surface(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .padding(horizontal = 16.dp, vertical = 12.dp),
+                        shape = RoundedCornerShape(22.dp),
+                        color = Color.Black.copy(alpha = 0.36f),
+                        border = BorderStroke(1.dp, Color.White.copy(alpha = 0.14f)),
+                    ) {
+                        Row(
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .padding(horizontal = 12.dp, vertical = 10.dp),
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.SpaceBetween,
+                        ) {
+                            TextButton(
+                                onClick = { selectionState = LyricSelectionState() },
+                            ) {
+                                Text(
+                                    text = "Batal",
+                                    color = Color.White.copy(alpha = 0.88f),
+                                    fontWeight = FontWeight.SemiBold,
+                                )
+                            }
+
+                            Text(
+                                text = "${selectionState.selectedCount}/${LyricSelectionPolicy.MAX_LINES} baris",
+                                style = MaterialTheme.typography.titleSmall,
+                                fontWeight = FontWeight.SemiBold,
+                                color = Color.White,
+                            )
+
+                            Button(
+                                enabled = selectionState.selectedCount > 0,
+                                onClick = {
+                                    val chosen = LyricSelectionPolicy.selectedTexts(
+                                        state = selectionState,
+                                        lines = selectableLines,
+                                    )
+                                    if (chosen.isNotEmpty()) {
+                                        selectionState = LyricSelectionState()
+                                        onShareLyricLines(chosen)
+                                    }
+                                },
+                                shape = RoundedCornerShape(50),
+                                contentPadding = PaddingValues(horizontal = 20.dp, vertical = 10.dp),
+                                colors = ButtonDefaults.buttonColors(
+                                    containerColor = Color.White,
+                                    contentColor = Color(0xFF0A0D10),
+                                    disabledContainerColor = Color.White.copy(alpha = 0.30f),
+                                    disabledContentColor = Color(0xFF0A0D10).copy(alpha = 0.55f),
+                                ),
+                            ) {
+                                Text(
+                                    text = "Bagikan",
+                                    style = MaterialTheme.typography.labelLarge,
+                                    fontWeight = FontWeight.Bold,
+                                )
+                            }
+                        }
+                    }
+                } else {
+                    Column(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .padding(horizontal = 20.dp, vertical = 12.dp),
+                    ) {
+                        FullScreenLyricsScrubber(
+                            positionMs = positionMs,
+                            durationMs = durationMs,
+                            onScrubChange = onScrubChange,
+                            onScrubCommit = onScrubCommit,
+                        )
+
+                        Spacer(modifier = Modifier.height(6.dp))
+
+                        Row(
+                            modifier = Modifier.fillMaxWidth(),
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.SpaceBetween,
+                        ) {
+                            Spacer(modifier = Modifier.size(48.dp))
+
+                            FilledIconButton(
+                                onClick = onTogglePlayPause,
+                                modifier = Modifier.size(60.dp),
+                                shape = CircleShape,
+                                colors = IconButtonDefaults.filledIconButtonColors(
+                                    containerColor = Color.White,
+                                    contentColor = Color(0xFF0A0D10),
+                                ),
+                            ) {
+                                if (isBuffering) {
+                                    CircularProgressIndicator(
+                                        modifier = Modifier.size(24.dp),
+                                        strokeWidth = 2.6.dp,
+                                        color = Color(0xFF0A0D10),
+                                    )
+                                } else {
+                                    Icon(
+                                        imageVector = if (isPlaying) Icons.Rounded.Pause else Icons.Rounded.PlayArrow,
+                                        contentDescription = if (isPlaying) "Jeda" else "Putar",
+                                        modifier = Modifier.size(32.dp),
+                                    )
+                                }
+                            }
+
+                            val canShare = selectableLines.isNotEmpty()
+                            IconButton(
+                                enabled = canShare,
+                                onClick = {
+                                    haptic.performHapticFeedback(HapticFeedbackType.LongPress)
+                                    val seedIdx = activeSelectableIndex
+                                        .takeIf { it in selectableLines.indices }
+                                        ?: 0
+                                    selectionState = LyricSelectionPolicy.startWith(seedIdx, selectableLines)
+                                },
+                                modifier = Modifier.size(48.dp),
+                            ) {
+                                Icon(
+                                    imageVector = Icons.Rounded.Share,
+                                    contentDescription = "Pilih lirik untuk dibagikan",
+                                    tint = if (canShare) Color.White else Color.White.copy(alpha = 0.32f),
+                                )
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
+
+@Composable
+private fun FullScreenLyricsStatusMessage(
+    title: String,
+    subtitle: String,
+    actionLabel: String?,
+    onAction: (() -> Unit)?,
+) {
+    Box(
+        modifier = Modifier
+            .fillMaxSize()
+            .padding(28.dp),
+        contentAlignment = Alignment.Center,
+    ) {
+        Column(
+            horizontalAlignment = Alignment.CenterHorizontally,
+            verticalArrangement = Arrangement.spacedBy(10.dp),
+        ) {
+            Icon(
+                imageVector = Icons.Rounded.Lyrics,
+                contentDescription = null,
+                tint = Color.White.copy(alpha = 0.72f),
+                modifier = Modifier.size(40.dp),
+            )
+            Text(
+                text = title,
+                style = MaterialTheme.typography.titleLarge,
+                fontWeight = FontWeight.Bold,
+                color = Color.White,
+                textAlign = TextAlign.Center,
+            )
+            Text(
+                text = subtitle,
+                style = MaterialTheme.typography.bodyMedium,
+                color = Color.White.copy(alpha = 0.78f),
+                textAlign = TextAlign.Center,
+            )
+            if (actionLabel != null && onAction != null) {
+                Button(
+                    onClick = onAction,
+                    shape = RoundedCornerShape(50),
+                    colors = ButtonDefaults.buttonColors(
+                        containerColor = Color.White,
+                        contentColor = Color(0xFF0A0D10),
+                    ),
+                ) {
+                    Text(
+                        text = actionLabel,
+                        fontWeight = FontWeight.Bold,
+                    )
+                }
+            }
+        }
+    }
+}
+
+@OptIn(ExperimentalMaterial3Api::class)
+@Composable
+private fun FullScreenLyricsScrubber(
+    positionMs: Long,
+    durationMs: Long,
+    onScrubChange: (Long) -> Unit,
+    onScrubCommit: (Long) -> Unit,
+) {
+    val safeDurationMs = durationMs.coerceAtLeast(1L)
+    var isSliding by remember { mutableStateOf(false) }
+    var pendingCommitMs by remember { mutableStateOf<Long?>(null) }
+    var sliderFraction by remember { mutableFloatStateOf(0f) }
+
+    LaunchedEffect(pendingCommitMs) {
+        val target = pendingCommitMs ?: return@LaunchedEffect
+        delay(1_500L)
+        if (pendingCommitMs == target) {
+            pendingCommitMs = null
+        }
+    }
+
+    LaunchedEffect(positionMs, safeDurationMs, isSliding, pendingCommitMs) {
+        val pending = pendingCommitMs
+        if (pending != null) {
+            if (!isSliding && abs(positionMs - pending) <= 1_500L) {
+                pendingCommitMs = null
+                sliderFraction = (positionMs.toFloat() / safeDurationMs.toFloat()).coerceIn(0f, 1f)
+            }
+        } else if (!isSliding) {
+            sliderFraction = (positionMs.toFloat() / safeDurationMs.toFloat()).coerceIn(0f, 1f)
+        }
+    }
+
+    val displayedPositionMs = when {
+        isSliding -> (sliderFraction * safeDurationMs).roundToLong().coerceIn(0L, safeDurationMs)
+        pendingCommitMs != null -> (pendingCommitMs ?: positionMs).coerceIn(0L, safeDurationMs)
+        else -> positionMs.coerceIn(0L, safeDurationMs)
+    }
+
+    val thumbInteractionSource = remember { MutableInteractionSource() }
+
+    Column(modifier = Modifier.fillMaxWidth()) {
+        Slider(
+            value = sliderFraction,
+            onValueChange = { fraction ->
+                val clamped = fraction.coerceIn(0f, 1f)
+                isSliding = true
+                pendingCommitMs = null
+                sliderFraction = clamped
+                onScrubChange((clamped * safeDurationMs).roundToLong())
+            },
+            onValueChangeFinished = {
+                val targetMs = (sliderFraction * safeDurationMs).roundToLong()
+                isSliding = false
+                pendingCommitMs = targetMs
+                onScrubCommit(targetMs)
+            },
+            modifier = Modifier.fillMaxWidth(),
+            interactionSource = thumbInteractionSource,
+            colors = SliderDefaults.colors(
+                thumbColor = Color.White,
+                activeTrackColor = Color.White,
+                inactiveTrackColor = Color.White.copy(alpha = 0.25f),
+            ),
+            track = { sliderState ->
+                SliderDefaults.Track(
+                    modifier = Modifier.height(4.dp),
+                    sliderState = sliderState,
+                    colors = SliderDefaults.colors(
+                        activeTrackColor = Color.White,
+                        inactiveTrackColor = Color.White.copy(alpha = 0.25f),
+                    ),
+                    thumbTrackGapSize = 0.dp,
+                    drawTick = { _, _ -> },
+                    drawStopIndicator = null,
+                )
+            },
+            thumb = {
+                SliderDefaults.Thumb(
+                    modifier = Modifier
+                        .height(20.dp)
+                        .width(12.dp)
+                        .padding(vertical = 4.dp),
+                    thumbSize = DpSize(12.dp, 12.dp),
+                    interactionSource = thumbInteractionSource,
+                    colors = SliderDefaults.colors(thumbColor = Color.White),
+                )
+            },
+        )
+
+        Row(
+            modifier = Modifier.fillMaxWidth(),
+            horizontalArrangement = Arrangement.SpaceBetween,
+        ) {
+            Text(
+                text = formatPlaybackMillis(displayedPositionMs),
+                style = MaterialTheme.typography.labelSmall,
+                color = Color.White.copy(alpha = 0.78f),
+            )
+            Text(
+                text = formatPlaybackMillis(durationMs.coerceAtLeast(0L)),
+                style = MaterialTheme.typography.labelSmall,
+                color = Color.White.copy(alpha = 0.78f),
             )
         }
     }

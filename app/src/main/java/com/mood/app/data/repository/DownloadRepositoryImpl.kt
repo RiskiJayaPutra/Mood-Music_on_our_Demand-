@@ -7,6 +7,7 @@ import androidx.media3.exoplayer.offline.DownloadRequest
 import com.mood.app.data.local.db.DownloadOwnershipDao
 import com.mood.app.data.local.db.UserDownloadEntity
 import com.mood.app.data.local.db.toSnapshotJson
+import com.mood.app.domain.model.ActiveDownloadItem
 import com.mood.app.domain.model.AppError
 import com.mood.app.domain.model.DownloadState
 import com.mood.app.domain.model.Track
@@ -44,6 +45,12 @@ class DownloadRepositoryImpl @Inject constructor(
 
     override fun observeDownloadedTracks(userId: String): Flow<List<Track>> =
         downloadTracker.observeDownloadedTracks(userId)
+
+    override fun observeActiveDownloads(userId: String): Flow<List<ActiveDownloadItem>> =
+        downloadTracker.observeActiveDownloads(userId)
+
+    override fun observeDownloadedSizes(userId: String): Flow<Map<String, Long>> =
+        downloadTracker.observeDownloadedSizes(userId)
 
     /**
      * Returns `true` only when [DownloadTracker] verifies `Download.STATE_COMPLETED` in Media3's

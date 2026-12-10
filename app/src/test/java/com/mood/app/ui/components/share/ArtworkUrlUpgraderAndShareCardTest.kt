@@ -259,4 +259,84 @@ class ArtworkUrlUpgraderAndShareCardTest {
         assertTrue(maxContrast >= 20.9)
         assertFalse(ShareCardRenderer.backdropHexColors(ShareCardThemePreset.AURA_GLASS).first.isBlank())
     }
+
+    @Test
+    fun shareCardRenderer_sequentialRendersNeverRecycleCallerArtworkOrLogo() {
+        val track = Track(
+            id = "yt_recycle_guard_01",
+            title = "Tak Segampang Itu",
+            artistName = "Anggi Marito",
+            albumName = "Tak Segampang Itu",
+            albumId = "alb_guard",
+            durationSec = 231,
+            artworkUrl = "",
+            streamUrl = "https://music.youtube.com/watch?v=yt_recycle_guard_01",
+            downloadUrl = null,
+            isDownloadAllowed = true,
+            releaseYear = 2022,
+        )
+        val lyricLines = listOf(
+            "Tak segampang itu ku mencari penggantimu",
+            "Tak segampang itu ku menemukan sosok seperti dirimu cinta",
+            "Kau tahu betul bagaimana cara meruntuhkan hatiku",
+            "Meski ku tahu kau tak lagi sama seperti dulu",
+            "Namun rasa ini masih saja tertinggal untukmu",
+        )
+        // 400×400 artwork and 256×256 logo deliberately exceed 2.2× target sizes so
+        // drawProgressiveBitmap exercises its 2× downscaling path on every render.
+        val sampleArt = Bitmap.createBitmap(400, 400, Bitmap.Config.ARGB_8888).apply {
+            eraseColor(AndroidColor.rgb(66, 135, 245))
+        }
+        val sampleLogo = Bitmap.createBitmap(256, 256, Bitmap.Config.ARGB_8888).apply {
+            eraseColor(AndroidColor.rgb(29, 185, 84))
+        }
+
+        val sequence = listOf(
+            Triple(lyricLines, ShareCardAspectRatio.STORY_9_16, ShareCardThemePreset.AURA_GLASS),
+            Triple(emptyList<String>(), ShareCardAspectRatio.STORY_9_16, ShareCardThemePreset.AURA_GLASS),
+            Triple(emptyList<String>(), ShareCardAspectRatio.STORY_9_16, ShareCardThemePreset.VINYL),
+            Triple(lyricLines, ShareCardAspectRatio.SQUARE_1_1, ShareCardThemePreset.VINYL),
+            Triple(lyricLines, ShareCardAspectRatio.FEED_4_5, ShareCardThemePreset.EDITORIAL),
+        )
+
+        try {
+            sequence.forEach { (lines, ratio, preset) ->
+                val out = ShareCardRenderer.renderTrackOrLyricCard(
+                    track = track,
+                    lyricLines = lines,
+                    preset = preset,
+                    aspectRatio = ratio,
+                    accentColorArgb = AndroidColor.rgb(29, 185, 84),
+                    artworkBitmap = sampleArt,
+                    brandLogoBitmap = sampleLogo,
+                    positionMs = 64_000L,
+                    durationMs = 231_000L,
+                    renderScale = 1.0f,
+                )
+                assertEquals(ratio.widthPx, out.width)
+                assertEquals(ratio.heightPx, out.height)
+                assertFalse("artworkBitmap must never be recycled during $preset/$ratio render", sampleArt.isRecycled)
+                assertFalse("brandLogoBitmap must never be recycled during $preset/$ratio render", sampleLogo.isRecycled)
+                out.recycle()
+            }
+        } finally {
+            if (!sampleArt.isRecycled) sampleArt.recycle()
+            if (!sampleLogo.isRecycled) sampleLogo.recycle()
+        }
+
+        // Extra guard: rendering with already-recycled bitmaps must still succeed without throwing.
+        val recycledSafeOut = ShareCardRenderer.renderTrackOrLyricCard(
+            track = track,
+            lyricLines = emptyList(),
+            preset = ShareCardThemePreset.VINYL,
+            aspectRatio = ShareCardAspectRatio.STORY_9_16,
+            accentColorArgb = AndroidColor.rgb(29, 185, 84),
+            artworkBitmap = sampleArt,
+            brandLogoBitmap = sampleLogo,
+            renderScale = 0.5f,
+        )
+        assertEquals(540, recycledSafeOut.width)
+        assertEquals(960, recycledSafeOut.height)
+        recycledSafeOut.recycle()
+    }
 }

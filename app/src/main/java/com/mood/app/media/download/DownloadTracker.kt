@@ -6,8 +6,10 @@ import androidx.media3.common.C
 import androidx.media3.common.util.UnstableApi
 import androidx.media3.exoplayer.offline.Download
 import androidx.media3.exoplayer.offline.DownloadManager
+import androidx.media3.exoplayer.scheduler.Requirements
 import com.mood.app.data.local.db.DownloadOwnershipDao
 import com.mood.app.data.local.db.toTrack
+import com.mood.app.domain.model.ActiveDownloadItem
 import com.mood.app.domain.model.DownloadState
 import com.mood.app.domain.model.Track
 import java.util.concurrent.ConcurrentHashMap
@@ -32,13 +34,20 @@ import kotlinx.coroutines.isActive
 import kotlinx.coroutines.launch
 import kotlinx.serialization.json.Json
 
+private data class DownloadMetrics(
+    val bytesDownloaded: Long,
+    val contentLength: Long,
+    val waitingForWifi: Boolean,
+)
+
 /**
  * Tracks Media3 [DownloadManager] / [androidx.media3.exoplayer.offline.DownloadIndex] progress
  * and intersects it with Room [DownloadOwnershipDao] ownership for user-isolated observation.
  *
  * Includes a lightweight 500ms progress polling loop active ONLY while downloads are actively
- * transferring bytes (since Media3 only invokes `onDownloadChanged` on discrete state transitions)
- * and race-proof tombstoning so an in-flight `DownloadIndex` refresh never resurrects removed items.
+ * queued or transferring bytes (since Media3 only invokes `onDownloadChanged` on discrete state
+ * transitions) and race-proof tombstoning so an in-flight `DownloadIndex` refresh never
+ * resurrects removed items.
  */
 @OptIn(UnstableApi::class)
 @Singleton
@@ -67,6 +76,7 @@ class DownloadTracker internal constructor(
 
     private val scope = CoroutineScope(SupervisorJob() + ioDispatcher)
     private val removedTrackIds = ConcurrentHashMap.newKeySet<String>()
+    private val metricsFlow = MutableStateFlow<Map<String, DownloadMetrics>>(emptyMap())
     private var progressTickerJob: Job? = null
 
     val downloadStates: StateFlow<Map<String, DownloadState>> = statesFlow.asStateFlow()
@@ -82,7 +92,8 @@ class DownloadTracker internal constructor(
             download: Download,
             finalException: Exception?,
         ) {
-            val mappedState = mapToDownloadState(download)
+            val waitingForUnmetered = isWaitingForUnmeteredNetwork(downloadManager)
+            val mappedState = mapToDownloadState(download, waitingForUnmetered)
             if (mappedState == DownloadState.NotDownloaded) {
                 removedTrackIds.add(download.request.id)
             } else {
@@ -95,6 +106,13 @@ class DownloadTracker internal constructor(
                     current + (download.request.id to mappedState)
                 }
             }
+            metricsFlow.update { current ->
+                if (mappedState == DownloadState.NotDownloaded) {
+                    current - download.request.id
+                } else {
+                    current + (download.request.id to extractMetrics(download, waitingForUnmetered))
+                }
+            }
             syncProgressTicker(downloadManager)
         }
 
@@ -104,6 +122,29 @@ class DownloadTracker internal constructor(
         ) {
             removedTrackIds.add(download.request.id)
             statesFlow.update { current -> current - download.request.id }
+            metricsFlow.update { current -> current - download.request.id }
+            syncProgressTicker(downloadManager)
+        }
+
+        override fun onRequirementsStateChanged(
+            downloadManager: DownloadManager,
+            requirements: Requirements,
+            notMetRequirements: Int,
+        ) {
+            val waitingForUnmetered = (notMetRequirements and Requirements.NETWORK_UNMETERED) != 0
+            val currentDownloads = runCatching { downloadManager.currentDownloads.toList() }.getOrDefault(emptyList())
+            if (currentDownloads.isNotEmpty()) {
+                metricsFlow.update { current ->
+                    var updated = current
+                    for (download in currentDownloads) {
+                        val id = download.request.id
+                        if (id !in removedTrackIds) {
+                            updated = updated + (id to extractMetrics(download, waitingForUnmetered))
+                        }
+                    }
+                    updated
+                }
+            }
             syncProgressTicker(downloadManager)
         }
     }
@@ -167,11 +208,95 @@ class DownloadTracker internal constructor(
         }
     }
 
+    /**
+     * Emits all user-owned tracks currently in `Downloading`, `Queued`, or `Failed` states,
+     * ordered `Downloading` first, then `Queued`, then `Failed`.
+     */
+    fun observeActiveDownloads(userId: String): Flow<List<ActiveDownloadItem>> =
+        combine(
+            downloadOwnershipDao.observeUserDownloads(userId),
+            statesFlow,
+            metricsFlow,
+        ) { ownedEntities, states, metricsByTrackId ->
+            ownedEntities.mapIndexedNotNull { index, entity ->
+                val rawState = states[entity.trackId] ?: return@mapIndexedNotNull null
+                if (rawState !is DownloadState.Downloading &&
+                    rawState !is DownloadState.Queued &&
+                    rawState !is DownloadState.Failed
+                ) {
+                    return@mapIndexedNotNull null
+                }
+                val track = runCatching { entity.trackSnapshotJson.toTrack(json) }.getOrNull()
+                    ?: return@mapIndexedNotNull null
+                val metrics = metricsByTrackId[entity.trackId]
+                val effectiveState = when (rawState) {
+                    is DownloadState.Downloading -> if (metrics != null) {
+                        rawState.copy(
+                            bytesDownloaded = metrics.bytesDownloaded,
+                            contentLength = metrics.contentLength,
+                        )
+                    } else {
+                        rawState
+                    }
+                    is DownloadState.Queued -> if (metrics != null) {
+                        rawState.copy(
+                            bytesDownloaded = metrics.bytesDownloaded,
+                            contentLength = metrics.contentLength,
+                            waitingForWifi = metrics.waitingForWifi,
+                        )
+                    } else {
+                        rawState
+                    }
+                    else -> rawState
+                }
+                val item = ActiveDownloadItem(
+                    track = track,
+                    state = effectiveState,
+                    bytesDownloaded = metrics?.bytesDownloaded ?: when (effectiveState) {
+                        is DownloadState.Downloading -> effectiveState.bytesDownloaded
+                        is DownloadState.Queued -> effectiveState.bytesDownloaded
+                        else -> 0L
+                    },
+                    contentLength = metrics?.contentLength ?: when (effectiveState) {
+                        is DownloadState.Downloading -> effectiveState.contentLength
+                        is DownloadState.Queued -> effectiveState.contentLength
+                        else -> -1L
+                    },
+                    waitingForWifi = metrics?.waitingForWifi
+                        ?: ((effectiveState as? DownloadState.Queued)?.waitingForWifi ?: false),
+                )
+                Triple(activeStateOrder(effectiveState), index, item)
+            }
+                .sortedWith(compareBy<Triple<Int, Int, ActiveDownloadItem>> { it.first }.thenBy { it.second })
+                .map { it.third }
+        }.distinctUntilChanged()
+
+    /**
+     * Emits known byte sizes (`> 0L`) for completed offline tracks owned by [userId].
+     */
+    fun observeDownloadedSizes(userId: String): Flow<Map<String, Long>> =
+        combine(
+            downloadOwnershipDao.observeUserDownloads(userId),
+            statesFlow,
+            metricsFlow,
+        ) { ownedEntities, states, metricsByTrackId ->
+            buildMap {
+                for (entity in ownedEntities) {
+                    if (states[entity.trackId] is DownloadState.Completed) {
+                        val metrics = metricsByTrackId[entity.trackId]
+                        val bytes = metrics?.bytesDownloaded?.takeIf { it > 0L }
+                            ?: metrics?.contentLength?.takeIf { it > 0L }
+                        if (bytes != null) {
+                            put(entity.trackId, bytes)
+                        }
+                    }
+                }
+            }
+        }.distinctUntilChanged()
+
     private fun syncProgressTicker(manager: DownloadManager) {
         val hasActive = runCatching {
-            manager.currentDownloads.any {
-                it.state == Download.STATE_DOWNLOADING || it.state == Download.STATE_RESTARTING
-            }
+            manager.currentDownloads.any { isActivePollingState(it.state) }
         }.getOrDefault(false)
 
         if (!hasActive) {
@@ -184,22 +309,30 @@ class DownloadTracker internal constructor(
             while (isActive) {
                 delay(PROGRESS_POLL_INTERVAL_MS)
                 val activeDownloads = runCatching { manager.currentDownloads.toList() }.getOrDefault(emptyList())
-                val stillTransferring = activeDownloads.any {
-                    it.state == Download.STATE_DOWNLOADING || it.state == Download.STATE_RESTARTING
-                }
+                val waitingForUnmetered = isWaitingForUnmeteredNetwork(manager)
+                val stillActive = activeDownloads.any { isActivePollingState(it.state) }
                 if (activeDownloads.isNotEmpty()) {
                     statesFlow.update { current ->
                         var updated = current
                         for (download in activeDownloads) {
-                            val mapped = mapToDownloadState(download)
+                            val mapped = mapToDownloadState(download, waitingForUnmetered)
                             if (mapped != DownloadState.NotDownloaded && download.request.id !in removedTrackIds) {
                                 updated = updated + (download.request.id to mapped)
                             }
                         }
                         updated
                     }
+                    metricsFlow.update { current ->
+                        var updated = current
+                        for (download in activeDownloads) {
+                            if (download.state != Download.STATE_REMOVING && download.request.id !in removedTrackIds) {
+                                updated = updated + (download.request.id to extractMetrics(download, waitingForUnmetered))
+                            }
+                        }
+                        updated
+                    }
                 }
-                if (!stillTransferring) break
+                if (!stillActive) break
             }
             progressTickerJob = null
         }
@@ -207,18 +340,21 @@ class DownloadTracker internal constructor(
 
     private fun scheduleRefreshFromDownloadIndex(downloadManager: DownloadManager) {
         scope.launch {
-            val loaded: Map<String, DownloadState>? = try {
+            val waitingForUnmetered = isWaitingForUnmeteredNetwork(downloadManager)
+            val loaded: Pair<Map<String, DownloadState>, Map<String, DownloadMetrics>>? = try {
                 val cursor = downloadManager.downloadIndex.getDownloads()
                 try {
-                    buildMap {
-                        while (cursor.moveToNext()) {
-                            val download = cursor.download
-                            val mapped = mapToDownloadState(download)
-                            if (mapped != DownloadState.NotDownloaded) {
-                                put(download.request.id, mapped)
-                            }
+                    val stateMap = LinkedHashMap<String, DownloadState>()
+                    val metricsMap = LinkedHashMap<String, DownloadMetrics>()
+                    while (cursor.moveToNext()) {
+                        val download = cursor.download
+                        val mapped = mapToDownloadState(download, waitingForUnmetered)
+                        if (mapped != DownloadState.NotDownloaded) {
+                            stateMap[download.request.id] = mapped
+                            metricsMap[download.request.id] = extractMetrics(download, waitingForUnmetered)
                         }
                     }
+                    stateMap to metricsMap
                 } finally {
                     cursor.close()
                 }
@@ -229,38 +365,88 @@ class DownloadTracker internal constructor(
                 null
             }
             if (loaded != null) {
+                val (loadedStates, loadedMetrics) = loaded
                 statesFlow.update { current ->
-                    val filteredLoaded = loaded.filterKeys { id -> id !in removedTrackIds }
+                    val filteredLoaded = loadedStates.filterKeys { id -> id !in removedTrackIds }
+                    filteredLoaded + current
+                }
+                metricsFlow.update { current ->
+                    val filteredLoaded = loadedMetrics.filterKeys { id -> id !in removedTrackIds }
                     filteredLoaded + current
                 }
             }
         }
     }
 
+    private fun isWaitingForUnmeteredNetwork(manager: DownloadManager): Boolean =
+        runCatching {
+            (manager.notMetRequirements and Requirements.NETWORK_UNMETERED) != 0
+        }.getOrDefault(false)
+
     companion object {
         private const val TAG = "DownloadTracker"
         private const val PROGRESS_POLL_INTERVAL_MS = 500L
 
-        fun mapToDownloadState(download: Download): DownloadState = when (download.state) {
-            Download.STATE_QUEUED,
-            Download.STATE_STOPPED -> DownloadState.Queued(
-                progress = normalizeProgress(download.percentDownloaded),
-            )
-            Download.STATE_DOWNLOADING,
-            Download.STATE_RESTARTING -> DownloadState.Downloading(
-                progress = normalizeProgress(download.percentDownloaded),
-            )
-            Download.STATE_COMPLETED -> DownloadState.Completed
-            Download.STATE_FAILED -> DownloadState.Failed(
-                reason = if (download.failureReason == Download.FAILURE_REASON_NONE) {
-                    null
-                } else {
-                    "Download failed (code ${download.failureReason})"
-                },
-            )
-            Download.STATE_REMOVING -> DownloadState.NotDownloaded
-            else -> DownloadState.NotDownloaded
+        private fun isActivePollingState(state: Int): Boolean =
+            state == Download.STATE_DOWNLOADING ||
+                state == Download.STATE_RESTARTING ||
+                state == Download.STATE_QUEUED
+
+        private fun activeStateOrder(state: DownloadState): Int = when (state) {
+            is DownloadState.Downloading -> 0
+            is DownloadState.Queued -> 1
+            is DownloadState.Failed -> 2
+            else -> 3
         }
+
+        private fun extractMetrics(
+            download: Download,
+            waitingForUnmetered: Boolean = false,
+        ): DownloadMetrics = DownloadMetrics(
+            bytesDownloaded = download.bytesDownloaded.coerceAtLeast(0L),
+            contentLength = normalizeContentLength(download.contentLength),
+            waitingForWifi = download.state == Download.STATE_STOPPED ||
+                (download.state == Download.STATE_QUEUED && waitingForUnmetered),
+        )
+
+        fun mapToDownloadState(download: Download): DownloadState =
+            mapToDownloadState(download = download, waitingForUnmetered = false)
+
+        internal fun mapToDownloadState(
+            download: Download,
+            waitingForUnmetered: Boolean,
+        ): DownloadState {
+            val bytesDownloaded = download.bytesDownloaded.coerceAtLeast(0L)
+            val contentLength = normalizeContentLength(download.contentLength)
+            return when (download.state) {
+                Download.STATE_QUEUED,
+                Download.STATE_STOPPED -> DownloadState.Queued(
+                    progress = normalizeProgress(download.percentDownloaded),
+                    bytesDownloaded = bytesDownloaded,
+                    contentLength = contentLength,
+                    waitingForWifi = download.state == Download.STATE_STOPPED || waitingForUnmetered,
+                )
+                Download.STATE_DOWNLOADING,
+                Download.STATE_RESTARTING -> DownloadState.Downloading(
+                    progress = normalizeProgress(download.percentDownloaded),
+                    bytesDownloaded = bytesDownloaded,
+                    contentLength = contentLength,
+                )
+                Download.STATE_COMPLETED -> DownloadState.Completed
+                Download.STATE_FAILED -> DownloadState.Failed(
+                    reason = if (download.failureReason == Download.FAILURE_REASON_NONE) {
+                        null
+                    } else {
+                        "Download failed (code ${download.failureReason})"
+                    },
+                )
+                Download.STATE_REMOVING -> DownloadState.NotDownloaded
+                else -> DownloadState.NotDownloaded
+            }
+        }
+
+        private fun normalizeContentLength(contentLength: Long): Long =
+            if (contentLength > 0L) contentLength else -1L
 
         private fun normalizeProgress(percentDownloaded: Float): Float =
             if (percentDownloaded == C.PERCENTAGE_UNSET.toFloat() || percentDownloaded < 0f) {

@@ -38,7 +38,6 @@ import coil3.size.Scale
 import coil3.toBitmap
 import com.mood.app.R
 import com.mood.app.domain.model.Track
-import com.mood.app.domain.model.TrackShareHelper
 import com.mood.app.domain.recommendation.ArtistInsight
 import com.mood.app.domain.recommendation.ListeningInsights
 import com.mood.app.domain.recommendation.TimeBucketShare
@@ -59,7 +58,7 @@ import kotlinx.coroutines.withContext
  *
  * Eliminates all 9 social-media blur and visual stiffness issues:
  * - Native pixel-exact export canvases (1080×1920 Story 9:16, 1080×1350 Feed 4:5, 1080×1080 Square 1:1)
- *   with Instagram/WhatsApp Story safe zones (`210px` top / `250px` bottom).
+ *   with Instagram/WhatsApp Story safe zones (`180px` top / `210px` bottom).
  * - Full crisp Paint flags (`ANTI_ALIAS | SUBPIXEL_TEXT | LINEAR_TEXT | DITHER | FILTER_BITMAP`).
  * - 16-stop smoothstep gradients (RGB-preserved transparent tail) + cached 3.5% monochrome film grain
  *   to eliminate 8-bit banding and YCbCr 4:2:0 platform compression smearing.
@@ -297,11 +296,12 @@ object ShareCardRenderer {
     ) {
         val contentLeft = safe.side
         val contentRight = w - safe.side
-        val contentW = contentRight - contentLeft
+        val isSquare = aspectRatio == ShareCardAspectRatio.SQUARE_1_1
 
-        // 1. Editorial Track Header Row (small square cover + title & artist)
+        // 1. Editorial Track Header Row (bold square cover + title & artist)
         val headerTop = safe.top
-        val artSize = if (aspectRatio == ShareCardAspectRatio.SQUARE_1_1) 86f else 98f
+        val artSize = if (isSquare) 128f else 148f
+        val artRadius = if (isSquare) 22f else 26f
         val artRect = RectF(contentLeft, headerTop, contentLeft + artSize, headerTop + artSize).snap()
         if (preset == ShareCardThemePreset.VINYL) {
             drawVinylDisc(
@@ -316,34 +316,44 @@ object ShareCardRenderer {
         drawRoundedArtwork(
             canvas = canvas,
             rect = artRect,
-            radius = 20f,
+            radius = artRadius,
             artworkBitmap = artworkBitmap,
             accentColorArgb = palette.accent,
             borderColor = palette.surfaceStroke,
             drawShadow = true,
         )
 
-        val metaLeft = artRect.right + if (preset == ShareCardThemePreset.VINYL) 54f else 28f
+        val metaGap = if (preset == ShareCardThemePreset.VINYL) {
+            artSize * 0.57f + 24f
+        } else if (isSquare) {
+            28f
+        } else {
+            32f
+        }
+        val metaLeft = artRect.right + metaGap
         val metaWidth = (contentRight - metaLeft).toInt().coerceAtLeast(160)
         val headerTitlePaint = crispTextPaint(
             color = palette.primaryInk,
-            size = 34f,
+            size = if (isSquare) 44f else 48f,
             typeface = Typeface.create(Typeface.SANS_SERIF, Typeface.BOLD),
+            letterSpacing = -0.015f,
         )
         val headerArtistPaint = crispTextPaint(
             color = palette.secondaryInk,
-            size = 26f,
+            size = if (isSquare) 32f else 34f,
             typeface = Typeface.create(Typeface.SANS_SERIF, Typeface.NORMAL),
         )
-        val titleLayout = buildStaticLayout(track.title, headerTitlePaint, metaWidth, maxLines = 1, lineMult = 1.05f)
+        val titleArtistGap = if (isSquare) 6f else 8f
+        val titleLayout = buildStaticLayout(track.title, headerTitlePaint, metaWidth, maxLines = 2, lineMult = 1.08f)
         val artistLayout = buildStaticLayout(track.artistName, headerArtistPaint, metaWidth, maxLines = 1, lineMult = 1.05f)
-        val metaTotalH = titleLayout.height + 6f + artistLayout.height
-        val metaTop = artRect.centerY() - metaTotalH / 2f
+        val metaTotalH = titleLayout.height + titleArtistGap + artistLayout.height
+        val metaTop = (artRect.centerY() - metaTotalH / 2f).coerceAtLeast(artRect.top)
         drawLayout(canvas, titleLayout, metaLeft, metaTop)
-        drawLayout(canvas, artistLayout, metaLeft, metaTop + titleLayout.height + 6f)
+        drawLayout(canvas, artistLayout, metaLeft, metaTop + titleLayout.height + titleArtistGap)
+        val headerBottom = maxOf(artRect.bottom, metaTop + metaTotalH)
 
         // Subtle divider rule on EDITORIAL and MIDNIGHT_MINIMAL
-        val dividerY = artRect.bottom + if (aspectRatio == ShareCardAspectRatio.SQUARE_1_1) 28f else 42f
+        val dividerY = headerBottom + if (isSquare) 26f else 38f
         if (preset == ShareCardThemePreset.EDITORIAL || preset == ShareCardThemePreset.MIDNIGHT_MINIMAL) {
             val linePaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
                 color = palette.dividerInk
@@ -355,8 +365,8 @@ object ShareCardRenderer {
         // 2. Hero Multi-Line Lyric Stage (Open Typography — NO stiff box-in-box!)
         val footerHeight = 76f
         val footerTop = h - safe.bottom - footerHeight
-        val stageTop = dividerY + if (aspectRatio == ShareCardAspectRatio.SQUARE_1_1) 24f else 44f
-        val stageBottom = footerTop - 36f
+        val stageTop = dividerY + if (isSquare) 24f else 36f
+        val stageBottom = footerTop - 32f
         val stageHeight = (stageBottom - stageTop).coerceAtLeast(240f)
 
         val hasAccentRail = preset == ShareCardThemePreset.AURA_GLASS ||
@@ -365,24 +375,18 @@ object ShareCardRenderer {
         val textLeft = if (hasAccentRail) contentLeft + 34f else contentLeft
         val textWidth = (contentRight - textLeft).toInt().coerceAtLeast(220)
 
-        // Dynamic Optical Font Scaler: guaranteed ZERO ellipsis for 1..5 lines
-        val totalChars = lyricLines.sumOf { it.length }
-        var fontSize = when {
-            lyricLines.size <= 2 && totalChars <= 75 -> 72f
-            lyricLines.size <= 3 && totalChars <= 140 -> 60f
-            lyricLines.size <= 4 && totalChars <= 200 -> 52f
-            else -> 46f
+        // Smart Auto-Fill Optical Typography Engine:
+        // Search down from an ambitious editorial ceiling to find the largest crisp font size
+        // whose combined multi-line block fills ~80% of the stage with clean breathing margins.
+        val maxFont = when {
+            lyricLines.size <= 2 -> if (isSquare) 92f else 108f
+            lyricLines.size == 3 -> if (isSquare) 80f else 92f
+            else -> if (isSquare) 70f else 82f
         }
-        if (aspectRatio == ShareCardAspectRatio.SQUARE_1_1) {
-            fontSize = (fontSize - 6f).coerceAtLeast(42f)
-        }
+        val minFont = 44f
+        val emergencyMinFont = 32f
+        var fontSize = maxFont
 
-        val lineGap = when (lyricLines.size) {
-            1 -> 0f
-            2 -> 24f
-            3 -> 20f
-            else -> 16f
-        }
         val quoteTypeface = if (palette.useSerifHeadline) {
             Typeface.create(Typeface.SERIF, Typeface.BOLD)
         } else {
@@ -391,10 +395,13 @@ object ShareCardRenderer {
 
         val quoteGlyphSpace = if (preset == ShareCardThemePreset.EDITORIAL || preset == ShareCardThemePreset.CHROMA_BLOCK) 58f else 0f
         val usableStageH = (stageHeight - quoteGlyphSpace).coerceAtLeast(180f)
+        val targetFillHeight = (stageHeight * 0.80f - quoteGlyphSpace).coerceAtLeast(180f)
 
         var measuredLayouts: List<StaticLayout>
         var measuredTotalH: Float
+        var measuredLineGap: Float
         while (true) {
+            val lineGap = if (lyricLines.size <= 1) 0f else (fontSize * 0.34f).coerceIn(16f, 34f)
             val lyricPaint = crispTextPaint(
                 color = palette.primaryInk,
                 size = fontSize,
@@ -406,22 +413,25 @@ object ShareCardRenderer {
                     text = line,
                     paint = lyricPaint,
                     width = textWidth,
-                    maxLines = 4,
-                    lineMult = 1.20f,
+                    maxLines = 6,
+                    lineMult = 1.18f,
                     ellipsize = false,
                 )
             }
             val combinedH = layouts.sumOf { it.height }.toFloat() + lineGap * (layouts.size - 1).coerceAtLeast(0)
-            if (combinedH <= usableStageH || fontSize <= 36f) {
+            val fitsTarget = combinedH <= targetFillHeight
+            val reachedFloorAndFitsStage = fontSize <= minFont && combinedH <= usableStageH
+            if (fitsTarget || reachedFloorAndFitsStage || fontSize <= emergencyMinFont) {
                 measuredLayouts = layouts
                 measuredTotalH = combinedH
+                measuredLineGap = lineGap
                 break
             }
             fontSize -= 2f
         }
 
         val blockTotalH = measuredTotalH + quoteGlyphSpace
-        val blockTop = (stageTop + (stageHeight - blockTotalH) * 0.46f).coerceAtLeast(stageTop)
+        val blockTop = (stageTop + (stageHeight - blockTotalH) * 0.48f).coerceAtLeast(stageTop)
 
         if (quoteGlyphSpace > 0f) {
             val quoteMarkPaint = crispTextPaint(
@@ -456,17 +466,16 @@ object ShareCardRenderer {
         var cursorY = lyricsStartY
         measuredLayouts.forEachIndexed { index, layout ->
             drawLayout(canvas, layout, textLeft, cursorY)
-            cursorY += layout.height + if (index < measuredLayouts.lastIndex) lineGap else 0f
+            cursorY += layout.height + if (index < measuredLayouts.lastIndex) measuredLineGap else 0f
         }
 
-        // 3. Signature Brand Footer
-        val badgeText = if (lyricLines.size > 1) "${lyricLines.size} BARIS LIRIK" else "KUTIPAN LIRIK"
+        // 3. Signature Brand Footer (clean monochrome logo + MOOD, no right-side clutter)
         drawSignatureFooter(
             canvas = canvas,
             left = contentLeft,
             right = contentRight,
             top = footerTop,
-            badgeLabel = badgeText,
+            badgeLabel = "",
             palette = palette,
             brandLogoBitmap = brandLogoBitmap,
         )
@@ -1061,7 +1070,10 @@ object ShareCardRenderer {
         canvas.drawRect(0f, 0f, w, h, basePaint)
 
         // Soft ambient artwork wash behind Track Card on Aura Glass & Vinyl
-        if (artworkWash != null && (preset == ShareCardThemePreset.AURA_GLASS || preset == ShareCardThemePreset.VINYL)) {
+        if (artworkWash != null &&
+            !artworkWash.isRecycled &&
+            (preset == ShareCardThemePreset.AURA_GLASS || preset == ShareCardThemePreset.VINYL)
+        ) {
             val save = canvas.save()
             val washPaint = crispBitmapPaint().apply { alpha = 36 }
             val dst = RectF(-w * 0.15f, -h * 0.08f, w * 1.15f, h * 0.68f)
@@ -1232,7 +1244,7 @@ object ShareCardRenderer {
 
         // Center record label (artwork tint or accent)
         val labelR = radius * 0.34f
-        if (artworkBitmap != null) {
+        if (artworkBitmap != null && !artworkBitmap.isRecycled) {
             val save = canvas.save()
             val clip = Path().apply { addCircle(centerX, centerY, labelR, Path.Direction.CW) }
             canvas.clipPath(clip)
@@ -1376,14 +1388,16 @@ object ShareCardRenderer {
         )
         canvas.drawText("MOOD", brandTextLeft, rowCenterY + 10f, brandPaint)
 
-        val badgePaint = crispTextPaint(
-            color = palette.tertiaryInk,
-            size = 21f,
-            typeface = Typeface.create(Typeface.SANS_SERIF, Typeface.BOLD),
-            letterSpacing = 0.14f,
-            align = Paint.Align.RIGHT,
-        )
-        canvas.drawText(badgeLabel, right, rowCenterY + 8f, badgePaint)
+        if (badgeLabel.isNotBlank()) {
+            val badgePaint = crispTextPaint(
+                color = palette.tertiaryInk,
+                size = 21f,
+                typeface = Typeface.create(Typeface.SANS_SERIF, Typeface.BOLD),
+                letterSpacing = 0.14f,
+                align = Paint.Align.RIGHT,
+            )
+            canvas.drawText(badgeLabel, right, rowCenterY + 8f, badgePaint)
+        }
     }
 
     private fun drawRoundedArtwork(
@@ -1496,6 +1510,8 @@ object ShareCardRenderer {
         srcRect: Rect,
         dstRect: RectF,
     ) {
+        if (source.isRecycled || source.width <= 0 || source.height <= 0) return
+
         val targetW = dstRect.width().roundToInt().coerceAtLeast(1)
         val targetH = dstRect.height().roundToInt().coerceAtLeast(1)
         val srcW = srcRect.width().coerceAtLeast(1)
@@ -1506,7 +1522,9 @@ object ShareCardRenderer {
             return
         }
 
-        // First crop to srcRect if needed, then step down 0.5× until within 2× of destination
+        // First crop to srcRect if needed, then step down 0.5× until within 2× of destination.
+        // Note: Bitmap.createBitmap(source, 0, 0, w, h) may return `source` itself for immutable
+        // full-bounds bitmaps — NEVER recycle any reference identical to `source`!
         var current: Bitmap? = null
         try {
             var curW = srcW
@@ -1524,7 +1542,7 @@ object ShareCardRenderer {
                 val nextW = (curW / 2).coerceAtLeast(targetW)
                 val nextH = (curH / 2).coerceAtLeast(targetH)
                 val scaled = Bitmap.createScaledBitmap(stepBmp, nextW, nextH, true)
-                if (scaled !== stepBmp) {
+                if (scaled !== stepBmp && stepBmp !== source && !stepBmp.isRecycled) {
                     stepBmp.recycle()
                 }
                 stepBmp = scaled
@@ -1532,9 +1550,13 @@ object ShareCardRenderer {
                 curW = nextW
                 curH = nextH
             }
-            canvas.drawBitmap(stepBmp, null, dstRect, crispBitmapPaint())
+            if (!stepBmp.isRecycled) {
+                canvas.drawBitmap(stepBmp, null, dstRect, crispBitmapPaint())
+            }
         } catch (_: Throwable) {
-            canvas.drawBitmap(source, srcRect, dstRect, crispBitmapPaint())
+            if (!source.isRecycled) {
+                canvas.drawBitmap(source, srcRect, dstRect, crispBitmapPaint())
+            }
         } finally {
             val allocated = current
             if (allocated != null && allocated !== source && !allocated.isRecycled) {
@@ -1651,7 +1673,7 @@ object ShareCardRenderer {
     }
 
     private fun safeMetricsFor(aspectRatio: ShareCardAspectRatio): SafeMetrics = when (aspectRatio) {
-        ShareCardAspectRatio.STORY_9_16 -> SafeMetrics(top = 210f, bottom = 250f, side = 84f)
+        ShareCardAspectRatio.STORY_9_16 -> SafeMetrics(top = 180f, bottom = 210f, side = 76f)
         ShareCardAspectRatio.FEED_4_5 -> SafeMetrics(top = 76f, bottom = 76f, side = 76f)
         ShareCardAspectRatio.SQUARE_1_1 -> SafeMetrics(top = 60f, bottom = 60f, side = 64f)
     }

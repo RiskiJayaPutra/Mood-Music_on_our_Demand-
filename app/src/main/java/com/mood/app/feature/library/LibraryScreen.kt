@@ -31,15 +31,18 @@ import androidx.compose.material.icons.automirrored.rounded.QueueMusic
 import androidx.compose.material.icons.rounded.Add
 import androidx.compose.material.icons.rounded.AutoAwesome
 import androidx.compose.material.icons.rounded.BarChart
+import androidx.compose.material.icons.rounded.Close
 import androidx.compose.material.icons.rounded.DeleteOutline
 import androidx.compose.material.icons.rounded.Download
 import androidx.compose.material.icons.rounded.DownloadDone
+import androidx.compose.material.icons.rounded.ErrorOutline
 import androidx.compose.material.icons.rounded.FavoriteBorder
 import androidx.compose.material.icons.rounded.FolderOff
 import androidx.compose.material.icons.rounded.FolderOpen
 import androidx.compose.material.icons.rounded.PlayArrow
 import androidx.compose.material.icons.rounded.Refresh
 import androidx.compose.material.icons.rounded.Settings
+import androidx.compose.material.icons.rounded.Wifi
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Button
 import androidx.compose.material3.Checkbox
@@ -49,6 +52,7 @@ import androidx.compose.material3.FilterChip
 import androidx.compose.material3.FilterChipDefaults
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
+import androidx.compose.material3.LinearProgressIndicator
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.OutlinedTextField
@@ -65,6 +69,7 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.graphics.StrokeCap
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
@@ -74,10 +79,12 @@ import androidx.lifecycle.compose.LifecycleResumeEffect
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import com.mood.app.data.local.media.LocalAudioPermissionHelper
 import com.mood.app.data.local.media.MediaStoreTrackMapper
+import com.mood.app.domain.model.ActiveDownloadItem
 import com.mood.app.domain.model.DownloadState
 import com.mood.app.domain.model.Playlist
 import com.mood.app.domain.model.PlaylistSource
 import com.mood.app.domain.model.Track
+import com.mood.app.domain.model.formatDownloadBytes
 import com.mood.app.domain.recommendation.SmartAutoPlaylist
 import com.mood.app.ui.components.AddToPlaylistSheet
 import com.mood.app.ui.components.BulkActionBar
@@ -89,6 +96,7 @@ import com.mood.app.ui.components.TrackArtwork
 import com.mood.app.ui.components.TrackRow
 import com.mood.app.ui.components.UserPlaylistRow
 import com.mood.app.ui.components.rememberSelectionModeState
+import kotlin.math.roundToInt
 
 /** Library hub with Liked Songs, User Playlists (create/delete), Offline Downloads, and Sign Out. */
 @OptIn(ExperimentalMaterial3Api::class)
@@ -242,16 +250,56 @@ fun LibraryScreen(
                 items = LibraryTab.entries,
                 key = { it.name },
             ) { tab ->
-                val count = when (tab) {
-                    LibraryTab.LIKED -> uiState.likedTracks.size
-                    LibraryTab.PLAYLISTS -> uiState.playlists.size
-                    LibraryTab.DOWNLOADS -> uiState.downloadedTracks.size
-                    LibraryTab.LOCAL -> uiState.localTracks.size
+                val activeDownloadCount = uiState.activeDownloads.size
+                val labelText = when (tab) {
+                    LibraryTab.DOWNLOADS -> when {
+                        activeDownloadCount > 0 && uiState.downloadedTracks.isNotEmpty() ->
+                            "${tab.label} (${uiState.downloadedTracks.size} + $activeDownloadCount)"
+                        activeDownloadCount > 0 ->
+                            "${tab.label} ($activeDownloadCount)"
+                        uiState.downloadedTracks.isNotEmpty() ->
+                            "${tab.label} (${uiState.downloadedTracks.size})"
+                        else -> tab.label
+                    }
+                    else -> {
+                        val count = when (tab) {
+                            LibraryTab.LIKED -> uiState.likedTracks.size
+                            LibraryTab.PLAYLISTS -> uiState.playlists.size
+                            LibraryTab.DOWNLOADS -> 0
+                            LibraryTab.LOCAL -> uiState.localTracks.size
+                        }
+                        if (count > 0) "${tab.label} ($count)" else tab.label
+                    }
                 }
-                val labelText = if (count > 0) "${tab.label} ($count)" else tab.label
+                val hasActiveTransfer = tab == LibraryTab.DOWNLOADS && uiState.activeDownloads.any {
+                    it.state is DownloadState.Downloading || it.state is DownloadState.Queued
+                }
+                val hasOnlyFailedDownloads = tab == LibraryTab.DOWNLOADS &&
+                    activeDownloadCount > 0 && !hasActiveTransfer
                 FilterChip(
                     selected = uiState.selectedTab == tab,
                     onClick = { viewModel.selectTab(tab) },
+                    leadingIcon = when {
+                        hasActiveTransfer -> {
+                            {
+                                CircularProgressIndicator(
+                                    modifier = Modifier.size(14.dp),
+                                    strokeWidth = 2.dp,
+                                )
+                            }
+                        }
+                        hasOnlyFailedDownloads -> {
+                            {
+                                Icon(
+                                    imageVector = Icons.Rounded.ErrorOutline,
+                                    contentDescription = null,
+                                    tint = MaterialTheme.colorScheme.error,
+                                    modifier = Modifier.size(16.dp),
+                                )
+                            }
+                        }
+                        else -> null
+                    },
                     label = {
                         Text(
                             text = labelText,
@@ -453,70 +501,152 @@ fun LibraryScreen(
                 }
             }
             LibraryTab.DOWNLOADS -> {
-                if (uiState.downloadedTracks.isEmpty()) {
+                if (uiState.activeDownloads.isEmpty() && uiState.downloadedTracks.isEmpty()) {
                     MoodEmptyState(
                         title = "Belum ada unduhan offline",
                         subtitle = "Unduh lagu dari Home, Search, atau Playlist untuk didengarkan tanpa internet.",
                         icon = Icons.Rounded.DownloadDone,
                     )
                 } else {
-                    if (!selection.isActive) {
-                        Row(
-                            modifier = Modifier
-                                .fillMaxWidth()
-                                .padding(horizontal = 16.dp, vertical = 4.dp),
-                            verticalAlignment = Alignment.CenterVertically,
-                            horizontalArrangement = Arrangement.SpaceBetween,
-                        ) {
-                            Text(
-                                text = "${uiState.downloadedTracks.size} lagu offline · Tahan untuk pilih banyak",
-                                style = MaterialTheme.typography.bodySmall,
-                                color = MaterialTheme.colorScheme.onSurfaceVariant,
-                                modifier = Modifier.weight(1f),
-                            )
-                            TextButton(onClick = { showConfirmClearAllDownloads = true }) {
-                                Icon(
-                                    imageVector = Icons.Rounded.DeleteOutline,
-                                    contentDescription = null,
-                                    tint = MaterialTheme.colorScheme.error,
-                                    modifier = Modifier.size(18.dp),
-                                )
-                                Spacer(modifier = Modifier.width(4.dp))
-                                Text(
-                                    text = "Hapus Semua",
-                                    color = MaterialTheme.colorScheme.error,
-                                )
-                            }
-                        }
-                    }
                     LazyColumn(
                         modifier = Modifier.fillMaxSize(),
                         contentPadding = PaddingValues(bottom = listBottomPadding),
                     ) {
-                        itemsIndexed(
-                            items = uiState.downloadedTracks,
-                            key = { _, track -> track.id },
-                        ) { index, track ->
-                            TrackRow(
-                                track = track,
-                                isLiked = track.id in uiState.likedTrackIds,
-                                downloadState = uiState.downloadStates[track.id] ?: DownloadState.Completed,
-                                selectionMode = selection.isActive,
-                                isSelected = selection.isSelected(track.id),
-                                onClick = {
-                                    if (selection.isActive) {
-                                        selection.toggle(track.id)
-                                    } else {
-                                        viewModel.playTrackList(uiState.downloadedTracks, index)
+                        if (uiState.activeDownloads.isNotEmpty()) {
+                            item(key = "active-downloads-header") {
+                                Row(
+                                    modifier = Modifier
+                                        .fillMaxWidth()
+                                        .padding(horizontal = 16.dp, vertical = 8.dp),
+                                    verticalAlignment = Alignment.CenterVertically,
+                                    horizontalArrangement = Arrangement.spacedBy(8.dp),
+                                ) {
+                                    Text(
+                                        text = "Antrean Unduhan (${uiState.activeDownloads.size})",
+                                        style = MaterialTheme.typography.titleMedium,
+                                        fontWeight = FontWeight.Bold,
+                                        color = MaterialTheme.colorScheme.onBackground,
+                                    )
+                                }
+                            }
+                            items(
+                                items = uiState.activeDownloads,
+                                key = { item -> "active_dl_${item.track.id}" },
+                            ) { item ->
+                                ActiveDownloadQueueCard(
+                                    item = item,
+                                    onCancel = { viewModel.cancelOrRemoveDownload(item.track.id) },
+                                    onRetry = { viewModel.retryDownload(item.track) },
+                                    modifier = Modifier.padding(horizontal = 16.dp, vertical = 5.dp),
+                                )
+                            }
+                            if (uiState.downloadedTracks.isNotEmpty()) {
+                                item(key = "active-completed-spacer") {
+                                    Spacer(modifier = Modifier.height(10.dp))
+                                }
+                            }
+                        }
+
+                        if (uiState.downloadedTracks.isNotEmpty()) {
+                            item(key = "completed-downloads-header") {
+                                val totalBytes = uiState.downloadedTracks.sumOf { track ->
+                                    uiState.downloadedTrackBytes[track.id] ?: 0L
+                                }
+                                Row(
+                                    modifier = Modifier
+                                        .fillMaxWidth()
+                                        .padding(horizontal = 16.dp, vertical = 6.dp),
+                                    verticalAlignment = Alignment.CenterVertically,
+                                    horizontalArrangement = Arrangement.SpaceBetween,
+                                ) {
+                                    Column(modifier = Modifier.weight(1f)) {
+                                        Text(
+                                            text = "Tersimpan Offline (${uiState.downloadedTracks.size})",
+                                            style = MaterialTheme.typography.titleMedium,
+                                            fontWeight = FontWeight.Bold,
+                                            color = MaterialTheme.colorScheme.onBackground,
+                                        )
+                                        val caption = buildString {
+                                            if (totalBytes > 0L) {
+                                                append(formatDownloadBytes(totalBytes))
+                                                append(" · ")
+                                            }
+                                            append("Tahan untuk pilih banyak")
+                                        }
+                                        Text(
+                                            text = caption,
+                                            style = MaterialTheme.typography.bodySmall,
+                                            color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                        )
                                     }
-                                },
-                                onLongClick = { selection.start(track.id) },
-                                onToggleLike = { viewModel.toggleLike(track) },
-                                onDownloadClick = { viewModel.removeDownload(track.id) },
-                                onPlayNextClick = { viewModel.playNext(track) },
-                                onAddToQueueClick = { viewModel.addToQueue(track) },
-                                onAddToPlaylistClick = { playlistTargetTracks = listOf(track) },
-                            )
+                                    if (!selection.isActive) {
+                                        TextButton(onClick = { showConfirmClearAllDownloads = true }) {
+                                            Icon(
+                                                imageVector = Icons.Rounded.DeleteOutline,
+                                                contentDescription = null,
+                                                tint = MaterialTheme.colorScheme.error,
+                                                modifier = Modifier.size(18.dp),
+                                            )
+                                            Spacer(modifier = Modifier.width(4.dp))
+                                            Text(
+                                                text = "Hapus Semua",
+                                                color = MaterialTheme.colorScheme.error,
+                                            )
+                                        }
+                                    }
+                                }
+                            }
+
+                            itemsIndexed(
+                                items = uiState.downloadedTracks,
+                                key = { _, track -> track.id },
+                            ) { index, track ->
+                                val sizeBytes = uiState.downloadedTrackBytes[track.id] ?: 0L
+                                Column(modifier = Modifier.fillMaxWidth()) {
+                                    TrackRow(
+                                        track = track,
+                                        isLiked = track.id in uiState.likedTrackIds,
+                                        downloadState = uiState.downloadStates[track.id] ?: DownloadState.Completed,
+                                        selectionMode = selection.isActive,
+                                        isSelected = selection.isSelected(track.id),
+                                        onClick = {
+                                            if (selection.isActive) {
+                                                selection.toggle(track.id)
+                                            } else {
+                                                viewModel.playTrackList(uiState.downloadedTracks, index)
+                                            }
+                                        },
+                                        onLongClick = { selection.start(track.id) },
+                                        onToggleLike = { viewModel.toggleLike(track) },
+                                        onDownloadClick = { viewModel.removeDownload(track.id) },
+                                        onPlayNextClick = { viewModel.playNext(track) },
+                                        onAddToQueueClick = { viewModel.addToQueue(track) },
+                                        onAddToPlaylistClick = { playlistTargetTracks = listOf(track) },
+                                    )
+                                    if (sizeBytes > 0L) {
+                                        Row(
+                                            modifier = Modifier
+                                                .fillMaxWidth()
+                                                .padding(start = 84.dp, end = 16.dp, bottom = 6.dp),
+                                            verticalAlignment = Alignment.CenterVertically,
+                                            horizontalArrangement = Arrangement.spacedBy(6.dp),
+                                        ) {
+                                            Surface(
+                                                shape = RoundedCornerShape(6.dp),
+                                                color = MaterialTheme.colorScheme.primary.copy(alpha = 0.14f),
+                                            ) {
+                                                Text(
+                                                    text = formatDownloadBytes(sizeBytes),
+                                                    style = MaterialTheme.typography.labelSmall,
+                                                    fontWeight = FontWeight.SemiBold,
+                                                    color = MaterialTheme.colorScheme.primary,
+                                                    modifier = Modifier.padding(horizontal = 6.dp, vertical = 2.dp),
+                                                )
+                                            }
+                                        }
+                                    }
+                                }
+                            }
                         }
                     }
                 }
@@ -991,6 +1121,162 @@ fun LibraryScreen(
             onCreateNewPlaylistClick = { showCreatePlaylistDialog = true },
             onDismiss = { playlistTargetTracks = emptyList() },
         )
+    }
+}
+
+@Composable
+private fun ActiveDownloadQueueCard(
+    item: ActiveDownloadItem,
+    onCancel: () -> Unit,
+    onRetry: () -> Unit,
+    modifier: Modifier = Modifier,
+) {
+    val state = item.state
+    val isFailed = state is DownloadState.Failed
+    val isWaitingForWifi = state is DownloadState.Queued && item.waitingForWifi
+    val progress = when (state) {
+        is DownloadState.Downloading -> state.progress.coerceIn(0f, 1f)
+        is DownloadState.Queued -> state.progress.coerceIn(0f, 1f)
+        else -> 0f
+    }
+    val statusText = when (state) {
+        is DownloadState.Downloading -> {
+            val percent = (progress * 100f).roundToInt()
+            when {
+                item.contentLength > 0L ->
+                    "$percent% · ${formatDownloadBytes(item.bytesDownloaded)} / ${formatDownloadBytes(item.contentLength)}"
+                item.bytesDownloaded > 0L ->
+                    "$percent% · ${formatDownloadBytes(item.bytesDownloaded)}"
+                else -> "Mengunduh $percent%..."
+            }
+        }
+        is DownloadState.Queued -> when {
+            item.waitingForWifi -> "Menunggu Wi-Fi..."
+            progress > 0f -> "Menunggu antrean · ${(progress * 100f).roundToInt()}%"
+            else -> "Menunggu antrean..."
+        }
+        is DownloadState.Failed -> "Unduhan gagal"
+        else -> ""
+    }
+
+    Surface(
+        modifier = modifier.fillMaxWidth(),
+        shape = RoundedCornerShape(14.dp),
+        color = MaterialTheme.colorScheme.surface,
+        tonalElevation = 2.dp,
+    ) {
+        Row(
+            modifier = Modifier
+                .fillMaxWidth()
+                .padding(start = 12.dp, top = 10.dp, bottom = 10.dp, end = 4.dp),
+            verticalAlignment = Alignment.CenterVertically,
+        ) {
+            TrackArtwork(
+                artworkUrl = item.track.artworkUrl,
+                contentDescription = item.track.title,
+                fallbackTitle = item.track.title,
+                sizeDp = 48,
+                cornerDp = 10,
+            )
+            Spacer(modifier = Modifier.width(12.dp))
+            Column(modifier = Modifier.weight(1f)) {
+                Text(
+                    text = item.track.title,
+                    style = MaterialTheme.typography.titleSmall,
+                    fontWeight = FontWeight.SemiBold,
+                    color = MaterialTheme.colorScheme.onSurface,
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis,
+                )
+                Text(
+                    text = item.track.artistName,
+                    style = MaterialTheme.typography.bodySmall,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis,
+                )
+                Spacer(modifier = Modifier.height(4.dp))
+                Row(
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(4.dp),
+                ) {
+                    if (isWaitingForWifi) {
+                        Icon(
+                            imageVector = Icons.Rounded.Wifi,
+                            contentDescription = null,
+                            tint = MaterialTheme.colorScheme.primary,
+                            modifier = Modifier.size(13.dp),
+                        )
+                    } else if (isFailed) {
+                        Icon(
+                            imageVector = Icons.Rounded.ErrorOutline,
+                            contentDescription = null,
+                            tint = MaterialTheme.colorScheme.error,
+                            modifier = Modifier.size(13.dp),
+                        )
+                    }
+                    Text(
+                        text = statusText,
+                        style = MaterialTheme.typography.labelSmall,
+                        color = if (isFailed) {
+                            MaterialTheme.colorScheme.error
+                        } else {
+                            MaterialTheme.colorScheme.primary
+                        },
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis,
+                    )
+                }
+                if (state is DownloadState.Downloading || state is DownloadState.Queued) {
+                    Spacer(modifier = Modifier.height(6.dp))
+                    val barModifier = Modifier
+                        .fillMaxWidth()
+                        .height(4.dp)
+                        .clip(RoundedCornerShape(2.dp))
+                    if (progress > 0f || isWaitingForWifi) {
+                        LinearProgressIndicator(
+                            progress = { progress },
+                            modifier = barModifier,
+                            color = MaterialTheme.colorScheme.primary,
+                            trackColor = MaterialTheme.colorScheme.surfaceVariant,
+                            strokeCap = StrokeCap.Round,
+                            drawStopIndicator = {},
+                        )
+                    } else {
+                        LinearProgressIndicator(
+                            modifier = barModifier,
+                            color = MaterialTheme.colorScheme.primary,
+                            trackColor = MaterialTheme.colorScheme.surfaceVariant,
+                            strokeCap = StrokeCap.Round,
+                        )
+                    }
+                }
+            }
+            Row(verticalAlignment = Alignment.CenterVertically) {
+                if (isFailed) {
+                    IconButton(
+                        onClick = onRetry,
+                        modifier = Modifier.size(48.dp),
+                    ) {
+                        Icon(
+                            imageVector = Icons.Rounded.Refresh,
+                            contentDescription = "Coba Lagi",
+                            tint = MaterialTheme.colorScheme.primary,
+                        )
+                    }
+                }
+                IconButton(
+                    onClick = onCancel,
+                    modifier = Modifier.size(48.dp),
+                ) {
+                    Icon(
+                        imageVector = Icons.Rounded.Close,
+                        contentDescription = "Batalkan unduhan",
+                        tint = MaterialTheme.colorScheme.onSurfaceVariant,
+                    )
+                }
+            }
+        }
     }
 }
 

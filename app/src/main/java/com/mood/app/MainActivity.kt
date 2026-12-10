@@ -348,9 +348,10 @@ private fun AuthGate(
                 onNavigateToTab = { route -> navController.navigateToBottomTab(route) },
                 snackbarHostState = snackbarHostState,
                 showBottomBar = !isNowPlaying && !isSearchOverlayActive,
+                showMiniPlayer = !isNowPlaying,
                 miniPlayerContent = {
                     AnimatedVisibility(
-                        visible = playerUiState.isMiniPlayerVisible && !isNowPlaying && !isSearchOverlayActive,
+                        visible = playerUiState.isMiniPlayerVisible && !isNowPlaying,
                         enter = MoodMotion.BarEnter,
                         exit = MoodMotion.BarExit,
                     ) {

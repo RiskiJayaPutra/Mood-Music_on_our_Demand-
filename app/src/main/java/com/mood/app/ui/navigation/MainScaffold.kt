@@ -2,6 +2,7 @@ package com.mood.app.ui.navigation
 
 import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.foundation.background
+import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.BoxWithConstraints
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.PaddingValues
@@ -13,6 +14,7 @@ import androidx.compose.foundation.layout.fillMaxHeight
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.navigationBarsPadding
 import androidx.compose.foundation.layout.systemBars
 import androidx.compose.foundation.layout.union
 import androidx.compose.material.icons.Icons
@@ -81,6 +83,7 @@ fun MainScaffold(
     onNavigateToTab: (MoodRoute) -> Unit,
     snackbarHostState: SnackbarHostState,
     showBottomBar: Boolean = true,
+    showMiniPlayer: Boolean = true,
     miniPlayerContent: @Composable () -> Unit = {},
     content: @Composable (PaddingValues) -> Unit,
 ) {
@@ -132,11 +135,15 @@ fun MainScaffold(
                     snackbarHost = { SnackbarHost(hostState = snackbarHostState) },
                     bottomBar = {
                         AnimatedVisibility(
-                            visible = showBottomBar,
+                            visible = showMiniPlayer,
                             enter = MoodMotion.BarEnter,
                             exit = MoodMotion.BarExit,
                         ) {
-                            Column(modifier = Modifier.fillMaxWidth()) {
+                            Box(
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .navigationBarsPadding(),
+                            ) {
                                 miniPlayerContent()
                             }
                         }
@@ -150,13 +157,25 @@ fun MainScaffold(
                 contentWindowInsets = WindowInsets.systemBars.union(WindowInsets.displayCutout),
                 snackbarHost = { SnackbarHost(hostState = snackbarHostState) },
                 bottomBar = {
-                    AnimatedVisibility(
-                        visible = showBottomBar,
-                        enter = MoodMotion.BarEnter,
-                        exit = MoodMotion.BarExit,
-                    ) {
-                        Column(modifier = Modifier.fillMaxWidth()) {
-                            miniPlayerContent()
+                    Column(modifier = Modifier.fillMaxWidth()) {
+                        AnimatedVisibility(
+                            visible = showMiniPlayer,
+                            enter = MoodMotion.BarEnter,
+                            exit = MoodMotion.BarExit,
+                        ) {
+                            Box(
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .then(if (!showBottomBar) Modifier.navigationBarsPadding() else Modifier),
+                            ) {
+                                miniPlayerContent()
+                            }
+                        }
+                        AnimatedVisibility(
+                            visible = showBottomBar,
+                            enter = MoodMotion.BarEnter,
+                            exit = MoodMotion.BarExit,
+                        ) {
                             NavigationBar(
                                 containerColor = MaterialTheme.colorScheme.surface,
                                 contentColor = MaterialTheme.colorScheme.onSurface,

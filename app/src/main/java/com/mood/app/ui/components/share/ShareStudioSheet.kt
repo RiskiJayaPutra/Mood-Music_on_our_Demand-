@@ -56,7 +56,6 @@ import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
-import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
@@ -147,7 +146,38 @@ fun ShareStudioSheet(
         ShareCardSharer.isInstagramInstalled(context)
     }
 
-    var activeTab by remember(content) {
+    // Stable asset identity key (excludes live-ticking positionMs / lambdas so switching
+    // tabs, ratios, presets, or lyric lines never drops or reloads cached artworks).
+    val assetKey: Any = when (content) {
+        is ShareStudioContent.TrackOrLyric -> Triple(
+            content.track.id,
+            content.track.artworkUrl,
+            content.track.streamUrl,
+        )
+        is ShareStudioContent.Insights -> Pair(
+            content.insights.topArtists.take(3).map { it.artistName to it.artworkUrl },
+            content.insights.topTracks.take(3).map { it.track.id to it.track.artworkUrl },
+        )
+    }
+
+    val sessionKey: Any = when (content) {
+        is ShareStudioContent.TrackOrLyric -> Triple(
+            content.track.id,
+            content.initialTab,
+            content.initialSelectedLines,
+        )
+        is ShareStudioContent.Insights -> Pair(
+            content.userDisplayName,
+            content.insights.totalListeningMinutes,
+        )
+    }
+
+    val renderContentKey: Any = when (content) {
+        is ShareStudioContent.TrackOrLyric -> content.track
+        is ShareStudioContent.Insights -> content
+    }
+
+    var activeTab by remember(sessionKey) {
         mutableStateOf(
             when (content) {
                 is ShareStudioContent.TrackOrLyric -> content.initialTab
@@ -160,11 +190,9 @@ fun ShareStudioSheet(
     var isEditingLyrics by remember { mutableStateOf(false) }
     var isExporting by remember { mutableStateOf(false) }
 
-    val selectableLines = remember(content) {
-        (content as? ShareStudioContent.TrackOrLyric)?.selectableLyrics.orEmpty()
-    }
+    val selectableLines = (content as? ShareStudioContent.TrackOrLyric)?.selectableLyrics.orEmpty()
 
-    var selectedLyricLines by remember(content) {
+    var selectedLyricLines by remember(sessionKey) {
         mutableStateOf(
             when (content) {
                 is ShareStudioContent.TrackOrLyric -> {
@@ -182,7 +210,7 @@ fun ShareStudioSheet(
         )
     }
 
-    var inlineSelectionState by remember(content) {
+    var inlineSelectionState by remember(sessionKey) {
         mutableStateOf(
             seedSelectionState(
                 lines = selectableLines,
@@ -192,11 +220,11 @@ fun ShareStudioSheet(
         )
     }
 
-    var assets by remember(content) { mutableStateOf(LoadedStudioAssets()) }
+    var assets by remember(assetKey) { mutableStateOf(LoadedStudioAssets()) }
     var previewBitmap by remember { mutableStateOf<Bitmap?>(null) }
 
     // Load high-resolution artwork(s) & tight-cropped MOOD logo asynchronously
-    LaunchedEffect(content) {
+    LaunchedEffect(assetKey) {
         val loaded = withContext(Dispatchers.IO) {
             val brandLogo = ShareCardSharer.loadBrandLogoBitmap(context)
             when (content) {
@@ -253,8 +281,10 @@ fun ShareStudioSheet(
         assets = loaded
     }
 
-    // Re-render live 0.5x WYSIWYG preview on Dispatchers.Default (cancels stale renders on rapid taps)
-    LaunchedEffect(content, assets, activeTab, selectedPreset, aspectRatio, selectedLyricLines, accentArgb) {
+    // Re-render live 0.5x WYSIWYG preview on Dispatchers.Default (cancels stale renders on rapid taps).
+    // Never eagerly recycle the previous previewBitmap or brandLogo — Android RenderThread may still
+    // be reading them during frame swap or modal exit animation; NativeAllocationRegistry reclaims them safely.
+    LaunchedEffect(renderContentKey, assets, activeTab, selectedPreset, aspectRatio, selectedLyricLines, accentArgb) {
         if (!assets.isReady) return@LaunchedEffect
         val rendered = withContext(Dispatchers.Default) {
             renderStudioCard(
@@ -268,20 +298,7 @@ fun ShareStudioSheet(
                 renderScale = 0.5f,
             )
         }
-        val old = previewBitmap
         previewBitmap = rendered
-        if (old != null && old !== rendered && !old.isRecycled) {
-            old.recycle()
-        }
-    }
-
-    // Recycle only bitmaps we own on sheet exit (never Coil-cached artwork bitmaps)
-    DisposableEffect(Unit) {
-        onDispose {
-            previewBitmap?.takeIf { !it.isRecycled }?.recycle()
-            previewBitmap = null
-            assets.brandLogo?.takeIf { !it.isRecycled }?.recycle()
-        }
     }
 
     val activeLyricLinesForRender = if (activeTab == ShareStudioTab.LYRIC) selectedLyricLines else emptyList()
