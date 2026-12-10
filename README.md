@@ -1,194 +1,253 @@
 <div align="center">
 
-<img src="app/src/main/res/mipmap-xxxhdpi/ic_launcher_round.webp" alt="MOOD Logo" width="112" height="112" />
+<img src="app/src/main/res/mipmap-xxxhdpi/ic_launcher_round.png" alt="MOOD Application Logo" width="112" height="112" />
 
 # MOOD — Music On Our Demand
 
-**Aplikasi pemutar & streaming musik Android native modern dengan personalisasi suasana, audio DSP canggih, unduhan offline, pemutar musik lokal, dan sinkronisasi lintas perangkat.**
+**Native Android music streaming, local audio playback, real-time DSP, and hybrid cloud recommendation platform built with Kotlin, Jetpack Compose, AndroidX Media3, and Ktor.**
 
-[![Version](https://img.shields.io/badge/version-3.4.0-1DB954?style=for-the-badge)](app/build.gradle.kts)
-[![Kotlin](https://img.shields.io/badge/Kotlin-2.3.20-7F52FF?style=for-the-badge&logo=kotlin&logoColor=white)](gradle/libs.versions.toml)
-[![Jetpack Compose](https://img.shields.io/badge/Jetpack%20Compose-2026.03.01-4285F4?style=for-the-badge&logo=jetpackcompose&logoColor=white)](gradle/libs.versions.toml)
-[![Media3](https://img.shields.io/badge/Media3-1.10.1-3DDC84?style=for-the-badge&logo=android&logoColor=black)](gradle/libs.versions.toml)
-[![Min SDK](https://img.shields.io/badge/API-26%2B%20(Target%2035)-0F172A?style=for-the-badge)](app/build.gradle.kts)
-[![Unit Tests](https://img.shields.io/badge/Unit%20Tests-183%20Passing-16A34A?style=for-the-badge)](app/src/test)
+[![Version](https://img.shields.io/badge/version-4.0.0-111111?style=flat-square)](app/build.gradle.kts)
+[![Kotlin](https://img.shields.io/badge/Kotlin-2.3.20-111111?style=flat-square)](gradle/libs.versions.toml)
+[![Jetpack Compose](https://img.shields.io/badge/Compose%20BOM-2026.03.01-111111?style=flat-square)](gradle/libs.versions.toml)
+[![Media3](https://img.shields.io/badge/Media3-1.10.1-111111?style=flat-square)](gradle/libs.versions.toml)
+[![Android API](https://img.shields.io/badge/API-26%2B%20(Target%2035)-111111?style=flat-square)](app/build.gradle.kts)
+[![Test Suite](https://img.shields.io/badge/Tests-244%20Passing-111111?style=flat-square)](app/src/test)
 
-[Fitur Utama](#-fitur-utama) · [Arsitektur](#-arsitektur) · [Tech Stack](#-tech-stack) · [Setup Lokal](#-setup-lokal) · [Build & Test](#-build--test) · [Riwayat Rilis](#-riwayat-rilis)
+[Overview](#overview) | [Key Capabilities](#key-capabilities) | [Architecture](#architecture) | [Tech Stack](#tech-stack) | [Repository Layout](#repository-layout) | [Security Model](#security-model) | [Local Setup](#local-setup) | [Build & Verification](#build-and-verification) | [Release History](#release-history)
 
 </div>
 
 ---
 
-## Sekilas Tentang MOOD
+## Overview
 
-**MOOD (Music On Our Demand)** dibangun sepenuhnya dengan **Kotlin**, **Jetpack Compose Material 3**, dan **AndroidX Media3** menggunakan arsitektur Clean Architecture (UI → Domain → Data). Aplikasi ini memadukan eksplorasi musik berbasis suasana (*mood*), rekomendasi otomatis yang belajar dari kebiasaan mendengarkan pengguna, pemrosesan audio DSP *real-time*, penyimpanan offline, serta dukungan penuh musik lokal perangkat dalam antarmuka 100% Bahasa Indonesia.
+**MOOD (Music On Our Demand)** is a production-oriented Android music player and streaming client designed around Clean Architecture (`UI -> Domain -> Data`), unidirectional state flow, deterministic audio engineering, and offline-first reliability.
 
----
+The repository contains two coordinated subsystems:
 
-## ✨ Fitur Utama
-
-### 🎧 Eksplorasi & Personalisasi Cerdas
-- **Jelajahi Suasana & MOOD Mixer** — Pilih suasana (*Fokus, Santai, Senang, Sedih, Energi, Workout, Romantis*) atau padukan 2 mood lengkap dengan *Energy Slider* dan anti-duplikasi artis berulang.
-- **Rekomendasi Adaptif (Bandit Feedback)** — Mencatat sinyal *positive play* (≥30 detik) dan *early skip* ke Room Database (`TrackAffinityEntity`) untuk mengkurasi rak **Sering Kamu Putar**, **Mungkin Kamu Suka**, kurasi berdasarkan waktu lokal (*Pagi / Siang / Sore / Malam*), **MOOD Radio**, dan **Autoplay Next Music**.
-- **MOOD Insights** — Rekap personal menampilkan total menit dengar, distribusi jam dengar favorit, Top Artis, Top Lagu, serta ekspor kartu visual PNG siap bagikan.
-
-### 🎛️ Audio Engine & DSP Real-Time
-- **Streaming Adaptif Media3 `1.10.1`** — Resolusi URL *on-demand* dengan `ResolvingDataSource`, cache segmen LRU, dan pemilihan bitrate audio (`Hemat`, `Normal`, `Tinggi`).
-- **Equalizer 5-Band & Bass Boost** — Pemroses audio biquad *zero-allocation* dengan *soft-limiter* (`tanh`) dan manajemen *headroom* untuk mencegah *clipping*.
-- **Kontrol Pemutaran Lengkap** — Normalisasi volume (`LoudnessEnhancer`), **Crossfade** antar lagu, pengaturan kecepatan & nada (*speed/pitch*), serta **Sleep Timer** dengan *fade-out* halus.
-
-### 📱 Pengalaman Now Playing & UI Modern (`v3.4.0`)
-- **Now Playing Interaktif** — `HorizontalPager` antrean dengan gestur *pull-down-to-collapse*, *double-tap* seek `±10d`, warna latar dinamis dari palet sampul album, serta *badge* mini aktif (`15m`, `1.25x`, `EQ`, jumlah antrean).
-- **MiniPlayer Ergonomis** — Geser kiri/kanan untuk *Skip Next/Previous* dengan *haptic latch* dan geser ke bawah untuk menutup pemutar.
-- **Lirik Tersinkronisasi (LRCLIB)** — Sorotan baris otomatis, ketuk baris untuk loncat waktu, dan tahan baris untuk membagikan kartu visual kutipan lirik.
-- **Manajemen Pustaka & Multi-Select** — Tahan item untuk memilih banyak lagu/playlist/unduhan sekaligus, *drag-to-reorder* antrean & playlist buatan pengguna, tombol **Acak (Shuffle)**, serta dialog konfirmasi aman sebelum aksi destruktif atau unduhan massal.
-
-### 🌐 Offline, Musik Lokal & Ekosistem Android
-- **Unduhan Offline** — Unduh lagu satuan maupun massal (`DownloadService` + `DownloadManager`) dengan opsi khusus Wi-Fi dan manajemen penyimpanan langsung dari Pengaturan.
-- **Pemutar Musik Lokal Perangkat** — Memindai file MP3, FLAC, dan M4A perangkat via `MediaStore` dengan `ContentObserver` otomatis.
-- **Sinkronisasi Cloud & Backup Portabel** — Autentikasi Firebase (Email/Password & Google Sign-In via Credential Manager), sinkronisasi Cloud Firestore, *Cross-Device Resume*, serta Ekspor/Impor backup portabel `.mood.json`.
-- **Android Auto & Home Widget** — Integrasi *browse tree* Android Auto dan widget layar utama berbasis **Jetpack Glance**.
+1. **Android Client (`app/`)**: Native Kotlin and Jetpack Compose application supporting official-first music discovery, context-aware recommendation and smart shuffle, real-time 5-band biquad DSP, dual-slot crossfade, Room `v7` queue persistence, offline downloads, local device audio management, multi-line synced lyrics with Ultra-HD share card generation, responsive Jetpack Glance widgets, and Android Auto integration.
+2. **Optional Hybrid Cloud Backend (`backend/`)**: Three-tier backend reference stack (Cloudflare Workers Edge Gateway, Google Cloud Run Kotlin/Ktor API, and Supabase PostgreSQL 16 with `pgvector` HNSW and Row-Level Security). The Android app remains fully functional standalone when no cloud endpoint is configured and seamlessly activates hybrid features when `MOOD_CLOUD_API_URL` is provided.
 
 ---
 
-## 🏛️ Arsitektur
+## Key Capabilities
 
-MOOD menerapkan **Clean Architecture** dengan pemisahan layer tegas, aliran data reaktif searah (*Unidirectional Data Flow*), dan injeksi dependensi melalui **Hilt**.
+### 1. Official-First Catalog, 4-Tier Search, and Anti-Duplication
+
+- **Channel Trust Classification (`OfficialChannelClassifier`)**: Distinguishes YouTube Music licensed Art Tracks (`MUSIC_SONGS`, `- Topic`), Official Artist Channels (OAC), VEVO, and curated Indonesian/global record labels from unofficial lyrics reuploads, nightcore/sped-up channels, and fan covers. Supports O(1) dynamic runtime overrides synchronized from the cloud trust registry.
+- **Discovery Visibility Policy (`TrackVisibilityPolicy`)**: Enforces official-first ranking across Home, pre-search recommendations, curated playlists, Autoplay Next Music, MOOD Radio, and Smart Shuffle. Non-official uploads appear on discovery surfaces only if explicitly liked by the user.
+- **4-Tier Query-Intent Search (`SearchTracksUseCase`)**: Explicit user searches preserve full flexibility for artist covers and regional indie tracks while still prioritizing official releases:
+  1. Exact title + requested artist match (Official)
+  2. Exact title + requested artist match (Non-Official / Live, merging video results when song matches are scarce)
+  3. Official original-artist release
+  4. Other non-official matches, deduplicated by `(coreTitle, primaryArtist)`
+- **Cross-Channel Core Song Deduplication (`CoreSongTitleDeduplicator`)**: Normalizes track titles by stripping uploader prefixes, `(Official Video)`, `(Lyrics)`, `(Cover)`, `(Acoustic)`, `(Live)`, and quality tags so Autoplay, Radio, and Smart Shuffle never queue another channel's upload of the currently playing, queued, or recently played song.
+- **Context-Aware Next Music & Smart Shuffle**: Combines seed vibe/era/language similarity, 6-hour/24-hour artist and track cooldowns, exploration budget, and local time-of-day affinity buckets (`Morning`, `Afternoon`, `Evening`, `Late Night`) so recommendations adapt to the active track rather than looping only the user's most-played songs.
+
+### 2. Media3 Playback Engine and Real-Time Audio DSP
+
+- **Per-Track Loudness Normalization**: Extracts per-track `loudnessDb` metadata during stream resolution, attaches `EXTRA_LOUDNESS_DB` through `MediaItemMapper`, and applies session-guarded gain compensation via `MoodLoudnessNormalizer`.
+- **Zero-Allocation 5-Band Equalizer & Bass Boost**: Custom biquad IIR filter bank (`MoodEqualizerAudioProcessor`) and dedicated fade gain line (`MoodFadeAudioProcessor`) with `tanh` soft-limiting and headroom control, supporting `PCM_16BIT`, `PCM_24BIT`, `PCM_32BIT`, and `PCM_FLOAT` streams.
+- **Dual-Slot Crossfade & Gapless Protection**: Supports smooth crossfades even with linearized Shuffle enabled while automatically skipping crossfade on consecutive tracks from the same non-generic album (`CrossfadePolicy.isSameAlbumTransition`).
+- **Adaptive Bitrate & Stream Resilience**: Prefers Opus/WebM (`itag 251`) and high-bitrate M4A (`itag 141`/`140`) on `HIGH`, efficient low-bitrate streams on `DATA_SAVER`, and automatic Wi-Fi vs. metered cellular switching on `AUTO`. Includes bounded cache-invalidation retry on CDN HTTP `403`/`410`/`503` and `SocketTimeoutException`.
+- **Android Auto & System Media Integration**: Declares `automotive_app_desc.xml`, exposes structured browse trees via `MediaLibraryService`, supports Android 13+ lock-screen `onPlaybackResumption()`, and handles voice search via `onSearch()` and `onGetSearchResult()`.
+
+### 3. Motion UI, Multi-Line Lyrics, and Ultra-HD Share Studio
+
+- **60fps Motion Choreography (`MoodMotion`)**: Draw-phase animations (`graphicsLayer`, `DrawModifierNode` shimmer, draw-only animated equalizer bars), `SharedTransitionLayout` single-line search bar morphing into the Active Search screen with 10-item search history, and full `LocalReducedMotion` accessibility compliance.
+- **Dedicated Artist & Album Detail Views**: Type-safe `ArtistDetail` and `AlbumDetail` routes backed by `ChannelInfo` and `PlaylistInfo` metadata.
+- **Multi-Line Lyric Picker & Timing Offset**: Unified `LazyColumn` selection for both synced LRC and plain lyrics (`LyricSelectionPolicy`: 2-tap contiguous range, 1 to 5 lines, max 260 characters, auto-scroll pause during selection) plus manual synced timing offset controls (`-2.0s` to `+2.0s` in `250ms` increments).
+- **Ultra-HD Offscreen Share Studio (`ShareCardRenderer` & `ShareStudioSheet`)**:
+  - Live `0.5x` off-main WYSIWYG preview and pixel-exact `1.0x` lossless PNG export across **3 native ratios**: Story `9:16` (`1080x1920` with Instagram/WhatsApp safe zones), Feed `4:5` (`1080x1350`), and Square `1:1` (`1080x1080`).
+  - **5 editorial presets**: *Aura Kaca*, *Editorial*, *Vinyl*, *Warna Penuh* (WCAG 2.1 contrast solver `>= 4.5:1`), and *Minimalis* (OLED black).
+  - High-resolution artwork pipeline (`ArtworkUrlUpgrader`: Google Art `=w1200-h1200-l95-rj`, `maxresdefault` fallback cascade, automatic 4:3 letterbox black-bar removal, local `MediaMetadataRetriever` embedded cover extraction, 16-stop smoothstep gradients, 3.5% monochrome film grain anti-banding, and dynamic optical lyric scaling).
+  - Direct export to Android Sharesheet, Instagram Story (`ADD_TO_STORY`), gallery (`Pictures/MOOD` via `MediaStore`), and clipboard.
+
+### 4. Offline-First Storage, Local Audio, Widgets, and Themes
+
+- **Room `v7` Persistence**: UID-partitioned local database with exported schemas (`v1` to `v7`) and verified migrations, including `persisted_queue` so custom and "Play Next" queues survive cold process restarts.
+- **Global Offline-Only Mode & Download Hygiene**: One-tap offline switch confining playback to local audio and verified offline downloads; synchronous `downloadOverWifiOnly` enforcement at `DownloadManager` startup; completion verification via `DownloadIndex` (`Download.STATE_COMPLETED`).
+- **Local Music Power-User Features**: `MediaStore` scanner with `ContentObserver`, folder browser and folder exclusion list (to exclude voice notes or call recordings), uppercase format badges (`FLAC`, `WAV`, `MP3`, `M4A`, `OPUS`), and sibling `.lrc` sidecar lyrics loading.
+- **Smart Auto-Playlists & Insights**: Automatically generates playable mixes (*Paling Sering Diputar*, *Favorit Terlupakan*, *Mix Malam*) and computes personal listening insights across four local time-of-day buckets synchronized to Firestore via chunked `WriteBatch`.
+- **Responsive Glance Widget & Adaptive UI**: `SizeMode.Responsive` home screen widget (`2x2`, `4x1`, `4x2`, `4x3`) with binder-budget-safe downsampled artwork (`160x160`) and Like action; **MOOD Dark**, **AMOLED Pure Black (`#000000`)**, and **Light** themes; adaptive Material 3 `NavigationRail` on screens `>= 600dp`; shared Coil 3 `SingletonImageLoader` (100 MB disk cache + local `loadThumbnail` fetcher); and portable `.mood.json` backup export/import.
+
+---
+
+## Architecture
+
+### Android Client (Clean Architecture)
 
 ```mermaid
 flowchart LR
     subgraph UI["Presentation Layer (Jetpack Compose + Material 3)"]
-        Screens["Screens & Modals\nHome · Search · Library\nNowPlaying · Insights · Settings"]
-        VM["ViewModels\nStateFlow + Channel Events"]
-        Widget["Glance Widget &\nAndroid Auto"]
+        Screens["Screens & Modals\nHome, Search, Library, Artist, Album\nNowPlaying, ShareStudio, Insights, Settings"]
+        VM["ViewModels\nStateFlow & One-Shot Events"]
+        Surfaces["Glance Widget &\nAndroid Auto"]
     end
 
     subgraph Domain["Domain Layer (Pure Kotlin)"]
-        Models["Domain Models\nTrack · Playlist · MoodCategory"]
-        UseCases["Use Cases & Engines\nRecommender · MoodMix\nBatchDownload · Radio"]
-        Repos["Repository Contracts"]
+        Models["Models\nTrack, Playlist, ArtistDetail, AlbumDetail"]
+        Policies["Policies & Engines\nOfficialChannelClassifier, TrackVisibilityPolicy\nCoreSongTitleDeduplicator, LyricSelectionPolicy\nSpotifyStyleTrackRecommender, SmartAutoPlaylistGenerator"]
+        Contracts["Repository Interfaces & Use Cases"]
     end
 
     subgraph Data["Data & Media Layer"]
-        Media3["Media3 ExoPlayer\nMoodPlaybackService · DSP EQ\nDownloadService"]
-        Local["Room DB v6 · DataStore\nMediaStore Local Audio"]
-        Remote["NewPipeExtractor (YTM)\nLRCLIB Lyrics · Firebase\nAuth & Cloud Firestore"]
+        Media3["Media3 1.10.1\nMoodPlaybackService, DSP Processors\nDownloadService, SleepTimerController"]
+        Local["Room DB v7, DataStore Preferences\nMediaStore Local Audio & .lrc Sidecars"]
+        Remote["NewPipeExtractor, LRCLIB\nFirebase Auth & Firestore\nMoodCloudApiClient (Optional)"]
     end
 
     Screens --> VM
-    Widget --> Repos
-    VM --> UseCases
-    VM --> Repos
-    UseCases --> Repos
-    Repos -. implements .-> Media3
-    Repos -. implements .-> Local
-    Repos -. implements .-> Remote
+    Surfaces --> Contracts
+    VM --> Policies
+    VM --> Contracts
+    Policies --> Contracts
+    Contracts -. implemented by .-> Media3
+    Contracts -. implemented by .-> Local
+    Contracts -. implemented by .-> Remote
 ```
 
+### Hybrid Cloud Backend (Optional Tier)
+
+```mermaid
+flowchart LR
+    App["MOOD Android App v4.0.0\nFirebase ID Token + App Check"] --> Edge["Cloudflare Workers Edge\nRS256 JWKS, ETag 304, Rate Limit"]
+    App --> Firebase["Firebase Auth & Cloud Firestore\nOwner-Partitioned Sync"]
+    Edge --> Ktor["Google Cloud Run API (Kotlin/Ktor)\nCatalog, Recommender, Fallback, Lyrics, Events, Insights"]
+    Ktor --> Postgres["Supabase PostgreSQL 16 + pgvector\nHNSW 128-dim Embeddings & RLS"]
+    Edge --> Redis["Upstash Redis\nSliding-Window Rate Limit"]
+```
+
+For full backend API contracts, PostgreSQL schema details, and deployment instructions, see [backend/README.md](backend/README.md).
+
 ---
 
-## 🛠️ Tech Stack
+## Tech Stack
 
-| Kategori | Teknologi & Versi |
+| Layer | Technology & Version |
 | :--- | :--- |
-| **Bahasa & Build** | Kotlin `2.3.20`, Android Gradle Plugin `9.0.1`, KSP `2.3.6`, Gradle Version Catalog |
-| **UI & Navigasi** | Jetpack Compose BOM `2026.03.01`, Material 3, Navigation Compose `2.9.0` (Type-Safe), Coil 3 `3.1.0`, Palette `1.0.0` |
-| **Audio & Media** | AndroidX Media3 `1.10.1` (`ExoPlayer`, `MediaSessionService`, `DownloadService`, `OkHttpDataSource`), Custom Biquad DSP |
-| **Widget & Car** | Jetpack Glance `1.1.1`, Android Auto `MediaLibraryService` |
-| **Data & Offline** | Room `2.7.1` (migrasi skema `v1`–`v6` terekspor), Preferences DataStore `1.1.4`, WorkManager `2.10.1` |
-| **Cloud & Auth** | Firebase BOM `35.2.0` (Auth + Cloud Firestore), Android Credential Manager `1.5.0`, Google Identity `1.1.1` |
-| **Ekstraksi & Jaringan** | NewPipeExtractor `v0.27.1`, Retrofit `2.11.0`, OkHttp `4.12.0`, Kotlinx Serialization `1.8.0` |
-| **Dependency Injection** | Dagger Hilt `2.59.2` |
-| **Testing** | JUnit 4 `4.13.2`, MockK `1.13.17`, Turbine `1.2.0`, Coroutines Test `1.10.2`, Robolectric `4.14.1` |
+| Language & Build | Kotlin `2.3.20`, Android Gradle Plugin `9.0.1`, Gradle `9.1.0`, KSP `2.3.6`, JDK `17` |
+| Android UI & Navigation | Jetpack Compose BOM `2026.03.01`, Material 3, Navigation Compose `2.9.0` (Type-Safe), Coil 3 `3.1.0`, Palette `1.0.0` |
+| Audio & Playback | AndroidX Media3 `1.10.1` (`ExoPlayer`, `MediaLibraryService`, `DownloadService`, `OkHttpDataSource`), Custom Biquad & Fade DSP |
+| Widgets & Automotive | Jetpack Glance `1.1.1` (`SizeMode.Responsive`), Android Auto `MediaLibraryService` |
+| Local Persistence | Room `2.7.1` (Schema `v1` to `v7`), Preferences DataStore `1.1.4`, WorkManager `2.10.1` |
+| Auth, Sync & Networking | Firebase BOM `35.2.0` (Auth, Firestore), Credential Manager `1.5.0`, OkHttp `4.12.0`, Kotlinx Serialization `1.8.0`, NewPipeExtractor `v0.27.1` |
+| Dependency Injection | Dagger Hilt `2.59.2` |
+| Cloud Backend (`backend/`) | Ktor `3.1.1` (Netty), PostgreSQL 16 + `pgvector` (HNSW + RLS), Cloudflare Workers (TypeScript), Upstash Redis |
+| Automated Testing | JUnit `4.13.2`, MockK `1.13.17`, Turbine `1.2.0`, Coroutines Test `1.10.2`, Robolectric `4.14.1`, `ktor-server-test-host` `3.1.1` |
 
 ---
 
-## 📂 Struktur Proyek
+## Repository Layout
 
 ```text
 .
 ├── app/
-│   ├── schemas/                     # Ekspor skema Room DB (v1 - v6)
+│   ├── build.gradle.kts                     # Android build config, R8 release signing, BuildConfig fields
+│   ├── schemas/                             # Exported Room database schemas (v1 through v7)
 │   └── src/
-│       ├── main/java/com/mood/app/
-│       │   ├── data/                # Room DAO/Entity, DataStore, Firestore, NewPipe, MediaStore, LRCLIB
-│       │   ├── di/                  # Hilt Modules (App, Database, Media, Network, Repository)
-│       │   ├── domain/              # Pure Kotlin Models, Repository Interfaces, UseCases, Recommender
-│       │   ├── feature/             # Fitur UI modular (auth, home, search, library, player, insights, settings, widget)
-│       │   ├── media/               # Media3 PlaybackService, DSP Equalizer, Crossfade, DownloadService, Auto
-│       │   └── ui/                  # Theme Material 3, Navigation Graph, Reusable Components
-│       └── test/                    # 31 suite unit test (183 test terverifikasi)
-├── firestore.rules                  # Aturan keamanan Cloud Firestore per-user & shared playlist
-├── gradle/libs.versions.toml        # Manajemen dependensi terpusat
-├── local.properties.example         # Template konfigurasi SDK lokal
-└── keystore.properties.example      # Template konfigurasi signing release
+│       ├── main/
+│       │   ├── AndroidManifest.xml          # Services, FileProvider, Instagram Story queries, Android Auto metadata
+│       │   ├── res/                         # Ultra-HD monochrome launcher icons, themes, XML configs
+│       │   └── java/com/mood/app/
+│       │       ├── data/                    # Room DAOs/Entities, DataStore, Firestore, NewPipe, MediaStore, Cloud API client
+│       │       ├── di/                      # Hilt modules (App, Database, Media, Network, Repository)
+│       │       ├── domain/                  # Pure Kotlin models, policies, recommenders, lyric selection, repository contracts
+│       │       ├── feature/                 # Modular UI features (auth, home, search, library, artist, album, player, insights, settings, widget)
+│       │       ├── media/                   # Media3 service, DSP processors, download tracker, queue & sleep-timer controllers
+│       │       └── ui/                      # Material 3 themes (Dark/AMOLED/Light), motion tokens, navigation, Share Studio
+│       └── test/                            # 40 JVM/Robolectric test suites (235 tests)
+├── backend/
+│   ├── README.md                            # Backend API contract reference and production deployment guide
+│   ├── .env.example                         # Placeholder environment template (no real credentials)
+│   ├── api/                                 # Standalone Gradle Kotlin/Ktor Cloud Run service + Dockerfile + integration tests
+│   ├── edge-worker/                         # Cloudflare Workers Edge Gateway (JWT/App Check, ETag cache, rate limiting)
+│   └── supabase/migrations/                 # PostgreSQL 16 + pgvector HNSW + RLS migration SQL
+├── firestore.rules                          # Cloud Firestore security rules with field, URL, and key-count validation
+├── gradle/libs.versions.toml                # Centralized dependency version catalog
+├── local.properties.example                 # Local SDK & optional cloud API URL template
+└── keystore.properties.example              # Release signing keystore template
 ```
 
 ---
 
-## 🚀 Setup Lokal
+## Security Model
 
-> [!IMPORTANT]
-> Demi keamanan, seluruh kredensial sensitif (`app/google-services.json`, `local.properties`, `keystore.properties`, dan file `*.jks` / `*.keystore`) **tidak disimpan** di repositori ini dan sudah difilter di `.gitignore`.
+- **Zero Secrets in Version Control**: `app/google-services.json`, `local.properties`, `keystore.properties`, `backend/.env`, and `*.jks`/`*.keystore` files are excluded via `.gitignore`.
+- **Cloud Firestore Rules ([firestore.rules](firestore.rules))**: Strictly enforces `request.auth.uid == userId` ownership, validates track URL schemes (`https://` or `http://`, rejecting `javascript:`/`data:`), enforces non-negative integer constraints across all four time-of-day listening buckets, caps affinity document keys (`<= 32`), and disables `list` enumeration on unlisted `shared_playlists`.
+- **Cloud Backend Hardening**: Enforces RS256 JWKS verification for Firebase Auth and App Check tokens at the Edge Worker, constant-time shared-secret verification between Edge and Cloud Run, strict video ID regex validation to prevent SSRF, atomic SHA-256 `Idempotency-Key` enforcement on playback event ingestion (`422` on payload mismatch, `409` on in-flight duplicates), and PostgreSQL Row-Level Security on every table.
+- **Client Network Safety**: `MoodCloudConfig` rejects cleartext HTTP URLs in production (allowing cleartext exclusively on strict loopback authorities for automated tests) and performs zero cloud requests when `MOOD_CLOUD_API_URL` is blank.
 
-### Prasyarat
-- **JDK 17** (`JAVA_HOME` diarahkan ke JDK 17)
-- **Android Studio** terbaru / Android SDK (`compileSdk 36`, `targetSdk 35`, `minSdk 26`)
+---
 
-### Langkah Konfigurasi
-1. **Clone repositori**
+## Local Setup
+
+### Prerequisites
+
+- **JDK 17** (`JAVA_HOME` configured to JDK 17)
+- **Android SDK** with `compileSdk 36`, `targetSdk 35`, and `minSdk 26`
+- **Firebase Project** (Authentication + Cloud Firestore)
+
+### Configuration Steps
+
+1. **Clone the repository**:
    ```bash
    git clone https://github.com/RiskiJayaPutra/Mood-Music_on_our_Demand-.git
    cd Mood-Music_on_our_Demand-
    ```
-2. **Buat `local.properties`** dari [local.properties.example](local.properties.example) lalu arahkan ke path Android SDK lokal Anda:
+2. **Configure `local.properties`** from [local.properties.example](local.properties.example):
    ```properties
    sdk.dir=C:\\Users\\<USER>\\AppData\\Local\\Android\\Sdk
+   # Optional: enable hybrid cloud backend integration
+   # MOOD_CLOUD_API_URL=https://api.example.com
    ```
-3. **Tambahkan konfigurasi Firebase**
-   - Unduh `google-services.json` dari Firebase Console dan letakkan di `app/google-services.json`.
-   - Aktifkan **Email/Password** dan **Google Sign-In** pada Firebase Authentication, lalu daftarkan SHA-1 keystore debug/release Anda.
-   - Terapkan aturan keamanan dari [firestore.rules](firestore.rules) ke project Cloud Firestore Anda.
-4. *(Opsional)* **Konfigurasi Signing Release**
-   - Salin [keystore.properties.example](keystore.properties.example) menjadi `keystore.properties` dan isi informasi keystore Anda untuk membangun APK release bertanda tangan.
+3. **Configure Firebase**:
+   - Place your downloaded `google-services.json` at `app/google-services.json`.
+   - Enable **Email/Password** and **Google Sign-In** in Firebase Authentication and register your debug/release SHA-1 fingerprints.
+   - Deploy [firestore.rules](firestore.rules) to Cloud Firestore.
+4. *(Optional)* **Configure Release Signing**:
+   - Copy [keystore.properties.example](keystore.properties.example) to `keystore.properties` and populate your release keystore credentials.
 
 ---
 
-## 🧪 Build & Test
+## Build and Verification
 
-Jalankan perintah berikut dari root proyek:
+Run the following commands from the repository root (PowerShell on Windows):
 
 ```powershell
-# Menjalankan seluruh 183 unit test
+# Run all 235 Android unit & Robolectric tests (40 suites)
 .\gradlew.bat :app:testDebugUnitTest
 
-# Membangun Debug APK
+# Run all 9 Ktor Cloud Backend HTTP integration tests
+.\gradlew.bat -p backend\api test
+
+# Assemble Debug APK
 .\gradlew.bat :app:assembleDebug
 
-# Membangun Release APK (R8 minify & shrink resources)
+# Assemble minified & resource-shrunk Release APK (with lintVitalRelease)
 .\gradlew.bat :app:assembleRelease
 ```
 
-Output APK tersedia di:
-- Debug: `app/build/outputs/apk/debug/app-debug.apk`
-- Release: `app/build/outputs/apk/release/app-release.apk`
+### Build Outputs
+
+- **Debug APK**: `app/build/outputs/apk/debug/app-debug.apk`
+- **Release APK**: `app/build/outputs/apk/release/app-release.apk`
+
+### Installing to a Connected Android Device via ADB
+
+```powershell
+adb install -r app\build\outputs\apk\release\app-release.apk
+adb shell am start -n com.mood.app/.MainActivity
+```
 
 ---
 
-## 📦 Riwayat Rilis
+## Release History
 
-| Versi | Fokus Utama |
+| Version | Highlights |
 | :---: | :--- |
-| **`v3.4.0`** | Overhaul UI/UX menyeluruh (13 item): modularisasi `NowPlaying` + `HorizontalPager` + *pull-down-to-collapse*, `MiniPlayer` swipe-to-skip, unified `MoodModalBottomSheet`, `TrackRow` declutter, `PullToRefresh`, drag-to-reorder playlist, target sentuh ≥48dp, haptic feedback, dan standarisasi 100% Bahasa Indonesia. |
-| **`v3.3.2`** | Audio DSP *soft-limiter* (`tanh`) & *headroom* anti-clipping, perbaikan *loudness neutral*, MediaStore `ContentObserver` + thumbnail API 29+, *fallback pagination* NewPipe, optimasi ViewModel `WhileSubscribed`, dan ShareCard off-main-thread. |
-| **`v3.3.1`** | Room DB `v6` (*per-bucket* Insights duration + timezone dinamis), dukungan Unicode non-Latin, MOOD Radio *offline fallback*, *atomic search request*, dan pembaruan ringkasan unduhan batch. |
-| **`v3.3.0`** | Hardening produksi: Room `v5` dengan skema terekspor, proteksi korupsi DataStore, Firestore ACK/diff sync, Android Auto folder expansion, stabilitas crossfade + shuffle, *cross-device resume throttle*, dan Glance widget snapshot. |
-| **`v3.2.0`** | Multi-select massal (*bulk delete/download/playlist*), dialog konfirmasi aksi destruktif & unduhan massal, serta perbaikan navigasi & UX antrean. |
-| **`v3.1.0`** | Perbaikan fondasi keamanan & keandalan pasca-audit awal V3. |
-| **`v3.0.0`** | Rilis fitur MOOD V3: Equalizer 5-band, MOOD Mixer, Pemutar Musik Lokal HP, MOOD Insights, Android Auto, Glance Widget, Lirik LRCLIB, dan Backup `.mood.json`. |
-
----
-
-<div align="center">
-  Dibuat dengan ❤️ menggunakan Kotlin & Jetpack Compose untuk pengalaman mendengarkan musik tanpa batas.
-</div>
+| **`v4.0.0`** | Official-First & Non-Official Liked-Only discovery engine with cross-channel core-title deduplication and 4-tier query-intent search; 60fps `MoodMotion` home overhaul (Mood Mixer removed from Home) and `SharedTransitionLayout` single-line search with history; 1 to 5-line Lyric Picker (synced & plain) and Ultra-HD Share Studio (`9:16`, `4:5`, `1:1`, 5 editorial presets, direct IG Story, `Pictures/MOOD` export); active `EXTRA_LOUDNESS_DB` normalization, Opus/AUTO quality, crossfade with shuffle + same-album gapless exclusion, 24/32-bit PCM DSP; Room `v7` cold-restart `persisted_queue`, Global Offline Mode, Coil 3 `SingletonImageLoader`, Artist/Album detail screens, responsive Glance widget with artwork, local folder exclude + `.lrc`, lyric timing offset, Smart Auto-Playlists, Dark/AMOLED/Light themes, adaptive `NavigationRail`, monochrome HD branding, and Cloud Backend v4.0 stack (`backend/`). |
+| **`v3.5.0`** | Context-first smart recommendation engine, artist/track cooldowns, exploration budget, and linearized Smart Shuffle. |
+| **`v3.4.0`** | Major UI/UX overhaul: modularized `NowPlaying` with `HorizontalPager` and pull-down-to-collapse, `MiniPlayer` swipe-to-skip, unified `MoodModalBottomSheet`, drag-to-reorder playlists, 48dp touch targets, and full Indonesian localization. |
+| **`v3.3.x`** | Audio DSP `tanh` soft-limiter & headroom control, Room `v5`–`v6` migrations with time-of-day buckets, `ContentObserver` MediaStore updates, off-main ShareCard rendering, and Android Auto browse tree hardening. |
+| **`v3.0.0` – `v3.2.0`** | Core MOOD v3 foundation: 5-band Equalizer, local device audio playback, MOOD Insights, LRCLIB synced lyrics, Glance widget, bulk multi-select actions, and `.mood.json` portable backup. |
