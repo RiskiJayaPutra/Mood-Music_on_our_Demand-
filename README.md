@@ -23,9 +23,9 @@
 
 | Release | Version Code | Minimum Android | Size | Release Package |
 | :---: | :---: | :---: | :---: | :--- |
-| **`v4.1.0`** | `13` | Android 8.0 (API 26) | `6.18 MB` | [Download via GitHub Releases](https://github.com/RiskiJayaPutra/Mood-Music_on_our_Demand-/releases/latest) |
+| **`v4.1.0`** | `13` | Android 8.0 (API 26) | `6.16 MB` | [Download via GitHub Releases](https://github.com/RiskiJayaPutra/Mood-Music_on_our_Demand-/releases/latest) |
 
-- **SHA-256 (`MOOD-v4.1.0.apk`)**: `7FFAAF238864305B836C471CC600C551520058220A1425F0E49B8D439FBA069B`
+- **SHA-256 (`MOOD-v4.1.0.apk`)**: `B3B6A0D8429C99BDCE69820F471DB13997D242545792496F678EE0712C5116EB`
 - **Installation**: Download `MOOD-v4.1.0.apk` from the latest GitHub Release on your Android device, allow installation from unknown sources if prompted, and install directly over any previous MOOD version. Release binaries are distributed via GitHub Releases rather than committed into the Git source tree.
 
 ---
