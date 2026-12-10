@@ -25,13 +25,13 @@ class ArtworkUrlUpgraderAndShareCardTest {
     fun upgradeGoogleArtUrl_upgradesLowResThumbnailsTo1200pxAndLeavesNonGoogleIntact() {
         val lowResYtm = "https://lh3.googleusercontent.com/abcXYZ123=w60-h60-l90-rj"
         assertEquals(
-            "https://lh3.googleusercontent.com/abcXYZ123=w1200-h1200-l95-rj",
+            "https://lh3.googleusercontent.com/abcXYZ123=w1080-h1080-l90-rj",
             ArtworkUrlUpgrader.upgradeGoogleArtUrl(lowResYtm),
         )
 
         val channelThumb = "https://yt3.ggpht.com/avatar99=s120-c-k-c0x00ffffff-no-rj"
         assertEquals(
-            "https://yt3.ggpht.com/avatar99=w1200-h1200-l95-rj",
+            "https://yt3.ggpht.com/avatar99=w1080-h1080-l90-rj",
             ArtworkUrlUpgrader.upgradeGoogleArtUrl(channelThumb),
         )
 
@@ -338,5 +338,128 @@ class ArtworkUrlUpgraderAndShareCardTest {
         assertEquals(540, recycledSafeOut.width)
         assertEquals(960, recycledSafeOut.height)
         recycledSafeOut.recycle()
+    }
+
+    @Test
+    fun shareCardRenderer_vinylPresetRendersFullDiscAcrossAllRatiosWithoutRecyclingArtwork() {
+        val track = Track(
+            id = "yt_vinyl_all_ratios",
+            title = "Komang",
+            artistName = "Raim Laode",
+            albumName = "Komang",
+            albumId = "alb_vinyl",
+            durationSec = 222,
+            artworkUrl = "",
+            streamUrl = "https://music.youtube.com/watch?v=yt_vinyl_all_ratios",
+            downloadUrl = null,
+            isDownloadAllowed = true,
+            releaseYear = 2022,
+        )
+        val lyricLines = listOf(
+            "Sebab kau terlalu indah dari sekedar kata",
+            "Dunia berhenti sejenak menikmati indahmu",
+        )
+        val sampleArt = Bitmap.createBitmap(480, 480, Bitmap.Config.ARGB_8888).apply {
+            eraseColor(AndroidColor.rgb(186, 82, 54))
+        }
+        val sampleLogo = Bitmap.createBitmap(128, 128, Bitmap.Config.ARGB_8888).apply {
+            eraseColor(AndroidColor.rgb(29, 185, 84))
+        }
+
+        try {
+            for (ratio in ShareCardAspectRatio.entries) {
+                // Track mode ("Lagu" tab) with full centered vinyl disc
+                val trackCard = ShareCardRenderer.renderTrackOrLyricCard(
+                    track = track,
+                    lyricLines = emptyList(),
+                    preset = ShareCardThemePreset.VINYL,
+                    aspectRatio = ratio,
+                    accentColorArgb = AndroidColor.rgb(232, 134, 72),
+                    artworkBitmap = sampleArt,
+                    brandLogoBitmap = sampleLogo,
+                    positionMs = 74_000L,
+                    durationMs = 222_000L,
+                    renderScale = 1.0f,
+                )
+                assertEquals(ratio.widthPx, trackCard.width)
+                assertEquals(ratio.heightPx, trackCard.height)
+                assertFalse("artworkBitmap must never be recycled in VINYL track mode ($ratio)", sampleArt.isRecycled)
+                assertFalse("brandLogoBitmap must never be recycled in VINYL track mode ($ratio)", sampleLogo.isRecycled)
+                trackCard.recycle()
+
+                // Lyric mode ("Lirik" tab) with full circular header vinyl disc
+                val lyricCard = ShareCardRenderer.renderTrackOrLyricCard(
+                    track = track,
+                    lyricLines = lyricLines,
+                    preset = ShareCardThemePreset.VINYL,
+                    aspectRatio = ratio,
+                    accentColorArgb = AndroidColor.rgb(232, 134, 72),
+                    artworkBitmap = sampleArt,
+                    brandLogoBitmap = sampleLogo,
+                    renderScale = 1.0f,
+                )
+                assertEquals(ratio.widthPx, lyricCard.width)
+                assertEquals(ratio.heightPx, lyricCard.height)
+                assertFalse("artworkBitmap must never be recycled in VINYL lyric mode ($ratio)", sampleArt.isRecycled)
+                assertFalse("brandLogoBitmap must never be recycled in VINYL lyric mode ($ratio)", sampleLogo.isRecycled)
+                lyricCard.recycle()
+            }
+        } finally {
+            if (!sampleArt.isRecycled) sampleArt.recycle()
+            if (!sampleLogo.isRecycled) sampleLogo.recycle()
+        }
+    }
+
+    @Test
+    fun shareCardRenderer_filtersGenericYouTubeMusicAlbumAndRendersCleanly() {
+        val ytMusicTrack = Track(
+            id = "yt_generic_album_01",
+            title = "Gala Bunga Matahari",
+            artistName = "Sal Priadi",
+            albumName = "YouTube Music",
+            albumId = "",
+            durationSec = 209,
+            artworkUrl = "",
+            streamUrl = "https://music.youtube.com/watch?v=yt_generic_album_01",
+            downloadUrl = null,
+            isDownloadAllowed = true,
+            releaseYear = 2024,
+        )
+        assertEquals("Sal Priadi", ShareCardRenderer.formatArtistSubtitle(ytMusicTrack))
+        assertEquals(
+            "Sal Priadi",
+            ShareCardRenderer.formatArtistSubtitle(ytMusicTrack.copy(albumName = "Single")),
+        )
+        assertEquals(
+            "Sal Priadi",
+            ShareCardRenderer.formatArtistSubtitle(ytMusicTrack.copy(albumName = "Pemutar MOOD")),
+        )
+        assertEquals(
+            "Sal Priadi · MARKERS AND SUCH PENS FLASHDISKS",
+            ShareCardRenderer.formatArtistSubtitle(ytMusicTrack.copy(albumName = "MARKERS AND SUCH PENS FLASHDISKS")),
+        )
+
+        val sampleArt = Bitmap.createBitmap(240, 240, Bitmap.Config.ARGB_8888).apply {
+            eraseColor(AndroidColor.rgb(240, 196, 62))
+        }
+        try {
+            val out = ShareCardRenderer.renderTrackOrLyricCard(
+                track = ytMusicTrack,
+                lyricLines = emptyList(),
+                preset = ShareCardThemePreset.AURA_GLASS,
+                aspectRatio = ShareCardAspectRatio.STORY_9_16,
+                accentColorArgb = AndroidColor.rgb(240, 196, 62),
+                artworkBitmap = sampleArt,
+                positionMs = 45_000L,
+                durationMs = 209_000L,
+                renderScale = 1.0f,
+            )
+            assertEquals(ShareCardAspectRatio.STORY_9_16.widthPx, out.width)
+            assertEquals(ShareCardAspectRatio.STORY_9_16.heightPx, out.height)
+            assertFalse(sampleArt.isRecycled)
+            out.recycle()
+        } finally {
+            if (!sampleArt.isRecycled) sampleArt.recycle()
+        }
     }
 }

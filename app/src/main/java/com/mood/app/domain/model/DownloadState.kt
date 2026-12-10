@@ -57,6 +57,7 @@ data class ActiveDownloadItem(
         else -> -1L
     },
     val waitingForWifi: Boolean = (state as? DownloadState.Queued)?.waitingForWifi ?: false,
+    val bytesPerSecond: Long = 0L,
 )
 
 /**
@@ -70,5 +71,19 @@ fun formatDownloadBytes(bytes: Long): String {
         "$kb KB"
     } else {
         String.format(Locale.US, "%.1f MB", bytes / oneMb)
+    }
+}
+
+/**
+ * Formats live download transfer speed cleanly (e.g. `"512 KB/s"`, `"2.4 MB/s"`), or `""` when idle.
+ */
+fun formatDownloadSpeed(bytesPerSecond: Long): String {
+    if (bytesPerSecond <= 0L) return ""
+    val oneMb = 1024L * 1024L
+    return if (bytesPerSecond < oneMb) {
+        val kbPerSec = (bytesPerSecond / 1024L).coerceAtLeast(1L)
+        "$kbPerSec KB/s"
+    } else {
+        String.format(Locale.US, "%.1f MB/s", bytesPerSecond / oneMb.toDouble())
     }
 }

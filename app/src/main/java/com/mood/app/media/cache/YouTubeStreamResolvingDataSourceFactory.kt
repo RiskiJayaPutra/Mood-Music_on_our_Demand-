@@ -28,7 +28,9 @@ class YouTubeStreamResolvingDataSourceFactory @Inject constructor(
     fun wrap(delegate: DataSource.Factory): DataSource.Factory =
         DataSource.Factory {
             YouTubeResolvingDataSource(
-                upstream = delegate.createDataSource(),
+                upstream = YouTubeChunkedRangeDataSource(
+                    upstream = delegate.createDataSource(),
+                ),
                 streamResolver = streamResolver,
             )
         }

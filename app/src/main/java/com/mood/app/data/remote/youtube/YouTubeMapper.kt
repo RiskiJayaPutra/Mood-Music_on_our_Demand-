@@ -6,6 +6,7 @@ import com.mood.app.domain.model.PlaylistSource
 import com.mood.app.domain.model.Track
 import com.mood.app.domain.model.TrackCatalogSource
 import com.mood.app.domain.policy.OfficialChannelClassifier
+import com.mood.app.ui.components.share.ArtworkUrlUpgrader
 import java.net.URI
 import java.net.URLDecoder
 import java.nio.charset.StandardCharsets
@@ -91,11 +92,37 @@ object YouTubeMapper {
         val sorted = thumbnails
             .filter { it.url.isNotBlank() }
             .sortedWith(
-                compareByDescending<Image> { it.estimatedResolutionLevel.ordinal }
-                    .thenByDescending { it.width * it.height },
+                compareByDescending<Image> { resolutionRank(it) }
+                    .thenByDescending { pixelArea(it) },
             )
-        return sorted.firstOrNull()?.url.orEmpty()
+        val bestUrl = sorted.firstOrNull()?.url?.trim().orEmpty()
+        return if (bestUrl.isEmpty()) "" else ArtworkUrlUpgrader.upgradeGoogleArtUrl(bestUrl)
     }
+
+    private fun resolutionRank(image: Image): Int {
+        // NewPipeExtractor defines ResolutionLevel in descending order: HIGH(0), MEDIUM(1), LOW(2), UNKNOWN(3).
+        val explicitRank = when (image.estimatedResolutionLevel) {
+            Image.ResolutionLevel.HIGH -> 3
+            Image.ResolutionLevel.MEDIUM -> 2
+            Image.ResolutionLevel.LOW -> 1
+            Image.ResolutionLevel.UNKNOWN, null -> 0
+        }
+        if (explicitRank > 0) return explicitRank
+        val maxDim = maxOf(image.width, image.height)
+        return when {
+            maxDim >= 720 -> 3
+            maxDim >= 240 -> 2
+            maxDim > 0 -> 1
+            else -> 0
+        }
+    }
+
+    private fun pixelArea(image: Image): Long =
+        if (image.width > 0 && image.height > 0) {
+            image.width.toLong() * image.height.toLong()
+        } else {
+            0L
+        }
 
     fun selectBestAudioStream(
         audioStreams: List<AudioStream>,

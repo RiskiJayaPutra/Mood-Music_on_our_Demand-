@@ -29,6 +29,8 @@ import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.runBlocking
 import kotlinx.coroutines.withTimeoutOrNull
+import okhttp3.ConnectionPool
+import okhttp3.Dispatcher
 import okhttp3.OkHttpClient
 
 /**
@@ -65,14 +67,32 @@ abstract class MediaModule {
         private const val MEDIA_CONNECT_TIMEOUT_SECONDS = 20L
         private const val MEDIA_READ_TIMEOUT_SECONDS = 30L
         private const val MEDIA_WRITE_TIMEOUT_SECONDS = 20L
-        private const val DOWNLOAD_THREAD_POOL_SIZE = 2
-        private const val MAX_PARALLEL_DOWNLOADS = 2
+        private const val MEDIA_MAX_IDLE_CONNECTIONS = 8
+        private const val MEDIA_KEEP_ALIVE_MINUTES = 5L
+        private const val MEDIA_MAX_REQUESTS = 32
+        private const val MEDIA_MAX_REQUESTS_PER_HOST = 12
+        private const val DOWNLOAD_THREAD_POOL_SIZE = 4
+        private const val MAX_PARALLEL_DOWNLOADS = 3
         private const val INITIAL_SETTINGS_READ_TIMEOUT_MS = 500L
 
         @Provides
         @Singleton
         @MediaOkHttpClient
         fun provideMediaOkHttpClient(): OkHttpClient = OkHttpClient.Builder()
+            .connectionPool(
+                ConnectionPool(
+                    MEDIA_MAX_IDLE_CONNECTIONS,
+                    MEDIA_KEEP_ALIVE_MINUTES,
+                    TimeUnit.MINUTES,
+                ),
+            )
+            .dispatcher(
+                Dispatcher().apply {
+                    maxRequests = MEDIA_MAX_REQUESTS
+                    maxRequestsPerHost = MEDIA_MAX_REQUESTS_PER_HOST
+                },
+            )
+            .retryOnConnectionFailure(true)
             .connectTimeout(MEDIA_CONNECT_TIMEOUT_SECONDS, TimeUnit.SECONDS)
             .readTimeout(MEDIA_READ_TIMEOUT_SECONDS, TimeUnit.SECONDS)
             .writeTimeout(MEDIA_WRITE_TIMEOUT_SECONDS, TimeUnit.SECONDS)

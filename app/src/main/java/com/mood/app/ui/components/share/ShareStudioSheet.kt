@@ -38,7 +38,6 @@ import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.rounded.AspectRatio
-import androidx.compose.material.icons.rounded.AutoAwesome
 import androidx.compose.material.icons.rounded.Check
 import androidx.compose.material.icons.rounded.Close
 import androidx.compose.material.icons.rounded.ContentCopy
@@ -66,8 +65,14 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.SolidColor
+import androidx.compose.ui.graphics.StrokeCap
+import androidx.compose.ui.graphics.StrokeJoin
 import androidx.compose.ui.graphics.asImageBitmap
+import androidx.compose.ui.graphics.lerp
 import androidx.compose.ui.graphics.toArgb
+import androidx.compose.ui.graphics.vector.ImageVector
+import androidx.compose.ui.graphics.vector.path
 import androidx.compose.ui.hapticfeedback.HapticFeedbackType
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.platform.LocalContext
@@ -661,16 +666,20 @@ fun ShareStudioSheet(
                             modifier = Modifier.height(48.dp),
                             shape = RoundedCornerShape(14.dp),
                             contentPadding = PaddingValues(horizontal = 14.dp),
-                            border = BorderStroke(1.dp, accentColor.copy(alpha = 0.55f)),
-                            colors = ButtonDefaults.outlinedButtonColors(contentColor = MoodColors.TextPrimary),
+                            border = BorderStroke(1.2.dp, lerp(accentColor, Color.White, 0.40f).copy(alpha = 0.65f)),
+                            colors = ButtonDefaults.outlinedButtonColors(
+                                containerColor = MoodColors.SurfaceVariant.copy(alpha = 0.92f),
+                                contentColor = MoodColors.TextPrimary,
+                                disabledContainerColor = MoodColors.SurfaceVariant.copy(alpha = 0.40f),
+                                disabledContentColor = MoodColors.TextSecondary.copy(alpha = 0.55f),
+                            ),
                         ) {
                             Icon(
-                                imageVector = Icons.Rounded.AutoAwesome,
+                                imageVector = InstagramGlyphIcon,
                                 contentDescription = null,
-                                tint = accentColor,
                                 modifier = Modifier.size(18.dp),
                             )
-                            Spacer(modifier = Modifier.width(5.dp))
+                            Spacer(modifier = Modifier.width(6.dp))
                             Text(
                                 text = "IG Story",
                                 fontWeight = FontWeight.SemiBold,
@@ -834,7 +843,7 @@ private fun PresetChip(
 
 @Composable
 private fun UtilityActionPill(
-    icon: androidx.compose.ui.graphics.vector.ImageVector,
+    icon: ImageVector,
     label: String,
     enabled: Boolean,
     onClick: () -> Unit,
@@ -1089,4 +1098,54 @@ private fun copyTextFor(content: ShareStudioContent, lyricLines: List<String>): 
 private fun copyToClipboard(context: Context, text: String) {
     val cm = context.getSystemService(Context.CLIPBOARD_SERVICE) as? ClipboardManager ?: return
     cm.setPrimaryClip(ClipData.newPlainText("MOOD Share", text))
+}
+
+private val InstagramGlyphIcon: ImageVector by lazy {
+    ImageVector.Builder(
+        name = "InstagramGlyph",
+        defaultWidth = 24.dp,
+        defaultHeight = 24.dp,
+        viewportWidth = 24f,
+        viewportHeight = 24f,
+    ).apply {
+        // Rounded square camera frame (outer stroke sits within the 20×20 live area)
+        path(
+            stroke = SolidColor(Color.White),
+            strokeLineWidth = 2f,
+            strokeLineCap = StrokeCap.Round,
+            strokeLineJoin = StrokeJoin.Round,
+        ) {
+            moveTo(8f, 3f)
+            horizontalLineTo(16f)
+            arcTo(5f, 5f, 0f, isMoreThanHalf = false, isPositiveArc = true, x1 = 21f, y1 = 8f)
+            verticalLineTo(16f)
+            arcTo(5f, 5f, 0f, isMoreThanHalf = false, isPositiveArc = true, x1 = 16f, y1 = 21f)
+            horizontalLineTo(8f)
+            arcTo(5f, 5f, 0f, isMoreThanHalf = false, isPositiveArc = true, x1 = 3f, y1 = 16f)
+            verticalLineTo(8f)
+            arcTo(5f, 5f, 0f, isMoreThanHalf = false, isPositiveArc = true, x1 = 8f, y1 = 3f)
+            close()
+        }
+        // Centered camera lens circle (cx = 12, cy = 12, r = 4)
+        path(
+            stroke = SolidColor(Color.White),
+            strokeLineWidth = 2f,
+            strokeLineCap = StrokeCap.Round,
+            strokeLineJoin = StrokeJoin.Round,
+        ) {
+            moveTo(16f, 12f)
+            arcTo(4f, 4f, 0f, isMoreThanHalf = false, isPositiveArc = true, x1 = 8f, y1 = 12f)
+            arcTo(4f, 4f, 0f, isMoreThanHalf = false, isPositiveArc = true, x1 = 16f, y1 = 12f)
+            close()
+        }
+        // Top-right filled flash dot (cx = 17.5, cy = 6.5, r = 1.25)
+        path(
+            fill = SolidColor(Color.White),
+        ) {
+            moveTo(18.75f, 6.5f)
+            arcTo(1.25f, 1.25f, 0f, isMoreThanHalf = false, isPositiveArc = true, x1 = 16.25f, y1 = 6.5f)
+            arcTo(1.25f, 1.25f, 0f, isMoreThanHalf = false, isPositiveArc = true, x1 = 18.75f, y1 = 6.5f)
+            close()
+        }
+    }.build()
 }

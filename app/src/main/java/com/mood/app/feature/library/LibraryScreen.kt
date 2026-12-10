@@ -6,6 +6,7 @@ import android.provider.Settings
 import androidx.activity.compose.BackHandler
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
+import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
@@ -70,6 +71,7 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.StrokeCap
+import androidx.compose.ui.graphics.lerp
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
@@ -85,6 +87,7 @@ import com.mood.app.domain.model.Playlist
 import com.mood.app.domain.model.PlaylistSource
 import com.mood.app.domain.model.Track
 import com.mood.app.domain.model.formatDownloadBytes
+import com.mood.app.domain.model.formatDownloadSpeed
 import com.mood.app.domain.recommendation.SmartAutoPlaylist
 import com.mood.app.ui.components.AddToPlaylistSheet
 import com.mood.app.ui.components.BulkActionBar
@@ -329,15 +332,26 @@ fun LibraryScreen(
                     Row(
                         modifier = Modifier
                             .fillMaxWidth()
-                            .padding(horizontal = 16.dp, vertical = 4.dp),
+                            .padding(horizontal = 16.dp, vertical = 6.dp),
                         verticalAlignment = Alignment.CenterVertically,
                         horizontalArrangement = Arrangement.SpaceBetween,
                     ) {
-                        Text(
-                            text = "${uiState.likedTracks.size} lagu favorit",
-                            style = MaterialTheme.typography.bodyMedium,
-                            color = MaterialTheme.colorScheme.onSurfaceVariant,
-                        )
+                        Surface(
+                            shape = RoundedCornerShape(999.dp),
+                            color = MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.65f),
+                            border = BorderStroke(
+                                1.dp,
+                                MaterialTheme.colorScheme.onSurface.copy(alpha = 0.10f),
+                            ),
+                        ) {
+                            Text(
+                                text = "${uiState.likedTracks.size} lagu favorit",
+                                style = MaterialTheme.typography.labelMedium,
+                                fontWeight = FontWeight.SemiBold,
+                                color = MaterialTheme.colorScheme.onSurface,
+                                modifier = Modifier.padding(horizontal = 12.dp, vertical = 6.dp),
+                            )
+                        }
                         OutlinedButton(
                             onClick = { showConfirmDownloadAllLiked = true },
                             enabled = !uiState.isDownloadingAllLiked,
@@ -361,32 +375,35 @@ fun LibraryScreen(
 
                     LazyColumn(
                         modifier = Modifier.fillMaxSize(),
-                        contentPadding = PaddingValues(bottom = listBottomPadding),
+                        contentPadding = PaddingValues(top = 4.dp, bottom = listBottomPadding),
                     ) {
                         itemsIndexed(
                             items = uiState.likedTracks,
                             key = { _, track -> track.id },
                         ) { index, track ->
-                            TrackRow(
-                                track = track,
-                                isLiked = true,
-                                downloadState = uiState.downloadStates[track.id] ?: DownloadState.NotDownloaded,
-                                selectionMode = selection.isActive,
-                                isSelected = selection.isSelected(track.id),
-                                onClick = {
-                                    if (selection.isActive) {
-                                        selection.toggle(track.id)
-                                    } else {
-                                        viewModel.playTrackList(uiState.likedTracks, index)
-                                    }
-                                },
-                                onLongClick = { selection.start(track.id) },
-                                onToggleLike = { viewModel.toggleLike(track) },
-                                onDownloadClick = { viewModel.downloadOrRemove(track) },
-                                onPlayNextClick = { viewModel.playNext(track) },
-                                onAddToQueueClick = { viewModel.addToQueue(track) },
-                                onAddToPlaylistClick = { playlistTargetTracks = listOf(track) },
-                            )
+                            val isSelected = selection.isActive && selection.isSelected(track.id)
+                            LibraryItemCard(isSelected = isSelected) {
+                                TrackRow(
+                                    track = track,
+                                    isLiked = true,
+                                    downloadState = uiState.downloadStates[track.id] ?: DownloadState.NotDownloaded,
+                                    selectionMode = selection.isActive,
+                                    isSelected = isSelected,
+                                    onClick = {
+                                        if (selection.isActive) {
+                                            selection.toggle(track.id)
+                                        } else {
+                                            viewModel.playTrackList(uiState.likedTracks, index)
+                                        }
+                                    },
+                                    onLongClick = { selection.start(track.id) },
+                                    onToggleLike = { viewModel.toggleLike(track) },
+                                    onDownloadClick = { viewModel.downloadOrRemove(track) },
+                                    onPlayNextClick = { viewModel.playNext(track) },
+                                    onAddToQueueClick = { viewModel.addToQueue(track) },
+                                    onAddToPlaylistClick = { playlistTargetTracks = listOf(track) },
+                                )
+                            }
                         }
                     }
                 }
@@ -481,20 +498,23 @@ fun LibraryScreen(
                                 items = uiState.playlists,
                                 key = { playlist -> playlist.id },
                             ) { playlist ->
-                                UserPlaylistRow(
-                                    playlist = playlist,
-                                    selectionMode = selection.isActive,
-                                    isSelected = selection.isSelected(playlist.id),
-                                    onClick = {
-                                        if (selection.isActive) {
-                                            selection.toggle(playlist.id)
-                                        } else {
-                                            onPlaylistClick(playlist.id, PlaylistSource.USER_LIBRARY)
-                                        }
-                                    },
-                                    onLongClick = { selection.start(playlist.id) },
-                                    onDeleteClick = { playlistToDelete = playlist },
-                                )
+                                val isSelected = selection.isActive && selection.isSelected(playlist.id)
+                                LibraryItemCard(isSelected = isSelected) {
+                                    UserPlaylistRow(
+                                        playlist = playlist,
+                                        selectionMode = selection.isActive,
+                                        isSelected = isSelected,
+                                        onClick = {
+                                            if (selection.isActive) {
+                                                selection.toggle(playlist.id)
+                                            } else {
+                                                onPlaylistClick(playlist.id, PlaylistSource.USER_LIBRARY)
+                                            }
+                                        },
+                                        onLongClick = { selection.start(playlist.id) },
+                                        onDeleteClick = { playlistToDelete = playlist },
+                                    )
+                                }
                             }
                         }
                     }
@@ -537,7 +557,7 @@ fun LibraryScreen(
                                     item = item,
                                     onCancel = { viewModel.cancelOrRemoveDownload(item.track.id) },
                                     onRetry = { viewModel.retryDownload(item.track) },
-                                    modifier = Modifier.padding(horizontal = 16.dp, vertical = 5.dp),
+                                    modifier = Modifier.padding(horizontal = 14.dp, vertical = 4.dp),
                                 )
                             }
                             if (uiState.downloadedTracks.isNotEmpty()) {
@@ -549,9 +569,6 @@ fun LibraryScreen(
 
                         if (uiState.downloadedTracks.isNotEmpty()) {
                             item(key = "completed-downloads-header") {
-                                val totalBytes = uiState.downloadedTracks.sumOf { track ->
-                                    uiState.downloadedTrackBytes[track.id] ?: 0L
-                                }
                                 Row(
                                     modifier = Modifier
                                         .fillMaxWidth()
@@ -566,15 +583,8 @@ fun LibraryScreen(
                                             fontWeight = FontWeight.Bold,
                                             color = MaterialTheme.colorScheme.onBackground,
                                         )
-                                        val caption = buildString {
-                                            if (totalBytes > 0L) {
-                                                append(formatDownloadBytes(totalBytes))
-                                                append(" · ")
-                                            }
-                                            append("Tahan untuk pilih banyak")
-                                        }
                                         Text(
-                                            text = caption,
+                                            text = "Tahan untuk pilih banyak",
                                             style = MaterialTheme.typography.bodySmall,
                                             color = MaterialTheme.colorScheme.onSurfaceVariant,
                                         )
@@ -601,14 +611,14 @@ fun LibraryScreen(
                                 items = uiState.downloadedTracks,
                                 key = { _, track -> track.id },
                             ) { index, track ->
-                                val sizeBytes = uiState.downloadedTrackBytes[track.id] ?: 0L
-                                Column(modifier = Modifier.fillMaxWidth()) {
+                                val isSelected = selection.isActive && selection.isSelected(track.id)
+                                LibraryItemCard(isSelected = isSelected) {
                                     TrackRow(
                                         track = track,
                                         isLiked = track.id in uiState.likedTrackIds,
                                         downloadState = uiState.downloadStates[track.id] ?: DownloadState.Completed,
                                         selectionMode = selection.isActive,
-                                        isSelected = selection.isSelected(track.id),
+                                        isSelected = isSelected,
                                         onClick = {
                                             if (selection.isActive) {
                                                 selection.toggle(track.id)
@@ -623,28 +633,6 @@ fun LibraryScreen(
                                         onAddToQueueClick = { viewModel.addToQueue(track) },
                                         onAddToPlaylistClick = { playlistTargetTracks = listOf(track) },
                                     )
-                                    if (sizeBytes > 0L) {
-                                        Row(
-                                            modifier = Modifier
-                                                .fillMaxWidth()
-                                                .padding(start = 84.dp, end = 16.dp, bottom = 6.dp),
-                                            verticalAlignment = Alignment.CenterVertically,
-                                            horizontalArrangement = Arrangement.spacedBy(6.dp),
-                                        ) {
-                                            Surface(
-                                                shape = RoundedCornerShape(6.dp),
-                                                color = MaterialTheme.colorScheme.primary.copy(alpha = 0.14f),
-                                            ) {
-                                                Text(
-                                                    text = formatDownloadBytes(sizeBytes),
-                                                    style = MaterialTheme.typography.labelSmall,
-                                                    fontWeight = FontWeight.SemiBold,
-                                                    color = MaterialTheme.colorScheme.primary,
-                                                    modifier = Modifier.padding(horizontal = 6.dp, vertical = 2.dp),
-                                                )
-                                            }
-                                        }
-                                    }
                                 }
                             }
                         }
@@ -854,50 +842,52 @@ fun LibraryScreen(
                                         items = visibleTracks,
                                         key = { _, track -> track.id },
                                     ) { index, track ->
-                                        Column(modifier = Modifier.fillMaxWidth()) {
-                                            TrackRow(
-                                                track = track,
-                                                isLiked = track.id in uiState.likedTrackIds,
-                                                downloadState = DownloadState.NotDownloaded,
-                                                onClick = { viewModel.playTrackList(visibleTracks, index) },
-                                                onToggleLike = { viewModel.toggleLike(track) },
-                                                onDownloadClick = {},
-                                                onPlayNextClick = { viewModel.playNext(track) },
-                                                onAddToQueueClick = { viewModel.addToQueue(track) },
-                                                onAddToPlaylistClick = { playlistTargetTracks = listOf(track) },
-                                            )
-                                            val formatBadge = track.audioFormatLabel?.takeIf { it.isNotBlank() }
-                                            val folderBadge = track.localFolderName?.takeIf { it.isNotBlank() }
-                                            if (formatBadge != null || folderBadge != null) {
-                                                Row(
-                                                    modifier = Modifier
-                                                        .fillMaxWidth()
-                                                        .padding(start = 84.dp, end = 16.dp, bottom = 6.dp),
-                                                    verticalAlignment = Alignment.CenterVertically,
-                                                    horizontalArrangement = Arrangement.spacedBy(6.dp),
-                                                ) {
-                                                    if (formatBadge != null) {
-                                                        Surface(
-                                                            shape = RoundedCornerShape(6.dp),
-                                                            color = MaterialTheme.colorScheme.primary.copy(alpha = 0.16f),
-                                                        ) {
+                                        LibraryItemCard {
+                                            Column(modifier = Modifier.fillMaxWidth()) {
+                                                TrackRow(
+                                                    track = track,
+                                                    isLiked = track.id in uiState.likedTrackIds,
+                                                    downloadState = DownloadState.NotDownloaded,
+                                                    onClick = { viewModel.playTrackList(visibleTracks, index) },
+                                                    onToggleLike = { viewModel.toggleLike(track) },
+                                                    onDownloadClick = {},
+                                                    onPlayNextClick = { viewModel.playNext(track) },
+                                                    onAddToQueueClick = { viewModel.addToQueue(track) },
+                                                    onAddToPlaylistClick = { playlistTargetTracks = listOf(track) },
+                                                )
+                                                val formatBadge = track.audioFormatLabel?.takeIf { it.isNotBlank() }
+                                                val folderBadge = track.localFolderName?.takeIf { it.isNotBlank() }
+                                                if (formatBadge != null || folderBadge != null) {
+                                                    Row(
+                                                        modifier = Modifier
+                                                            .fillMaxWidth()
+                                                            .padding(start = 76.dp, end = 14.dp, bottom = 8.dp),
+                                                        verticalAlignment = Alignment.CenterVertically,
+                                                        horizontalArrangement = Arrangement.spacedBy(6.dp),
+                                                    ) {
+                                                        if (formatBadge != null) {
+                                                            Surface(
+                                                                shape = RoundedCornerShape(6.dp),
+                                                                color = MaterialTheme.colorScheme.primary.copy(alpha = 0.16f),
+                                                            ) {
+                                                                Text(
+                                                                    text = formatBadge,
+                                                                    style = MaterialTheme.typography.labelSmall,
+                                                                    fontWeight = FontWeight.Bold,
+                                                                    color = MaterialTheme.colorScheme.primary,
+                                                                    modifier = Modifier.padding(horizontal = 6.dp, vertical = 2.dp),
+                                                                )
+                                                            }
+                                                        }
+                                                        if (folderBadge != null) {
                                                             Text(
-                                                                text = formatBadge,
+                                                                text = folderBadge,
                                                                 style = MaterialTheme.typography.labelSmall,
-                                                                fontWeight = FontWeight.Bold,
-                                                                color = MaterialTheme.colorScheme.primary,
-                                                                modifier = Modifier.padding(horizontal = 6.dp, vertical = 2.dp),
+                                                                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                                                maxLines = 1,
+                                                                overflow = TextOverflow.Ellipsis,
                                                             )
                                                         }
-                                                    }
-                                                    if (folderBadge != null) {
-                                                        Text(
-                                                            text = folderBadge,
-                                                            style = MaterialTheme.typography.labelSmall,
-                                                            color = MaterialTheme.colorScheme.onSurfaceVariant,
-                                                            maxLines = 1,
-                                                            overflow = TextOverflow.Ellipsis,
-                                                        )
                                                     }
                                                 }
                                             }
@@ -1125,6 +1115,38 @@ fun LibraryScreen(
 }
 
 @Composable
+private fun LibraryItemCard(
+    isSelected: Boolean = false,
+    modifier: Modifier = Modifier,
+    content: @Composable () -> Unit,
+) {
+    val surface = MaterialTheme.colorScheme.surface
+    val onSurface = MaterialTheme.colorScheme.onSurface
+    val isDark = (0.299f * surface.red + 0.587f * surface.green + 0.114f * surface.blue) < 0.5f
+    val containerColor = when {
+        isSelected -> MaterialTheme.colorScheme.primaryContainer.copy(alpha = 0.55f)
+        isDark -> lerp(surface, onSurface, 0.045f)
+        else -> surface
+    }
+    val borderColor = if (isSelected) {
+        MaterialTheme.colorScheme.primary.copy(alpha = 0.65f)
+    } else {
+        onSurface.copy(alpha = 0.10f)
+    }
+    Surface(
+        modifier = modifier
+            .fillMaxWidth()
+            .padding(horizontal = 14.dp, vertical = 4.dp),
+        shape = RoundedCornerShape(14.dp),
+        color = containerColor,
+        border = BorderStroke(1.dp, borderColor),
+        tonalElevation = if (isDark) 0.dp else 1.dp,
+    ) {
+        content()
+    }
+}
+
+@Composable
 private fun ActiveDownloadQueueCard(
     item: ActiveDownloadItem,
     onCancel: () -> Unit,
@@ -1142,11 +1164,15 @@ private fun ActiveDownloadQueueCard(
     val statusText = when (state) {
         is DownloadState.Downloading -> {
             val percent = (progress * 100f).roundToInt()
+            val speedLabel = formatDownloadSpeed(item.bytesPerSecond)
+            val speedSuffix = if (speedLabel.isNotEmpty()) " · $speedLabel" else ""
             when {
                 item.contentLength > 0L ->
-                    "$percent% · ${formatDownloadBytes(item.bytesDownloaded)} / ${formatDownloadBytes(item.contentLength)}"
+                    "$percent% · ${formatDownloadBytes(item.bytesDownloaded)} / ${formatDownloadBytes(item.contentLength)}$speedSuffix"
                 item.bytesDownloaded > 0L ->
-                    "$percent% · ${formatDownloadBytes(item.bytesDownloaded)}"
+                    "$percent% · ${formatDownloadBytes(item.bytesDownloaded)}$speedSuffix"
+                speedLabel.isNotEmpty() ->
+                    "Mengunduh $percent% · $speedLabel"
                 else -> "Mengunduh $percent%..."
             }
         }
@@ -1159,11 +1185,22 @@ private fun ActiveDownloadQueueCard(
         else -> ""
     }
 
+    val surface = MaterialTheme.colorScheme.surface
+    val onSurface = MaterialTheme.colorScheme.onSurface
+    val isDark = (0.299f * surface.red + 0.587f * surface.green + 0.114f * surface.blue) < 0.5f
+    val cardColor = if (isDark) lerp(surface, onSurface, 0.055f) else surface
+    val cardBorderColor = if (isFailed) {
+        MaterialTheme.colorScheme.error.copy(alpha = 0.45f)
+    } else {
+        onSurface.copy(alpha = 0.12f)
+    }
+
     Surface(
         modifier = modifier.fillMaxWidth(),
         shape = RoundedCornerShape(14.dp),
-        color = MaterialTheme.colorScheme.surface,
-        tonalElevation = 2.dp,
+        color = cardColor,
+        border = BorderStroke(1.dp, cardBorderColor),
+        tonalElevation = if (isDark) 0.dp else 2.dp,
     ) {
         Row(
             modifier = Modifier
@@ -1238,7 +1275,7 @@ private fun ActiveDownloadQueueCard(
                             progress = { progress },
                             modifier = barModifier,
                             color = MaterialTheme.colorScheme.primary,
-                            trackColor = MaterialTheme.colorScheme.surfaceVariant,
+                            trackColor = MaterialTheme.colorScheme.onSurface.copy(alpha = 0.14f),
                             strokeCap = StrokeCap.Round,
                             drawStopIndicator = {},
                         )
@@ -1246,7 +1283,7 @@ private fun ActiveDownloadQueueCard(
                         LinearProgressIndicator(
                             modifier = barModifier,
                             color = MaterialTheme.colorScheme.primary,
-                            trackColor = MaterialTheme.colorScheme.surfaceVariant,
+                            trackColor = MaterialTheme.colorScheme.onSurface.copy(alpha = 0.14f),
                             strokeCap = StrokeCap.Round,
                         )
                     }
@@ -1330,13 +1367,18 @@ private fun SmartAutoPlaylistCard(
     mix: SmartAutoPlaylist,
     onPlayClick: () -> Unit,
 ) {
+    val surface = MaterialTheme.colorScheme.surface
+    val onSurface = MaterialTheme.colorScheme.onSurface
+    val isDark = (0.299f * surface.red + 0.587f * surface.green + 0.114f * surface.blue) < 0.5f
     Surface(
         modifier = Modifier
             .width(196.dp)
             .clip(RoundedCornerShape(16.dp))
             .clickable(onClick = onPlayClick),
         shape = RoundedCornerShape(16.dp),
-        color = MaterialTheme.colorScheme.surface,
+        color = if (isDark) lerp(surface, onSurface, 0.045f) else surface,
+        border = BorderStroke(1.dp, onSurface.copy(alpha = 0.10f)),
+        tonalElevation = if (isDark) 0.dp else 1.dp,
     ) {
         Row(
             modifier = Modifier

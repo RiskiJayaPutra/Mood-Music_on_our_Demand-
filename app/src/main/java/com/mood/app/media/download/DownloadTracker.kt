@@ -38,6 +38,13 @@ private data class DownloadMetrics(
     val bytesDownloaded: Long,
     val contentLength: Long,
     val waitingForWifi: Boolean,
+    val bytesPerSecond: Long = 0L,
+)
+
+private data class SpeedSample(
+    val bytesDownloaded: Long,
+    val timestampMs: Long,
+    val emaBytesPerSecond: Long,
 )
 
 /**
@@ -58,6 +65,7 @@ class DownloadTracker internal constructor(
     private val downloadManager: DownloadManager?,
     ioDispatcher: CoroutineDispatcher = Dispatchers.IO,
     private val mainDispatcher: CoroutineDispatcher = Dispatchers.Main.immediate,
+    private val nowMs: () -> Long = { System.nanoTime() / 1_000_000L },
 ) {
 
     @Inject
@@ -76,6 +84,7 @@ class DownloadTracker internal constructor(
 
     private val scope = CoroutineScope(SupervisorJob() + ioDispatcher)
     private val removedTrackIds = ConcurrentHashMap.newKeySet<String>()
+    private val speedSamples = ConcurrentHashMap<String, SpeedSample>()
     private val metricsFlow = MutableStateFlow<Map<String, DownloadMetrics>>(emptyMap())
     private var progressTickerJob: Job? = null
 
@@ -108,9 +117,15 @@ class DownloadTracker internal constructor(
             }
             metricsFlow.update { current ->
                 if (mappedState == DownloadState.NotDownloaded) {
+                    speedSamples.remove(download.request.id)
                     current - download.request.id
                 } else {
-                    current + (download.request.id to extractMetrics(download, waitingForUnmetered))
+                    val speed = computeSmoothedSpeed(
+                        trackId = download.request.id,
+                        downloadState = download.state,
+                        bytesDownloaded = download.bytesDownloaded,
+                    )
+                    current + (download.request.id to extractMetrics(download, waitingForUnmetered, speed))
                 }
             }
             syncProgressTicker(downloadManager)
@@ -121,6 +136,7 @@ class DownloadTracker internal constructor(
             download: Download,
         ) {
             removedTrackIds.add(download.request.id)
+            speedSamples.remove(download.request.id)
             statesFlow.update { current -> current - download.request.id }
             metricsFlow.update { current -> current - download.request.id }
             syncProgressTicker(downloadManager)
@@ -139,7 +155,12 @@ class DownloadTracker internal constructor(
                     for (download in currentDownloads) {
                         val id = download.request.id
                         if (id !in removedTrackIds) {
-                            updated = updated + (id to extractMetrics(download, waitingForUnmetered))
+                            val speed = computeSmoothedSpeed(
+                                trackId = id,
+                                downloadState = download.state,
+                                bytesDownloaded = download.bytesDownloaded,
+                            )
+                            updated = updated + (id to extractMetrics(download, waitingForUnmetered, speed))
                         }
                     }
                     updated
@@ -264,6 +285,11 @@ class DownloadTracker internal constructor(
                     },
                     waitingForWifi = metrics?.waitingForWifi
                         ?: ((effectiveState as? DownloadState.Queued)?.waitingForWifi ?: false),
+                    bytesPerSecond = if (effectiveState is DownloadState.Downloading) {
+                        metrics?.bytesPerSecond ?: 0L
+                    } else {
+                        0L
+                    },
                 )
                 Triple(activeStateOrder(effectiveState), index, item)
             }
@@ -326,7 +352,14 @@ class DownloadTracker internal constructor(
                         var updated = current
                         for (download in activeDownloads) {
                             if (download.state != Download.STATE_REMOVING && download.request.id !in removedTrackIds) {
-                                updated = updated + (download.request.id to extractMetrics(download, waitingForUnmetered))
+                                val speed = computeSmoothedSpeed(
+                                    trackId = download.request.id,
+                                    downloadState = download.state,
+                                    bytesDownloaded = download.bytesDownloaded,
+                                )
+                                updated = updated + (
+                                    download.request.id to extractMetrics(download, waitingForUnmetered, speed)
+                                )
                             }
                         }
                         updated
@@ -378,6 +411,45 @@ class DownloadTracker internal constructor(
         }
     }
 
+    private fun computeSmoothedSpeed(
+        trackId: String,
+        downloadState: Int,
+        bytesDownloaded: Long,
+    ): Long {
+        if (downloadState != Download.STATE_DOWNLOADING) {
+            speedSamples.remove(trackId)
+            return 0L
+        }
+        val now = nowMs()
+        val safeBytes = bytesDownloaded.coerceAtLeast(0L)
+        val previous = speedSamples[trackId]
+        if (previous == null) {
+            speedSamples[trackId] = SpeedSample(
+                bytesDownloaded = safeBytes,
+                timestampMs = now,
+                emaBytesPerSecond = 0L,
+            )
+            return 0L
+        }
+        val elapsedMs = now - previous.timestampMs
+        if (elapsedMs < MIN_SPEED_SAMPLE_INTERVAL_MS) {
+            return previous.emaBytesPerSecond
+        }
+        val deltaBytes = (safeBytes - previous.bytesDownloaded).coerceAtLeast(0L)
+        val instantBps = (deltaBytes * 1_000L) / elapsedMs
+        val smoothedBps = if (previous.emaBytesPerSecond <= 0L) {
+            instantBps
+        } else {
+            (SPEED_EMA_ALPHA * instantBps + (1.0 - SPEED_EMA_ALPHA) * previous.emaBytesPerSecond).toLong()
+        }
+        speedSamples[trackId] = SpeedSample(
+            bytesDownloaded = safeBytes,
+            timestampMs = now,
+            emaBytesPerSecond = smoothedBps,
+        )
+        return smoothedBps
+    }
+
     private fun isWaitingForUnmeteredNetwork(manager: DownloadManager): Boolean =
         runCatching {
             (manager.notMetRequirements and Requirements.NETWORK_UNMETERED) != 0
@@ -386,6 +458,8 @@ class DownloadTracker internal constructor(
     companion object {
         private const val TAG = "DownloadTracker"
         private const val PROGRESS_POLL_INTERVAL_MS = 500L
+        private const val MIN_SPEED_SAMPLE_INTERVAL_MS = 100L
+        private const val SPEED_EMA_ALPHA = 0.6
 
         private fun isActivePollingState(state: Int): Boolean =
             state == Download.STATE_DOWNLOADING ||
@@ -402,11 +476,17 @@ class DownloadTracker internal constructor(
         private fun extractMetrics(
             download: Download,
             waitingForUnmetered: Boolean = false,
+            bytesPerSecond: Long = 0L,
         ): DownloadMetrics = DownloadMetrics(
             bytesDownloaded = download.bytesDownloaded.coerceAtLeast(0L),
             contentLength = normalizeContentLength(download.contentLength),
             waitingForWifi = download.state == Download.STATE_STOPPED ||
                 (download.state == Download.STATE_QUEUED && waitingForUnmetered),
+            bytesPerSecond = if (download.state == Download.STATE_DOWNLOADING) {
+                bytesPerSecond.coerceAtLeast(0L)
+            } else {
+                0L
+            },
         )
 
         fun mapToDownloadState(download: Download): DownloadState =

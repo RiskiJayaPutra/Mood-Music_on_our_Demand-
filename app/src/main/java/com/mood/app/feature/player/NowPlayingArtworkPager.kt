@@ -28,6 +28,7 @@ import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableFloatStateOf
+import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableLongStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
@@ -51,8 +52,10 @@ import androidx.compose.ui.unit.dp
 import coil3.compose.SubcomposeAsyncImage
 import coil3.request.ImageRequest
 import coil3.request.crossfade
+import coil3.size.Precision
 import com.mood.app.domain.model.RepeatMode
 import com.mood.app.domain.model.Track
+import com.mood.app.ui.components.share.ArtworkUrlUpgrader
 import com.mood.app.ui.theme.MoodColors
 import kotlin.math.abs
 import kotlinx.coroutines.delay
@@ -246,21 +249,39 @@ private fun ArtworkCard(
 ) {
     val context = LocalContext.current
     val shape = RoundedCornerShape(20.dp)
+    val candidates = remember(track.id, track.artworkUrl) {
+        ArtworkUrlUpgrader.candidateUrlsForHighRes(
+            artworkUrl = track.artworkUrl,
+            trackId = track.id,
+        )
+    }
+    var candidateIndex by remember(track.id, track.artworkUrl) { mutableIntStateOf(0) }
+    val currentUrl = candidates.getOrNull(candidateIndex)
+
     Surface(
         modifier = modifier.shadow(elevation = 16.dp, shape = shape),
         shape = shape,
         color = MoodColors.SurfaceVariant,
     ) {
-        if (track.artworkUrl.isNullOrBlank()) {
+        if (currentUrl.isNullOrBlank()) {
             NowPlayingArtworkPlaceholder(title = track.title)
         } else {
             SubcomposeAsyncImage(
                 model = ImageRequest.Builder(context)
-                    .data(track.artworkUrl)
+                    .data(currentUrl)
+                    .diskCacheKey(currentUrl)
+                    .memoryCacheKey(currentUrl)
+                    .size(1080, 1080)
+                    .precision(Precision.INEXACT)
                     .crossfade(true)
                     .build(),
                 contentDescription = "Sampul album ${track.title}",
                 contentScale = ContentScale.Crop,
+                onError = {
+                    if (candidateIndex + 1 < candidates.size) {
+                        candidateIndex += 1
+                    }
+                },
                 modifier = Modifier
                     .fillMaxSize()
                     .clip(shape),

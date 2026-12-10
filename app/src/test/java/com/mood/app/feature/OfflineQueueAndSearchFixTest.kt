@@ -18,6 +18,7 @@ import com.mood.app.domain.model.Track
 import com.mood.app.domain.model.TrackCatalogSource
 import com.mood.app.domain.model.UserProfile
 import com.mood.app.domain.model.formatDownloadBytes
+import com.mood.app.domain.model.formatDownloadSpeed
 import com.mood.app.domain.policy.TrackVisibilityPolicy
 import com.mood.app.domain.repository.AuthRepository
 import com.mood.app.domain.repository.DownloadRepository
@@ -210,6 +211,98 @@ class OfflineQueueAndSearchFixTest {
         val sizes = tracker.observeDownloadedSizes("user-1").first()
         assertEquals(mapOf(trackCompleted.id to 4_404_019L), sizes)
         assertEquals("4.2 MB", formatDownloadBytes(sizes.getValue(trackCompleted.id)))
+    }
+
+    @Test
+    fun downloadTracker_computesSmoothedBytesPerSecondAndResetsWhenNotDownloading() = runTest {
+        val track = sampleTrack(id = "t-speed", title = "Fast Track")
+        val entity = UserDownloadEntity(
+            userId = "user-1",
+            trackId = track.id,
+            trackSnapshotJson = track.toSnapshotJson(json),
+            createdAt = 1_000L,
+        )
+        val dao = mockk<DownloadOwnershipDao>(relaxed = true)
+        every { dao.observeUserDownloads("user-1") } returns MutableStateFlow(listOf(entity))
+
+        val mockManager = mockk<DownloadManager>(relaxed = true)
+        every { mockManager.isInitialized } returns false
+        every { mockManager.currentDownloads } returns emptyList()
+
+        var clockMs = 1_000L
+        val testDispatcher = StandardTestDispatcher(testScheduler)
+        val tracker = DownloadTracker(
+            downloadOwnershipDao = dao,
+            json = json,
+            statesFlow = MutableStateFlow(emptyMap()),
+            downloadManager = mockManager,
+            ioDispatcher = testDispatcher,
+            mainDispatcher = testDispatcher,
+            nowMs = { clockMs },
+        )
+
+        // Baseline sample at t = 1000ms, 0 bytes -> speed 0 B/s
+        tracker.downloadManagerListener.onDownloadChanged(
+            mockManager,
+            media3Download(
+                id = track.id,
+                state = Download.STATE_DOWNLOADING,
+                percent = 0f,
+                bytesDownloaded = 0L,
+                contentLength = 4_194_304L,
+            ),
+            null,
+        )
+        assertEquals(0L, tracker.observeActiveDownloads("user-1").first().single().bytesPerSecond)
+
+        // 500ms later: +512 KB -> instant 1.0 MB/s (1,048,576 B/s)
+        clockMs += 500L
+        tracker.downloadManagerListener.onDownloadChanged(
+            mockManager,
+            media3Download(
+                id = track.id,
+                state = Download.STATE_DOWNLOADING,
+                percent = 12.5f,
+                bytesDownloaded = 524_288L,
+                contentLength = 4_194_304L,
+            ),
+            null,
+        )
+        val firstSpeed = tracker.observeActiveDownloads("user-1").first().single().bytesPerSecond
+        assertEquals(1_048_576L, firstSpeed)
+        assertEquals("1.0 MB/s", formatDownloadSpeed(firstSpeed))
+
+        // 500ms later: +1 MB -> instant 2.0 MB/s -> EMA = 0.6 * 2,097,152 + 0.4 * 1,048,576 = 1,677,721 B/s
+        clockMs += 500L
+        tracker.downloadManagerListener.onDownloadChanged(
+            mockManager,
+            media3Download(
+                id = track.id,
+                state = Download.STATE_DOWNLOADING,
+                percent = 37.5f,
+                bytesDownloaded = 1_572_864L,
+                contentLength = 4_194_304L,
+            ),
+            null,
+        )
+        val emaSpeed = tracker.observeActiveDownloads("user-1").first().single().bytesPerSecond
+        assertEquals(1_677_721L, emaSpeed)
+        assertEquals("1.6 MB/s", formatDownloadSpeed(emaSpeed))
+
+        // Transitioning to Queued resets live speed back to 0L
+        clockMs += 500L
+        tracker.downloadManagerListener.onDownloadChanged(
+            mockManager,
+            media3Download(
+                id = track.id,
+                state = Download.STATE_QUEUED,
+                percent = 37.5f,
+                bytesDownloaded = 1_572_864L,
+                contentLength = 4_194_304L,
+            ),
+            null,
+        )
+        assertEquals(0L, tracker.observeActiveDownloads("user-1").first().single().bytesPerSecond)
     }
 
     @Test

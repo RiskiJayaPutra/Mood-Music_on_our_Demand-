@@ -298,7 +298,7 @@ object ShareCardRenderer {
         val contentRight = w - safe.side
         val isSquare = aspectRatio == ShareCardAspectRatio.SQUARE_1_1
 
-        // 1. Editorial Track Header Row (bold square cover + title & artist)
+        // 1. Editorial Track Header Row (full circular vinyl on VINYL, bold square cover otherwise)
         val headerTop = safe.top
         val artSize = if (isSquare) 128f else 148f
         val artRadius = if (isSquare) 22f else 26f
@@ -306,30 +306,25 @@ object ShareCardRenderer {
         if (preset == ShareCardThemePreset.VINYL) {
             drawVinylDisc(
                 canvas = canvas,
-                centerX = artRect.right + artSize * 0.12f,
-                centerY = artRect.centerY(),
-                radius = artSize * 0.45f,
+                centerX = contentLeft + artSize / 2f,
+                centerY = headerTop + artSize / 2f,
+                radius = artSize / 2f,
                 labelColor = palette.accent,
                 artworkBitmap = artworkBitmap,
             )
-        }
-        drawRoundedArtwork(
-            canvas = canvas,
-            rect = artRect,
-            radius = artRadius,
-            artworkBitmap = artworkBitmap,
-            accentColorArgb = palette.accent,
-            borderColor = palette.surfaceStroke,
-            drawShadow = true,
-        )
-
-        val metaGap = if (preset == ShareCardThemePreset.VINYL) {
-            artSize * 0.57f + 24f
-        } else if (isSquare) {
-            28f
         } else {
-            32f
+            drawRoundedArtwork(
+                canvas = canvas,
+                rect = artRect,
+                radius = artRadius,
+                artworkBitmap = artworkBitmap,
+                accentColorArgb = palette.accent,
+                borderColor = palette.surfaceStroke,
+                drawShadow = true,
+            )
         }
+
+        val metaGap = if (isSquare) 28f else 32f
         val metaLeft = artRect.right + metaGap
         val metaWidth = (contentRight - metaLeft).toInt().coerceAtLeast(160)
         val headerTitlePaint = crispTextPaint(
@@ -503,73 +498,33 @@ object ShareCardRenderer {
         val contentRight = w - safe.side
         val contentW = contentRight - contentLeft
 
-        // Eyebrow Header
+        // Centered Eyebrow Header
         val eyebrowPaint = crispTextPaint(
             color = palette.secondaryInk,
             size = 24f,
             typeface = Typeface.create(Typeface.SANS_SERIF, Typeface.BOLD),
             letterSpacing = 0.16f,
+            align = Paint.Align.CENTER,
         )
         val eyebrowY = safe.top + 28f
-        canvas.drawText("SEDANG DIPUTAR", contentLeft, eyebrowY, eyebrowPaint)
-
-        if (track.releaseYear != null && track.releaseYear in 1900..2100) {
-            val yearText = track.releaseYear.toString()
-            val yearPaint = crispTextPaint(
-                color = palette.tertiaryInk,
-                size = 24f,
-                typeface = Typeface.create(Typeface.SANS_SERIF, Typeface.BOLD),
-                letterSpacing = 0.10f,
-                align = Paint.Align.RIGHT,
-            )
-            canvas.drawText(yearText, contentRight, eyebrowY, yearPaint)
+        val eyebrowText = if (track.releaseYear != null && track.releaseYear in 1900..2100) {
+            "SEDANG DIPUTAR · ${track.releaseYear}"
+        } else {
+            "SEDANG DIPUTAR"
         }
+        canvas.drawText(eyebrowText, w / 2f, eyebrowY, eyebrowPaint)
 
-        // Centerpiece Artwork (with optional peeking 12" vinyl on VINYL preset)
+        // Pre-measure showcase block for true optical vertical & horizontal centering
         val isVinyl = preset == ShareCardThemePreset.VINYL
         val artSize = when (aspectRatio) {
-            ShareCardAspectRatio.STORY_9_16 -> if (isVinyl) 610f else 740f
-            ShareCardAspectRatio.FEED_4_5 -> if (isVinyl) 490f else 590f
-            ShareCardAspectRatio.SQUARE_1_1 -> if (isVinyl) 410f else 470f
+            ShareCardAspectRatio.STORY_9_16 -> 740f
+            ShareCardAspectRatio.FEED_4_5 -> 580f
+            ShareCardAspectRatio.SQUARE_1_1 -> 460f
         }
-        val artTop = eyebrowY + when (aspectRatio) {
-            ShareCardAspectRatio.STORY_9_16 -> 84f
+        val gapToMeta = when (aspectRatio) {
+            ShareCardAspectRatio.STORY_9_16 -> 64f
             ShareCardAspectRatio.FEED_4_5 -> 44f
-            ShareCardAspectRatio.SQUARE_1_1 -> 28f
-        }
-        val artLeft = if (isVinyl) {
-            (w - (artSize + artSize * 0.28f)) / 2f
-        } else {
-            (w - artSize) / 2f
-        }
-        val artRect = RectF(artLeft, artTop, artLeft + artSize, artTop + artSize).snap()
-
-        if (isVinyl) {
-            drawVinylDisc(
-                canvas = canvas,
-                centerX = artRect.right + artSize * 0.03f,
-                centerY = artRect.centerY(),
-                radius = artSize * 0.46f,
-                labelColor = palette.accent,
-                artworkBitmap = artworkBitmap,
-            )
-        }
-
-        drawRoundedArtwork(
-            canvas = canvas,
-            rect = artRect,
-            radius = if (preset == ShareCardThemePreset.EDITORIAL) 18f else 42f,
-            artworkBitmap = artworkBitmap,
-            accentColorArgb = palette.accent,
-            borderColor = palette.surfaceStroke,
-            drawShadow = true,
-        )
-
-        // Track Title & Artist
-        val metaTop = artRect.bottom + when (aspectRatio) {
-            ShareCardAspectRatio.STORY_9_16 -> 72f
-            ShareCardAspectRatio.FEED_4_5 -> 48f
-            ShareCardAspectRatio.SQUARE_1_1 -> 34f
+            ShareCardAspectRatio.SQUARE_1_1 -> 32f
         }
         val titleSize = when (aspectRatio) {
             ShareCardAspectRatio.STORY_9_16 -> 60f
@@ -592,29 +547,81 @@ object ShareCardRenderer {
         )
 
         val textWidth = contentW.toInt().coerceAtLeast(220)
-        val titleLayout = buildStaticLayout(track.title, titlePaint, textWidth, maxLines = 2, lineMult = 1.12f)
+        val titleLayout = buildStaticLayout(
+            text = track.title,
+            paint = titlePaint,
+            width = textWidth,
+            maxLines = 2,
+            lineMult = 1.12f,
+            alignment = Layout.Alignment.ALIGN_CENTER,
+        )
+        val artistSubtitle = formatArtistSubtitle(track)
+        val artistLayout = buildStaticLayout(
+            text = artistSubtitle,
+            paint = artistPaint,
+            width = textWidth,
+            maxLines = 1,
+            lineMult = 1.1f,
+            alignment = Layout.Alignment.ALIGN_CENTER,
+        )
+
+        val footerHeight = 76f
+        val footerTop = h - safe.bottom - footerHeight
+        val stageTop = eyebrowY + 24f
+        val stageBottom = footerTop - 28f
+        val stageH = (stageBottom - stageTop).coerceAtLeast(320f)
+
+        val scrubberGap = when (aspectRatio) {
+            ShareCardAspectRatio.STORY_9_16 -> 52f
+            ShareCardAspectRatio.FEED_4_5 -> 36f
+            ShareCardAspectRatio.SQUARE_1_1 -> 28f
+        }
+        val scrubberTotalH = 44f
+        val effectiveDurationMs = if (durationMs > 0L) durationMs else track.durationSec * 1000L
+        val baseBlockH = artSize + gapToMeta + titleLayout.height + 12f + artistLayout.height
+        val showScrubber = effectiveDurationMs > 0L && (baseBlockH + scrubberGap + scrubberTotalH) <= stageH
+        val totalBlockH = baseBlockH + if (showScrubber) scrubberGap + scrubberTotalH else 0f
+        val blockTop = (stageTop + (stageH - totalBlockH) * 0.48f).coerceAtLeast(stageTop)
+
+        // Centered Hero Artwork (full circular vinyl on VINYL, rounded cover on other presets)
+        val artTop = blockTop
+        val artLeft = (w - artSize) / 2f
+        val artRect = RectF(artLeft, artTop, artLeft + artSize, artTop + artSize).snap()
+        if (isVinyl) {
+            drawVinylDisc(
+                canvas = canvas,
+                centerX = w / 2f,
+                centerY = artTop + artSize / 2f,
+                radius = artSize / 2f,
+                labelColor = palette.accent,
+                artworkBitmap = artworkBitmap,
+            )
+        } else {
+            drawRoundedArtwork(
+                canvas = canvas,
+                rect = artRect,
+                radius = if (preset == ShareCardThemePreset.EDITORIAL) 18f else 42f,
+                artworkBitmap = artworkBitmap,
+                accentColorArgb = palette.accent,
+                borderColor = palette.surfaceStroke,
+                drawShadow = true,
+            )
+        }
+
+        // Centered Track Title & Artist
+        val metaTop = artRect.bottom + gapToMeta
         drawLayout(canvas, titleLayout, contentLeft, metaTop)
 
-        var cursorY = metaTop + titleLayout.height + 14f
-        val artistSubtitle = buildString {
-            append(track.artistName)
-            val cleanAlbum = track.albumName.trim()
-            if (cleanAlbum.isNotEmpty() && !cleanAlbum.equals(track.title, ignoreCase = true) && !cleanAlbum.equals("Single", ignoreCase = true)) {
-                append(" · ")
-                append(cleanAlbum)
-            }
-        }
-        val artistLayout = buildStaticLayout(artistSubtitle, artistPaint, textWidth, maxLines = 1, lineMult = 1.1f)
+        var cursorY = metaTop + titleLayout.height + 12f
         drawLayout(canvas, artistLayout, contentLeft, cursorY)
         cursorY += artistLayout.height
 
-        // Sleek Playback Progress Scrubber (when duration available & vertical room permits)
-        val footerHeight = 76f
-        val footerTop = h - safe.bottom - footerHeight
-        val effectiveDurationMs = if (durationMs > 0L) durationMs else track.durationSec * 1000L
-        val showScrubber = effectiveDurationMs > 0L && (footerTop - cursorY) >= 110f
+        // Centered Playback Progress Scrubber
         if (showScrubber) {
-            val barY = cursorY + if (aspectRatio == ShareCardAspectRatio.STORY_9_16) 54f else 34f
+            val scrubberW = minOf(contentW, 820f)
+            val scrubberLeft = (w - scrubberW) / 2f
+            val scrubberRight = scrubberLeft + scrubberW
+            val barY = cursorY + scrubberGap
             val progress = if (positionMs > 0L) {
                 (positionMs.toFloat() / effectiveDurationMs.toFloat()).coerceIn(0.06f, 0.94f)
             } else {
@@ -626,10 +633,10 @@ object ShareCardRenderer {
             val barFillPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
                 color = if (preset == ShareCardThemePreset.CHROMA_BLOCK) palette.primaryInk else palette.accent
             }
-            val barRect = RectF(contentLeft, barY, contentRight, barY + 8f).snap()
+            val barRect = RectF(scrubberLeft, barY, scrubberRight, barY + 8f).snap()
             canvas.drawRoundRect(barRect, 4f, 4f, barTrackPaint)
-            val fillRight = (contentLeft + contentW * progress).coerceIn(contentLeft + 16f, contentRight)
-            canvas.drawRoundRect(RectF(contentLeft, barY, fillRight, barY + 8f).snap(), 4f, 4f, barFillPaint)
+            val fillRight = (scrubberLeft + scrubberW * progress).coerceIn(scrubberLeft + 16f, scrubberRight)
+            canvas.drawRoundRect(RectF(scrubberLeft, barY, fillRight, barY + 8f).snap(), 4f, 4f, barFillPaint)
             canvas.drawCircle(fillRight, barY + 4f, 10f, barFillPaint)
 
             val timePaintLeft = crispTextPaint(
@@ -644,8 +651,8 @@ object ShareCardRenderer {
                 align = Paint.Align.RIGHT,
             )
             val shownPosMs = if (positionMs > 0L) positionMs else (effectiveDurationMs * progress).toLong()
-            canvas.drawText(formatDurationMs(shownPosMs), contentLeft, barY + 38f, timePaintLeft)
-            canvas.drawText(formatDurationMs(effectiveDurationMs), contentRight, barY + 38f, timePaintRight)
+            canvas.drawText(formatDurationMs(shownPosMs), scrubberLeft, barY + 38f, timePaintLeft)
+            canvas.drawText(formatDurationMs(effectiveDurationMs), scrubberRight, barY + 38f, timePaintRight)
         }
 
         // Signature Footer
@@ -1189,83 +1196,156 @@ object ShareCardRenderer {
         labelColor: Int,
         artworkBitmap: Bitmap?,
     ) {
-        // Outer dark vinyl shadow
+        // Subtle soft drop shadow beneath the vinyl disc
+        val shadowOffsetX = (radius * 0.024f).coerceIn(3f, 10f)
+        val shadowOffsetY = (radius * 0.045f).coerceIn(5f, 18f)
+        val shadowRadius = radius * 1.08f
         val shadowPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
             shader = RadialGradient(
-                centerX + 8f,
-                centerY + 12f,
-                radius * 1.08f,
-                intArrayOf(0xAA000000.toInt(), 0x55000000, 0x00000000),
-                floatArrayOf(0.72f, 0.90f, 1.0f),
+                centerX + shadowOffsetX,
+                centerY + shadowOffsetY,
+                shadowRadius,
+                intArrayOf(0xB8000000.toInt(), 0x5A000000, 0x00000000),
+                floatArrayOf(0.70f, 0.89f, 1.0f),
                 Shader.TileMode.CLAMP,
             )
         }
-        canvas.drawCircle(centerX + 8f, centerY + 12f, radius * 1.08f, shadowPaint)
+        canvas.drawCircle(centerX + shadowOffsetX, centerY + shadowOffsetY, shadowRadius, shadowPaint)
 
-        // Vinyl body
+        // Deep matte-black outer vinyl body
         val discPaint = Paint(Paint.ANTI_ALIAS_FLAG or Paint.DITHER_FLAG).apply {
             shader = RadialGradient(
                 centerX - radius * 0.22f,
                 centerY - radius * 0.22f,
-                radius * 1.15f,
-                intArrayOf(0xFF282B33.toInt(), 0xFF14161B.toInt(), 0xFF0A0B0E.toInt()),
-                floatArrayOf(0f, 0.55f, 1f),
+                radius * 1.18f,
+                intArrayOf(0xFF262932.toInt(), 0xFF13151A.toInt(), 0xFF090A0D.toInt()),
+                floatArrayOf(0f, 0.56f, 1f),
                 Shader.TileMode.CLAMP,
             )
         }
         canvas.drawCircle(centerX, centerY, radius, discPaint)
 
-        // Concentric fine grooves
-        val groovePaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
+        // Concentric realistic micro-grooves across the playable surface
+        val grooveStep = (radius * 0.028f).coerceIn(2.6f, 8.5f)
+        val groovePaintLight = Paint(Paint.ANTI_ALIAS_FLAG).apply {
             style = Paint.Style.STROKE
-            strokeWidth = 1.4f
-            color = 0x22FFFFFF
+            strokeWidth = (radius * 0.0045f).coerceIn(0.9f, 1.5f)
+            color = 0x1EFFFFFF
         }
-        var grooveR = radius * 0.42f
-        while (grooveR < radius * 0.95f) {
-            canvas.drawCircle(centerX, centerY, grooveR, groovePaint)
-            grooveR += (radius * 0.055f).coerceAtLeast(4f)
-        }
-
-        // Specular diagonal vinyl sheen highlight
-        val sheenPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
+        val groovePaintSoft = Paint(Paint.ANTI_ALIAS_FLAG).apply {
             style = Paint.Style.STROKE
-            strokeWidth = radius * 0.24f
+            strokeWidth = (radius * 0.0035f).coerceIn(0.7f, 1.2f)
             color = 0x10FFFFFF
         }
-        val sheenRect = RectF(
+        var grooveIndex = 0
+        var grooveR = radius * 0.49f
+        while (grooveR < radius * 0.96f) {
+            canvas.drawCircle(
+                centerX,
+                centerY,
+                grooveR,
+                if (grooveIndex % 2 == 0) groovePaintLight else groovePaintSoft,
+            )
+            grooveR += grooveStep
+            grooveIndex += 1
+        }
+
+        // Diagonal subtle specular light sheen across the vinyl surface
+        val outerSheenRect = RectF(
             centerX - radius * 0.72f,
             centerY - radius * 0.72f,
             centerX + radius * 0.72f,
             centerY + radius * 0.72f,
         )
-        canvas.drawArc(sheenRect, -48f, 38f, false, sheenPaint)
-        canvas.drawArc(sheenRect, 132f, 38f, false, sheenPaint)
-
-        // Center record label (artwork tint or accent)
-        val labelR = radius * 0.34f
-        if (artworkBitmap != null && !artworkBitmap.isRecycled) {
-            val save = canvas.save()
-            val clip = Path().apply { addCircle(centerX, centerY, labelR, Path.Direction.CW) }
-            canvas.clipPath(clip)
-            val labelRect = RectF(centerX - labelR, centerY - labelR, centerX + labelR, centerY + labelR)
-            drawProgressiveBitmap(canvas, artworkBitmap, centerSquareSrcRect(artworkBitmap), labelRect)
-            canvas.drawCircle(centerX, centerY, labelR, Paint(Paint.ANTI_ALIAS_FLAG).apply { color = withAlpha(labelColor, 84) })
-            canvas.restoreToCount(save)
-        } else {
-            canvas.drawCircle(centerX, centerY, labelR, Paint(Paint.ANTI_ALIAS_FLAG).apply { color = labelColor })
+        val broadSheenPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
+            style = Paint.Style.STROKE
+            strokeWidth = radius * 0.34f
+            color = 0x0DFFFFFF
         }
+        val crispSheenPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
+            style = Paint.Style.STROKE
+            strokeWidth = radius * 0.16f
+            color = 0x10FFFFFF
+        }
+        canvas.drawArc(outerSheenRect, -54f, 46f, false, broadSheenPaint)
+        canvas.drawArc(outerSheenRect, 126f, 46f, false, broadSheenPaint)
+        canvas.drawArc(outerSheenRect, -45f, 26f, false, crispSheenPaint)
+        canvas.drawArc(outerSheenRect, 135f, 26f, false, crispSheenPaint)
 
-        // Spindle hole
-        canvas.drawCircle(centerX, centerY, radius * 0.055f, Paint(Paint.ANTI_ALIAS_FLAG).apply { color = 0xFF0A0C10.toInt() })
+        // Crisp outer rim highlight
+        val outerRimStroke = (radius * 0.008f).coerceIn(1.2f, 2.4f)
         canvas.drawCircle(
             centerX,
             centerY,
-            radius * 0.055f,
+            radius - outerRimStroke * 0.5f,
             Paint(Paint.ANTI_ALIAS_FLAG).apply {
                 style = Paint.Style.STROKE
-                strokeWidth = 1.5f
-                color = 0x44FFFFFF
+                strokeWidth = outerRimStroke
+                color = 0x36FFFFFF
+            },
+        )
+
+        // Large, razor-sharp circular center record label with album artwork clipped cleanly into a circle
+        val labelRadius = radius * 0.44f
+        val labelRect = RectF(
+            centerX - labelRadius,
+            centerY - labelRadius,
+            centerX + labelRadius,
+            centerY + labelRadius,
+        )
+        val save = canvas.save()
+        val clip = Path().apply { addCircle(centerX, centerY, labelRadius, Path.Direction.CW) }
+        canvas.clipPath(clip)
+        if (artworkBitmap != null && !artworkBitmap.isRecycled) {
+            drawProgressiveBitmap(canvas, artworkBitmap, centerSquareSrcRect(artworkBitmap), labelRect)
+        } else {
+            val fallbackLabelPaint = Paint(Paint.ANTI_ALIAS_FLAG or Paint.DITHER_FLAG).apply {
+                shader = RadialGradient(
+                    centerX - labelRadius * 0.25f,
+                    centerY - labelRadius * 0.25f,
+                    labelRadius * 1.2f,
+                    intArrayOf(
+                        blendColors(labelColor, AndroidColor.WHITE, 0.22f),
+                        labelColor,
+                        blendColors(labelColor, COLOR_OBSIDIAN, 0.45f),
+                    ),
+                    floatArrayOf(0f, 0.55f, 1f),
+                    Shader.TileMode.CLAMP,
+                )
+            }
+            canvas.drawCircle(centerX, centerY, labelRadius, fallbackLabelPaint)
+        }
+        canvas.restoreToCount(save)
+
+        // Thin subtle accent/metallic ring framing the center record label
+        val labelRingStroke = (radius * 0.012f).coerceIn(1.5f, 3.2f)
+        canvas.drawCircle(
+            centerX,
+            centerY,
+            labelRadius + labelRingStroke * 0.45f,
+            Paint(Paint.ANTI_ALIAS_FLAG).apply {
+                style = Paint.Style.STROKE
+                strokeWidth = labelRingStroke
+                color = withAlpha(blendColors(labelColor, AndroidColor.WHITE, 0.38f), 196)
+            },
+        )
+
+        // Realistic center spindle hole with crisp inner dark center and metallic rim
+        val spindleRadius = radius * 0.065f
+        canvas.drawCircle(
+            centerX,
+            centerY,
+            spindleRadius,
+            Paint(Paint.ANTI_ALIAS_FLAG).apply { color = 0xFF0A0C10.toInt() },
+        )
+        canvas.drawCircle(
+            centerX,
+            centerY,
+            spindleRadius,
+            Paint(Paint.ANTI_ALIAS_FLAG).apply {
+                style = Paint.Style.STROKE
+                strokeWidth = (radius * 0.010f).coerceIn(1.4f, 2.8f)
+                color = 0x80E4E8F0.toInt()
             },
         )
     }
@@ -1699,6 +1779,21 @@ object ShareCardRenderer {
         Paint.ANTI_ALIAS_FLAG or Paint.FILTER_BITMAP_FLAG or Paint.DITHER_FLAG,
     )
 
+    internal fun formatArtistSubtitle(track: Track): String = buildString {
+        append(track.artistName.trim())
+        val cleanAlbum = track.albumName.trim()
+        val isGenericAlbum = cleanAlbum.equals("YouTube Music", ignoreCase = true) ||
+            cleanAlbum.equals("Single", ignoreCase = true) ||
+            cleanAlbum.equals("Pemutar MOOD", ignoreCase = true)
+        if (cleanAlbum.isNotEmpty() &&
+            !isGenericAlbum &&
+            !cleanAlbum.equals(track.title.trim(), ignoreCase = true)
+        ) {
+            append(" · ")
+            append(cleanAlbum)
+        }
+    }
+
     private fun buildStaticLayout(
         text: String,
         paint: TextPaint,
@@ -1706,9 +1801,10 @@ object ShareCardRenderer {
         maxLines: Int,
         lineMult: Float,
         ellipsize: Boolean = true,
+        alignment: Layout.Alignment = Layout.Alignment.ALIGN_NORMAL,
     ): StaticLayout {
         val builder = StaticLayout.Builder.obtain(text, 0, text.length, paint, width.coerceAtLeast(1))
-            .setAlignment(Layout.Alignment.ALIGN_NORMAL)
+            .setAlignment(alignment)
             .setLineSpacing(0f, lineMult)
             .setIncludePad(false)
             .setMaxLines(maxLines)
@@ -1890,6 +1986,7 @@ object ShareCardSharer {
     private const val INSTAGRAM_PACKAGE = "com.instagram.android"
     private const val INSTAGRAM_STORY_ACTION = "com.instagram.share.ADD_TO_STORY"
     private const val MAX_EMBEDDED_EDGE_PX = 1600
+    private const val MIN_SHARP_ARTWORK_EDGE_PX = 300
 
     /** Backward-compatible artwork loader delegating to the v4 Ultra-HD pipeline. */
     suspend fun loadArtworkBitmap(context: Context, artworkUrl: String?): Bitmap? =
@@ -1911,6 +2008,9 @@ object ShareCardSharer {
             trackId = trackId,
         )
         val imageLoader = SingletonImageLoader.get(context)
+        var bestFallback: Bitmap? = null
+        var bestFallbackOwned = false
+        var bestFallbackMinEdge = 0
         for (url in candidates) {
             val loaded = runCatching {
                 val request = ImageRequest.Builder(context)
@@ -1933,9 +2033,26 @@ object ShareCardSharer {
             }
 
             // Never recycle Coil's cached bitmap; cropLetterboxBars returns a fresh copy only when needed.
-            return@withContext ArtworkUrlUpgrader.cropLetterboxBars(loaded)
+            val processed = ArtworkUrlUpgrader.cropLetterboxBars(loaded)
+            val minEdge = minOf(processed.width, processed.height)
+            if (minEdge >= MIN_SHARP_ARTWORK_EDGE_PX) {
+                if (bestFallbackOwned && bestFallback != null && !bestFallback.isRecycled) {
+                    bestFallback.recycle()
+                }
+                return@withContext processed
+            }
+            if (minEdge > bestFallbackMinEdge) {
+                if (bestFallbackOwned && bestFallback != null && !bestFallback.isRecycled) {
+                    bestFallback.recycle()
+                }
+                bestFallback = processed
+                bestFallbackOwned = processed !== loaded
+                bestFallbackMinEdge = minEdge
+            } else if (processed !== loaded && !processed.isRecycled) {
+                processed.recycle()
+            }
         }
-        null
+        bestFallback
     }
 
     fun loadBrandLogoBitmap(context: Context): Bitmap? = runCatching {

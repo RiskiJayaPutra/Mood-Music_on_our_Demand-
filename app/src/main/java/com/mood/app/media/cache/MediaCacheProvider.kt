@@ -27,7 +27,7 @@ import okhttp3.OkHttpClient
  * Provides Media3 [SimpleCache] instances and layered [CacheDataSource.Factory] pipelines:
  * 1) Persistent offline [downloadCache] (read-only during playback via null write sink)
  * 2) LRU [streamCache] for streamed audio segments
- * 3) [YouTubeStreamResolvingDataSourceFactory] + [OkHttpDataSource.Factory] backed by `@MediaOkHttpClient`
+ * 3) [YouTubeStreamResolvingDataSourceFactory] + [YouTubeChunkedRangeDataSource] + [OkHttpDataSource.Factory] backed by `@MediaOkHttpClient`
  */
 @OptIn(UnstableApi::class)
 @Singleton

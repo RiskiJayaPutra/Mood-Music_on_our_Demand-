@@ -11,29 +11,19 @@ object ArtworkUrlUpgrader {
 
     private val GOOGLE_USER_CONTENT_SIZE_REGEX = Regex("=[ws]\\d+(-h\\d+)?[^/?#]*$", RegexOption.IGNORE_CASE)
     private val YTIMG_VIDEO_ID_REGEX = Regex(
-        pattern = "https?://(?:i\\d*\\.)?ytimg\\.com/vi(?:_webp)?/([A-Za-z0-9_-]{6,})/",
+        pattern = "https?://(?:[a-z0-9-]+\\.)?ytimg\\.com/vi(?:_webp)?/([A-Za-z0-9_-]{6,})/",
         option = RegexOption.IGNORE_CASE,
     )
-    private const val HIGH_RES_GOOGLE_SUFFIX = "=w1200-h1200-l95-rj"
+    private const val HIGH_RES_GOOGLE_SUFFIX = "=w1080-h1080-l90-rj"
+    private const val MEDIUM_RES_GOOGLE_SUFFIX = "=w544-h544-l90-rj"
+    private const val FALLBACK_GOOGLE_SUFFIX = "=s800"
     private const val BLACK_BAR_LUMINANCE_THRESHOLD = 14.0
 
     /**
      * Upgrades tiny Google/YouTube Music square thumbnails (`=w60-h60` / `=w120-h120`) to crisp
-     * `1200×1200` high-quality artwork URLs.
+     * `1080×1080` YouTube Music CDN artwork URLs (`=w1080-h1080-l90-rj`).
      */
-    fun upgradeGoogleArtUrl(url: String): String {
-        val trimmed = url.trim()
-        if (trimmed.isEmpty()) return trimmed
-        val isGoogleHost = trimmed.contains("lh3.googleusercontent.com", ignoreCase = true) ||
-            trimmed.contains("yt3.ggpht.com", ignoreCase = true) ||
-            trimmed.contains("yt3.googleusercontent.com", ignoreCase = true)
-        if (!isGoogleHost) return trimmed
-        return if (GOOGLE_USER_CONTENT_SIZE_REGEX.containsMatchIn(trimmed)) {
-            GOOGLE_USER_CONTENT_SIZE_REGEX.replace(trimmed, HIGH_RES_GOOGLE_SUFFIX)
-        } else {
-            "$trimmed$HIGH_RES_GOOGLE_SUFFIX"
-        }
-    }
+    fun upgradeGoogleArtUrl(url: String): String = rewriteGoogleArtUrl(url, HIGH_RES_GOOGLE_SUFFIX)
 
     /**
      * Returns an ordered cascade of high-res candidate URLs (best quality first) for Coil decoding.
@@ -46,9 +36,10 @@ object ArtworkUrlUpgrader {
         val raw = artworkUrl?.trim().orEmpty()
 
         if (raw.isNotEmpty()) {
-            val upgraded = upgradeGoogleArtUrl(raw)
-            if (upgraded != raw) {
-                ordered += upgraded
+            if (isGoogleArtHost(raw)) {
+                ordered += rewriteGoogleArtUrl(raw, HIGH_RES_GOOGLE_SUFFIX)
+                ordered += rewriteGoogleArtUrl(raw, MEDIUM_RES_GOOGLE_SUFFIX)
+                ordered += rewriteGoogleArtUrl(raw, FALLBACK_GOOGLE_SUFFIX)
             }
             val ytIdFromUrl = YTIMG_VIDEO_ID_REGEX.find(raw)?.groupValues?.getOrNull(1)
             if (!ytIdFromUrl.isNullOrBlank()) {
@@ -68,6 +59,31 @@ object ArtworkUrlUpgrader {
         }
 
         return ordered.toList()
+    }
+
+    /**
+     * Returns the first/best high-resolution candidate URL for display, or `null` if blank.
+     */
+    fun bestDisplayUrl(
+        artworkUrl: String?,
+        trackId: String? = null,
+    ): String? = candidateUrlsForHighRes(artworkUrl = artworkUrl, trackId = trackId)
+        .firstOrNull()
+        ?.takeIf { it.isNotBlank() }
+
+    private fun isGoogleArtHost(url: String): Boolean =
+        url.contains("lh3.googleusercontent.com", ignoreCase = true) ||
+            url.contains("yt3.ggpht.com", ignoreCase = true) ||
+            url.contains("yt3.googleusercontent.com", ignoreCase = true)
+
+    private fun rewriteGoogleArtUrl(url: String, suffix: String): String {
+        val trimmed = url.trim()
+        if (trimmed.isEmpty() || !isGoogleArtHost(trimmed)) return trimmed
+        return if (GOOGLE_USER_CONTENT_SIZE_REGEX.containsMatchIn(trimmed)) {
+            GOOGLE_USER_CONTENT_SIZE_REGEX.replace(trimmed, suffix)
+        } else {
+            "$trimmed$suffix"
+        }
     }
 
     /**

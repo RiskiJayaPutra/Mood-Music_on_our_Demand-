@@ -67,6 +67,7 @@ import androidx.compose.ui.hapticfeedback.HapticFeedbackType
 import androidx.compose.ui.platform.LocalHapticFeedback
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
+import androidx.compose.ui.unit.sp
 import androidx.hilt.navigation.compose.hiltViewModel
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import com.mood.app.domain.model.DownloadState
@@ -733,6 +734,7 @@ private fun HomeTrackCarouselCard(
     modifier: Modifier = Modifier,
 ) {
     val cardWidth = if (featured) 158.dp else 144.dp
+    val cardHeight = if (featured) 220.dp else 204.dp
     val artworkSize = if (featured) 138 else 124
     val cardShape = RoundedCornerShape(14.dp)
     val interactionSource = remember { MutableInteractionSource() }
@@ -752,6 +754,7 @@ private fun HomeTrackCarouselCard(
     Surface(
         modifier = modifier
             .width(cardWidth)
+            .height(cardHeight)
             .pressScale(interactionSource = interactionSource, pressedScale = 0.965f)
             .clip(cardShape)
             .clickable(
@@ -836,14 +839,14 @@ private fun HomeTrackCarouselCard(
             Spacer(modifier = Modifier.height(8.dp))
             Text(
                 text = track.title,
-                style = MaterialTheme.typography.titleSmall,
+                style = MaterialTheme.typography.titleSmall.copy(lineHeight = 20.sp),
                 color = if (isActive) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.onSurface,
                 maxLines = 1,
                 overflow = TextOverflow.Ellipsis,
             )
             Text(
                 text = track.artistName,
-                style = MaterialTheme.typography.bodySmall,
+                style = MaterialTheme.typography.bodySmall.copy(lineHeight = 16.sp),
                 color = MaterialTheme.colorScheme.onSurfaceVariant,
                 maxLines = 1,
                 overflow = TextOverflow.Ellipsis,

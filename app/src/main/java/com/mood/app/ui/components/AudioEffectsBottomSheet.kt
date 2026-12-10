@@ -19,7 +19,6 @@ import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Slider
 import androidx.compose.material3.SliderDefaults
 import androidx.compose.material3.Surface
-import androidx.compose.material3.Switch
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
@@ -60,6 +59,14 @@ fun AudioEffectsBottomSheet(
     onDismiss: () -> Unit,
 ) {
     var showConfirmReset by remember { mutableStateOf(false) }
+    val highContrastSliderColors = SliderDefaults.colors(
+        thumbColor = accentColor,
+        activeTrackColor = accentColor,
+        inactiveTrackColor = Color.White.copy(alpha = 0.24f),
+        disabledThumbColor = Color(0xFF8C97AB),
+        disabledActiveTrackColor = accentColor.copy(alpha = 0.36f),
+        disabledInactiveTrackColor = Color.White.copy(alpha = 0.12f),
+    )
     MoodModalBottomSheet(onDismiss = onDismiss) { _ ->
         Column(
             modifier = Modifier
@@ -95,9 +102,10 @@ fun AudioEffectsBottomSheet(
                     Text("Reset", color = accentColor)
                 }
                 Spacer(modifier = Modifier.width(4.dp))
-                Switch(
+                MoodSwitch(
                     checked = equalizer.enabled,
                     onCheckedChange = onToggleEqualizer,
+                    accentColor = accentColor,
                 )
             }
 
@@ -150,10 +158,7 @@ fun AudioEffectsBottomSheet(
                         onValueChange = onBassBoostChange,
                         enabled = equalizer.enabled,
                         valueRange = 0f..EqualizerSettings.MAX_BASS_BOOST_DB,
-                        colors = SliderDefaults.colors(
-                            thumbColor = accentColor,
-                            activeTrackColor = accentColor,
-                        ),
+                        colors = highContrastSliderColors,
                     )
 
                     EqualizerSettings.BAND_LABELS.forEachIndexed { index, label ->
@@ -174,10 +179,7 @@ fun AudioEffectsBottomSheet(
                                 enabled = equalizer.enabled,
                                 valueRange = EqualizerSettings.MIN_GAIN_DB..EqualizerSettings.MAX_GAIN_DB,
                                 modifier = Modifier.weight(1f),
-                                colors = SliderDefaults.colors(
-                                    thumbColor = accentColor,
-                                    activeTrackColor = accentColor,
-                                ),
+                                colors = highContrastSliderColors,
                             )
                             Text(
                                 text = formatSignedDb(gain),
@@ -232,10 +234,7 @@ fun AudioEffectsBottomSheet(
                 value = playbackSpeed,
                 onValueChange = onSpeedChange,
                 valueRange = UserSettings.MIN_SPEED..UserSettings.MAX_SPEED,
-                colors = SliderDefaults.colors(
-                    thumbColor = accentColor,
-                    activeTrackColor = accentColor,
-                ),
+                colors = highContrastSliderColors,
             )
 
             Row(
@@ -265,10 +264,7 @@ fun AudioEffectsBottomSheet(
                 value = playbackPitch,
                 onValueChange = onPitchChange,
                 valueRange = UserSettings.MIN_PITCH..UserSettings.MAX_PITCH,
-                colors = SliderDefaults.colors(
-                    thumbColor = accentColor,
-                    activeTrackColor = accentColor,
-                ),
+                colors = highContrastSliderColors,
             )
         }
     }

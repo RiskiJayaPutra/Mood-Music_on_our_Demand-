@@ -3,7 +3,6 @@ package com.mood.app.feature.player
 import androidx.compose.animation.core.Spring
 import androidx.compose.animation.core.animateFloatAsState
 import androidx.compose.animation.core.spring
-import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.interaction.MutableInteractionSource
 import androidx.compose.foundation.layout.Arrangement
@@ -20,16 +19,9 @@ import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.rounded.KeyboardArrowRight
-import androidx.compose.material.icons.automirrored.rounded.PlaylistAdd
-import androidx.compose.material.icons.automirrored.rounded.QueueMusic
 import androidx.compose.material.icons.rounded.AutoAwesome
-import androidx.compose.material.icons.rounded.Bedtime
-import androidx.compose.material.icons.rounded.Block
-import androidx.compose.material.icons.rounded.CheckCircle
-import androidx.compose.material.icons.rounded.Download
 import androidx.compose.material.icons.rounded.Favorite
 import androidx.compose.material.icons.rounded.FavoriteBorder
-import androidx.compose.material.icons.rounded.Lyrics
 import androidx.compose.material.icons.rounded.Pause
 import androidx.compose.material.icons.rounded.PlayArrow
 import androidx.compose.material.icons.rounded.Radio
@@ -38,8 +30,6 @@ import androidx.compose.material.icons.rounded.RepeatOne
 import androidx.compose.material.icons.rounded.Shuffle
 import androidx.compose.material.icons.rounded.SkipNext
 import androidx.compose.material.icons.rounded.SkipPrevious
-import androidx.compose.material.icons.rounded.Smartphone
-import androidx.compose.material.icons.rounded.Tune
 import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.FilledIconButton
@@ -64,33 +54,25 @@ import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.hapticfeedback.HapticFeedbackType
 import androidx.compose.ui.platform.LocalHapticFeedback
-import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.DpSize
 import androidx.compose.ui.unit.dp
-import androidx.compose.ui.unit.sp
-import com.mood.app.domain.model.DownloadState
 import com.mood.app.domain.model.RepeatMode
 import com.mood.app.domain.model.ShuffleMode
-import com.mood.app.domain.model.SleepTimerState
-import com.mood.app.ui.components.MoodConfirmDialog
 import com.mood.app.ui.theme.LocalMoodSemanticColors
 import com.mood.app.ui.theme.MoodColors
-import java.util.Locale
 import kotlin.math.abs
-import kotlin.math.ceil
 import kotlin.math.roundToLong
 import kotlinx.coroutines.delay
 
 /**
  * Complete controls section for [NowPlayingScreen]: track header with spring-pop Like,
- * non-snapping scrubber, transport controls, and bottom utility row with active mini status badges.
+ * high-contrast non-snapping scrubber, and primary transport controls.
  */
 @Composable
 internal fun NowPlayingControlsSection(
     uiState: PlayerUiState,
     accentColor: Color,
-    showLyrics: Boolean,
     onToggleLike: () -> Unit,
     onScrubChange: (Long) -> Unit,
     onScrubCommit: (Long) -> Unit,
@@ -99,12 +81,6 @@ internal fun NowPlayingControlsSection(
     onTogglePlayPause: () -> Unit,
     onSkipNext: () -> Unit,
     onCycleRepeat: () -> Unit,
-    onToggleLyricsClick: () -> Unit,
-    onDownloadClick: () -> Unit,
-    onAddToPlaylistClick: () -> Unit,
-    onOpenQueueClick: () -> Unit,
-    onOpenSleepTimerClick: () -> Unit,
-    onOpenAudioEffectsClick: () -> Unit,
     onStartRadioClick: () -> Unit,
     onArtistClick: () -> Unit,
 ) {
@@ -141,50 +117,6 @@ internal fun NowPlayingControlsSection(
         onTogglePlayPause = onTogglePlayPause,
         onSkipNext = onSkipNext,
         onCycleRepeat = onCycleRepeat,
-    )
-
-    Spacer(modifier = Modifier.height(14.dp))
-
-    val speedNonDefault = abs(uiState.audioSettings.playbackSpeed - 1.0f) >= 0.02f
-    val pitchNonDefault = abs(uiState.audioSettings.playbackPitch - 1.0f) >= 0.02f
-    val audioEffectsActive = uiState.audioSettings.equalizer.isEffectivelyActive ||
-        speedNonDefault ||
-        pitchNonDefault
-
-    val effectsBadge = when {
-        speedNonDefault -> String.format(Locale.US, "%.2gx", uiState.audioSettings.playbackSpeed)
-        uiState.audioSettings.equalizer.isEffectivelyActive -> "EQ"
-        pitchNonDefault -> "Nada"
-        else -> null
-    }
-
-    val sleepBadge = when (val timer = uiState.sleepTimer) {
-        is SleepTimerState.Countdown -> {
-            val mins = ceil(timer.remainingMs / 60_000.0).toInt().coerceAtLeast(1)
-            "${mins}m"
-        }
-        is SleepTimerState.EndOfTrack -> "Akhir"
-        SleepTimerState.Off -> null
-    }
-
-    SecondaryActionsRow(
-        trackTitle = track.title,
-        isLocalDeviceTrack = track.isLocalDeviceTrack,
-        isDownloadAllowed = track.isDownloadAllowed,
-        downloadState = uiState.downloadState,
-        queueCount = uiState.queue.size,
-        showLyrics = showLyrics,
-        sleepTimerActive = uiState.sleepTimer !is SleepTimerState.Off,
-        sleepTimerBadge = sleepBadge,
-        audioEffectsActive = audioEffectsActive,
-        audioEffectsBadge = effectsBadge,
-        accentColor = accentColor,
-        onToggleLyricsClick = onToggleLyricsClick,
-        onOpenSleepTimerClick = onOpenSleepTimerClick,
-        onOpenAudioEffectsClick = onOpenAudioEffectsClick,
-        onDownloadClick = onDownloadClick,
-        onAddToPlaylistClick = onAddToPlaylistClick,
-        onOpenQueueClick = onOpenQueueClick,
     )
 }
 
@@ -348,7 +280,7 @@ private fun PlaybackScrubber(
             colors = SliderDefaults.colors(
                 thumbColor = MoodColors.TextPrimary,
                 activeTrackColor = accentColor,
-                inactiveTrackColor = MoodColors.TextPrimary.copy(alpha = 0.22f),
+                inactiveTrackColor = Color.White.copy(alpha = 0.26f),
             ),
             track = { sliderState ->
                 SliderDefaults.Track(
@@ -356,7 +288,7 @@ private fun PlaybackScrubber(
                     sliderState = sliderState,
                     colors = SliderDefaults.colors(
                         activeTrackColor = accentColor,
-                        inactiveTrackColor = MoodColors.TextPrimary.copy(alpha = 0.22f),
+                        inactiveTrackColor = Color.White.copy(alpha = 0.26f),
                     ),
                     thumbTrackGapSize = 0.dp,
                     drawTick = { _, _ -> },
@@ -518,225 +450,6 @@ private fun TransportControlsRow(
                 imageVector = repeatIcon,
                 contentDescription = repeatDescription,
                 tint = repeatTint,
-            )
-        }
-    }
-}
-
-@Composable
-private fun SecondaryActionsRow(
-    trackTitle: String,
-    isLocalDeviceTrack: Boolean,
-    isDownloadAllowed: Boolean,
-    downloadState: DownloadState,
-    queueCount: Int,
-    showLyrics: Boolean,
-    sleepTimerActive: Boolean,
-    sleepTimerBadge: String?,
-    audioEffectsActive: Boolean,
-    audioEffectsBadge: String?,
-    accentColor: Color,
-    onToggleLyricsClick: () -> Unit,
-    onOpenSleepTimerClick: () -> Unit,
-    onOpenAudioEffectsClick: () -> Unit,
-    onDownloadClick: () -> Unit,
-    onAddToPlaylistClick: () -> Unit,
-    onOpenQueueClick: () -> Unit,
-) {
-    var showConfirmRemoveDownload by remember { mutableStateOf(false) }
-
-    Row(
-        modifier = Modifier.fillMaxWidth(),
-        horizontalArrangement = Arrangement.SpaceEvenly,
-        verticalAlignment = Alignment.CenterVertically,
-    ) {
-        IconButton(
-            onClick = onToggleLyricsClick,
-            modifier = Modifier.size(48.dp),
-        ) {
-            Icon(
-                imageVector = Icons.Rounded.Lyrics,
-                contentDescription = if (showLyrics) {
-                    "Tampilkan sampul $trackTitle"
-                } else {
-                    "Tampilkan lirik $trackTitle"
-                },
-                tint = if (showLyrics) accentColor else MoodColors.TextSecondary,
-            )
-        }
-
-        UtilityBadgedIconButton(
-            onClick = onOpenAudioEffectsClick,
-            badgeText = audioEffectsBadge,
-            accentColor = accentColor,
-        ) {
-            Icon(
-                imageVector = Icons.Rounded.Tune,
-                contentDescription = "Equalizer dan kecepatan putar",
-                tint = if (audioEffectsActive) accentColor else MoodColors.TextSecondary,
-            )
-        }
-
-        UtilityBadgedIconButton(
-            onClick = onOpenSleepTimerClick,
-            badgeText = sleepTimerBadge,
-            accentColor = accentColor,
-        ) {
-            Icon(
-                imageVector = Icons.Rounded.Bedtime,
-                contentDescription = if (sleepTimerActive) {
-                    "Kelola sleep timer aktif"
-                } else {
-                    "Atur sleep timer"
-                },
-                tint = if (sleepTimerActive) accentColor else MoodColors.TextSecondary,
-            )
-        }
-
-        IconButton(
-            onClick = {
-                val isRemovable = downloadState is DownloadState.Completed ||
-                    downloadState is DownloadState.Queued ||
-                    downloadState is DownloadState.Downloading
-                if (isRemovable) {
-                    showConfirmRemoveDownload = true
-                } else {
-                    onDownloadClick()
-                }
-            },
-            enabled = !isLocalDeviceTrack && isDownloadAllowed,
-            modifier = Modifier.size(48.dp),
-        ) {
-            when {
-                isLocalDeviceTrack -> {
-                    Icon(
-                        imageVector = Icons.Rounded.Smartphone,
-                        contentDescription = "Musik lokal perangkat",
-                        tint = accentColor.copy(alpha = 0.78f),
-                    )
-                }
-                !isDownloadAllowed -> {
-                    Icon(
-                        imageVector = Icons.Rounded.Block,
-                        contentDescription = "Unduhan tidak tersedia untuk $trackTitle",
-                        tint = MoodColors.TextSecondary.copy(alpha = 0.45f),
-                    )
-                }
-                downloadState is DownloadState.Completed -> {
-                    Icon(
-                        imageVector = Icons.Rounded.CheckCircle,
-                        contentDescription = "Hapus unduhan offline $trackTitle",
-                        tint = accentColor,
-                    )
-                }
-                downloadState is DownloadState.Queued || downloadState is DownloadState.Downloading -> {
-                    val progress = when (downloadState) {
-                        is DownloadState.Downloading -> downloadState.progress.coerceIn(0f, 1f)
-                        is DownloadState.Queued -> downloadState.progress.coerceIn(0f, 1f)
-                    }
-                    if (progress > 0f) {
-                        CircularProgressIndicator(
-                            progress = { progress },
-                            modifier = Modifier.size(22.dp),
-                            strokeWidth = 2.4.dp,
-                            color = accentColor,
-                        )
-                    } else {
-                        CircularProgressIndicator(
-                            modifier = Modifier.size(22.dp),
-                            strokeWidth = 2.4.dp,
-                            color = accentColor,
-                        )
-                    }
-                }
-                else -> {
-                    Icon(
-                        imageVector = Icons.Rounded.Download,
-                        contentDescription = "Unduh $trackTitle",
-                        tint = MoodColors.TextSecondary,
-                    )
-                }
-            }
-        }
-
-        IconButton(
-            onClick = onAddToPlaylistClick,
-            modifier = Modifier.size(48.dp),
-        ) {
-            Icon(
-                imageVector = Icons.AutoMirrored.Rounded.PlaylistAdd,
-                contentDescription = "Tambahkan $trackTitle ke playlist",
-                tint = MoodColors.TextSecondary,
-            )
-        }
-
-        UtilityBadgedIconButton(
-            onClick = onOpenQueueClick,
-            badgeText = if (queueCount > 1) queueCount.coerceAtMost(99).toString() else null,
-            accentColor = accentColor,
-            mutedBadge = true,
-        ) {
-            Icon(
-                imageVector = Icons.AutoMirrored.Rounded.QueueMusic,
-                contentDescription = "Lihat antrean ($queueCount lagu)",
-                tint = MoodColors.TextSecondary,
-            )
-        }
-    }
-
-    if (showConfirmRemoveDownload) {
-        val isCompleted = downloadState is DownloadState.Completed
-        MoodConfirmDialog(
-            title = if (isCompleted) "Hapus Unduhan Offline?" else "Batalkan Unduhan?",
-            message = if (isCompleted) {
-                "File audio offline \"$trackTitle\" akan dihapus dari penyimpanan perangkat."
-            } else {
-                "Unduhan lagu \"$trackTitle\" yang sedang berjalan akan dibatalkan."
-            },
-            confirmLabel = if (isCompleted) "Hapus" else "Batalkan",
-            isDestructive = true,
-            onConfirm = {
-                showConfirmRemoveDownload = false
-                onDownloadClick()
-            },
-            onDismiss = { showConfirmRemoveDownload = false },
-        )
-    }
-}
-
-@Composable
-private fun UtilityBadgedIconButton(
-    onClick: () -> Unit,
-    badgeText: String?,
-    accentColor: Color,
-    mutedBadge: Boolean = false,
-    icon: @Composable () -> Unit,
-) {
-    Box(
-        modifier = Modifier.size(48.dp),
-        contentAlignment = Alignment.Center,
-    ) {
-        IconButton(
-            onClick = onClick,
-            modifier = Modifier.size(48.dp),
-        ) {
-            icon()
-        }
-        if (!badgeText.isNullOrBlank()) {
-            Text(
-                text = badgeText,
-                style = MaterialTheme.typography.labelSmall.copy(
-                    fontSize = 9.sp,
-                    lineHeight = 11.sp,
-                    fontWeight = FontWeight.Bold,
-                ),
-                color = if (mutedBadge) MoodColors.TextPrimary else MoodColors.Background,
-                modifier = Modifier
-                    .align(Alignment.TopEnd)
-                    .padding(top = 3.dp, end = 2.dp)
-                    .clip(RoundedCornerShape(999.dp))
-                    .background(if (mutedBadge) MoodColors.SurfaceVariant else accentColor)
-                    .padding(horizontal = 4.dp, vertical = 1.dp),
             )
         }
     }

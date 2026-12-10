@@ -2,7 +2,6 @@ package com.mood.app.feature.player
 
 import android.content.Context
 import android.content.Intent
-import androidx.compose.animation.AnimatedContent
 import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.animation.core.Animatable
 import androidx.compose.animation.core.FastOutSlowInEasing
@@ -13,10 +12,10 @@ import androidx.compose.animation.fadeIn
 import androidx.compose.animation.fadeOut
 import androidx.compose.animation.slideInVertically
 import androidx.compose.animation.slideOutVertically
-import androidx.compose.animation.togetherWith
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.LocalIndication
 import androidx.compose.foundation.background
+import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.gestures.detectVerticalDragGestures
 import androidx.compose.foundation.interaction.MutableInteractionSource
@@ -41,10 +40,22 @@ import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.rounded.KeyboardArrowRight
+import androidx.compose.material.icons.automirrored.rounded.PlaylistAdd
+import androidx.compose.material.icons.automirrored.rounded.QueueMusic
+import androidx.compose.material.icons.rounded.Bedtime
+import androidx.compose.material.icons.rounded.Block
+import androidx.compose.material.icons.rounded.CheckCircle
+import androidx.compose.material.icons.rounded.Download
+import androidx.compose.material.icons.rounded.KeyboardArrowDown
 import androidx.compose.material.icons.rounded.Lyrics
+import androidx.compose.material.icons.rounded.MoreVert
 import androidx.compose.material.icons.rounded.Person
+import androidx.compose.material.icons.rounded.Share
+import androidx.compose.material.icons.rounded.Tune
 import androidx.compose.material3.ButtonDefaults
+import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.Icon
+import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.Surface
@@ -64,6 +75,7 @@ import androidx.compose.ui.draw.drawBehind
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.graphicsLayer
+import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.hapticfeedback.HapticFeedbackType
 import androidx.compose.ui.input.nestedscroll.NestedScrollConnection
 import androidx.compose.ui.input.nestedscroll.NestedScrollSource
@@ -73,6 +85,7 @@ import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.LocalHapticFeedback
 import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.IntOffset
 import androidx.compose.ui.unit.Velocity
@@ -81,17 +94,23 @@ import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import com.mood.app.domain.lyrics.LrcParser
 import com.mood.app.domain.lyrics.toSelectableLines
 import com.mood.app.domain.model.ChannelTrustTier
+import com.mood.app.domain.model.DownloadState
 import com.mood.app.domain.model.LyricsState
+import com.mood.app.domain.model.SleepTimerState
 import com.mood.app.domain.model.Track
 import com.mood.app.domain.model.TrackShareHelper
 import com.mood.app.ui.components.AddToPlaylistSheet
 import com.mood.app.ui.components.AudioEffectsBottomSheet
+import com.mood.app.ui.components.MoodConfirmDialog
 import com.mood.app.ui.components.MoodEmptyState
+import com.mood.app.ui.components.MoodModalBottomSheet
 import com.mood.app.ui.components.share.ShareStudioContent
 import com.mood.app.ui.components.share.ShareStudioSheet
 import com.mood.app.ui.components.share.ShareStudioTab
 import com.mood.app.ui.theme.MoodColors
 import java.util.Locale
+import kotlin.math.abs
+import kotlin.math.ceil
 import kotlin.math.roundToInt
 import kotlinx.coroutines.launch
 
@@ -122,6 +141,8 @@ fun NowPlayingScreen(
     )
 
     var showFullScreenLyrics by rememberSaveable { mutableStateOf(false) }
+    var showToolsSheet by remember { mutableStateOf(false) }
+    var showConfirmRemoveDownload by remember { mutableStateOf(false) }
     var showQueueSheet by remember { mutableStateOf(false) }
     var showAddToPlaylistSheet by remember { mutableStateOf(false) }
     var showSleepTimerSheet by remember { mutableStateOf(false) }
@@ -204,13 +225,29 @@ fun NowPlayingScreen(
         )
     }
 
-    val activeTeaserLine = remember(uiState.lyricsState, uiState.activeLyricIndex) {
-        val lyrics = (uiState.lyricsState as? LyricsState.Available)?.lyrics ?: return@remember null
-        if (lyrics.isInstrumental || lyrics.syncedLines.isEmpty()) return@remember null
-        val selectable = lyrics.toSelectableLines()
-        val idx = resolveActiveSelectableLyricIndex(lyrics, selectable, uiState.activeLyricIndex)
-        selectable.getOrNull(idx)?.text
+    val speedNonDefault = abs(uiState.audioSettings.playbackSpeed - 1.0f) >= 0.02f
+    val pitchNonDefault = abs(uiState.audioSettings.playbackPitch - 1.0f) >= 0.02f
+    val audioEffectsActive = uiState.audioSettings.equalizer.isEffectivelyActive ||
+        speedNonDefault ||
+        pitchNonDefault
+    val effectsBadge = when {
+        speedNonDefault -> String.format(Locale.US, "%.2gx", uiState.audioSettings.playbackSpeed)
+        uiState.audioSettings.equalizer.isEffectivelyActive -> "EQ"
+        pitchNonDefault -> "Nada"
+        else -> null
     }
+    val sleepTimerActive = uiState.sleepTimer !is SleepTimerState.Off
+    val sleepBadge = when (val timer = uiState.sleepTimer) {
+        is SleepTimerState.Countdown -> {
+            val mins = ceil(timer.remainingMs / 60_000.0).toInt().coerceAtLeast(1)
+            "${mins}m"
+        }
+        is SleepTimerState.EndOfTrack -> "Akhir"
+        SleepTimerState.Off -> null
+    }
+    val isDownloadInProgress = uiState.downloadState is DownloadState.Queued ||
+        uiState.downloadState is DownloadState.Downloading
+    val hasActiveToolBadge = sleepTimerActive || audioEffectsActive || isDownloadInProgress
 
     Box(modifier = modifier.fillMaxSize()) {
         Box(
@@ -236,10 +273,13 @@ fun NowPlayingScreen(
         ) {
             if (track == null) {
                 Column(modifier = Modifier.fillMaxSize()) {
-                    NowPlayingTopBar(
-                        subtitle = "Antrean",
+                    NowPlayingHeaderBar(
+                        subtitle = "",
+                        accentColor = paletteColors.accent,
+                        hasActiveToolBadge = false,
                         onBack = onBack,
                         onShareTrack = null,
+                        onOpenTools = null,
                         modifier = pullDownModifier,
                     )
                     Box(
@@ -255,6 +295,9 @@ fun NowPlayingScreen(
                     }
                 }
             } else {
+                val topBarSubtitle = remember(track.id, track.albumName, track.title) {
+                    cleanAlbumSubtitle(track)
+                }
                 val openArtist = {
                     val (_, cleanedArtist) = LrcParser.cleanTrackQuery("", track.artistName)
                     val targetArtist = cleanedArtist.ifBlank { track.artistName.trim() }
@@ -282,10 +325,13 @@ fun NowPlayingScreen(
                                     .fillMaxSize()
                                     .padding(horizontal = 24.dp),
                             ) {
-                                NowPlayingTopBar(
-                                    subtitle = track.albumName.ifBlank { "Pemutar MOOD" },
+                                NowPlayingHeaderBar(
+                                    subtitle = topBarSubtitle,
+                                    accentColor = paletteColors.accent,
+                                    hasActiveToolBadge = hasActiveToolBadge,
                                     onBack = onBack,
                                     onShareTrack = openTrackShareStudio,
+                                    onOpenTools = { showToolsSheet = true },
                                     modifier = pullDownModifier,
                                 )
                                 Row(
@@ -296,31 +342,20 @@ fun NowPlayingScreen(
                                     verticalAlignment = Alignment.CenterVertically,
                                     horizontalArrangement = Arrangement.spacedBy(24.dp),
                                 ) {
-                                    Column(
-                                        horizontalAlignment = Alignment.CenterHorizontally,
-                                        verticalArrangement = Arrangement.Center,
-                                    ) {
-                                        NowPlayingArtworkPager(
-                                            queue = uiState.queue,
-                                            currentIndex = uiState.currentIndex,
-                                            fallbackTrack = track,
-                                            repeatMode = uiState.repeatMode,
-                                            positionMs = uiState.displayPositionMs,
-                                            durationMs = uiState.durationMs,
-                                            accentColor = paletteColors.accent,
-                                            onSwipeNext = viewModel::skipNext,
-                                            onSwipePrevious = viewModel::skipPrevious,
-                                            onJumpToQueueIndex = viewModel::onJumpToQueueIndex,
-                                            onSeekByDelta = viewModel::seekByDelta,
-                                            modifier = Modifier.size(artworkSize),
-                                        )
-                                        ActiveLyricTeaserLine(
-                                            lineText = activeTeaserLine,
-                                            accentColor = paletteColors.accent,
-                                            onClick = { showFullScreenLyrics = true },
-                                            modifier = Modifier.padding(top = 8.dp),
-                                        )
-                                    }
+                                    NowPlayingArtworkPager(
+                                        queue = uiState.queue,
+                                        currentIndex = uiState.currentIndex,
+                                        fallbackTrack = track,
+                                        repeatMode = uiState.repeatMode,
+                                        positionMs = uiState.displayPositionMs,
+                                        durationMs = uiState.durationMs,
+                                        accentColor = paletteColors.accent,
+                                        onSwipeNext = viewModel::skipNext,
+                                        onSwipePrevious = viewModel::skipPrevious,
+                                        onJumpToQueueIndex = viewModel::onJumpToQueueIndex,
+                                        onSeekByDelta = viewModel::seekByDelta,
+                                        modifier = Modifier.size(artworkSize),
+                                    )
                                     Column(
                                         modifier = Modifier
                                             .weight(1f)
@@ -332,7 +367,6 @@ fun NowPlayingScreen(
                                         NowPlayingControlsSection(
                                             uiState = uiState,
                                             accentColor = paletteColors.accent,
-                                            showLyrics = showFullScreenLyrics,
                                             onToggleLike = viewModel::onToggleLike,
                                             onScrubChange = viewModel::onScrubChange,
                                             onScrubCommit = viewModel::onScrubCommit,
@@ -341,12 +375,6 @@ fun NowPlayingScreen(
                                             onTogglePlayPause = viewModel::togglePlayPause,
                                             onSkipNext = viewModel::skipNext,
                                             onCycleRepeat = viewModel::cycleRepeatMode,
-                                            onToggleLyricsClick = { showFullScreenLyrics = true },
-                                            onDownloadClick = viewModel::onDownloadClick,
-                                            onAddToPlaylistClick = { showAddToPlaylistSheet = true },
-                                            onOpenQueueClick = { showQueueSheet = true },
-                                            onOpenSleepTimerClick = { showSleepTimerSheet = true },
-                                            onOpenAudioEffectsClick = { showAudioEffectsSheet = true },
                                             onStartRadioClick = viewModel::startRadioFromCurrentTrack,
                                             onArtistClick = openArtist,
                                         )
@@ -455,7 +483,7 @@ fun NowPlayingScreen(
                                 val availableWidth = (maxWidth - 48.dp).coerceAtLeast(180.dp)
                                 minOf(
                                     availableWidth,
-                                    (maxHeight - 432.dp).coerceAtLeast(212.dp),
+                                    (maxHeight - 396.dp).coerceAtLeast(220.dp),
                                     344.dp,
                                 )
                             }
@@ -468,10 +496,13 @@ fun NowPlayingScreen(
                                     .padding(horizontal = 24.dp),
                                 horizontalAlignment = Alignment.CenterHorizontally,
                             ) {
-                                NowPlayingTopBar(
-                                    subtitle = track.albumName.ifBlank { "Pemutar MOOD" },
+                                NowPlayingHeaderBar(
+                                    subtitle = topBarSubtitle,
+                                    accentColor = paletteColors.accent,
+                                    hasActiveToolBadge = hasActiveToolBadge,
                                     onBack = onBack,
                                     onShareTrack = openTrackShareStudio,
+                                    onOpenTools = { showToolsSheet = true },
                                     modifier = pullDownModifier,
                                 )
 
@@ -492,19 +523,11 @@ fun NowPlayingScreen(
                                     modifier = Modifier.size(artworkSize),
                                 )
 
-                                ActiveLyricTeaserLine(
-                                    lineText = activeTeaserLine,
-                                    accentColor = paletteColors.accent,
-                                    onClick = { showFullScreenLyrics = true },
-                                    modifier = Modifier.padding(top = 12.dp),
-                                )
-
-                                Spacer(modifier = Modifier.height(if (isCompactHeight) 12.dp else 18.dp))
+                                Spacer(modifier = Modifier.height(if (isCompactHeight) 14.dp else 22.dp))
 
                                 NowPlayingControlsSection(
                                     uiState = uiState,
                                     accentColor = paletteColors.accent,
-                                    showLyrics = showFullScreenLyrics,
                                     onToggleLike = viewModel::onToggleLike,
                                     onScrubChange = viewModel::onScrubChange,
                                     onScrubCommit = viewModel::onScrubCommit,
@@ -513,17 +536,11 @@ fun NowPlayingScreen(
                                     onTogglePlayPause = viewModel::togglePlayPause,
                                     onSkipNext = viewModel::skipNext,
                                     onCycleRepeat = viewModel::cycleRepeatMode,
-                                    onToggleLyricsClick = { showFullScreenLyrics = true },
-                                    onDownloadClick = viewModel::onDownloadClick,
-                                    onAddToPlaylistClick = { showAddToPlaylistSheet = true },
-                                    onOpenQueueClick = { showQueueSheet = true },
-                                    onOpenSleepTimerClick = { showSleepTimerSheet = true },
-                                    onOpenAudioEffectsClick = { showAudioEffectsSheet = true },
                                     onStartRadioClick = viewModel::startRadioFromCurrentTrack,
                                     onArtistClick = openArtist,
                                 )
 
-                                Spacer(modifier = Modifier.height(20.dp))
+                                Spacer(modifier = Modifier.height(24.dp))
 
                                 NowPlayingLyricsPreviewCard(
                                     lyricsState = uiState.lyricsState,
@@ -586,6 +603,54 @@ fun NowPlayingScreen(
                 )
             }
         }
+    }
+
+    if (showToolsSheet && track != null) {
+        NowPlayingToolsSheet(
+            track = track,
+            downloadState = uiState.downloadState,
+            queueCount = uiState.queue.size,
+            audioEffectsActive = audioEffectsActive,
+            audioEffectsBadge = effectsBadge,
+            sleepTimerActive = sleepTimerActive,
+            sleepTimerBadge = sleepBadge,
+            accentColor = paletteColors.accent,
+            onOpenFullScreenLyrics = { showFullScreenLyrics = true },
+            onOpenAudioEffects = { showAudioEffectsSheet = true },
+            onOpenSleepTimer = { showSleepTimerSheet = true },
+            onDownloadClick = {
+                val isRemovable = uiState.downloadState is DownloadState.Completed ||
+                    uiState.downloadState is DownloadState.Queued ||
+                    uiState.downloadState is DownloadState.Downloading
+                if (isRemovable) {
+                    showConfirmRemoveDownload = true
+                } else {
+                    viewModel.onDownloadClick()
+                }
+            },
+            onOpenAddToPlaylist = { showAddToPlaylistSheet = true },
+            onOpenQueue = { showQueueSheet = true },
+            onDismiss = { showToolsSheet = false },
+        )
+    }
+
+    if (showConfirmRemoveDownload && track != null) {
+        val isCompleted = uiState.downloadState is DownloadState.Completed
+        MoodConfirmDialog(
+            title = if (isCompleted) "Hapus Unduhan Offline?" else "Batalkan Unduhan?",
+            message = if (isCompleted) {
+                "File audio offline \"${track.title}\" akan dihapus dari penyimpanan perangkat."
+            } else {
+                "Unduhan lagu \"${track.title}\" yang sedang berjalan akan dibatalkan."
+            },
+            confirmLabel = if (isCompleted) "Hapus" else "Batalkan",
+            isDestructive = true,
+            onConfirm = {
+                showConfirmRemoveDownload = false
+                viewModel.onDownloadClick()
+            },
+            onDismiss = { showConfirmRemoveDownload = false },
+        )
     }
 
     if (showQueueSheet) {
@@ -689,53 +754,406 @@ fun NowPlayingScreen(
     }
 }
 
+private fun cleanAlbumSubtitle(track: Track): String {
+    val album = track.albumName.trim()
+    if (album.isBlank()) return ""
+    if (album.equals("YouTube Music", ignoreCase = true) ||
+        album.equals("Single", ignoreCase = true) ||
+        album.equals("Pemutar MOOD", ignoreCase = true) ||
+        album.equals(track.title.trim(), ignoreCase = true)
+    ) {
+        return ""
+    }
+    return album
+}
+
 @Composable
-private fun ActiveLyricTeaserLine(
-    lineText: String?,
+private fun NowPlayingHeaderBar(
+    subtitle: String,
     accentColor: Color,
-    onClick: () -> Unit,
+    hasActiveToolBadge: Boolean,
+    onBack: () -> Unit,
+    onShareTrack: (() -> Unit)? = null,
+    onOpenTools: (() -> Unit)? = null,
     modifier: Modifier = Modifier,
 ) {
-    AnimatedVisibility(
-        visible = !lineText.isNullOrBlank(),
-        enter = fadeIn(tween(220)),
-        exit = fadeOut(tween(160)),
-        modifier = modifier,
+    val hasTwoTrailingActions = onShareTrack != null && onOpenTools != null
+    Row(
+        modifier = modifier
+            .fillMaxWidth()
+            .padding(vertical = 6.dp),
+        verticalAlignment = Alignment.CenterVertically,
     ) {
-        val shape = RoundedCornerShape(50)
-        Surface(
-            modifier = Modifier
-                .clip(shape)
-                .clickable(onClick = onClick),
-            shape = shape,
-            color = Color.White.copy(alpha = 0.08f),
-            border = BorderStroke(1.dp, accentColor.copy(alpha = 0.24f)),
-        ) {
-            Row(
-                modifier = Modifier.padding(horizontal = 14.dp, vertical = 6.dp),
-                verticalAlignment = Alignment.CenterVertically,
-                horizontalArrangement = Arrangement.spacedBy(6.dp),
+        Row(verticalAlignment = Alignment.CenterVertically) {
+            IconButton(
+                onClick = onBack,
+                modifier = Modifier.size(48.dp),
             ) {
                 Icon(
-                    imageVector = Icons.Rounded.Lyrics,
-                    contentDescription = null,
-                    tint = accentColor,
-                    modifier = Modifier.size(14.dp),
+                    imageVector = Icons.Rounded.KeyboardArrowDown,
+                    contentDescription = "Tutup layar pemutar",
+                    tint = MoodColors.TextPrimary,
+                    modifier = Modifier.size(30.dp),
                 )
-                AnimatedContent(
-                    targetState = lineText.orEmpty(),
-                    transitionSpec = { fadeIn(tween(180)) togetherWith fadeOut(tween(120)) },
-                    label = "ActiveLyricTeaserText",
-                ) { text ->
-                    Text(
-                        text = text,
-                        style = MaterialTheme.typography.bodySmall,
-                        fontWeight = FontWeight.SemiBold,
-                        color = Color.White.copy(alpha = 0.92f),
-                        maxLines = 1,
-                        overflow = TextOverflow.Ellipsis,
+            }
+            if (hasTwoTrailingActions) {
+                Spacer(modifier = Modifier.width(40.dp))
+            }
+        }
+
+        Column(
+            modifier = Modifier
+                .weight(1f)
+                .padding(horizontal = 4.dp),
+            horizontalAlignment = Alignment.CenterHorizontally,
+        ) {
+            Text(
+                text = "SEDANG DIPUTAR",
+                style = MaterialTheme.typography.labelSmall,
+                color = MoodColors.TextSecondary,
+                maxLines = 1,
+                overflow = TextOverflow.Ellipsis,
+                textAlign = TextAlign.Center,
+            )
+            if (subtitle.isNotBlank()) {
+                Text(
+                    text = subtitle,
+                    style = MaterialTheme.typography.labelLarge,
+                    color = MoodColors.TextPrimary,
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis,
+                    textAlign = TextAlign.Center,
+                )
+            }
+        }
+
+        if (hasTwoTrailingActions) {
+            Row(verticalAlignment = Alignment.CenterVertically) {
+                IconButton(
+                    onClick = onShareTrack,
+                    modifier = Modifier.size(44.dp),
+                ) {
+                    Icon(
+                        imageVector = Icons.Rounded.Share,
+                        contentDescription = "Bagikan lagu",
+                        tint = MoodColors.TextPrimary,
                     )
                 }
+                Box(
+                    modifier = Modifier.size(44.dp),
+                    contentAlignment = Alignment.Center,
+                ) {
+                    IconButton(
+                        onClick = onOpenTools,
+                        modifier = Modifier.size(44.dp),
+                    ) {
+                        Icon(
+                            imageVector = Icons.Rounded.MoreVert,
+                            contentDescription = "Alat pemutar & menu lainnya",
+                            tint = MoodColors.TextPrimary,
+                        )
+                    }
+                    if (hasActiveToolBadge) {
+                        Box(
+                            modifier = Modifier
+                                .align(Alignment.TopEnd)
+                                .padding(top = 7.dp, end = 7.dp)
+                                .size(9.dp)
+                                .clip(CircleShape)
+                                .background(accentColor)
+                                .border(1.5.dp, MoodColors.Background, CircleShape),
+                        )
+                    }
+                }
+            }
+        } else {
+            Spacer(modifier = Modifier.width(48.dp))
+        }
+    }
+}
+
+@Composable
+private fun NowPlayingToolsSheet(
+    track: Track,
+    downloadState: DownloadState,
+    queueCount: Int,
+    audioEffectsActive: Boolean,
+    audioEffectsBadge: String?,
+    sleepTimerActive: Boolean,
+    sleepTimerBadge: String?,
+    accentColor: Color,
+    onOpenFullScreenLyrics: () -> Unit,
+    onOpenAudioEffects: () -> Unit,
+    onOpenSleepTimer: () -> Unit,
+    onDownloadClick: () -> Unit,
+    onOpenAddToPlaylist: () -> Unit,
+    onOpenQueue: () -> Unit,
+    onDismiss: () -> Unit,
+) {
+    MoodModalBottomSheet(onDismiss = onDismiss) { hideThen ->
+        Column(
+            modifier = Modifier
+                .fillMaxWidth()
+                .padding(horizontal = 18.dp, vertical = 6.dp),
+            verticalArrangement = Arrangement.spacedBy(8.dp),
+        ) {
+            Column(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .padding(horizontal = 4.dp, vertical = 4.dp),
+            ) {
+                Text(
+                    text = "Alat Pemutar",
+                    style = MaterialTheme.typography.titleMedium,
+                    fontWeight = FontWeight.Bold,
+                    color = MoodColors.TextPrimary,
+                )
+                Text(
+                    text = "${track.title} · ${track.artistName}",
+                    style = MaterialTheme.typography.bodySmall,
+                    color = MoodColors.TextSecondary,
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis,
+                )
+            }
+
+            NowPlayingToolRow(
+                icon = Icons.Rounded.Lyrics,
+                title = "Lirik Layar Penuh",
+                subtitle = "Lihat lirik sinkron & bagikan potongan lirik",
+                accentColor = accentColor,
+                isActive = false,
+                badgeText = null,
+                onClick = { hideThen(onOpenFullScreenLyrics) },
+            )
+
+            NowPlayingToolRow(
+                icon = Icons.Rounded.Tune,
+                title = "Equalizer, Bass & Tempo",
+                subtitle = if (audioEffectsActive) {
+                    "Efek audio aktif · ketuk untuk ubah"
+                } else {
+                    "Atur 5-band EQ, Bass Boost, kecepatan & pitch"
+                },
+                accentColor = accentColor,
+                isActive = audioEffectsActive,
+                badgeText = audioEffectsBadge,
+                onClick = { hideThen(onOpenAudioEffects) },
+            )
+
+            NowPlayingToolRow(
+                icon = Icons.Rounded.Bedtime,
+                title = "Sleep Timer",
+                subtitle = if (sleepTimerActive) {
+                    "Pengatur waktu tidur sedang berjalan"
+                } else {
+                    "Hentikan pemutaran otomatis"
+                },
+                accentColor = accentColor,
+                isActive = sleepTimerActive,
+                badgeText = sleepTimerBadge,
+                onClick = { hideThen(onOpenSleepTimer) },
+            )
+
+            if (!track.isLocalDeviceTrack) {
+                val isDownloading = downloadState is DownloadState.Downloading ||
+                    downloadState is DownloadState.Queued
+                val isCompleted = downloadState is DownloadState.Completed
+                val downloadProgress = when (downloadState) {
+                    is DownloadState.Downloading -> downloadState.progress.coerceIn(0f, 1f)
+                    is DownloadState.Queued -> downloadState.progress.coerceIn(0f, 1f)
+                    else -> 0f
+                }
+                val downloadTitle = when {
+                    !track.isDownloadAllowed -> "Unduh Offline"
+                    isCompleted -> "Terunduh Offline"
+                    isDownloading -> "Mengunduh Offline..."
+                    else -> "Unduh Offline"
+                }
+                val downloadSubtitle = when {
+                    !track.isDownloadAllowed -> "Tidak tersedia untuk lagu ini"
+                    isCompleted -> "Tersimpan di perangkat · ketuk untuk hapus"
+                    isDownloading -> "Ketuk untuk membatalkan unduhan"
+                    else -> "Simpan lagu agar bisa diputar tanpa internet"
+                }
+                val downloadBadge = when {
+                    isCompleted -> "Tersimpan"
+                    isDownloading && downloadProgress > 0f -> "${(downloadProgress * 100f).roundToInt()}%"
+                    isDownloading -> "Antrean"
+                    else -> null
+                }
+                val downloadIcon = when {
+                    !track.isDownloadAllowed -> Icons.Rounded.Block
+                    isCompleted -> Icons.Rounded.CheckCircle
+                    else -> Icons.Rounded.Download
+                }
+
+                NowPlayingToolRow(
+                    icon = downloadIcon,
+                    title = downloadTitle,
+                    subtitle = downloadSubtitle,
+                    accentColor = accentColor,
+                    isActive = isCompleted || isDownloading,
+                    badgeText = downloadBadge,
+                    enabled = track.isDownloadAllowed,
+                    showProgressSpinner = isDownloading,
+                    progressFraction = downloadProgress,
+                    onClick = { hideThen(onDownloadClick) },
+                )
+            }
+
+            NowPlayingToolRow(
+                icon = Icons.AutoMirrored.Rounded.PlaylistAdd,
+                title = "Tambah ke Playlist",
+                subtitle = "Simpan ke playlist kustom Anda",
+                accentColor = accentColor,
+                isActive = false,
+                badgeText = null,
+                onClick = { hideThen(onOpenAddToPlaylist) },
+            )
+
+            NowPlayingToolRow(
+                icon = Icons.AutoMirrored.Rounded.QueueMusic,
+                title = "Antrean Pemutaran",
+                subtitle = "Lihat & atur urutan lagu berikutnya",
+                accentColor = accentColor,
+                isActive = false,
+                badgeText = if (queueCount > 0) "$queueCount lagu" else null,
+                mutedBadge = true,
+                onClick = { hideThen(onOpenQueue) },
+            )
+        }
+    }
+}
+
+@Composable
+private fun NowPlayingToolRow(
+    icon: ImageVector,
+    title: String,
+    subtitle: String,
+    accentColor: Color,
+    isActive: Boolean,
+    badgeText: String?,
+    enabled: Boolean = true,
+    mutedBadge: Boolean = false,
+    showProgressSpinner: Boolean = false,
+    progressFraction: Float = 0f,
+    onClick: () -> Unit,
+) {
+    val rowShape = RoundedCornerShape(14.dp)
+    val badgeContentColor = if (perceivedLuminance(accentColor) > 0.54f) {
+        Color(0xFF0A0D12)
+    } else {
+        Color.White
+    }
+    Surface(
+        modifier = Modifier
+            .fillMaxWidth()
+            .clip(rowShape)
+            .clickable(enabled = enabled, onClick = onClick),
+        shape = rowShape,
+        color = if (isActive) {
+            accentColor.copy(alpha = 0.12f)
+        } else {
+            Color.White.copy(alpha = 0.055f)
+        },
+        border = BorderStroke(
+            width = 1.dp,
+            color = if (isActive) {
+                accentColor.copy(alpha = 0.36f)
+            } else {
+                Color.White.copy(alpha = 0.09f)
+            },
+        ),
+    ) {
+        Row(
+            modifier = Modifier
+                .fillMaxWidth()
+                .padding(horizontal = 14.dp, vertical = 12.dp),
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.spacedBy(12.dp),
+        ) {
+            Box(
+                modifier = Modifier
+                    .size(40.dp)
+                    .clip(CircleShape)
+                    .background(
+                        if (isActive) {
+                            accentColor.copy(alpha = 0.22f)
+                        } else {
+                            Color.White.copy(alpha = 0.09f)
+                        },
+                    ),
+                contentAlignment = Alignment.Center,
+            ) {
+                if (showProgressSpinner) {
+                    if (progressFraction > 0f) {
+                        CircularProgressIndicator(
+                            progress = { progressFraction },
+                            modifier = Modifier.size(20.dp),
+                            strokeWidth = 2.4.dp,
+                            color = accentColor,
+                            trackColor = Color.White.copy(alpha = 0.18f),
+                        )
+                    } else {
+                        CircularProgressIndicator(
+                            modifier = Modifier.size(20.dp),
+                            strokeWidth = 2.4.dp,
+                            color = accentColor,
+                        )
+                    }
+                } else {
+                    Icon(
+                        imageVector = icon,
+                        contentDescription = null,
+                        tint = when {
+                            !enabled -> MoodColors.TextSecondary.copy(alpha = 0.45f)
+                            isActive -> accentColor
+                            else -> MoodColors.TextPrimary
+                        },
+                        modifier = Modifier.size(21.dp),
+                    )
+                }
+            }
+
+            Column(modifier = Modifier.weight(1f)) {
+                Text(
+                    text = title,
+                    style = MaterialTheme.typography.titleSmall,
+                    fontWeight = FontWeight.SemiBold,
+                    color = if (enabled) MoodColors.TextPrimary else MoodColors.TextSecondary.copy(alpha = 0.55f),
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis,
+                )
+                Text(
+                    text = subtitle,
+                    style = MaterialTheme.typography.bodySmall,
+                    color = if (enabled) MoodColors.TextSecondary else MoodColors.TextSecondary.copy(alpha = 0.45f),
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis,
+                )
+            }
+
+            if (!badgeText.isNullOrBlank()) {
+                Surface(
+                    shape = RoundedCornerShape(999.dp),
+                    color = if (mutedBadge) Color.White.copy(alpha = 0.12f) else accentColor,
+                ) {
+                    Text(
+                        text = badgeText,
+                        style = MaterialTheme.typography.labelSmall,
+                        fontWeight = FontWeight.Bold,
+                        color = if (mutedBadge) MoodColors.TextPrimary else badgeContentColor,
+                        modifier = Modifier.padding(horizontal = 9.dp, vertical = 4.dp),
+                    )
+                }
+            } else if (enabled) {
+                Icon(
+                    imageVector = Icons.AutoMirrored.Rounded.KeyboardArrowRight,
+                    contentDescription = null,
+                    tint = MoodColors.TextSecondary,
+                    modifier = Modifier.size(20.dp),
+                )
             }
         }
     }
@@ -753,6 +1171,9 @@ private fun NowPlayingAboutArtistCard(
     val cleanArtistName = remember(track.artistName) {
         val (_, cleaned) = LrcParser.cleanTrackQuery("", track.artistName)
         cleaned.ifBlank { track.artistName.trim() }
+    }
+    val cleanAlbumName = remember(track.id, track.albumName, track.title) {
+        cleanAlbumSubtitle(track)
     }
     val badgeLabel = when (track.channelTrustTier) {
         ChannelTrustTier.OFFICIAL_ART_TRACK,
@@ -837,7 +1258,7 @@ private fun NowPlayingAboutArtistCard(
                         overflow = TextOverflow.Ellipsis,
                     )
                     Text(
-                        text = track.albumName.takeIf { it.isNotBlank() }?.let { "Dari album $it" }
+                        text = cleanAlbumName.takeIf { it.isNotBlank() }?.let { "Dari album $it" }
                             ?: "Jelajahi lagu populer & diskografi",
                         style = MaterialTheme.typography.bodySmall,
                         color = MoodColors.TextSecondary,

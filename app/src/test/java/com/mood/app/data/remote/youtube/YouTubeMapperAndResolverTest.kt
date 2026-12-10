@@ -84,7 +84,7 @@ class YouTubeMapperAndResolverTest {
         assertEquals("https://www.youtube.com/watch?v=ZaI2IlHwmgQ", track.streamUrl)
         assertEquals("https://www.youtube.com/watch?v=ZaI2IlHwmgQ", track.downloadUrl)
         assertTrue(track.isDownloadAllowed)
-        assertEquals("https://lh3.googleusercontent.com/high-art", track.artworkUrl)
+        assertEquals("https://lh3.googleusercontent.com/high-art=w1080-h1080-l90-rj", track.artworkUrl)
     }
 
     @Test

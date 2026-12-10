@@ -43,6 +43,7 @@ import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
@@ -63,6 +64,7 @@ import coil3.request.ImageRequest
 import coil3.request.crossfade
 import com.mood.app.domain.model.DownloadState
 import com.mood.app.domain.model.Track
+import com.mood.app.ui.components.share.ArtworkUrlUpgrader
 import com.mood.app.ui.motion.AnimatedEqualizerIndicator
 import com.mood.app.ui.motion.pressScale
 import com.mood.app.ui.motion.rememberDeterministicArtworkPainter
@@ -500,7 +502,12 @@ fun TrackArtwork(
     val context = LocalContext.current
     val shape = RoundedCornerShape(cornerDp.dp)
     val fallbackPainter = rememberDeterministicArtworkPainter(fallbackTitle.orEmpty())
-    if (artworkUrl.isNullOrBlank()) {
+    val candidates = remember(artworkUrl) {
+        ArtworkUrlUpgrader.candidateUrlsForHighRes(artworkUrl = artworkUrl)
+    }
+    var candidateIndex by remember(artworkUrl) { mutableIntStateOf(0) }
+    val resolvedUrl = candidates.getOrNull(candidateIndex)
+    if (resolvedUrl.isNullOrBlank()) {
         Image(
             painter = fallbackPainter,
             contentDescription = contentDescription,
@@ -512,13 +519,20 @@ fun TrackArtwork(
     } else {
         AsyncImage(
             model = ImageRequest.Builder(context)
-                .data(artworkUrl)
+                .data(resolvedUrl)
+                .diskCacheKey(resolvedUrl)
+                .memoryCacheKey(resolvedUrl)
                 .crossfade(true)
                 .build(),
             contentDescription = contentDescription,
             placeholder = fallbackPainter,
             error = fallbackPainter,
             fallback = fallbackPainter,
+            onError = {
+                if (candidateIndex + 1 < candidates.size) {
+                    candidateIndex += 1
+                }
+            },
             contentScale = ContentScale.Crop,
             modifier = modifier
                 .size(sizeDp.dp)
