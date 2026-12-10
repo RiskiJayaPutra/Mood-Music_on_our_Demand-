@@ -46,7 +46,6 @@ import androidx.compose.ui.draw.drawBehind
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.graphicsLayer
-import androidx.compose.ui.graphics.toArgb
 import androidx.compose.ui.hapticfeedback.HapticFeedbackType
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.platform.LocalContext
@@ -55,20 +54,20 @@ import androidx.compose.ui.platform.LocalHapticFeedback
 import androidx.compose.ui.unit.IntOffset
 import androidx.compose.ui.unit.dp
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
+import com.mood.app.domain.lyrics.toSelectableLines
 import com.mood.app.domain.model.LyricsState
 import com.mood.app.domain.model.Track
 import com.mood.app.domain.model.TrackShareHelper
 import com.mood.app.ui.components.AddToPlaylistSheet
 import com.mood.app.ui.components.AudioEffectsBottomSheet
 import com.mood.app.ui.components.MoodEmptyState
-import com.mood.app.ui.components.ShareCardRenderer
-import com.mood.app.ui.components.ShareCardSharer
+import com.mood.app.ui.components.share.ShareStudioContent
+import com.mood.app.ui.components.share.ShareStudioSheet
+import com.mood.app.ui.components.share.ShareStudioTab
 import com.mood.app.ui.theme.MoodColors
 import java.util.Locale
 import kotlin.math.roundToInt
-import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.launch
-import kotlinx.coroutines.withContext
 
 /**
  * Full-screen Now Playing route with dynamic artwork-derived palette, queue-synced [NowPlayingArtworkPager],
@@ -100,7 +99,19 @@ fun NowPlayingScreen(
     var showSleepTimerSheet by remember { mutableStateOf(false) }
     var showAudioEffectsSheet by remember { mutableStateOf(false) }
     var showShareSheet by remember { mutableStateOf(false) }
-    var selectedLyricQuote by remember { mutableStateOf<String?>(null) }
+    var shareStudioInitialTab by remember { mutableStateOf(ShareStudioTab.TRACK) }
+    var selectedLyricLines by remember { mutableStateOf<List<String>>(emptyList()) }
+
+    val openTrackShareStudio: () -> Unit = {
+        selectedLyricLines = emptyList()
+        shareStudioInitialTab = ShareStudioTab.TRACK
+        showShareSheet = true
+    }
+    val openLyricShareStudio: (List<String>) -> Unit = { lines ->
+        selectedLyricLines = lines
+        shareStudioInitialTab = ShareStudioTab.LYRIC
+        showShareSheet = true
+    }
 
     val collapseOffsetY = remember { Animatable(0f) }
     var collapseHapticFired by remember { mutableStateOf(false) }
@@ -228,7 +239,7 @@ fun NowPlayingScreen(
                             NowPlayingTopBar(
                                 subtitle = track.albumName.ifBlank { "Pemutar MOOD" },
                                 onBack = onBack,
-                                onShareTrack = { showShareSheet = true },
+                                onShareTrack = openTrackShareStudio,
                                 modifier = pullDownModifier,
                             )
                             // Non-scrolling Row keeps lyrics LazyColumn free from nested vertical scroll conflicts.
@@ -251,10 +262,7 @@ fun NowPlayingScreen(
                                     onSwipePrevious = viewModel::skipPrevious,
                                     onJumpToQueueIndex = viewModel::onJumpToQueueIndex,
                                     onSeekByDelta = viewModel::seekByDelta,
-                                    onShareLyricQuote = { quote ->
-                                        selectedLyricQuote = quote
-                                        showShareSheet = true
-                                    },
+                                    onShareLyricLines = openLyricShareStudio,
                                     modifier = if (showLyrics) {
                                         Modifier
                                             .width(maxOf(artworkSize, 260.dp))
@@ -308,7 +316,7 @@ fun NowPlayingScreen(
                             NowPlayingTopBar(
                                 subtitle = track.albumName.ifBlank { "Pemutar MOOD" },
                                 onBack = onBack,
-                                onShareTrack = { showShareSheet = true },
+                                onShareTrack = openTrackShareStudio,
                                 modifier = pullDownModifier,
                             )
                             NowPlayingMediaSlot(
@@ -322,10 +330,7 @@ fun NowPlayingScreen(
                                 onSwipePrevious = viewModel::skipPrevious,
                                 onJumpToQueueIndex = viewModel::onJumpToQueueIndex,
                                 onSeekByDelta = viewModel::seekByDelta,
-                                onShareLyricQuote = { quote ->
-                                    selectedLyricQuote = quote
-                                    showShareSheet = true
-                                },
+                                onShareLyricLines = openLyricShareStudio,
                                 modifier = Modifier
                                     .weight(1f)
                                     .fillMaxWidth()
@@ -368,7 +373,7 @@ fun NowPlayingScreen(
                             NowPlayingTopBar(
                                 subtitle = track.albumName.ifBlank { "Pemutar MOOD" },
                                 onBack = onBack,
-                                onShareTrack = { showShareSheet = true },
+                                onShareTrack = openTrackShareStudio,
                                 modifier = pullDownModifier,
                             )
                             Spacer(modifier = Modifier.height(8.dp))
@@ -383,10 +388,7 @@ fun NowPlayingScreen(
                                 onSwipePrevious = viewModel::skipPrevious,
                                 onJumpToQueueIndex = viewModel::onJumpToQueueIndex,
                                 onSeekByDelta = viewModel::seekByDelta,
-                                onShareLyricQuote = { quote ->
-                                    selectedLyricQuote = quote
-                                    showShareSheet = true
-                                },
+                                onShareLyricLines = openLyricShareStudio,
                                 modifier = Modifier.size(180.dp),
                             )
                             Spacer(modifier = Modifier.height(14.dp))
@@ -425,7 +427,7 @@ fun NowPlayingScreen(
                             NowPlayingTopBar(
                                 subtitle = track.albumName.ifBlank { "Pemutar MOOD" },
                                 onBack = onBack,
-                                onShareTrack = { showShareSheet = true },
+                                onShareTrack = openTrackShareStudio,
                                 modifier = pullDownModifier,
                             )
                             Spacer(modifier = Modifier.weight(0.45f))
@@ -446,10 +448,7 @@ fun NowPlayingScreen(
                                     onSwipePrevious = viewModel::skipPrevious,
                                     onJumpToQueueIndex = viewModel::onJumpToQueueIndex,
                                     onSeekByDelta = viewModel::seekByDelta,
-                                    onShareLyricQuote = { quote ->
-                                        selectedLyricQuote = quote
-                                        showShareSheet = true
-                                    },
+                                    onShareLyricLines = openLyricShareStudio,
                                     modifier = if (showLyrics) {
                                         Modifier
                                             .widthIn(max = 440.dp)
@@ -556,63 +555,35 @@ fun NowPlayingScreen(
         )
     }
 
-    var isSharingCard by remember { mutableStateOf(false) }
-
     if (showShareSheet && track != null) {
-        val activeQuote = selectedLyricQuote ?: (uiState.lyricsState as? LyricsState.Available)?.let { available ->
-            available.lyrics.syncedLines.getOrNull(uiState.activeLyricIndex)?.text
-                ?.takeIf { it.isNotBlank() }
+        val availableLyrics = (uiState.lyricsState as? LyricsState.Available)?.lyrics
+        val selectableLyrics = remember(availableLyrics) {
+            availableLyrics?.toSelectableLines().orEmpty()
         }
-        ShareTrackBottomSheet(
-            trackTitle = track.title,
-            isLocalDeviceTrack = track.isLocalDeviceTrack,
-            activeLyricQuote = activeQuote,
+        val activeTs = availableLyrics?.syncedLines?.getOrNull(uiState.activeLyricIndex)?.timestampMs
+        val activeSelectableIndex = remember(selectableLyrics, activeTs) {
+            if (activeTs == null) {
+                0
+            } else {
+                selectableLyrics.indexOfFirst { it.timestampMs == activeTs }.coerceAtLeast(0)
+            }
+        }
+        ShareStudioSheet(
+            content = ShareStudioContent.TrackOrLyric(
+                track = track,
+                initialTab = shareStudioInitialTab,
+                selectableLyrics = selectableLyrics,
+                initialSelectedLines = selectedLyricLines,
+                activeSelectableIndex = activeSelectableIndex,
+                positionMs = uiState.displayPositionMs,
+                durationMs = uiState.durationMs,
+                onShareTextLink = { shareTrackLink(context, track) },
+            ),
             accentColor = paletteColors.accent,
-            onShareVisualCard = {
-                if (isSharingCard) return@ShareTrackBottomSheet
-                showShareSheet = false
-                selectedLyricQuote = null
-                coroutineScope.launch {
-                    isSharingCard = true
-                    try {
-                        val artwork = ShareCardSharer.loadArtworkBitmap(context, track.artworkUrl)
-                        val cardBitmap = withContext(Dispatchers.Default) {
-                            val logo = ShareCardSharer.loadBrandLogoBitmap(context)
-                            try {
-                                ShareCardRenderer.renderTrackCard(
-                                    track = track,
-                                    lyricQuote = activeQuote,
-                                    accentColorArgb = paletteColors.accent.toArgb(),
-                                    artworkBitmap = artwork,
-                                    brandLogoBitmap = logo,
-                                )
-                            } finally {
-                                if (logo != null && !logo.isRecycled) logo.recycle()
-                            }
-                        }
-                        ShareCardSharer.shareBitmapCard(
-                            context = context,
-                            bitmap = cardBitmap,
-                            filePrefix = "track_${track.id}",
-                            shareText = TrackShareHelper.formatShareText(track),
-                        ).onFailure {
-                            viewModel.reportMessage("Gagal membagikan kartu lagu")
-                        }
-                    } catch (_: Throwable) {
-                        viewModel.reportMessage("Gagal membuat kartu lagu")
-                    } finally {
-                        isSharingCard = false
-                    }
-                }
-            },
-            onShareTextLink = {
-                showShareSheet = false
-                selectedLyricQuote = null
-                shareTrackLink(context, track)
-            },
+            onShowMessage = viewModel::reportMessage,
             onDismiss = {
                 showShareSheet = false
-                selectedLyricQuote = null
+                selectedLyricLines = emptyList()
             },
         )
     }
@@ -630,7 +601,7 @@ private fun NowPlayingMediaSlot(
     onSwipePrevious: () -> Unit,
     onJumpToQueueIndex: (Int) -> Unit,
     onSeekByDelta: (Long) -> Unit,
-    onShareLyricQuote: (String) -> Unit,
+    onShareLyricLines: (List<String>) -> Unit,
     modifier: Modifier = Modifier,
 ) {
     AnimatedContent(
@@ -646,7 +617,7 @@ private fun NowPlayingMediaSlot(
                 accentColor = accentColor,
                 onSeekToLine = onSeekToLine,
                 onRetryLyrics = onRetryLyrics,
-                onShareLyricQuote = onShareLyricQuote,
+                onShareLyricLines = onShareLyricLines,
                 modifier = Modifier.fillMaxSize(),
             )
         } else {
