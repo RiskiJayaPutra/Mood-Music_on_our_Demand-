@@ -227,4 +227,24 @@ interface LibraryDao {
 
     @Query("DELETE FROM recent_searches WHERE userId = :userId")
     suspend fun clearRecentSearches(userId: String)
+
+    @Query("SELECT * FROM persisted_queue WHERE userId = :userId ORDER BY position ASC")
+    suspend fun getPersistedQueue(userId: String): List<PersistedQueueItemEntity>
+
+    @Upsert
+    suspend fun upsertPersistedQueueItems(items: List<PersistedQueueItemEntity>)
+
+    @Query("DELETE FROM persisted_queue WHERE userId = :userId")
+    suspend fun clearPersistedQueue(userId: String)
+
+    @Transaction
+    suspend fun replacePersistedQueue(userId: String, items: List<PersistedQueueItemEntity>) {
+        clearPersistedQueue(userId)
+        if (items.isNotEmpty()) {
+            val normalized = items.mapIndexed { index, item ->
+                item.copy(userId = userId, position = index)
+            }
+            upsertPersistedQueueItems(normalized)
+        }
+    }
 }

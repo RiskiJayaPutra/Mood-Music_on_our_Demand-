@@ -4,9 +4,12 @@ import androidx.compose.animation.core.Spring
 import androidx.compose.animation.core.animateFloatAsState
 import androidx.compose.animation.core.spring
 import androidx.compose.foundation.ExperimentalFoundationApi
+import androidx.compose.foundation.Image
+import androidx.compose.foundation.LocalIndication
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.combinedClickable
+import androidx.compose.foundation.interaction.MutableInteractionSource
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -39,7 +42,6 @@ import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
-import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
@@ -47,7 +49,6 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
-import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.graphics.vector.ImageVector
@@ -57,16 +58,17 @@ import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalHapticFeedback
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
-import coil3.compose.SubcomposeAsyncImage
+import coil3.compose.AsyncImage
 import coil3.request.ImageRequest
 import coil3.request.crossfade
 import com.mood.app.domain.model.DownloadState
 import com.mood.app.domain.model.Track
-import com.mood.app.feature.player.deterministicTitlePalette
+import com.mood.app.ui.motion.AnimatedEqualizerIndicator
+import com.mood.app.ui.motion.pressScale
+import com.mood.app.ui.motion.rememberDeterministicArtworkPainter
 import com.mood.app.ui.theme.LocalMoodSemanticColors
 import com.mood.app.ui.theme.MoodColors
 import java.util.Locale
-import kotlinx.coroutines.delay
 
 /**
  * Decluttered Spotify/YTM-style dark track row:
@@ -91,6 +93,8 @@ fun TrackRow(
     selectionMode: Boolean = false,
     isSelected: Boolean = false,
     onLongClick: (() -> Unit)? = null,
+    isCurrentTrack: Boolean = false,
+    isPlaying: Boolean = false,
     modifier: Modifier = Modifier,
 ) {
     var showActionSheet by remember { mutableStateOf(false) }
@@ -99,6 +103,7 @@ fun TrackRow(
     val semanticColors = LocalMoodSemanticColors.current
     val haptic = LocalHapticFeedback.current
     val rowShape = RoundedCornerShape(12.dp)
+    val rowInteractionSource = remember { MutableInteractionSource() }
 
     val likeScale by animateFloatAsState(
         targetValue = if (likePopTrigger) 1.28f else 1f,
@@ -106,27 +111,25 @@ fun TrackRow(
             dampingRatio = Spring.DampingRatioMediumBouncy,
             stiffness = Spring.StiffnessMedium,
         ),
+        finishedListener = { likePopTrigger = false },
         label = "TrackLikeScale",
     )
-    LaunchedEffect(likePopTrigger) {
-        if (likePopTrigger) {
-            delay(160)
-            likePopTrigger = false
-        }
-    }
 
     Row(
         modifier = modifier
             .fillMaxWidth()
+            .pressScale(interactionSource = rowInteractionSource, pressedScale = 0.985f)
             .clip(rowShape)
             .background(
-                if (selectionMode && isSelected) {
-                    MaterialTheme.colorScheme.primary.copy(alpha = 0.14f)
-                } else {
-                    Color.Transparent
+                when {
+                    selectionMode && isSelected -> MaterialTheme.colorScheme.primary.copy(alpha = 0.14f)
+                    isCurrentTrack -> MaterialTheme.colorScheme.primary.copy(alpha = 0.08f)
+                    else -> Color.Transparent
                 },
             )
             .combinedClickable(
+                interactionSource = rowInteractionSource,
+                indication = LocalIndication.current,
                 onClick = onClick,
                 onLongClick = if (selectionMode || onLongClick == null) {
                     null
@@ -148,11 +151,27 @@ fun TrackRow(
             Spacer(modifier = Modifier.width(6.dp))
         }
 
-        TrackArtwork(
-            artworkUrl = track.artworkUrl,
-            contentDescription = "Sampul ${track.title}",
-            fallbackTitle = track.title,
-        )
+        Box(contentAlignment = Alignment.Center) {
+            TrackArtwork(
+                artworkUrl = track.artworkUrl,
+                contentDescription = "Sampul ${track.title}",
+                fallbackTitle = track.title,
+            )
+            if (isCurrentTrack) {
+                Box(
+                    modifier = Modifier
+                        .size(56.dp)
+                        .clip(RoundedCornerShape(10.dp))
+                        .background(Color.Black.copy(alpha = 0.48f)),
+                    contentAlignment = Alignment.Center,
+                ) {
+                    AnimatedEqualizerIndicator(
+                        isPlaying = isPlaying,
+                        color = MaterialTheme.colorScheme.primary,
+                    )
+                }
+            }
+        }
 
         Spacer(modifier = Modifier.width(12.dp))
 
@@ -163,7 +182,7 @@ fun TrackRow(
             Text(
                 text = track.title,
                 style = MaterialTheme.typography.titleMedium,
-                color = MaterialTheme.colorScheme.onBackground,
+                color = if (isCurrentTrack) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.onBackground,
                 maxLines = 1,
                 overflow = TextOverflow.Ellipsis,
             )
@@ -480,62 +499,30 @@ fun TrackArtwork(
 ) {
     val context = LocalContext.current
     val shape = RoundedCornerShape(cornerDp.dp)
+    val fallbackPainter = rememberDeterministicArtworkPainter(fallbackTitle.orEmpty())
     if (artworkUrl.isNullOrBlank()) {
-        ArtworkPlaceholder(
-            seedTitle = fallbackTitle.orEmpty(),
-            modifier = modifier
-                .size(sizeDp.dp)
-                .clip(shape),
-        )
-    } else {
-        SubcomposeAsyncImage(
-            model = ImageRequest.Builder(context)
-                .data(artworkUrl)
-                .crossfade(true)
-                .build(),
+        Image(
+            painter = fallbackPainter,
             contentDescription = contentDescription,
             contentScale = ContentScale.Crop,
             modifier = modifier
                 .size(sizeDp.dp)
                 .clip(shape),
-            loading = {
-                ArtworkPlaceholder(
-                    seedTitle = fallbackTitle.orEmpty(),
-                    modifier = Modifier.matchParentSize(),
-                )
-            },
-            error = {
-                ArtworkPlaceholder(
-                    seedTitle = fallbackTitle.orEmpty(),
-                    modifier = Modifier.matchParentSize(),
-                )
-            },
         )
-    }
-}
-
-@Composable
-private fun ArtworkPlaceholder(
-    seedTitle: String,
-    modifier: Modifier = Modifier,
-) {
-    val palette = remember(seedTitle) { deterministicTitlePalette(seedTitle) }
-    val gradient = remember(palette) {
-        Brush.linearGradient(
-            colors = listOf(
-                palette.accent.copy(alpha = 0.55f),
-                palette.backgroundTint,
-            ),
-        )
-    }
-    Box(
-        modifier = modifier.background(gradient),
-        contentAlignment = Alignment.Center,
-    ) {
-        Icon(
-            imageVector = Icons.Rounded.MusicNote,
-            contentDescription = null,
-            tint = Color.White.copy(alpha = 0.85f),
+    } else {
+        AsyncImage(
+            model = ImageRequest.Builder(context)
+                .data(artworkUrl)
+                .crossfade(true)
+                .build(),
+            contentDescription = contentDescription,
+            placeholder = fallbackPainter,
+            error = fallbackPainter,
+            fallback = fallbackPainter,
+            contentScale = ContentScale.Crop,
+            modifier = modifier
+                .size(sizeDp.dp)
+                .clip(shape),
         )
     }
 }

@@ -6,6 +6,7 @@ import android.provider.Settings
 import androidx.activity.compose.BackHandler
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
+import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -22,21 +23,26 @@ import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.LazyRow
 import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.lazy.itemsIndexed
+import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.rounded.Logout
 import androidx.compose.material.icons.automirrored.rounded.PlaylistAdd
 import androidx.compose.material.icons.automirrored.rounded.QueueMusic
 import androidx.compose.material.icons.rounded.Add
+import androidx.compose.material.icons.rounded.AutoAwesome
 import androidx.compose.material.icons.rounded.BarChart
 import androidx.compose.material.icons.rounded.DeleteOutline
 import androidx.compose.material.icons.rounded.Download
 import androidx.compose.material.icons.rounded.DownloadDone
 import androidx.compose.material.icons.rounded.FavoriteBorder
+import androidx.compose.material.icons.rounded.FolderOff
 import androidx.compose.material.icons.rounded.FolderOpen
+import androidx.compose.material.icons.rounded.PlayArrow
 import androidx.compose.material.icons.rounded.Refresh
 import androidx.compose.material.icons.rounded.Settings
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Button
+import androidx.compose.material3.Checkbox
 import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.FilterChip
@@ -46,6 +52,7 @@ import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.OutlinedTextField
+import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.material3.pulltorefresh.PullToRefreshBox
@@ -57,23 +64,28 @@ import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.clip
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.hilt.navigation.compose.hiltViewModel
 import androidx.lifecycle.compose.LifecycleResumeEffect
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import com.mood.app.data.local.media.LocalAudioPermissionHelper
+import com.mood.app.data.local.media.MediaStoreTrackMapper
 import com.mood.app.domain.model.DownloadState
 import com.mood.app.domain.model.Playlist
 import com.mood.app.domain.model.PlaylistSource
 import com.mood.app.domain.model.Track
+import com.mood.app.domain.recommendation.SmartAutoPlaylist
 import com.mood.app.ui.components.AddToPlaylistSheet
 import com.mood.app.ui.components.BulkActionBar
 import com.mood.app.ui.components.BulkActionSpec
 import com.mood.app.ui.components.ContextualSelectionTopBar
 import com.mood.app.ui.components.MoodConfirmDialog
 import com.mood.app.ui.components.MoodEmptyState
+import com.mood.app.ui.components.TrackArtwork
 import com.mood.app.ui.components.TrackRow
 import com.mood.app.ui.components.UserPlaylistRow
 import com.mood.app.ui.components.rememberSelectionModeState
@@ -98,6 +110,7 @@ fun LibraryScreen(
     var showConfirmDownloadAllLiked by remember { mutableStateOf(false) }
     var showConfirmBulkDelete by remember { mutableStateOf(false) }
     var showConfirmClearAllDownloads by remember { mutableStateOf(false) }
+    var showFolderExcludeDialog by remember { mutableStateOf(false) }
     var playlistToDelete by remember { mutableStateOf<Playlist?>(null) }
     var playlistTargetTracks by remember { mutableStateOf<List<Track>>(emptyList()) }
     val selection = rememberSelectionModeState()
@@ -347,7 +360,7 @@ fun LibraryScreen(
                     }
                 }
 
-                if (uiState.playlists.isEmpty()) {
+                if (uiState.playlists.isEmpty() && uiState.smartAutoPlaylists.isEmpty()) {
                     MoodEmptyState(
                         title = "Belum ada playlist",
                         subtitle = "Buat playlist kustom untuk mengumpulkan lagu favoritmu.",
@@ -360,24 +373,81 @@ fun LibraryScreen(
                         modifier = Modifier.fillMaxSize(),
                         contentPadding = PaddingValues(bottom = listBottomPadding),
                     ) {
-                        items(
-                            items = uiState.playlists,
-                            key = { playlist -> playlist.id },
-                        ) { playlist ->
-                            UserPlaylistRow(
-                                playlist = playlist,
-                                selectionMode = selection.isActive,
-                                isSelected = selection.isSelected(playlist.id),
-                                onClick = {
-                                    if (selection.isActive) {
-                                        selection.toggle(playlist.id)
-                                    } else {
-                                        onPlaylistClick(playlist.id, PlaylistSource.USER_LIBRARY)
+                        if (uiState.smartAutoPlaylists.isNotEmpty() && !selection.isActive) {
+                            item(key = "smart-auto-playlists-header") {
+                                Row(
+                                    modifier = Modifier
+                                        .fillMaxWidth()
+                                        .padding(horizontal = 16.dp, vertical = 6.dp),
+                                    verticalAlignment = Alignment.CenterVertically,
+                                    horizontalArrangement = Arrangement.spacedBy(6.dp),
+                                ) {
+                                    Icon(
+                                        imageVector = Icons.Rounded.AutoAwesome,
+                                        contentDescription = null,
+                                        tint = MaterialTheme.colorScheme.primary,
+                                        modifier = Modifier.size(18.dp),
+                                    )
+                                    Text(
+                                        text = "Mix Pintar MOOD",
+                                        style = MaterialTheme.typography.titleMedium,
+                                        fontWeight = FontWeight.Bold,
+                                        color = MaterialTheme.colorScheme.onBackground,
+                                    )
+                                }
+                            }
+                            item(key = "smart-auto-playlists-row") {
+                                LazyRow(
+                                    contentPadding = PaddingValues(horizontal = 16.dp),
+                                    horizontalArrangement = Arrangement.spacedBy(12.dp),
+                                    modifier = Modifier.padding(bottom = 14.dp),
+                                ) {
+                                    items(
+                                        items = uiState.smartAutoPlaylists,
+                                        key = { mix -> mix.id },
+                                    ) { mix ->
+                                        SmartAutoPlaylistCard(
+                                            mix = mix,
+                                            onPlayClick = {
+                                                viewModel.playTrackList(mix.tracks, startIndex = 0)
+                                                onShowMessage("Memutar ${mix.title}")
+                                            },
+                                        )
                                     }
-                                },
-                                onLongClick = { selection.start(playlist.id) },
-                                onDeleteClick = { playlistToDelete = playlist },
-                            )
+                                }
+                            }
+                        }
+
+                        if (uiState.playlists.isEmpty()) {
+                            item(key = "user-playlists-empty-hint") {
+                                MoodEmptyState(
+                                    title = "Belum ada playlist kustom",
+                                    subtitle = "Buat playlist kustom untuk mengumpulkan lagu favoritmu.",
+                                    icon = Icons.AutoMirrored.Rounded.QueueMusic,
+                                    actionLabel = "Buat Playlist",
+                                    onAction = { showCreatePlaylistDialog = true },
+                                )
+                            }
+                        } else {
+                            items(
+                                items = uiState.playlists,
+                                key = { playlist -> playlist.id },
+                            ) { playlist ->
+                                UserPlaylistRow(
+                                    playlist = playlist,
+                                    selectionMode = selection.isActive,
+                                    isSelected = selection.isSelected(playlist.id),
+                                    onClick = {
+                                        if (selection.isActive) {
+                                            selection.toggle(playlist.id)
+                                        } else {
+                                            onPlaylistClick(playlist.id, PlaylistSource.USER_LIBRARY)
+                                        }
+                                    },
+                                    onLongClick = { selection.start(playlist.id) },
+                                    onDeleteClick = { playlistToDelete = playlist },
+                                )
+                            }
                         }
                     }
                 }
@@ -499,7 +569,7 @@ fun LibraryScreen(
                             )
                         }
                     }
-                    uiState.localTracks.isEmpty() -> {
+                    uiState.localTracks.isEmpty() && uiState.excludedLocalFolders.isEmpty() -> {
                         MoodEmptyState(
                             title = "Belum ada lagu lokal",
                             subtitle = "Tidak ditemukan file audio musik (>5 detik) di penyimpanan perangkat.",
@@ -509,6 +579,21 @@ fun LibraryScreen(
                         )
                     }
                     else -> {
+                        val visibleTracks = uiState.visibleLocalTracks
+                        val visibleFolders = remember(uiState.localTracks) {
+                            uiState.localTracks
+                                .mapNotNull { it.localFolderName?.trim()?.takeIf { n -> n.isNotEmpty() } }
+                                .distinctBy { it.lowercase() }
+                                .sortedBy { it.lowercase() }
+                        }
+                        val quickNoiseFolders = remember(uiState.discoveredLocalFolders, uiState.excludedLocalFolders) {
+                            uiState.discoveredLocalFolders.filter { folder ->
+                                MediaStoreTrackMapper.COMMON_NOISE_FOLDER_NAMES.any { noise ->
+                                    folder.equals(noise, ignoreCase = true)
+                                } && uiState.excludedLocalFolders.none { it.equals(folder, ignoreCase = true) }
+                            }
+                        }
+
                         Row(
                             modifier = Modifier
                                 .fillMaxWidth()
@@ -517,55 +602,177 @@ fun LibraryScreen(
                             horizontalArrangement = Arrangement.SpaceBetween,
                         ) {
                             Text(
-                                text = "${uiState.localTracks.size} lagu di perangkat",
+                                text = "${visibleTracks.size} lagu di perangkat",
                                 style = MaterialTheme.typography.bodyMedium,
                                 color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                modifier = Modifier.weight(1f),
                             )
-                            OutlinedButton(
-                                onClick = { viewModel.refreshLocalAudio(silent = false) },
-                                enabled = !uiState.isScanningLocalAudio,
-                            ) {
-                                if (uiState.isScanningLocalAudio) {
-                                    CircularProgressIndicator(
-                                        modifier = Modifier.size(16.dp),
-                                        strokeWidth = 2.dp,
-                                    )
-                                } else {
-                                    Icon(
-                                        imageVector = Icons.Rounded.Refresh,
-                                        contentDescription = null,
-                                        modifier = Modifier.size(18.dp),
-                                    )
+                            Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                                if (uiState.discoveredLocalFolders.isNotEmpty() || uiState.excludedLocalFolders.isNotEmpty()) {
+                                    OutlinedButton(
+                                        onClick = { showFolderExcludeDialog = true },
+                                        contentPadding = PaddingValues(horizontal = 10.dp, vertical = 6.dp),
+                                    ) {
+                                        Icon(
+                                            imageVector = Icons.Rounded.FolderOff,
+                                            contentDescription = null,
+                                            modifier = Modifier.size(16.dp),
+                                        )
+                                        Spacer(modifier = Modifier.width(4.dp))
+                                        val excludedCount = uiState.excludedLocalFolders.size
+                                        Text(if (excludedCount > 0) "Folder ($excludedCount)" else "Folder")
+                                    }
                                 }
-                                Spacer(modifier = Modifier.width(6.dp))
-                                Text("Pindai Ulang")
+                                OutlinedButton(
+                                    onClick = { viewModel.refreshLocalAudio(silent = false) },
+                                    enabled = !uiState.isScanningLocalAudio,
+                                    contentPadding = PaddingValues(horizontal = 10.dp, vertical = 6.dp),
+                                ) {
+                                    if (uiState.isScanningLocalAudio) {
+                                        CircularProgressIndicator(
+                                            modifier = Modifier.size(16.dp),
+                                            strokeWidth = 2.dp,
+                                        )
+                                    } else {
+                                        Icon(
+                                            imageVector = Icons.Rounded.Refresh,
+                                            contentDescription = null,
+                                            modifier = Modifier.size(16.dp),
+                                        )
+                                    }
+                                    Spacer(modifier = Modifier.width(4.dp))
+                                    Text("Pindai")
+                                }
                             }
                         }
 
-                        PullToRefreshBox(
-                            isRefreshing = uiState.isScanningLocalAudio && uiState.localTracks.isNotEmpty(),
-                            onRefresh = { viewModel.refreshLocalAudio(silent = false) },
-                            modifier = Modifier.fillMaxSize(),
-                        ) {
-                            LazyColumn(
-                                modifier = Modifier.fillMaxSize(),
-                                contentPadding = PaddingValues(bottom = listBottomPadding),
+                        if (quickNoiseFolders.isNotEmpty()) {
+                            LazyRow(
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .padding(bottom = 4.dp),
+                                contentPadding = PaddingValues(horizontal = 16.dp),
+                                horizontalArrangement = Arrangement.spacedBy(8.dp),
                             ) {
-                                itemsIndexed(
-                                    items = uiState.localTracks,
-                                    key = { _, track -> track.id },
-                                ) { index, track ->
-                                    TrackRow(
-                                        track = track,
-                                        isLiked = track.id in uiState.likedTrackIds,
-                                        downloadState = DownloadState.NotDownloaded,
-                                        onClick = { viewModel.playTrackList(uiState.localTracks, index) },
-                                        onToggleLike = { viewModel.toggleLike(track) },
-                                        onDownloadClick = {},
-                                        onPlayNextClick = { viewModel.playNext(track) },
-                                        onAddToQueueClick = { viewModel.addToQueue(track) },
-                                        onAddToPlaylistClick = { playlistTargetTracks = listOf(track) },
+                                items(
+                                    items = quickNoiseFolders,
+                                    key = { folder -> "noise_$folder" },
+                                ) { noiseFolder ->
+                                    FilterChip(
+                                        selected = false,
+                                        onClick = { viewModel.toggleExcludeLocalFolder(noiseFolder) },
+                                        leadingIcon = {
+                                            Icon(
+                                                imageVector = Icons.Rounded.FolderOff,
+                                                contentDescription = null,
+                                                modifier = Modifier.size(15.dp),
+                                            )
+                                        },
+                                        label = { Text("Sembunyikan $noiseFolder") },
                                     )
+                                }
+                            }
+                        }
+
+                        if (visibleFolders.size > 1) {
+                            LazyRow(
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .padding(bottom = 6.dp),
+                                contentPadding = PaddingValues(horizontal = 16.dp),
+                                horizontalArrangement = Arrangement.spacedBy(8.dp),
+                            ) {
+                                item(key = "local-folder-all") {
+                                    FilterChip(
+                                        selected = uiState.selectedLocalFolder == null,
+                                        onClick = { viewModel.selectLocalFolder(null) },
+                                        label = { Text("Semua Folder") },
+                                    )
+                                }
+                                items(
+                                    items = visibleFolders,
+                                    key = { folder -> "folder_$folder" },
+                                ) { folder ->
+                                    FilterChip(
+                                        selected = uiState.selectedLocalFolder.equals(folder, ignoreCase = true),
+                                        onClick = { viewModel.selectLocalFolder(folder) },
+                                        label = { Text(folder, maxLines = 1, overflow = TextOverflow.Ellipsis) },
+                                    )
+                                }
+                            }
+                        }
+
+                        if (visibleTracks.isEmpty()) {
+                            MoodEmptyState(
+                                title = "Semua folder disembunyikan",
+                                subtitle = "Tampilkan kembali folder audio yang dikecualikan untuk melihat musik lokal.",
+                                icon = Icons.Rounded.FolderOff,
+                                actionLabel = "Tampilkan Semua Folder",
+                                onAction = viewModel::clearExcludedLocalFolders,
+                            )
+                        } else {
+                            PullToRefreshBox(
+                                isRefreshing = uiState.isScanningLocalAudio && visibleTracks.isNotEmpty(),
+                                onRefresh = { viewModel.refreshLocalAudio(silent = false) },
+                                modifier = Modifier.fillMaxSize(),
+                            ) {
+                                LazyColumn(
+                                    modifier = Modifier.fillMaxSize(),
+                                    contentPadding = PaddingValues(bottom = listBottomPadding),
+                                ) {
+                                    itemsIndexed(
+                                        items = visibleTracks,
+                                        key = { _, track -> track.id },
+                                    ) { index, track ->
+                                        Column(modifier = Modifier.fillMaxWidth()) {
+                                            TrackRow(
+                                                track = track,
+                                                isLiked = track.id in uiState.likedTrackIds,
+                                                downloadState = DownloadState.NotDownloaded,
+                                                onClick = { viewModel.playTrackList(visibleTracks, index) },
+                                                onToggleLike = { viewModel.toggleLike(track) },
+                                                onDownloadClick = {},
+                                                onPlayNextClick = { viewModel.playNext(track) },
+                                                onAddToQueueClick = { viewModel.addToQueue(track) },
+                                                onAddToPlaylistClick = { playlistTargetTracks = listOf(track) },
+                                            )
+                                            val formatBadge = track.audioFormatLabel?.takeIf { it.isNotBlank() }
+                                            val folderBadge = track.localFolderName?.takeIf { it.isNotBlank() }
+                                            if (formatBadge != null || folderBadge != null) {
+                                                Row(
+                                                    modifier = Modifier
+                                                        .fillMaxWidth()
+                                                        .padding(start = 84.dp, end = 16.dp, bottom = 6.dp),
+                                                    verticalAlignment = Alignment.CenterVertically,
+                                                    horizontalArrangement = Arrangement.spacedBy(6.dp),
+                                                ) {
+                                                    if (formatBadge != null) {
+                                                        Surface(
+                                                            shape = RoundedCornerShape(6.dp),
+                                                            color = MaterialTheme.colorScheme.primary.copy(alpha = 0.16f),
+                                                        ) {
+                                                            Text(
+                                                                text = formatBadge,
+                                                                style = MaterialTheme.typography.labelSmall,
+                                                                fontWeight = FontWeight.Bold,
+                                                                color = MaterialTheme.colorScheme.primary,
+                                                                modifier = Modifier.padding(horizontal = 6.dp, vertical = 2.dp),
+                                                            )
+                                                        }
+                                                    }
+                                                    if (folderBadge != null) {
+                                                        Text(
+                                                            text = folderBadge,
+                                                            style = MaterialTheme.typography.labelSmall,
+                                                            color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                                            maxLines = 1,
+                                                            overflow = TextOverflow.Ellipsis,
+                                                        )
+                                                    }
+                                                }
+                                            }
+                                        }
+                                    }
                                 }
                             }
                         }
@@ -755,6 +962,19 @@ fun LibraryScreen(
         )
     }
 
+    if (showFolderExcludeDialog) {
+        LocalFolderExcludeDialog(
+            discoveredFolders = uiState.discoveredLocalFolders,
+            excludedFolders = uiState.excludedLocalFolders,
+            onToggleExclude = viewModel::toggleExcludeLocalFolder,
+            onClearAll = {
+                viewModel.clearExcludedLocalFolders()
+                showFolderExcludeDialog = false
+            },
+            onDismiss = { showFolderExcludeDialog = false },
+        )
+    }
+
     if (playlistTargetTracks.isNotEmpty()) {
         val targets = playlistTargetTracks
         AddToPlaylistSheet(
@@ -814,6 +1034,143 @@ private fun CreatePlaylistDialog(
         dismissButton = {
             TextButton(onClick = onDismiss) {
                 Text("Batal")
+            }
+        },
+    )
+}
+
+@Composable
+private fun SmartAutoPlaylistCard(
+    mix: SmartAutoPlaylist,
+    onPlayClick: () -> Unit,
+) {
+    Surface(
+        modifier = Modifier
+            .width(196.dp)
+            .clip(RoundedCornerShape(16.dp))
+            .clickable(onClick = onPlayClick),
+        shape = RoundedCornerShape(16.dp),
+        color = MaterialTheme.colorScheme.surface,
+    ) {
+        Row(
+            modifier = Modifier
+                .fillMaxWidth()
+                .padding(10.dp),
+            verticalAlignment = Alignment.CenterVertically,
+        ) {
+            Box(contentAlignment = Alignment.Center) {
+                TrackArtwork(
+                    artworkUrl = mix.artworkUrl,
+                    contentDescription = mix.title,
+                    fallbackTitle = mix.title,
+                    sizeDp = 52,
+                    cornerDp = 10,
+                )
+                Surface(
+                    shape = RoundedCornerShape(50),
+                    color = MaterialTheme.colorScheme.primary.copy(alpha = 0.90f),
+                    modifier = Modifier.size(24.dp),
+                ) {
+                    Box(contentAlignment = Alignment.Center) {
+                        Icon(
+                            imageVector = Icons.Rounded.PlayArrow,
+                            contentDescription = "Putar ${mix.title}",
+                            tint = MaterialTheme.colorScheme.onPrimary,
+                            modifier = Modifier.size(16.dp),
+                        )
+                    }
+                }
+            }
+            Spacer(modifier = Modifier.width(10.dp))
+            Column(modifier = Modifier.weight(1f)) {
+                Text(
+                    text = mix.title,
+                    style = MaterialTheme.typography.titleSmall,
+                    fontWeight = FontWeight.Bold,
+                    color = MaterialTheme.colorScheme.onSurface,
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis,
+                )
+                Spacer(modifier = Modifier.height(2.dp))
+                Text(
+                    text = mix.subtitle,
+                    style = MaterialTheme.typography.bodySmall,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    maxLines = 2,
+                    overflow = TextOverflow.Ellipsis,
+                )
+            }
+        }
+    }
+}
+
+@Composable
+private fun LocalFolderExcludeDialog(
+    discoveredFolders: List<String>,
+    excludedFolders: Set<String>,
+    onToggleExclude: (String) -> Unit,
+    onClearAll: () -> Unit,
+    onDismiss: () -> Unit,
+) {
+    val allFolders = remember(discoveredFolders, excludedFolders) {
+        (discoveredFolders + excludedFolders)
+            .distinctBy { it.lowercase() }
+            .sortedBy { it.lowercase() }
+    }
+    AlertDialog(
+        onDismissRequest = onDismiss,
+        title = { Text("Filter Folder Audio Lokal") },
+        text = {
+            if (allFolders.isEmpty()) {
+                Text("Belum ada folder audio yang terdeteksi.")
+            } else {
+                LazyColumn(
+                    verticalArrangement = Arrangement.spacedBy(2.dp),
+                    modifier = Modifier.fillMaxWidth(),
+                ) {
+                    items(
+                        items = allFolders,
+                        key = { it.lowercase() },
+                    ) { folder ->
+                        val isExcluded = excludedFolders.any { it.equals(folder, ignoreCase = true) }
+                        Row(
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .clickable { onToggleExclude(folder) }
+                                .padding(vertical = 4.dp),
+                            verticalAlignment = Alignment.CenterVertically,
+                        ) {
+                            Checkbox(
+                                checked = !isExcluded,
+                                onCheckedChange = { onToggleExclude(folder) },
+                            )
+                            Spacer(modifier = Modifier.width(6.dp))
+                            Text(
+                                text = folder,
+                                style = MaterialTheme.typography.bodyMedium,
+                                color = if (isExcluded) {
+                                    MaterialTheme.colorScheme.onSurfaceVariant
+                                } else {
+                                    MaterialTheme.colorScheme.onSurface
+                                },
+                                maxLines = 1,
+                                overflow = TextOverflow.Ellipsis,
+                            )
+                        }
+                    }
+                }
+            }
+        },
+        confirmButton = {
+            TextButton(onClick = onDismiss) {
+                Text("Selesai")
+            }
+        },
+        dismissButton = {
+            if (excludedFolders.isNotEmpty()) {
+                TextButton(onClick = onClearAll) {
+                    Text("Tampilkan Semua")
+                }
             }
         },
     )

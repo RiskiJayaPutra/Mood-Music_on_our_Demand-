@@ -8,6 +8,7 @@ import com.mood.app.domain.model.Playlist
 import com.mood.app.domain.model.PlaylistShareHelper
 import com.mood.app.domain.model.PlaylistSource
 import com.mood.app.domain.model.Track
+import com.mood.app.domain.policy.TrackVisibilityPolicy
 import com.mood.app.domain.repository.AuthRepository
 import com.mood.app.domain.repository.DownloadRepository
 import com.mood.app.domain.repository.LibraryRepository
@@ -168,9 +169,16 @@ class PlaylistDetailViewModel @Inject constructor(
         _uiState.update { it.copy(isLoading = true, errorMessage = null) }
         musicRepository.getCuratedPlaylistDetail(playlistId).fold(
             onSuccess = { playlist ->
+                val filteredTracks = TrackVisibilityPolicy.filterAndRankForDiscovery(
+                    tracks = playlist.tracks,
+                    likedTrackIds = _uiState.value.likedTrackIds,
+                )
                 _uiState.update {
                     it.copy(
-                        playlist = playlist,
+                        playlist = playlist.copy(
+                            tracks = filteredTracks,
+                            trackCount = filteredTracks.size,
+                        ),
                         isLoading = false,
                         errorMessage = null,
                     )

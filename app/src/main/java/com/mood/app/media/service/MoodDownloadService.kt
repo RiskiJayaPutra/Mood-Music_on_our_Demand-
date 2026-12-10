@@ -21,7 +21,8 @@ import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.cancel
-import kotlinx.coroutines.flow.first
+import kotlinx.coroutines.flow.distinctUntilChanged
+import kotlinx.coroutines.flow.map
 import kotlinx.coroutines.launch
 
 /**
@@ -50,14 +51,19 @@ class MoodDownloadService : DownloadService(
 
     override fun onCreate() {
         super.onCreate()
-        // Re-apply persisted Wi-Fi-only requirement on cold background restarts by WorkManagerScheduler.
+        // Keep DownloadManager requirements continuously aligned with persisted Wi-Fi-only setting
+        // (initial launch requirement is also applied synchronously in MediaModule.provideDownloadManager).
         serviceScope.launch {
-            val wifiOnly = runCatching {
-                userSettingsDataSource.settings.first().downloadOverWifiOnly
-            }.getOrDefault(false)
-            injectedDownloadManager.requirements = Requirements(
-                if (wifiOnly) Requirements.NETWORK_UNMETERED else Requirements.NETWORK,
-            )
+            runCatching {
+                userSettingsDataSource.settings
+                    .map { it.downloadOverWifiOnly }
+                    .distinctUntilChanged()
+                    .collect { wifiOnly ->
+                        injectedDownloadManager.requirements = Requirements(
+                            if (wifiOnly) Requirements.NETWORK_UNMETERED else Requirements.NETWORK,
+                        )
+                    }
+            }
         }
     }
 

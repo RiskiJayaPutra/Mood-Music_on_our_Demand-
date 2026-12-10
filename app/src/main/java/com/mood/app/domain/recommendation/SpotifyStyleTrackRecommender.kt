@@ -1,7 +1,10 @@
 package com.mood.app.domain.recommendation
 
+import com.mood.app.domain.model.ChannelTrustTier
 import com.mood.app.domain.model.Track
 import com.mood.app.domain.model.TrackAffinity
+import com.mood.app.domain.policy.CoreSongTitleDeduplicator
+import com.mood.app.domain.policy.TrackVisibilityPolicy
 import java.util.Locale
 import javax.inject.Inject
 import javax.inject.Singleton
@@ -25,6 +28,7 @@ data class RecommendationContext(
     val nowMs: Long = System.currentTimeMillis(),
     val diversityTemperature: Double = 0.0,
     val diversitySeed: Long? = null,
+    val strictNonOfficialLikedOnly: Boolean = true,
 ) {
     companion object {
         const val DEFAULT_RECOMMEND_LIMIT = 5
@@ -233,6 +237,27 @@ class SpotifyStyleTrackRecommender @Inject constructor() {
             context.excludedTracks.forEach { add(normalizeSongSignature(it)) }
             stateSnapshot.recentTracks.forEach { add(normalizeSongSignature(it)) }
         }
+        val excludedCoreTitles = buildSet {
+            allSeeds.forEach {
+                CoreSongTitleDeduplicator.extractCoreSongTitle(it).takeIf { t -> t.length >= 2 }?.let(::add)
+            }
+            context.queueTracks.forEach {
+                CoreSongTitleDeduplicator.extractCoreSongTitle(it).takeIf { t -> t.length >= 2 }?.let(::add)
+            }
+            context.excludedTracks.forEach {
+                CoreSongTitleDeduplicator.extractCoreSongTitle(it).takeIf { t -> t.length >= 2 }?.let(::add)
+            }
+            stateSnapshot.recentTracks.forEach {
+                CoreSongTitleDeduplicator.extractCoreSongTitle(it).takeIf { t -> t.length >= 2 }?.let(::add)
+            }
+            context.persistedAffinities.forEach { affinity ->
+                if (affinity.track.id in hardCooldownTrackIds) {
+                    CoreSongTitleDeduplicator.extractCoreSongTitle(affinity.track)
+                        .takeIf { t -> t.length >= 2 }
+                        ?.let(::add)
+                }
+            }
+        }
 
         val likedIds = context.likedTracks.map { it.id }.toSet()
         val historyTrackIds = context.historyTracks.take(HISTORY_LOOKBACK_LIMIT).map { it.id }.toSet()
@@ -263,24 +288,53 @@ class SpotifyStyleTrackRecommender @Inject constructor() {
         fun scorePool(enforceHardCooldown: Boolean): List<Pair<Track, Double>> {
             val scored = mutableListOf<Pair<Track, Double>>()
             val seenSignatures = HashSet<String>(excludedNormalizedTitles)
+            val seenCoreTitles = HashSet<String>(excludedCoreTitles)
             val totalCandidates = candidates.size.coerceAtLeast(1)
 
-            candidates.forEachIndexed { index, candidate ->
-                if (candidate.id in hardExcludedIds) return@forEachIndexed
-                if (enforceHardCooldown && candidate.id in hardCooldownTrackIds) return@forEachIndexed
+            // Prefer evaluating official tracks before non-official duplicates of the same core song
+            val indexedCandidates = candidates.withIndex().sortedWith(
+                compareByDescending<IndexedValue<Track>> { it.value.channelTrustTier.priorityRank }
+                    .thenBy { it.index },
+            )
+
+            indexedCandidates.forEach { (index, candidate) ->
+                if (candidate.id in hardExcludedIds) return@forEach
+                if (enforceHardCooldown && candidate.id in hardCooldownTrackIds) return@forEach
+
+                // Hard gate 1: Official-Channel First + Non-Official Liked-Only on all discovery/autoplay/radio
+                if (!TrackVisibilityPolicy.isVisibleOnDiscovery(
+                        track = candidate,
+                        likedTrackIds = likedIds,
+                        strictNonOfficialLikedOnly = context.strictNonOfficialLikedOnly,
+                    )
+                ) {
+                    return@forEach
+                }
+
+                // Hard gate 2: Anti-same-song across different channels (e.g. "Takut" -> never "Takut" again)
+                if (CoreSongTitleDeduplicator.matchesAnyCoreTitle(candidate, excludedCoreTitles)) {
+                    return@forEach
+                }
+                val coreTitle = CoreSongTitleDeduplicator.extractCoreSongTitle(candidate)
+                if (coreTitle.length >= 2 && !seenCoreTitles.add(coreTitle)) return@forEach
 
                 val sig = normalizeSongSignature(candidate)
-                if (sig.isNotEmpty() && !seenSignatures.add(sig)) return@forEachIndexed
+                if (sig.isNotEmpty() && !seenSignatures.add(sig)) return@forEach
 
                 val duration = candidate.durationSec
-                if (duration in 1 until MIN_TRACK_DURATION_SEC) return@forEachIndexed
-                if (!allowLongMixes && duration > MAX_STANDARD_SONG_SEC) return@forEachIndexed
+                if (duration in 1 until MIN_TRACK_DURATION_SEC) return@forEach
+                if (!allowLongMixes && duration > MAX_STANDARD_SONG_SEC) return@forEach
 
                 val artistKey = normalizeArtist(candidate.artistName)
                 val candContext = TrackContextExtractor.extract(candidate)
 
-                // 1. Crowdsourced co-occurrence / related order score (0.0 .. 2.2)
+                // 1. Crowdsourced co-occurrence / related order score (0.0 .. 2.2) + Official Channel Priority
                 val coOccurrenceScore = 2.2 * (1.0 - (index.toDouble() / totalCandidates.coerceAtLeast(12)))
+                val officialPriorityBonus = when (candidate.channelTrustTier) {
+                    ChannelTrustTier.OFFICIAL_ART_TRACK -> 1.25
+                    ChannelTrustTier.OFFICIAL_CHANNEL -> 0.75
+                    else -> 0.0
+                }
 
                 // 2. Context-First continuity: Mood/Vibe, Release Era, Language, Style (-4.7 .. +5.45)
                 val vibeScore = seedContexts.maxOf { seedCtx ->
@@ -389,6 +443,7 @@ class SpotifyStyleTrackRecommender @Inject constructor() {
                 }
 
                 val totalScore = coOccurrenceScore +
+                    officialPriorityBonus +
                     vibeScore +
                     eraScore +
                     languageScore +

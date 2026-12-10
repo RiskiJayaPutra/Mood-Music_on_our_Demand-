@@ -2,19 +2,25 @@ package com.mood.app.feature.library
 
 import androidx.lifecycle.ViewModel
 import androidx.lifecycle.viewModelScope
+import com.mood.app.data.local.media.MediaStoreTrackMapper
 import com.mood.app.domain.model.DownloadState
 import com.mood.app.domain.model.Playlist
 import com.mood.app.domain.model.Track
+import com.mood.app.domain.model.TrackAffinity
+import com.mood.app.domain.recommendation.SmartAutoPlaylist
+import com.mood.app.domain.recommendation.SmartAutoPlaylistGenerator
 import com.mood.app.domain.repository.AuthRepository
 import com.mood.app.domain.repository.DownloadRepository
 import com.mood.app.domain.repository.LibraryRepository
 import com.mood.app.domain.repository.LocalAudioRepository
 import com.mood.app.domain.repository.PlayerRepository
+import com.mood.app.domain.repository.SettingsRepository
 import com.mood.app.domain.usecase.DownloadTrackBatchUseCase
 import com.mood.app.domain.usecase.DownloadTrackUseCase
 import com.mood.app.domain.usecase.ToggleLikeTrackUseCase
 import com.mood.app.ui.components.toReadableMessage
 import dagger.hilt.android.lifecycle.HiltViewModel
+import java.util.Locale
 import javax.inject.Inject
 import kotlinx.coroutines.ExperimentalCoroutinesApi
 import kotlinx.coroutines.channels.Channel
@@ -26,6 +32,7 @@ import kotlinx.coroutines.flow.combine
 import kotlinx.coroutines.flow.flatMapLatest
 import kotlinx.coroutines.flow.flowOf
 import kotlinx.coroutines.flow.launchIn
+import kotlinx.coroutines.flow.map
 import kotlinx.coroutines.flow.onEach
 import kotlinx.coroutines.flow.receiveAsFlow
 import kotlinx.coroutines.flow.update
@@ -45,15 +52,27 @@ data class LibraryUiState(
     val likedTracks: List<Track> = emptyList(),
     val likedTrackIds: Set<String> = emptySet(),
     val playlists: List<Playlist> = emptyList(),
+    val smartAutoPlaylists: List<SmartAutoPlaylist> = emptyList(),
     val downloadedTracks: List<Track> = emptyList(),
     val downloadStates: Map<String, DownloadState> = emptyMap(),
     val localTracks: List<Track> = emptyList(),
+    val discoveredLocalFolders: List<String> = emptyList(),
+    val excludedLocalFolders: Set<String> = emptySet(),
+    val selectedLocalFolder: String? = null,
     val hasLocalAudioPermission: Boolean = false,
     val isScanningLocalAudio: Boolean = false,
     val isDownloadingAllLiked: Boolean = false,
     val isLoading: Boolean = false,
     val errorMessage: String? = null,
-)
+) {
+    val visibleLocalTracks: List<Track>
+        get() {
+            val activeFolder = selectedLocalFolder ?: return localTracks
+            return localTracks.filter {
+                it.localFolderName.equals(activeFolder, ignoreCase = true)
+            }
+        }
+}
 
 private data class LibrarySnapshot(
     val email: String?,
@@ -63,12 +82,13 @@ private data class LibrarySnapshot(
     val playlists: List<Playlist>,
     val downloadedTracks: List<Track>,
     val downloadStates: Map<String, DownloadState>,
+    val affinities: List<TrackAffinity>,
 )
 
-/** Manages user-scoped Liked Songs, Playlists, Offline Downloads, and Sign Out. */
+/** Manages user-scoped Liked Songs, Playlists, Smart Auto-Playlists, Offline Downloads, and Local Audio. */
 @OptIn(ExperimentalCoroutinesApi::class)
 @HiltViewModel
-class LibraryViewModel @Inject constructor(
+class LibraryViewModel private constructor(
     private val authRepository: AuthRepository,
     private val libraryRepository: LibraryRepository,
     private val downloadRepository: DownloadRepository,
@@ -77,7 +97,55 @@ class LibraryViewModel @Inject constructor(
     private val downloadTrackUseCase: DownloadTrackUseCase,
     private val downloadTrackBatchUseCase: DownloadTrackBatchUseCase,
     private val localAudioRepository: LocalAudioRepository,
+    private val settingsRepository: SettingsRepository?,
+    @Suppress("UNUSED_PARAMETER") internalMarker: Unit,
 ) : ViewModel() {
+
+    @Inject
+    constructor(
+        authRepository: AuthRepository,
+        libraryRepository: LibraryRepository,
+        downloadRepository: DownloadRepository,
+        playerRepository: PlayerRepository,
+        toggleLikeTrackUseCase: ToggleLikeTrackUseCase,
+        downloadTrackUseCase: DownloadTrackUseCase,
+        downloadTrackBatchUseCase: DownloadTrackBatchUseCase,
+        localAudioRepository: LocalAudioRepository,
+        settingsRepository: SettingsRepository,
+    ) : this(
+        authRepository = authRepository,
+        libraryRepository = libraryRepository,
+        downloadRepository = downloadRepository,
+        playerRepository = playerRepository,
+        toggleLikeTrackUseCase = toggleLikeTrackUseCase,
+        downloadTrackUseCase = downloadTrackUseCase,
+        downloadTrackBatchUseCase = downloadTrackBatchUseCase,
+        localAudioRepository = localAudioRepository,
+        settingsRepository = settingsRepository,
+        internalMarker = Unit,
+    )
+
+    constructor(
+        authRepository: AuthRepository,
+        libraryRepository: LibraryRepository,
+        downloadRepository: DownloadRepository,
+        playerRepository: PlayerRepository,
+        toggleLikeTrackUseCase: ToggleLikeTrackUseCase,
+        downloadTrackUseCase: DownloadTrackUseCase,
+        downloadTrackBatchUseCase: DownloadTrackBatchUseCase,
+        localAudioRepository: LocalAudioRepository,
+    ) : this(
+        authRepository = authRepository,
+        libraryRepository = libraryRepository,
+        downloadRepository = downloadRepository,
+        playerRepository = playerRepository,
+        toggleLikeTrackUseCase = toggleLikeTrackUseCase,
+        downloadTrackUseCase = downloadTrackUseCase,
+        downloadTrackBatchUseCase = downloadTrackBatchUseCase,
+        localAudioRepository = localAudioRepository,
+        settingsRepository = null,
+        internalMarker = Unit,
+    )
 
     constructor(
         authRepository: AuthRepository,
@@ -102,6 +170,8 @@ class LibraryViewModel @Inject constructor(
             override suspend fun refreshLocalTracks(): Result<List<Track>> = Result.success(emptyList())
             override suspend fun searchLocalTracks(query: String): List<Track> = emptyList()
         },
+        settingsRepository = null,
+        internalMarker = Unit,
     )
 
     private val _uiState = MutableStateFlow(
@@ -121,11 +191,35 @@ class LibraryViewModel @Inject constructor(
     }
 
     private fun observeLocalTracks() {
-        localAudioRepository.localTracks
-            .onEach { tracks ->
-                _uiState.update {
-                    it.copy(
-                        localTracks = tracks,
+        val excludedFoldersFlow = settingsRepository?.settings?.map { it.excludedLocalFolders }
+            ?: flowOf(emptySet())
+
+        combine(
+            localAudioRepository.localTracks,
+            excludedFoldersFlow,
+        ) { rawTracks, excludedFolders ->
+            val discoveredFolders = rawTracks
+                .mapNotNull { it.localFolderName?.trim()?.takeIf { name -> name.isNotEmpty() } }
+                .distinctBy { it.lowercase(Locale.ROOT) }
+                .sortedBy { it.lowercase(Locale.ROOT) }
+            val filteredTracks = MediaStoreTrackMapper.filterExcludedFolders(rawTracks, excludedFolders)
+            Triple(filteredTracks, discoveredFolders, excludedFolders)
+        }
+            .onEach { (filteredTracks, discoveredFolders, excludedFolders) ->
+                _uiState.update { current ->
+                    val currentSelected = current.selectedLocalFolder
+                    val validSelected = if (currentSelected != null &&
+                        filteredTracks.any { it.localFolderName.equals(currentSelected, ignoreCase = true) }
+                    ) {
+                        currentSelected
+                    } else {
+                        null
+                    }
+                    current.copy(
+                        localTracks = filteredTracks,
+                        discoveredLocalFolders = discoveredFolders,
+                        excludedLocalFolders = excludedFolders,
+                        selectedLocalFolder = validSelected,
                         hasLocalAudioPermission = localAudioRepository.hasReadAudioPermission(),
                     )
                 }
@@ -146,10 +240,11 @@ class LibraryViewModel @Inject constructor(
                             playlists = emptyList(),
                             downloadedTracks = emptyList(),
                             downloadStates = emptyMap(),
+                            affinities = emptyList(),
                         ),
                     )
                 } else {
-                    combine(
+                    val baseLibrary = combine(
                         libraryRepository.observeLikedTracks(user.uid),
                         libraryRepository.observeLikedTrackIds(user.uid),
                         libraryRepository.observePlaylists(user.uid),
@@ -164,11 +259,22 @@ class LibraryViewModel @Inject constructor(
                             playlists = playlists,
                             downloadedTracks = downloadedTracks,
                             downloadStates = downloadStates,
+                            affinities = emptyList(),
                         )
+                    }
+                    combine(
+                        baseLibrary,
+                        libraryRepository.observeAllTrackAffinities(user.uid),
+                    ) { snapshot, affinities ->
+                        snapshot.copy(affinities = affinities)
                     }
                 }
             }
             .onEach { snapshot ->
+                val smartMixes = SmartAutoPlaylistGenerator.generate(
+                    affinities = snapshot.affinities,
+                    likedTracks = snapshot.likedTracks,
+                )
                 _uiState.update {
                     it.copy(
                         userEmail = snapshot.email,
@@ -176,6 +282,7 @@ class LibraryViewModel @Inject constructor(
                         likedTracks = snapshot.likedTracks,
                         likedTrackIds = snapshot.likedIds,
                         playlists = snapshot.playlists,
+                        smartAutoPlaylists = smartMixes,
                         downloadedTracks = snapshot.downloadedTracks,
                         downloadStates = snapshot.downloadStates,
                         isLoading = false,
@@ -194,6 +301,41 @@ class LibraryViewModel @Inject constructor(
         }
         if (tab == LibraryTab.LOCAL && localAudioRepository.hasReadAudioPermission() && _uiState.value.localTracks.isEmpty()) {
             refreshLocalAudio(silent = true)
+        }
+    }
+
+    fun selectLocalFolder(folderName: String?) {
+        _uiState.update { it.copy(selectedLocalFolder = folderName) }
+    }
+
+    fun toggleExcludeLocalFolder(folderName: String) {
+        val trimmed = folderName.trim()
+        if (trimmed.isEmpty()) return
+        val repo = settingsRepository ?: return
+        val current = _uiState.value.excludedLocalFolders
+        val existingMatch = current.firstOrNull { it.equals(trimmed, ignoreCase = true) }
+        val updated = if (existingMatch != null) {
+            current - existingMatch
+        } else {
+            current + trimmed
+        }
+        viewModelScope.launch {
+            repo.setExcludedLocalFolders(updated)
+            _events.trySend(
+                if (existingMatch != null) {
+                    "Folder \"$trimmed\" ditampilkan kembali"
+                } else {
+                    "Folder \"$trimmed\" dikecualikan"
+                },
+            )
+        }
+    }
+
+    fun clearExcludedLocalFolders() {
+        val repo = settingsRepository ?: return
+        viewModelScope.launch {
+            repo.setExcludedLocalFolders(emptySet())
+            _events.trySend("Semua folder audio lokal ditampilkan kembali")
         }
     }
 
@@ -233,7 +375,11 @@ class LibraryViewModel @Inject constructor(
             result.fold(
                 onSuccess = { tracks ->
                     if (!silent) {
-                        _events.trySend("Ditemukan ${tracks.size} file audio lokal")
+                        val visibleCount = MediaStoreTrackMapper.filterExcludedFolders(
+                            tracks = tracks,
+                            excludedFolders = _uiState.value.excludedLocalFolders,
+                        ).size
+                        _events.trySend("Ditemukan $visibleCount file audio lokal")
                     }
                 },
                 onFailure = { err ->

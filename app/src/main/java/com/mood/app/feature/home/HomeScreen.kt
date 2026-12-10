@@ -1,11 +1,20 @@
 package com.mood.app.feature.home
 
+import androidx.compose.animation.AnimatedContent
+import androidx.compose.animation.animateColorAsState
+import androidx.compose.animation.core.LinearEasing
+import androidx.compose.animation.core.RepeatMode
 import androidx.compose.animation.core.Spring
+import androidx.compose.animation.core.animateFloat
 import androidx.compose.animation.core.animateFloatAsState
+import androidx.compose.animation.core.infiniteRepeatable
+import androidx.compose.animation.core.rememberInfiniteTransition
 import androidx.compose.animation.core.spring
-import androidx.compose.foundation.BorderStroke
+import androidx.compose.animation.core.tween
+import androidx.compose.foundation.LocalIndication
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
+import androidx.compose.foundation.interaction.MutableInteractionSource
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -19,29 +28,22 @@ import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.lazy.LazyColumn
+import androidx.compose.foundation.lazy.LazyListState
 import androidx.compose.foundation.lazy.LazyRow
 import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.lazy.rememberLazyListState
+import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
-import androidx.compose.material.icons.rounded.AutoAwesome
 import androidx.compose.material.icons.rounded.Favorite
 import androidx.compose.material.icons.rounded.FavoriteBorder
-import androidx.compose.material.icons.rounded.PlayArrow
 import androidx.compose.material.icons.rounded.Refresh
 import androidx.compose.material.icons.rounded.Settings
-import androidx.compose.material.icons.rounded.Tune
-import androidx.compose.material3.Button
 import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.ExperimentalMaterial3Api
-import androidx.compose.material3.FilterChip
-import androidx.compose.material3.FilterChipDefaults
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
-import androidx.compose.material3.OutlinedButton
-import androidx.compose.material3.Slider
-import androidx.compose.material3.SliderDefaults
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.material3.pulltorefresh.PullToRefreshBox
@@ -57,35 +59,48 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
-import androidx.compose.ui.graphics.Brush
+import androidx.compose.ui.draw.drawWithCache
+import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.graphicsLayer
+import androidx.compose.ui.graphics.lerp
 import androidx.compose.ui.hapticfeedback.HapticFeedbackType
 import androidx.compose.ui.platform.LocalHapticFeedback
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
-import androidx.compose.foundation.shape.CircleShape
 import androidx.hilt.navigation.compose.hiltViewModel
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import com.mood.app.domain.model.DownloadState
 import com.mood.app.domain.model.MoodCategory
 import com.mood.app.domain.model.PlaylistSource
 import com.mood.app.domain.model.Track
-import com.mood.app.domain.recommendation.MoodMixSpec
+import com.mood.app.feature.player.rememberAnimatedArtworkPalette
+import com.mood.app.feature.player.smoothVerticalGradientBrush
 import com.mood.app.ui.components.AddToPlaylistSheet
 import com.mood.app.ui.components.CuratedPlaylistCard
-import com.mood.app.ui.components.EndOfModalBottomSheet
 import com.mood.app.ui.components.MoodChipRow
 import com.mood.app.ui.components.MoodEmptyState
 import com.mood.app.ui.components.MoodErrorState
-import com.mood.app.ui.components.MoodModalBottomSheet
 import com.mood.app.ui.components.PlaylistCarouselSkeleton
 import com.mood.app.ui.components.TrackArtwork
 import com.mood.app.ui.components.TrackListSkeleton
 import com.mood.app.ui.components.TrackRow
+import com.mood.app.ui.motion.AnimatedEqualizerIndicator
+import com.mood.app.ui.motion.LocalReducedMotion
+import com.mood.app.ui.motion.MoodMotion
+import com.mood.app.ui.motion.entranceReveal
+import com.mood.app.ui.motion.pressScale
 import com.mood.app.ui.theme.LocalMoodSemanticColors
 import com.mood.app.ui.theme.MoodColors
+import com.mood.app.ui.theme.accentColor
+import java.time.LocalTime
 
-/** Home discovery screen with mood accent selector, curated playlists, and paginated mood feed. */
+/**
+ * Overhauled MOOD v4.0.0 Home screen:
+ * - Mood Mixer removed for a cleaner, scannable 4-tier visual rhythm
+ * - Palette-reactive scroll-away smoothstep ambient glow (draw-phase only)
+ * - Grouped top cluster (time-aware greeting, Mood chips, 2x2 Jump Back In grid)
+ * - 60fps tactile spring cards, live EQ indicators, smooth `AnimatedContent` & `animateItem` choreography
+ */
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
 fun HomeScreen(
@@ -99,7 +114,6 @@ fun HomeScreen(
     val uiState by viewModel.uiState.collectAsStateWithLifecycle()
     val listState = rememberLazyListState()
     var playlistTargetTrack by remember { mutableStateOf<Track?>(null) }
-    var showMoodMixerSheet by remember { mutableStateOf(false) }
 
     LaunchedEffect(uiState.selectedMood) {
         onMoodChanged(uiState.selectedMood)
@@ -124,8 +138,24 @@ fun HomeScreen(
         }
     }
 
+    val moodAccent = uiState.selectedMood.accentColor()
+    val artworkPalette = rememberAnimatedArtworkPalette(
+        artworkUrl = uiState.activeTrackArtworkUrl,
+        fallbackAccent = moodAccent,
+        title = uiState.activeTrackTitle,
+    )
+    val glowSourceColor = if (uiState.activeTrackId != null) {
+        lerp(MoodColors.Background, artworkPalette.glowTint, 0.42f)
+    } else {
+        lerp(MoodColors.Background, moodAccent, 0.22f)
+    }
+
     val pullToRefreshState = rememberPullToRefreshState()
     val isRefreshingHome = uiState.isLoading && uiState.tracks.isNotEmpty()
+    val greetingText = remember(uiState.userFirstName) {
+        buildTimeGreeting(uiState.userFirstName)
+    }
+
     PullToRefreshBox(
         isRefreshing = isRefreshingHome,
         onRefresh = viewModel::refresh,
@@ -141,16 +171,18 @@ fun HomeScreen(
         },
         modifier = Modifier
             .fillMaxSize()
-            .background(
-                Brush.verticalGradient(
-                    colors = listOf(
-                        MaterialTheme.colorScheme.primary.copy(alpha = 0.14f),
-                        MoodColors.Background,
-                    ),
-                    endY = 480f,
-                ),
-            ),
+            .background(MoodColors.Background),
     ) {
+        // Draw-phase scroll-away smoothstep ambient glow (zero banding, zero jump when scrolling).
+        HomeAmbientGlow(
+            glowColor = glowSourceColor,
+            listState = listState,
+            modifier = Modifier
+                .fillMaxWidth()
+                .height(320.dp)
+                .align(Alignment.TopCenter),
+        )
+
         LazyColumn(
             state = listState,
             modifier = Modifier.fillMaxSize(),
@@ -159,147 +191,204 @@ fun HomeScreen(
                 bottom = contentPadding.calculateBottomPadding() + 24.dp,
             ),
         ) {
-            item(key = "home-header") {
-                Row(
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .padding(start = 16.dp, end = 8.dp, top = 16.dp, bottom = 8.dp),
-                    verticalAlignment = Alignment.CenterVertically,
-                    horizontalArrangement = Arrangement.SpaceBetween,
-                ) {
-                    Column(modifier = Modifier.weight(1f)) {
-                        Text(
-                            text = "Jelajahi Suasana",
-                            style = MaterialTheme.typography.headlineMedium,
-                            color = MaterialTheme.colorScheme.onBackground,
+            // Tier 1: Grouped Top Cluster (Greeting + Mood Selector + 2x2 Jump Back In)
+            item(key = "home-top-cluster", contentType = "top-cluster") {
+                Column(modifier = Modifier.fillMaxWidth()) {
+                    HomeGreetingHeader(
+                        greeting = greetingText,
+                        selectedMood = uiState.selectedMood,
+                        isRefreshing = isRefreshingHome,
+                        onRefresh = viewModel::refresh,
+                        onOpenSettings = onOpenSettings,
+                    )
+
+                    MoodChipRow(
+                        selectedMood = uiState.selectedMood,
+                        onMoodSelected = viewModel::selectMood,
+                        modifier = Modifier.padding(vertical = 8.dp),
+                    )
+
+                    if (uiState.quickResumeTracks.isNotEmpty()) {
+                        JumpBackInGrid(
+                            tracks = uiState.quickResumeTracks,
+                            activeTrackId = uiState.activeTrackId,
+                            isPlaying = uiState.isPlaying,
+                            onTrackClick = viewModel::playQuickResumeTrack,
+                            modifier = Modifier
+                                .padding(horizontal = 16.dp, vertical = 10.dp)
+                                .entranceReveal(staggerIndex = 0),
                         )
-                        Text(
-                            text = "Lagu pilihan untuk suasana ${uiState.selectedMood.label.lowercase()}",
-                            style = MaterialTheme.typography.bodyMedium,
-                            color = MaterialTheme.colorScheme.onSurfaceVariant,
-                        )
-                    }
-                    Row(verticalAlignment = Alignment.CenterVertically) {
-                        IconButton(onClick = viewModel::refresh) {
-                            Icon(
-                                imageVector = Icons.Rounded.Refresh,
-                                contentDescription = "Muat ulang beranda",
-                                tint = MaterialTheme.colorScheme.onSurfaceVariant,
-                            )
-                        }
-                        IconButton(onClick = onOpenSettings) {
-                            Icon(
-                                imageVector = Icons.Rounded.Settings,
-                                contentDescription = "Buka pengaturan",
-                                tint = MaterialTheme.colorScheme.onSurfaceVariant,
-                            )
-                        }
                     }
                 }
             }
 
-            item(key = "home-mood-chips") {
-                MoodChipRow(
-                    selectedMood = uiState.selectedMood,
-                    onMoodSelected = viewModel::selectMood,
-                    modifier = Modifier.padding(vertical = 8.dp),
-                )
-            }
-
-            item(key = "home-mood-mixer") {
-                MoodMixerCard(
-                    spec = uiState.moodMixSpec,
-                    isMixing = uiState.isMixingMood,
-                    onCustomizeClick = { showMoodMixerSheet = true },
-                    onPlayMixClick = viewModel::playCustomMoodMix,
-                )
-            }
-
+            // Tier 2: Featured "Untuk Kamu Hari Ini" (Time-of-Day Mix)
             if (uiState.timeOfDayTracks.isNotEmpty() && uiState.timeOfDayTitle.isNotBlank()) {
-                item(key = "home-timeofday-header") {
+                item(key = "home-timeofday-header", contentType = "section-header") {
                     HomeSectionHeader(
                         title = uiState.timeOfDayTitle,
                         subtitle = uiState.timeOfDaySubtitle,
+                        modifier = Modifier.entranceReveal(staggerIndex = 1),
                     )
                 }
 
-                item(key = "home-timeofday-carousel") {
+                item(key = "home-timeofday-carousel", contentType = "carousel") {
                     LazyRow(
                         contentPadding = PaddingValues(horizontal = 16.dp),
                         horizontalArrangement = Arrangement.spacedBy(12.dp),
+                        modifier = Modifier.entranceReveal(staggerIndex = 1),
                     ) {
                         items(
                             items = uiState.timeOfDayTracks,
                             key = { track -> "tod-${track.id}" },
+                            contentType = { "featured-track" },
                         ) { track ->
                             HomeTrackCarouselCard(
                                 track = track,
                                 badgeText = null,
                                 isLiked = track.id in uiState.likedTrackIds,
+                                isActive = track.id == uiState.activeTrackId,
+                                isPlaying = uiState.isPlaying,
+                                featured = true,
                                 onClick = { viewModel.playTimeOfDayTrack(track) },
                                 onToggleLike = { viewModel.toggleLike(track) },
+                                modifier = Modifier.animateItem(),
                             )
                         }
                     }
                 }
             }
 
+            // Tier 3A: Sering Kamu Putar
             if (uiState.frequentlyPlayedTracks.isNotEmpty()) {
-                item(key = "home-frequent-header") {
+                item(key = "home-frequent-header", contentType = "section-header") {
                     HomeSectionHeader(
                         title = "Sering Kamu Putar",
                         subtitle = "Lagu favorit yang sering kamu dengarkan",
+                        modifier = Modifier.entranceReveal(staggerIndex = 2),
                     )
                 }
 
-                item(key = "home-frequent-carousel") {
+                item(key = "home-frequent-carousel", contentType = "carousel") {
                     LazyRow(
                         contentPadding = PaddingValues(horizontal = 16.dp),
                         horizontalArrangement = Arrangement.spacedBy(12.dp),
+                        modifier = Modifier.entranceReveal(staggerIndex = 2),
                     ) {
                         items(
                             items = uiState.frequentlyPlayedTracks,
                             key = { affinity -> "freq-${affinity.track.id}" },
+                            contentType = { "carousel-track" },
                         ) { affinity ->
                             HomeTrackCarouselCard(
                                 track = affinity.track,
                                 badgeText = if (affinity.positivePlayCount > 1) "${affinity.positivePlayCount}x" else null,
                                 isLiked = affinity.track.id in uiState.likedTrackIds,
+                                isActive = affinity.track.id == uiState.activeTrackId,
+                                isPlaying = uiState.isPlaying,
+                                featured = false,
                                 onClick = { viewModel.playFrequentTrack(affinity.track) },
                                 onToggleLike = { viewModel.toggleLike(affinity.track) },
+                                modifier = Modifier.animateItem(),
                             )
                         }
                     }
                 }
             }
 
+            // Tier 3B: Mungkin Kamu Suka (Smooth AnimatedContent skeleton -> cards)
             if (uiState.recommendedTracks.isNotEmpty() || uiState.isLoadingRecommendations) {
-                item(key = "home-recommended-header") {
+                item(key = "home-recommended-header", contentType = "section-header") {
                     HomeSectionHeader(
                         title = "Mungkin Kamu Suka",
                         subtitle = uiState.recommendedSubtitle
                             ?: "Dipilih dari kebiasaan dengar dan lagu favoritmu",
+                        modifier = Modifier.entranceReveal(staggerIndex = 3),
                     )
                 }
 
-                item(key = "home-recommended-carousel") {
-                    if (uiState.recommendedTracks.isEmpty() && uiState.isLoadingRecommendations) {
-                        PlaylistCarouselSkeleton()
-                    } else {
-                        LazyRow(
+                item(key = "home-recommended-carousel", contentType = "carousel") {
+                    AnimatedContent(
+                        targetState = uiState.recommendedTracks.isEmpty() && uiState.isLoadingRecommendations,
+                        transitionSpec = { MoodMotion.sectionCrossfade() },
+                        label = "HomeRecommendedState",
+                    ) { showSkeleton ->
+                        if (showSkeleton) {
+                            PlaylistCarouselSkeleton()
+                        } else {
+                            LazyRow(
+                                contentPadding = PaddingValues(horizontal = 16.dp),
+                                horizontalArrangement = Arrangement.spacedBy(12.dp),
+                            ) {
+                                items(
+                                    items = uiState.recommendedTracks,
+                                    key = { track -> "rec-${track.id}" },
+                                    contentType = { "carousel-track" },
+                                ) { track ->
+                                    HomeTrackCarouselCard(
+                                        track = track,
+                                        badgeText = null,
+                                        isLiked = track.id in uiState.likedTrackIds,
+                                        isActive = track.id == uiState.activeTrackId,
+                                        isPlaying = uiState.isPlaying,
+                                        featured = false,
+                                        onClick = { viewModel.playRecommendedTrack(track) },
+                                        onToggleLike = { viewModel.toggleLike(track) },
+                                        modifier = Modifier.animateItem(),
+                                    )
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+
+            // Tier 3C: Playlist Pilihan
+            item(key = "home-curated-header", contentType = "section-header") {
+                Text(
+                    text = "Playlist Pilihan",
+                    style = MaterialTheme.typography.titleLarge,
+                    color = MaterialTheme.colorScheme.onBackground,
+                    modifier = Modifier
+                        .padding(start = 16.dp, end = 16.dp, top = 20.dp, bottom = 10.dp)
+                        .entranceReveal(staggerIndex = 4),
+                )
+            }
+
+            item(key = "home-curated-carousel", contentType = "carousel") {
+                val curatedState = when {
+                    uiState.isLoading && uiState.curatedPlaylists.isEmpty() -> 0
+                    uiState.curatedPlaylists.isEmpty() -> 1
+                    else -> 2
+                }
+                AnimatedContent(
+                    targetState = curatedState,
+                    transitionSpec = { MoodMotion.sectionCrossfade() },
+                    label = "HomeCuratedState",
+                ) { state ->
+                    when (state) {
+                        0 -> PlaylistCarouselSkeleton()
+                        1 -> Text(
+                            text = "Playlist pilihan akan tampil saat koneksi internet tersedia.",
+                            style = MaterialTheme.typography.bodyMedium,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant,
+                            modifier = Modifier.padding(horizontal = 16.dp, vertical = 8.dp),
+                        )
+                        else -> LazyRow(
                             contentPadding = PaddingValues(horizontal = 16.dp),
                             horizontalArrangement = Arrangement.spacedBy(12.dp),
                         ) {
                             items(
-                                items = uiState.recommendedTracks,
-                                key = { track -> "rec-${track.id}" },
-                            ) { track ->
-                                HomeTrackCarouselCard(
-                                    track = track,
-                                    badgeText = null,
-                                    isLiked = track.id in uiState.likedTrackIds,
-                                    onClick = { viewModel.playRecommendedTrack(track) },
-                                    onToggleLike = { viewModel.toggleLike(track) },
+                                items = uiState.curatedPlaylists,
+                                key = { playlist -> playlist.id },
+                                contentType = { "curated-playlist" },
+                            ) { playlist ->
+                                CuratedPlaylistCard(
+                                    playlist = playlist,
+                                    onClick = {
+                                        onPlaylistClick(playlist.id, PlaylistSource.REMOTE_JAMENDO)
+                                    },
+                                    modifier = Modifier.animateItem(),
                                 )
                             }
                         }
@@ -307,62 +396,30 @@ fun HomeScreen(
                 }
             }
 
-            item(key = "home-curated-header") {
-                Text(
-                    text = "Playlist Pilihan",
-                    style = MaterialTheme.typography.titleLarge,
-                    color = MaterialTheme.colorScheme.onBackground,
-                    modifier = Modifier.padding(start = 16.dp, end = 16.dp, top = 16.dp, bottom = 10.dp),
-                )
-            }
-
-            item(key = "home-curated-carousel") {
-                if (uiState.isLoading && uiState.curatedPlaylists.isEmpty()) {
-                    PlaylistCarouselSkeleton()
-                } else if (uiState.curatedPlaylists.isEmpty()) {
+            // Tier 4: Vertical Official Mood Mix Feed
+            item(key = "home-tracks-header", contentType = "section-header") {
+                AnimatedContent(
+                    targetState = uiState.selectedMood,
+                    transitionSpec = { MoodMotion.sectionCrossfade() },
+                    label = "HomeMoodMixTitle",
+                ) { mood ->
                     Text(
-                        text = "Playlist pilihan akan tampil saat koneksi internet tersedia.",
-                        style = MaterialTheme.typography.bodyMedium,
-                        color = MaterialTheme.colorScheme.onSurfaceVariant,
-                        modifier = Modifier.padding(horizontal = 16.dp, vertical = 8.dp),
+                        text = "${mood.label} Mix",
+                        style = MaterialTheme.typography.titleLarge,
+                        color = MaterialTheme.colorScheme.onBackground,
+                        modifier = Modifier.padding(start = 16.dp, end = 16.dp, top = 22.dp, bottom = 6.dp),
                     )
-                } else {
-                    LazyRow(
-                        contentPadding = PaddingValues(horizontal = 16.dp),
-                        horizontalArrangement = Arrangement.spacedBy(12.dp),
-                    ) {
-                        items(
-                            items = uiState.curatedPlaylists,
-                            key = { playlist -> playlist.id },
-                        ) { playlist ->
-                            CuratedPlaylistCard(
-                                playlist = playlist,
-                                onClick = {
-                                    onPlaylistClick(playlist.id, PlaylistSource.REMOTE_JAMENDO)
-                                },
-                            )
-                        }
-                    }
                 }
-            }
-
-            item(key = "home-tracks-header") {
-                Text(
-                    text = "${uiState.selectedMood.label} Mix",
-                    style = MaterialTheme.typography.titleLarge,
-                    color = MaterialTheme.colorScheme.onBackground,
-                    modifier = Modifier.padding(start = 16.dp, end = 16.dp, top = 22.dp, bottom = 6.dp),
-                )
             }
 
             when {
                 uiState.isLoading && uiState.tracks.isEmpty() -> {
-                    item(key = "home-tracks-skeleton") {
+                    item(key = "home-tracks-skeleton", contentType = "skeleton") {
                         TrackListSkeleton()
                     }
                 }
                 uiState.errorMessage != null && uiState.tracks.isEmpty() -> {
-                    item(key = "home-tracks-error") {
+                    item(key = "home-tracks-error", contentType = "error") {
                         MoodErrorState(
                             message = uiState.errorMessage.orEmpty(),
                             onRetry = viewModel::refresh,
@@ -370,7 +427,7 @@ fun HomeScreen(
                     }
                 }
                 uiState.tracks.isEmpty() -> {
-                    item(key = "home-tracks-empty") {
+                    item(key = "home-tracks-empty", contentType = "empty") {
                         MoodEmptyState(
                             title = "Belum ada lagu ${uiState.selectedMood.label}",
                             subtitle = "Coba pilih suasana lain atau tarik ke bawah untuk memuat ulang.",
@@ -383,11 +440,14 @@ fun HomeScreen(
                     items(
                         items = uiState.tracks,
                         key = { track -> track.id },
+                        contentType = { "track-row" },
                     ) { track ->
                         TrackRow(
                             track = track,
                             isLiked = track.id in uiState.likedTrackIds,
                             downloadState = uiState.downloadStates[track.id] ?: DownloadState.NotDownloaded,
+                            isCurrentTrack = track.id == uiState.activeTrackId,
+                            isPlaying = uiState.isPlaying,
                             onClick = { viewModel.playTrack(track) },
                             onToggleLike = { viewModel.toggleLike(track) },
                             onDownloadClick = { viewModel.downloadOrRemove(track) },
@@ -395,11 +455,12 @@ fun HomeScreen(
                             onAddToQueueClick = { viewModel.addToQueue(track) },
                             onStartRadioClick = { viewModel.startTrackRadio(track) },
                             onAddToPlaylistClick = { playlistTargetTrack = track },
+                            modifier = Modifier.animateItem(),
                         )
                     }
 
                     if (uiState.isLoadingMore) {
-                        item(key = "home-loading-more") {
+                        item(key = "home-loading-more", contentType = "loading-more") {
                             Box(
                                 modifier = Modifier
                                     .fillMaxWidth()
@@ -423,111 +484,146 @@ fun HomeScreen(
             onDismiss = { playlistTargetTrack = null },
         )
     }
+}
 
-    if (showMoodMixerSheet) {
-        MoodMixerBottomSheet(
-            spec = uiState.moodMixSpec,
-            isMixing = uiState.isMixingMood,
-            onSelectPrimary = viewModel::updateMoodMixPrimary,
-            onSelectSecondary = viewModel::updateMoodMixSecondary,
-            onEnergyChange = viewModel::updateMoodMixEnergy,
-            onPlayMix = {
-                showMoodMixerSheet = false
-                viewModel.playCustomMoodMix()
+@Composable
+private fun HomeAmbientGlow(
+    glowColor: Color,
+    listState: LazyListState,
+    modifier: Modifier = Modifier,
+) {
+    val animatedGlow by animateColorAsState(
+        targetValue = glowColor,
+        animationSpec = tween(durationMillis = 480),
+        label = "HomeAmbientGlowColor",
+    )
+    Box(
+        modifier = modifier
+            .graphicsLayer {
+                if (listState.firstVisibleItemIndex == 0) {
+                    val scrollOffset = listState.firstVisibleItemScrollOffset.toFloat()
+                    translationY = -scrollOffset * 0.65f
+                    alpha = (1f - (scrollOffset / size.height.coerceAtLeast(1f))).coerceIn(0f, 1f)
+                } else {
+                    translationY = -size.height
+                    alpha = 0f
+                }
+            }
+            .drawWithCache {
+                val brush = smoothVerticalGradientBrush(
+                    from = animatedGlow,
+                    to = MoodColors.Background,
+                    steps = 24,
+                )
+                onDrawBehind {
+                    drawRect(brush = brush)
+                }
             },
-            onDismiss = { showMoodMixerSheet = false },
-        )
+    )
+}
+
+@Composable
+private fun HomeGreetingHeader(
+    greeting: String,
+    selectedMood: MoodCategory,
+    isRefreshing: Boolean,
+    onRefresh: () -> Unit,
+    onOpenSettings: () -> Unit,
+) {
+    val reducedMotion = LocalReducedMotion.current
+    val refreshRotation = if (isRefreshing && !reducedMotion) {
+        val infinite = rememberInfiniteTransition(label = "HomeRefreshSpin")
+        infinite.animateFloat(
+            initialValue = 0f,
+            targetValue = 360f,
+            animationSpec = infiniteRepeatable(
+                animation = tween(durationMillis = 900, easing = LinearEasing),
+                repeatMode = RepeatMode.Restart,
+            ),
+            label = "HomeRefreshAngle",
+        ).value
+    } else {
+        0f
+    }
+
+    Row(
+        modifier = Modifier
+            .fillMaxWidth()
+            .padding(start = 16.dp, end = 8.dp, top = 16.dp, bottom = 6.dp),
+        verticalAlignment = Alignment.CenterVertically,
+        horizontalArrangement = Arrangement.SpaceBetween,
+    ) {
+        Column(modifier = Modifier.weight(1f)) {
+            Text(
+                text = greeting,
+                style = MaterialTheme.typography.headlineMedium,
+                color = MaterialTheme.colorScheme.onBackground,
+                maxLines = 1,
+                overflow = TextOverflow.Ellipsis,
+            )
+            AnimatedContent(
+                targetState = selectedMood,
+                transitionSpec = { MoodMotion.sectionCrossfade() },
+                label = "HomeMoodSubtitle",
+            ) { mood ->
+                Text(
+                    text = "Suasana ${mood.label.lowercase()} pilihan resmi untukmu",
+                    style = MaterialTheme.typography.bodyMedium,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis,
+                )
+            }
+        }
+        Row(verticalAlignment = Alignment.CenterVertically) {
+            IconButton(onClick = onRefresh) {
+                Icon(
+                    imageVector = Icons.Rounded.Refresh,
+                    contentDescription = "Muat ulang beranda",
+                    tint = if (isRefreshing) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.onSurfaceVariant,
+                    modifier = Modifier.graphicsLayer { rotationZ = refreshRotation },
+                )
+            }
+            IconButton(onClick = onOpenSettings) {
+                Icon(
+                    imageVector = Icons.Rounded.Settings,
+                    contentDescription = "Buka pengaturan",
+                    tint = MaterialTheme.colorScheme.onSurfaceVariant,
+                )
+            }
+        }
     }
 }
 
 @Composable
-private fun MoodMixerCard(
-    spec: MoodMixSpec,
-    isMixing: Boolean,
-    onCustomizeClick: () -> Unit,
-    onPlayMixClick: () -> Unit,
+private fun JumpBackInGrid(
+    tracks: List<Track>,
+    activeTrackId: String?,
+    isPlaying: Boolean,
+    onTrackClick: (Track) -> Unit,
+    modifier: Modifier = Modifier,
 ) {
-    val accent = MaterialTheme.colorScheme.primary
-    val surfaceColor = MaterialTheme.colorScheme.surface
-    val cardGradient = remember(accent, surfaceColor) {
-        Brush.horizontalGradient(
-            colors = listOf(
-                accent.copy(alpha = 0.16f),
-                surfaceColor,
-            ),
-        )
-    }
-    Surface(
-        shape = RoundedCornerShape(16.dp),
-        color = surfaceColor,
-        border = BorderStroke(1.dp, accent.copy(alpha = 0.28f)),
-        modifier = Modifier
-            .fillMaxWidth()
-            .padding(horizontal = 16.dp, vertical = 6.dp),
+    val rows = tracks.take(4).chunked(2)
+    Column(
+        modifier = modifier.fillMaxWidth(),
+        verticalArrangement = Arrangement.spacedBy(8.dp),
     ) {
-        Row(
-            modifier = Modifier
-                .fillMaxWidth()
-                .background(cardGradient)
-                .clickable(onClick = onCustomizeClick)
-                .padding(horizontal = 14.dp, vertical = 12.dp),
-            verticalAlignment = Alignment.CenterVertically,
-            horizontalArrangement = Arrangement.SpaceBetween,
-        ) {
+        rows.forEach { pair ->
             Row(
-                modifier = Modifier.weight(1f),
-                verticalAlignment = Alignment.CenterVertically,
+                modifier = Modifier.fillMaxWidth(),
+                horizontalArrangement = Arrangement.spacedBy(8.dp),
             ) {
-                Icon(
-                    imageVector = Icons.Rounded.AutoAwesome,
-                    contentDescription = null,
-                    tint = MaterialTheme.colorScheme.primary,
-                    modifier = Modifier.size(22.dp),
-                )
-                Spacer(modifier = Modifier.width(12.dp))
-                Column(modifier = Modifier.weight(1f)) {
-                    Text(
-                        text = "MOOD Mixer",
-                        style = MaterialTheme.typography.titleSmall,
-                        color = MaterialTheme.colorScheme.onSurface,
-                    )
-                    Text(
-                        text = spec.displayTitle(),
-                        style = MaterialTheme.typography.bodySmall,
-                        color = MaterialTheme.colorScheme.onSurfaceVariant,
-                        maxLines = 1,
-                        overflow = TextOverflow.Ellipsis,
+                pair.forEach { track ->
+                    JumpBackInTile(
+                        track = track,
+                        isActive = track.id == activeTrackId,
+                        isPlaying = isPlaying,
+                        onClick = { onTrackClick(track) },
+                        modifier = Modifier.weight(1f),
                     )
                 }
-            }
-            Spacer(modifier = Modifier.width(8.dp))
-            IconButton(onClick = onCustomizeClick) {
-                Icon(
-                    imageVector = Icons.Rounded.Tune,
-                    contentDescription = "Atur MOOD Mixer",
-                    tint = MaterialTheme.colorScheme.onSurfaceVariant,
-                )
-            }
-            Button(
-                onClick = onPlayMixClick,
-                enabled = !isMixing,
-                contentPadding = PaddingValues(horizontal = 14.dp, vertical = 6.dp),
-                shape = RoundedCornerShape(20.dp),
-            ) {
-                if (isMixing) {
-                    CircularProgressIndicator(
-                        modifier = Modifier.size(16.dp),
-                        strokeWidth = 2.dp,
-                        color = MaterialTheme.colorScheme.onPrimary,
-                    )
-                } else {
-                    Icon(
-                        imageVector = Icons.Rounded.PlayArrow,
-                        contentDescription = null,
-                        modifier = Modifier.size(18.dp),
-                    )
-                    Spacer(modifier = Modifier.width(4.dp))
-                    Text("Mix")
+                if (pair.size == 1) {
+                    Spacer(modifier = Modifier.weight(1f))
                 }
             }
         }
@@ -535,122 +631,67 @@ private fun MoodMixerCard(
 }
 
 @Composable
-private fun MoodMixerBottomSheet(
-    spec: MoodMixSpec,
-    isMixing: Boolean,
-    onSelectPrimary: (MoodCategory) -> Unit,
-    onSelectSecondary: (MoodCategory) -> Unit,
-    onEnergyChange: (Float) -> Unit,
-    onPlayMix: () -> Unit,
-    onDismiss: () -> Unit,
+private fun JumpBackInTile(
+    track: Track,
+    isActive: Boolean,
+    isPlaying: Boolean,
+    onClick: () -> Unit,
+    modifier: Modifier = Modifier,
 ) {
-    MoodModalBottomSheet(onDismiss = onDismiss) { hideThen ->
-        Column(
-            modifier = Modifier
-                .fillMaxWidth()
-                .padding(horizontal = 20.dp, vertical = 8.dp),
-            verticalArrangement = Arrangement.spacedBy(12.dp),
+    val shape = RoundedCornerShape(10.dp)
+    val interactionSource = remember { MutableInteractionSource() }
+    val surfaceColor by animateColorAsState(
+        targetValue = if (isActive) {
+            lerp(MoodColors.ElevatedSurface, MaterialTheme.colorScheme.primary, 0.14f)
+        } else {
+            MoodColors.ElevatedSurface.copy(alpha = 0.88f)
+        },
+        animationSpec = tween(durationMillis = 240),
+        label = "JumpBackInBg",
+    )
+
+    Surface(
+        modifier = modifier
+            .height(56.dp)
+            .pressScale(interactionSource = interactionSource, pressedScale = 0.965f)
+            .clip(shape)
+            .clickable(
+                interactionSource = interactionSource,
+                indication = LocalIndication.current,
+                onClick = onClick,
+            ),
+        shape = shape,
+        color = surfaceColor,
+    ) {
+        Row(
+            modifier = Modifier.fillMaxSize(),
+            verticalAlignment = Alignment.CenterVertically,
         ) {
-            Text(
-                text = "MOOD Mixer Kustom",
-                style = MaterialTheme.typography.titleMedium,
-                color = MoodColors.TextPrimary,
+            TrackArtwork(
+                artworkUrl = track.artworkUrl,
+                contentDescription = "Sampul ${track.title}",
+                fallbackTitle = track.title,
+                sizeDp = 56,
+                cornerDp = 0,
             )
+            Spacer(modifier = Modifier.width(10.dp))
             Text(
-                text = "Gabungkan 2 suasana dan atur level energi untuk membuat antrean otomatis anti-artis berulang.",
-                style = MaterialTheme.typography.bodySmall,
-                color = MoodColors.TextSecondary,
-            )
-
-            Text(
-                text = "Mood Utama",
+                text = track.title,
                 style = MaterialTheme.typography.labelLarge,
-                color = MaterialTheme.colorScheme.primary,
+                color = if (isActive) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.onSurface,
+                maxLines = 2,
+                overflow = TextOverflow.Ellipsis,
+                modifier = Modifier
+                    .weight(1f)
+                    .padding(end = if (isActive) 4.dp else 10.dp),
             )
-            LazyRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                items(MoodCategory.entries) { mood ->
-                    FilterChip(
-                        selected = spec.primaryMood == mood,
-                        onClick = { onSelectPrimary(mood) },
-                        label = { Text(mood.label) },
-                        colors = FilterChipDefaults.filterChipColors(
-                            selectedContainerColor = MaterialTheme.colorScheme.primaryContainer,
-                            selectedLabelColor = MaterialTheme.colorScheme.onPrimaryContainer,
-                        ),
-                    )
-                }
-            }
-
-            Text(
-                text = "Mood Kedua (Blend)",
-                style = MaterialTheme.typography.labelLarge,
-                color = MaterialTheme.colorScheme.primary,
-            )
-            LazyRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                items(MoodCategory.entries) { mood ->
-                    FilterChip(
-                        selected = spec.secondaryMood == mood,
-                        onClick = { onSelectSecondary(mood) },
-                        label = { Text(mood.label) },
-                        colors = FilterChipDefaults.filterChipColors(
-                            selectedContainerColor = MaterialTheme.colorScheme.primaryContainer,
-                            selectedLabelColor = MaterialTheme.colorScheme.onPrimaryContainer,
-                        ),
-                    )
-                }
-            }
-
-            Row(
-                modifier = Modifier.fillMaxWidth(),
-                horizontalArrangement = Arrangement.SpaceBetween,
-                verticalAlignment = Alignment.CenterVertically,
-            ) {
-                Text(
-                    text = "Level Energi",
-                    style = MaterialTheme.typography.labelLarge,
-                    color = MoodColors.TextPrimary,
-                )
-                Text(
-                    text = "${spec.energyLabel()} (${(spec.sanitizedEnergy * 100).toInt()}%)",
-                    style = MaterialTheme.typography.labelMedium,
+            if (isActive) {
+                AnimatedEqualizerIndicator(
+                    isPlaying = isPlaying,
                     color = MaterialTheme.colorScheme.primary,
+                    modifier = Modifier.padding(end = 10.dp),
                 )
             }
-            Slider(
-                value = spec.sanitizedEnergy,
-                onValueChange = onEnergyChange,
-                valueRange = 0f..1f,
-                colors = SliderDefaults.colors(
-                    thumbColor = MaterialTheme.colorScheme.primary,
-                    activeTrackColor = MaterialTheme.colorScheme.primary,
-                ),
-            )
-
-            Row(
-                modifier = Modifier.fillMaxWidth(),
-                horizontalArrangement = Arrangement.spacedBy(10.dp),
-            ) {
-                OutlinedButton(
-                    onClick = { hideThen {} },
-                    modifier = Modifier.weight(1f),
-                ) {
-                    Text("Tutup")
-                }
-                Button(
-                    onClick = { hideThen(onPlayMix) },
-                    enabled = !isMixing,
-                    modifier = Modifier.weight(1.4f),
-                ) {
-                    Icon(
-                        imageVector = Icons.Rounded.PlayArrow,
-                        contentDescription = null,
-                        modifier = Modifier.size(18.dp),
-                    )
-                    Spacer(modifier = Modifier.width(6.dp))
-                    Text("Putar Mix")
-                }
-            }
-            EndOfModalBottomSheet()
         }
     }
 }
@@ -659,9 +700,10 @@ private fun MoodMixerBottomSheet(
 private fun HomeSectionHeader(
     title: String,
     subtitle: String,
+    modifier: Modifier = Modifier,
 ) {
     Column(
-        modifier = Modifier.padding(start = 16.dp, end = 16.dp, top = 18.dp, bottom = 10.dp),
+        modifier = modifier.padding(start = 16.dp, end = 16.dp, top = 20.dp, bottom = 10.dp),
     ) {
         Text(
             text = title,
@@ -683,10 +725,17 @@ private fun HomeTrackCarouselCard(
     track: Track,
     badgeText: String?,
     isLiked: Boolean,
+    isActive: Boolean,
+    isPlaying: Boolean,
+    featured: Boolean,
     onClick: () -> Unit,
     onToggleLike: () -> Unit,
+    modifier: Modifier = Modifier,
 ) {
+    val cardWidth = if (featured) 158.dp else 144.dp
+    val artworkSize = if (featured) 138 else 124
     val cardShape = RoundedCornerShape(14.dp)
+    val interactionSource = remember { MutableInteractionSource() }
     val semanticColors = LocalMoodSemanticColors.current
     val haptic = LocalHapticFeedback.current
     var likePopTrigger by remember { mutableStateOf(false) }
@@ -701,20 +750,25 @@ private fun HomeTrackCarouselCard(
     )
 
     Surface(
-        modifier = Modifier
-            .width(148.dp)
+        modifier = modifier
+            .width(cardWidth)
+            .pressScale(interactionSource = interactionSource, pressedScale = 0.965f)
             .clip(cardShape)
-            .clickable(onClick = onClick),
+            .clickable(
+                interactionSource = interactionSource,
+                indication = LocalIndication.current,
+                onClick = onClick,
+            ),
         shape = cardShape,
         color = MaterialTheme.colorScheme.surface,
     ) {
         Column(modifier = Modifier.padding(10.dp)) {
-            Box(modifier = Modifier.size(128.dp)) {
+            Box(modifier = Modifier.size(artworkSize.dp)) {
                 TrackArtwork(
                     artworkUrl = track.artworkUrl,
                     contentDescription = "Sampul ${track.title}",
                     fallbackTitle = track.title,
-                    sizeDp = 128,
+                    sizeDp = artworkSize,
                     cornerDp = 10,
                 )
                 if (!badgeText.isNullOrBlank()) {
@@ -730,6 +784,21 @@ private fun HomeTrackCarouselCard(
                             style = MaterialTheme.typography.labelSmall,
                             color = MaterialTheme.colorScheme.onPrimary,
                             modifier = Modifier.padding(horizontal = 6.dp, vertical = 2.dp),
+                        )
+                    }
+                }
+                if (isActive) {
+                    Box(
+                        modifier = Modifier
+                            .align(Alignment.BottomStart)
+                            .padding(6.dp)
+                            .clip(RoundedCornerShape(8.dp))
+                            .background(MoodColors.Background.copy(alpha = 0.78f))
+                            .padding(horizontal = 6.dp, vertical = 4.dp),
+                    ) {
+                        AnimatedEqualizerIndicator(
+                            isPlaying = isPlaying,
+                            color = MaterialTheme.colorScheme.primary,
                         )
                     }
                 }
@@ -768,7 +837,7 @@ private fun HomeTrackCarouselCard(
             Text(
                 text = track.title,
                 style = MaterialTheme.typography.titleSmall,
-                color = MaterialTheme.colorScheme.onSurface,
+                color = if (isActive) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.onSurface,
                 maxLines = 1,
                 overflow = TextOverflow.Ellipsis,
             )
@@ -781,4 +850,15 @@ private fun HomeTrackCarouselCard(
             )
         }
     }
+}
+
+private fun buildTimeGreeting(firstName: String?): String {
+    val hour = runCatching { LocalTime.now().hour }.getOrDefault(12)
+    val base = when (hour) {
+        in 5..10 -> "Selamat Pagi"
+        in 11..14 -> "Selamat Siang"
+        in 15..17 -> "Selamat Sore"
+        else -> "Selamat Malam"
+    }
+    return if (!firstName.isNullOrBlank()) "$base, $firstName" else base
 }

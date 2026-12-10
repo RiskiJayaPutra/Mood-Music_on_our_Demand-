@@ -52,7 +52,9 @@ service cloud.firestore {
       match /affinities/{trackId} {
         allow read, delete: if isOwner(userId);
         allow create, update: if isOwner(userId)
-          && request.resource.data.keys().size() <= 20;
+          && request.resource.data.keys().size() <= 32
+          && (!('positivePlayCount' in request.resource.data) || (request.resource.data.positivePlayCount is int && request.resource.data.positivePlayCount >= 0))
+          && (!('earlySkipCount' in request.resource.data) || (request.resource.data.earlySkipCount is int && request.resource.data.earlySkipCount >= 0));
       }
 
       match /playback_state/{docId} {

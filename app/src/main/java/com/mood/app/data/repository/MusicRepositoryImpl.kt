@@ -1,12 +1,16 @@
 package com.mood.app.data.repository
 
 import com.mood.app.data.remote.youtube.YouTubeMusicClient
+import com.mood.app.domain.model.AlbumDetail
 import com.mood.app.domain.model.AppError
+import com.mood.app.domain.model.ArtistDetail
 import com.mood.app.domain.model.ArtistSummary
 import com.mood.app.domain.model.MoodCategory
+import com.mood.app.domain.model.PagedResult
 import com.mood.app.domain.model.Playlist
 import com.mood.app.domain.model.Track
 import com.mood.app.domain.repository.MusicRepository
+import com.mood.app.domain.repository.PaginationTokenProvider
 import java.io.IOException
 import javax.inject.Inject
 import javax.inject.Singleton
@@ -20,7 +24,7 @@ import org.schabi.newpipe.extractor.exceptions.ReCaptchaException
 @Singleton
 class MusicRepositoryImpl @Inject constructor(
     private val youTubeMusicClient: YouTubeMusicClient,
-) : MusicRepository {
+) : MusicRepository, PaginationTokenProvider {
 
     override suspend fun getTracksByMood(
         mood: MoodCategory,
@@ -33,6 +37,21 @@ class MusicRepositoryImpl @Inject constructor(
             pageSize = pageSize.coerceAtLeast(1),
         )
     }
+
+    override suspend fun getTracksByMoodPaged(
+        mood: MoodCategory,
+        page: Int,
+        pageSize: Int,
+    ): Result<PagedResult<Track>> = safeCall {
+        youTubeMusicClient.getTracksByMoodPaged(
+            mood = mood,
+            page = page.coerceAtLeast(0),
+            pageSize = pageSize.coerceAtLeast(1),
+        )
+    }
+
+    override fun hasMoreTracksForMood(mood: MoodCategory, page: Int): Boolean? =
+        youTubeMusicClient.hasMoreTracksForMood(mood, page.coerceAtLeast(0))
 
     override suspend fun getTrendingTracks(
         page: Int,
@@ -57,6 +76,23 @@ class MusicRepositoryImpl @Inject constructor(
             pageSize = pageSize.coerceAtLeast(1),
         )
     }
+
+    override suspend fun searchTracksPaged(
+        query: String,
+        mood: MoodCategory?,
+        page: Int,
+        pageSize: Int,
+    ): Result<PagedResult<Track>> = safeCall {
+        youTubeMusicClient.searchTracksPaged(
+            query = query,
+            mood = mood,
+            page = page.coerceAtLeast(0),
+            pageSize = pageSize.coerceAtLeast(1),
+        )
+    }
+
+    override fun hasMoreSearchTracks(query: String, mood: MoodCategory?, page: Int): Boolean? =
+        youTubeMusicClient.hasMoreSearchTracks(query, mood, page.coerceAtLeast(0))
 
     override suspend fun searchPlaylists(
         query: String,
@@ -107,6 +143,25 @@ class MusicRepositoryImpl @Inject constructor(
 
     override suspend fun getTrackById(trackId: String): Result<Track?> = safeCall {
         youTubeMusicClient.getTrackById(trackId = trackId)
+    }
+
+    override suspend fun getArtistDetail(
+        artistName: String,
+        channelId: String?,
+    ): Result<ArtistDetail?> = safeCall {
+        youTubeMusicClient.getArtistDetail(artistName = artistName, channelId = channelId)
+    }
+
+    override suspend fun getAlbumDetail(
+        albumId: String,
+        albumTitle: String,
+        artistName: String,
+    ): Result<AlbumDetail?> = safeCall {
+        youTubeMusicClient.getAlbumDetail(
+            albumId = albumId,
+            albumTitle = albumTitle,
+            artistName = artistName,
+        )
     }
 
     private inline fun <T> safeCall(block: () -> T): Result<T> {

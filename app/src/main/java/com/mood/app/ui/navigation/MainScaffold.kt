@@ -1,10 +1,18 @@
 package com.mood.app.ui.navigation
 
+import androidx.compose.animation.AnimatedVisibility
+import androidx.compose.foundation.background
+import androidx.compose.foundation.layout.BoxWithConstraints
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.PaddingValues
+import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.WindowInsets
 import androidx.compose.foundation.layout.displayCutout
+import androidx.compose.foundation.layout.fillMaxHeight
+import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.systemBars
 import androidx.compose.foundation.layout.union
 import androidx.compose.material.icons.Icons
@@ -19,6 +27,9 @@ import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.NavigationBar
 import androidx.compose.material3.NavigationBarItem
 import androidx.compose.material3.NavigationBarItemDefaults
+import androidx.compose.material3.NavigationRail
+import androidx.compose.material3.NavigationRailItem
+import androidx.compose.material3.NavigationRailItemDefaults
 import androidx.compose.material3.Scaffold
 import androidx.compose.material3.SnackbarHost
 import androidx.compose.material3.SnackbarHostState
@@ -26,8 +37,10 @@ import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.vector.ImageVector
+import androidx.compose.ui.unit.dp
 import androidx.navigation.NavDestination
 import androidx.navigation.NavDestination.Companion.hasRoute
+import com.mood.app.ui.motion.MoodMotion
 
 enum class BottomNavTab(
     val route: MoodRoute,
@@ -55,9 +68,12 @@ enum class BottomNavTab(
     ),
 }
 
+private val WIDE_SCREEN_BREAKPOINT = 600.dp
+
 /**
- * Authenticated app scaffold hosting the 3-tab bottom bar and an optional [miniPlayerContent]
- * slot directly above [NavigationBar].
+ * Authenticated app scaffold that adapts between a bottom [NavigationBar] on compact phones
+ * and a start-edge Material 3 [NavigationRail] on tablets/foldables (`maxWidth >= 600.dp`),
+ * while hosting an optional [miniPlayerContent] slot.
  */
 @Composable
 fun MainScaffold(
@@ -68,21 +84,26 @@ fun MainScaffold(
     miniPlayerContent: @Composable () -> Unit = {},
     content: @Composable (PaddingValues) -> Unit,
 ) {
-    Scaffold(
-        containerColor = MaterialTheme.colorScheme.background,
-        contentWindowInsets = WindowInsets.systemBars.union(WindowInsets.displayCutout),
-        snackbarHost = { SnackbarHost(hostState = snackbarHostState) },
-        bottomBar = {
-            if (showBottomBar) {
-                Column(modifier = Modifier.fillMaxWidth()) {
-                    miniPlayerContent()
-                    NavigationBar(
+    BoxWithConstraints(
+        modifier = Modifier
+            .fillMaxSize()
+            .background(MaterialTheme.colorScheme.background),
+    ) {
+        val useNavigationRail = maxWidth >= WIDE_SCREEN_BREAKPOINT
+
+        if (useNavigationRail) {
+            Row(modifier = Modifier.fillMaxSize()) {
+                AnimatedVisibility(visible = showBottomBar) {
+                    NavigationRail(
+                        modifier = Modifier.fillMaxHeight(),
                         containerColor = MaterialTheme.colorScheme.surface,
                         contentColor = MaterialTheme.colorScheme.onSurface,
+                        windowInsets = WindowInsets.systemBars.union(WindowInsets.displayCutout),
                     ) {
+                        Spacer(modifier = Modifier.height(12.dp))
                         BottomNavTab.entries.forEach { tab ->
                             val selected = currentDestination?.hasRoute(tab.route::class) == true
-                            NavigationBarItem(
+                            NavigationRailItem(
                                 selected = selected,
                                 onClick = { onNavigateToTab(tab.route) },
                                 icon = {
@@ -92,7 +113,7 @@ fun MainScaffold(
                                     )
                                 },
                                 label = { Text(tab.label) },
-                                colors = NavigationBarItemDefaults.colors(
+                                colors = NavigationRailItemDefaults.colors(
                                     selectedIconColor = MaterialTheme.colorScheme.primary,
                                     selectedTextColor = MaterialTheme.colorScheme.primary,
                                     indicatorColor = MaterialTheme.colorScheme.primary.copy(alpha = 0.14f),
@@ -103,8 +124,70 @@ fun MainScaffold(
                         }
                     }
                 }
+
+                Scaffold(
+                    modifier = Modifier.weight(1f),
+                    containerColor = MaterialTheme.colorScheme.background,
+                    contentWindowInsets = WindowInsets.systemBars.union(WindowInsets.displayCutout),
+                    snackbarHost = { SnackbarHost(hostState = snackbarHostState) },
+                    bottomBar = {
+                        AnimatedVisibility(
+                            visible = showBottomBar,
+                            enter = MoodMotion.BarEnter,
+                            exit = MoodMotion.BarExit,
+                        ) {
+                            Column(modifier = Modifier.fillMaxWidth()) {
+                                miniPlayerContent()
+                            }
+                        }
+                    },
+                    content = content,
+                )
             }
-        },
-        content = content,
-    )
+        } else {
+            Scaffold(
+                containerColor = MaterialTheme.colorScheme.background,
+                contentWindowInsets = WindowInsets.systemBars.union(WindowInsets.displayCutout),
+                snackbarHost = { SnackbarHost(hostState = snackbarHostState) },
+                bottomBar = {
+                    AnimatedVisibility(
+                        visible = showBottomBar,
+                        enter = MoodMotion.BarEnter,
+                        exit = MoodMotion.BarExit,
+                    ) {
+                        Column(modifier = Modifier.fillMaxWidth()) {
+                            miniPlayerContent()
+                            NavigationBar(
+                                containerColor = MaterialTheme.colorScheme.surface,
+                                contentColor = MaterialTheme.colorScheme.onSurface,
+                            ) {
+                                BottomNavTab.entries.forEach { tab ->
+                                    val selected = currentDestination?.hasRoute(tab.route::class) == true
+                                    NavigationBarItem(
+                                        selected = selected,
+                                        onClick = { onNavigateToTab(tab.route) },
+                                        icon = {
+                                            Icon(
+                                                imageVector = if (selected) tab.selectedIcon else tab.icon,
+                                                contentDescription = tab.label,
+                                            )
+                                        },
+                                        label = { Text(tab.label) },
+                                        colors = NavigationBarItemDefaults.colors(
+                                            selectedIconColor = MaterialTheme.colorScheme.primary,
+                                            selectedTextColor = MaterialTheme.colorScheme.primary,
+                                            indicatorColor = MaterialTheme.colorScheme.primary.copy(alpha = 0.14f),
+                                            unselectedIconColor = MaterialTheme.colorScheme.onSurfaceVariant,
+                                            unselectedTextColor = MaterialTheme.colorScheme.onSurfaceVariant,
+                                        ),
+                                    )
+                                }
+                            }
+                        }
+                    }
+                },
+                content = content,
+            )
+        }
+    }
 }

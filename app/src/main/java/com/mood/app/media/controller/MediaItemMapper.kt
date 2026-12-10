@@ -1,15 +1,17 @@
 package com.mood.app.media.controller
 
 import android.net.Uri
+import android.os.Bundle
 import androidx.annotation.OptIn
 import androidx.media3.common.MediaItem
 import androidx.media3.common.MediaMetadata
 import androidx.media3.common.util.UnstableApi
 import com.mood.app.domain.model.Track
+import com.mood.app.media.service.MoodPlaybackService
 
 /**
  * Maps a domain [Track] to a Media3 [MediaItem] with stable `mediaId`, `customCacheKey`,
- * `RequestMetadata`, and display metadata for system media notifications.
+ * `RequestMetadata`, display metadata, and optional loudness metadata for [MoodPlaybackService].
  */
 @OptIn(UnstableApi::class)
 fun Track.toMediaItem(): MediaItem {
@@ -24,6 +26,14 @@ fun Track.toMediaItem(): MediaItem {
     }
     if (durationSec > 0) {
         metadataBuilder.setDurationMs(durationSec * 1000L)
+    }
+    val validLoudnessDb = loudnessDb?.takeIf { it.isFinite() }
+    if (validLoudnessDb != null) {
+        metadataBuilder.setExtras(
+            Bundle().apply {
+                putFloat(MoodPlaybackService.EXTRA_LOUDNESS_DB, validLoudnessDb)
+            },
+        )
     }
 
     return MediaItem.Builder()
@@ -50,6 +60,7 @@ fun MediaItem.toDomainTrackOrNull(): Track? {
     val resolvedUri = localConfiguration?.uri?.toString()
         ?: requestMetadata.mediaUri?.toString().orEmpty()
     val durationSec = ((mediaMetadata.durationMs ?: 0L) / 1000L).toInt().coerceAtLeast(0)
+    val loudnessDb = extractLoudnessDbFromExtras(mediaMetadata.extras)
     return Track(
         id = id,
         title = mediaMetadata.title?.toString()?.takeIf { it.isNotBlank() } ?: id,
@@ -61,5 +72,16 @@ fun MediaItem.toDomainTrackOrNull(): Track? {
         streamUrl = resolvedUri,
         downloadUrl = null,
         isDownloadAllowed = false,
+        loudnessDb = loudnessDb,
     )
+}
+
+internal fun extractLoudnessDbFromExtras(extras: Bundle?): Float? {
+    if (extras == null || !extras.containsKey(MoodPlaybackService.EXTRA_LOUDNESS_DB)) {
+        return null
+    }
+    val asFloat = extras.getFloat(MoodPlaybackService.EXTRA_LOUDNESS_DB, Float.NaN)
+    if (asFloat.isFinite()) return asFloat
+    val asDouble = extras.getDouble(MoodPlaybackService.EXTRA_LOUDNESS_DB, Double.NaN)
+    return if (asDouble.isFinite()) asDouble.toFloat() else null
 }

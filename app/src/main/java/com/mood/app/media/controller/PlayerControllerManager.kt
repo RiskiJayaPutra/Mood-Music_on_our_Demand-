@@ -33,6 +33,7 @@ import com.mood.app.domain.repository.LibraryRepository
 import com.mood.app.domain.repository.MusicRepository
 import com.mood.app.domain.repository.SettingsRepository
 import com.mood.app.media.audio.PlaybackAudioCoordinator
+import com.mood.app.media.download.DownloadTracker
 import com.mood.app.media.service.MoodPlaybackService
 import dagger.hilt.android.qualifiers.ApplicationContext
 import java.util.concurrent.ExecutionException
@@ -82,6 +83,7 @@ class PlayerControllerManager internal constructor(
     private val settingsRepository: SettingsRepository? = null,
     private val audioCoordinator: PlaybackAudioCoordinator? = null,
     private val diagnosticLogger: AppDiagnosticLogger? = null,
+    private val downloadTracker: DownloadTracker? = null,
     private val playerConnector: suspend () -> Player,
 ) {
 
@@ -98,6 +100,7 @@ class PlayerControllerManager internal constructor(
         settingsRepository: SettingsRepository,
         audioCoordinator: PlaybackAudioCoordinator,
         diagnosticLogger: AppDiagnosticLogger,
+        downloadTracker: DownloadTracker,
         json: Json,
         @ApplicationScope scope: CoroutineScope,
     ) : this(
@@ -114,6 +117,7 @@ class PlayerControllerManager internal constructor(
         settingsRepository = settingsRepository,
         audioCoordinator = audioCoordinator,
         diagnosticLogger = diagnosticLogger,
+        downloadTracker = downloadTracker,
         playerConnector = { error("Replaced in init") },
     ) {
         this.mediaControllerConnector = { connectMediaController(context, ::onControllerDisconnected) }
@@ -133,6 +137,13 @@ class PlayerControllerManager internal constructor(
             ?.crossDeviceResumeEnabled
             ?: true
 
+    @Volatile
+    private var offlineModeEnabled: Boolean =
+        (settingsRepository?.settings as? StateFlow<com.mood.app.domain.model.UserSettings>)
+            ?.value
+            ?.offlineModeEnabled
+            ?: false
+
     private var lastRemoteSessionTrackId: String? = null
     private var lastRemoteSessionSyncMs: Long = 0L
 
@@ -141,6 +152,7 @@ class PlayerControllerManager internal constructor(
             ?.onEach { settings ->
                 autoplayEnabled = settings.autoplayEnabled
                 crossDeviceResumeEnabled = settings.crossDeviceResumeEnabled
+                offlineModeEnabled = settings.offlineModeEnabled
             }
             ?.launchIn(scope)
     }
@@ -160,9 +172,39 @@ class PlayerControllerManager internal constructor(
     private var activeQueue: List<Track> = emptyList()
     private var activeUserId: String? = null
     private var progressJob: Job? = null
-    private var sleepTimerJob: Job? = null
     private var isQueueRebuilding: Boolean = false
     private var isRestoring: Boolean = false
+
+    private val sleepTimerController = SleepTimerController(
+        scope = scope,
+        mainDispatcher = mainDispatcher,
+        audioCoordinator = audioCoordinator,
+        snapshotProvider = {
+            val state = _playbackState.value
+            val player = activeConnectedPlayerOrNull()
+            SleepTimerController.PlaybackTimingSnapshot(
+                currentTrack = state.currentTrack,
+                isPlaying = state.isPlaying,
+                positionMs = (player?.currentPosition ?: state.positionMs).coerceAtLeast(0L),
+                durationMs = player?.duration?.takeIf { it > 0L } ?: state.durationMs,
+                playbackSpeed = player?.playbackParameters?.speed?.coerceAtLeast(0.1f) ?: 1f,
+            )
+        },
+        onPauseRequested = {
+            commandMutex.withLock {
+                val player = activeConnectedPlayerOrNull()
+                if (player != null) {
+                    player.pause()
+                    true
+                } else {
+                    false
+                }
+            }
+        },
+        onStateChanged = { timerState ->
+            _playbackState.value = _playbackState.value.copy(sleepTimer = timerState)
+        },
+    )
 
     private var sessionEpoch: Long = 0L
     private var trackedTrack: Track? = null
@@ -176,6 +218,8 @@ class PlayerControllerManager internal constructor(
     private var sessionAnchorTrack: Track? = null
     private var unshuffledQueueSnapshot: List<Track>? = null
     private val smartInjectedTrackIds = mutableSetOf<String>()
+    @Volatile
+    private var cachedLikedTracks: List<Track> = emptyList()
 
     private data class RecommendationRequestKey(
         val sessionEpoch: Long,
@@ -189,15 +233,13 @@ class PlayerControllerManager internal constructor(
                 startPositionTicker()
             } else {
                 stopPositionTicker()
-                saveCurrentSnapshotAsync(forceRemoteSync = true)
+                saveCurrentSnapshotAsync(forceRemoteSync = true, persistQueue = true)
             }
         }
 
         override fun onPlayWhenReadyChanged(playWhenReady: Boolean, reason: Int) {
             syncStateFromPlayer()
-            if (!playWhenReady && (audioCoordinator?.sleepFadeGain ?: 1f) < 1f) {
-                audioCoordinator?.resetSleepFadeGain()
-            }
+            sleepTimerController.onPlayWhenReadyChanged(playWhenReady)
         }
 
         override fun onPlaybackStateChanged(playbackState: Int) {
@@ -206,9 +248,7 @@ class PlayerControllerManager internal constructor(
                 stopPositionTicker()
             }
             if (playbackState == Player.STATE_ENDED) {
-                val endOfTrackActive = _playbackState.value.sleepTimer is SleepTimerState.EndOfTrack
-                if (endOfTrackActive) {
-                    cancelSleepTimerInternal(resetGain = true)
+                if (sleepTimerController.onPlaybackEnded()) {
                     return
                 }
                 val player = activeConnectedPlayerOrNull()
@@ -232,17 +272,13 @@ class PlayerControllerManager internal constructor(
             syncStateFromPlayer()
 
             val nextTrack = _playbackState.value.currentTrack
-            val endOfTrackTimer = _playbackState.value.sleepTimer as? SleepTimerState.EndOfTrack
-            if (!isQueueRebuilding &&
-                !isRestoring &&
-                endOfTrackTimer != null &&
-                previousTrack != null &&
-                nextTrack?.id != previousTrack.id
-            ) {
-                if (completedNaturally && endOfTrackTimer.trackId == previousTrack.id) {
-                    activeConnectedPlayerOrNull()?.pause()
-                }
-                cancelSleepTimerInternal(resetGain = true)
+            if (!isQueueRebuilding && !isRestoring) {
+                sleepTimerController.onMediaItemTransition(
+                    previousTrack = previousTrack,
+                    nextTrack = nextTrack,
+                    completedNaturally = completedNaturally,
+                    pausePlayer = { activeConnectedPlayerOrNull()?.pause() },
+                )
             }
 
             if (!isQueueRebuilding && !isRestoring && previousTrack != null && previousTrack.id != nextTrack?.id) {
@@ -275,7 +311,11 @@ class PlayerControllerManager internal constructor(
                     (previousTrack != null && previousTrack.id != nextTrack.id))
             ) {
                 recordHistoryAsync(nextTrack)
-                saveCurrentSnapshotAsync(overridePositionMs = 0L, forceRemoteSync = true)
+                saveCurrentSnapshotAsync(
+                    overridePositionMs = 0L,
+                    forceRemoteSync = true,
+                    persistQueue = true,
+                )
             }
 
             activeConnectedPlayerOrNull()?.let(::maybePrefetchRecommendationsLocked)
@@ -311,7 +351,25 @@ class PlayerControllerManager internal constructor(
 
     suspend fun playQueue(tracks: List<Track>, startIndex: Int = 0) {
         if (tracks.isEmpty()) return
-        val safeIndex = startIndex.coerceIn(0, tracks.lastIndex)
+        val requestedIndex = startIndex.coerceIn(0, tracks.lastIndex)
+        val requestedTrack = tracks[requestedIndex]
+        val (playableTracks, safeIndex) = if (isOfflineModeCurrentlyEnabled()) {
+            val offlinePlayable = tracks.filter { isTrackPlayableOffline(it) }
+            if (offlinePlayable.isEmpty()) {
+                withContext(mainDispatcher) {
+                    _playbackState.value = _playbackState.value.copy(
+                        errorMessage = OFFLINE_MODE_TRACK_UNAVAILABLE_ERROR,
+                    )
+                }
+                return
+            }
+            val mappedIndex = offlinePlayable.indexOfFirst { it.id == requestedTrack.id }
+                .takeIf { it >= 0 }
+                ?: 0
+            offlinePlayable to mappedIndex
+        } else {
+            tracks to requestedIndex
+        }
         commandMutex.withLock {
             withContext(mainDispatcher) {
                 trackedTrack?.let { prev ->
@@ -331,20 +389,20 @@ class PlayerControllerManager internal constructor(
 
                 val player = ensureConnected()
                 val currentPreferences = _playbackState.value
-                val selectedTrack = tracks[safeIndex]
+                val selectedTrack = playableTracks[safeIndex]
                 sessionAnchorTrack = selectedTrack
                 activeUserId = authRepository.currentUser.value?.uid ?: activeUserId
 
-                val effectiveQueue = if (activeShuffleMode != ShuffleMode.OFF && tracks.size > safeIndex + 2) {
-                    unshuffledQueueSnapshot = tracks
-                    val prefix = tracks.take(safeIndex + 1)
+                val effectiveQueue = if (activeShuffleMode != ShuffleMode.OFF && playableTracks.size > safeIndex + 2) {
+                    unshuffledQueueSnapshot = playableTracks
+                    val prefix = playableTracks.take(safeIndex + 1)
                     val balancedTail = SmartShuffleEngine.buildBalancedOrder(
-                        upcoming = tracks.drop(safeIndex + 1),
+                        upcoming = playableTracks.drop(safeIndex + 1),
                         anchorArtist = selectedTrack.artistName,
                     )
                     prefix + balancedTail
                 } else {
-                    tracks
+                    playableTracks
                 }
                 activeQueue = effectiveQueue
                 isQueueRebuilding = true
@@ -360,11 +418,7 @@ class PlayerControllerManager internal constructor(
                     isQueueRebuilding = false
                 }
 
-                if (_playbackState.value.sleepTimer is SleepTimerState.EndOfTrack) {
-                    cancelSleepTimerInternal(resetGain = true)
-                } else {
-                    audioCoordinator?.resetSleepFadeGain()
-                }
+                sleepTimerController.onQueueReplaced()
                 _playbackState.value = PlaybackState(
                     queue = effectiveQueue,
                     currentIndex = safeIndex,
@@ -386,7 +440,11 @@ class PlayerControllerManager internal constructor(
                     startPositionTicker()
                 }
                 recordHistoryAsync(selectedTrack)
-                saveCurrentSnapshotAsync(overridePositionMs = 0L, forceRemoteSync = true)
+                saveCurrentSnapshotAsync(
+                    overridePositionMs = 0L,
+                    forceRemoteSync = true,
+                    persistQueue = true,
+                )
                 maybePrefetchRecommendationsLocked(player)
                 if (activeShuffleMode == ShuffleMode.SMART) {
                     launchSmartWeaveIfNeededLocked(
@@ -429,19 +487,11 @@ class PlayerControllerManager internal constructor(
                 val (player, _) = ensureConnectedAndPrepared(autoPlay = false) ?: return@withLock
                 player.seekTo(safePositionMs)
                 _playbackState.value = _playbackState.value.copy(positionMs = safePositionMs)
-                val endOfTrackTimer = _playbackState.value.sleepTimer as? SleepTimerState.EndOfTrack
-                if (endOfTrackTimer != null && (audioCoordinator?.sleepFadeGain ?: 1f) < 1f) {
-                    val durationMs = player.duration.takeIf { it > 0L } ?: _playbackState.value.durationMs
-                    val speed = player.playbackParameters.speed.coerceAtLeast(0.1f)
-                    val remainingWallMs = if (durationMs > 0L) {
-                        ((durationMs - safePositionMs).coerceAtLeast(0L) / speed).toLong()
-                    } else {
-                        Long.MAX_VALUE
-                    }
-                    if (remainingWallMs > PlaybackAudioCoordinator.SLEEP_FADE_WINDOW_MS) {
-                        setSleepTimerEndOfTrack()
-                    }
-                }
+                sleepTimerController.onSeekDuringActiveTimer(
+                    positionMs = safePositionMs,
+                    durationMs = player.duration.takeIf { it > 0L } ?: _playbackState.value.durationMs,
+                    speed = player.playbackParameters.speed.coerceAtLeast(0.1f),
+                )
                 saveCurrentSnapshotAsync(overridePositionMs = safePositionMs, forceRemoteSync = true)
             }
         }
@@ -505,6 +555,7 @@ class PlayerControllerManager internal constructor(
                     queue = updatedQueue,
                     smartInjectedTrackIds = smartInjectedTrackIds.toSet(),
                 )
+                saveCurrentSnapshotAsync(persistQueue = true)
             }
             if (startEmptyQueue) {
                 playQueue(listOf(track), startIndex = 0)
@@ -536,6 +587,7 @@ class PlayerControllerManager internal constructor(
                     queue = updatedQueue,
                     smartInjectedTrackIds = smartInjectedTrackIds.toSet(),
                 )
+                saveCurrentSnapshotAsync(persistQueue = true)
             }
             if (startEmptyQueue) {
                 playQueue(listOf(track), startIndex = 0)
@@ -580,6 +632,7 @@ class PlayerControllerManager internal constructor(
                     currentTrack = updatedQueue.getOrNull(newIndex),
                     smartInjectedTrackIds = smartInjectedTrackIds.toSet(),
                 )
+                saveCurrentSnapshotAsync(persistQueue = true)
                 maybePrefetchRecommendationsLocked(player)
             }
         }
@@ -666,7 +719,13 @@ class PlayerControllerManager internal constructor(
                 )
                 if (removedCurrent) {
                     recordHistoryAsync(nextTrack)
-                    saveCurrentSnapshotAsync(overridePositionMs = 0L, forceRemoteSync = true)
+                    saveCurrentSnapshotAsync(
+                        overridePositionMs = 0L,
+                        forceRemoteSync = true,
+                        persistQueue = true,
+                    )
+                } else {
+                    saveCurrentSnapshotAsync(persistQueue = true)
                 }
                 maybePrefetchRecommendationsLocked(player)
             }
@@ -677,7 +736,7 @@ class PlayerControllerManager internal constructor(
         scope.launch(mainDispatcher) {
             commandMutex.withLock {
                 stopPositionTicker()
-                cancelSleepTimerInternal(resetGain = true)
+                sleepTimerController.cancelSleepTimer(resetGain = true)
                 sessionEpoch += 1L
                 inFlightRecommendationJob?.cancel()
                 inFlightRecommendationKey = null
@@ -721,6 +780,7 @@ class PlayerControllerManager internal constructor(
                                     shuffleEnabled = state.shuffleEnabled,
                                     repeatMode = state.repeatMode,
                                 )
+                                libraryRepository.clearPersistedQueue(uid)
                             }
                         }
                     }
@@ -730,130 +790,15 @@ class PlayerControllerManager internal constructor(
     }
 
     fun setSleepTimerMinutes(minutes: Int) {
-        if (minutes <= 0) {
-            cancelSleepTimer()
-            return
-        }
-        val totalMs = minutes * 60_000L
-        cancelSleepTimerInternal(resetGain = true)
-        updateSleepTimerState(SleepTimerState.Countdown(remainingMs = totalMs, totalDurationMs = totalMs))
-        sleepTimerJob = scope.launch(mainDispatcher) {
-            var remainingMs = totalMs
-            var stoppedPlayback = false
-            try {
-                while (remainingMs > PlaybackAudioCoordinator.SLEEP_FADE_WINDOW_MS) {
-                    updateSleepTimerState(
-                        SleepTimerState.Countdown(
-                            remainingMs = remainingMs,
-                            totalDurationMs = totalMs,
-                        ),
-                    )
-                    val stepMs = minOf(
-                        1_000L,
-                        remainingMs - PlaybackAudioCoordinator.SLEEP_FADE_WINDOW_MS,
-                    )
-                    delay(stepMs)
-                    remainingMs = (remainingMs - stepMs).coerceAtLeast(0L)
-                }
-                updateSleepTimerState(
-                    SleepTimerState.Countdown(
-                        remainingMs = remainingMs.coerceAtLeast(0L),
-                        totalDurationMs = totalMs,
-                    ),
-                )
-                stoppedPlayback = executeSleepTimerFadeAndPause(availableWindowMs = remainingMs)
-            } finally {
-                if (!stoppedPlayback) {
-                    audioCoordinator?.resetSleepFadeGain()
-                }
-                updateSleepTimerState(SleepTimerState.Off)
-            }
-        }
+        sleepTimerController.setSleepTimerMinutes(minutes)
     }
 
     fun setSleepTimerEndOfTrack() {
-        val currentTrack = _playbackState.value.currentTrack ?: return
-        cancelSleepTimerInternal(resetGain = true)
-        updateSleepTimerState(
-            SleepTimerState.EndOfTrack(
-                trackId = currentTrack.id,
-                trackTitle = currentTrack.title,
-            ),
-        )
-        sleepTimerJob = scope.launch(mainDispatcher) {
-            var stoppedPlayback = false
-            try {
-                while (isActive) {
-                    val activeTimer = _playbackState.value.sleepTimer as? SleepTimerState.EndOfTrack ?: break
-                    val state = _playbackState.value
-                    val player = activeConnectedPlayerOrNull()
-                    if (state.currentTrack?.id != activeTimer.trackId) break
-                    val durationMs = player?.duration?.takeIf { it > 0L } ?: state.durationMs
-                    val positionMs = (player?.currentPosition ?: state.positionMs).coerceAtLeast(0L)
-                    val speed = player?.playbackParameters?.speed?.coerceAtLeast(0.1f) ?: 1f
-                    val remainingWallMs = if (durationMs > 0L) {
-                        ((durationMs - positionMs).coerceAtLeast(0L) / speed).toLong()
-                    } else {
-                        Long.MAX_VALUE
-                    }
-                    if (state.isPlaying && remainingWallMs <= PlaybackAudioCoordinator.SLEEP_FADE_WINDOW_MS) {
-                        stoppedPlayback = executeSleepTimerFadeAndPause(availableWindowMs = remainingWallMs)
-                        break
-                    }
-                    delay(250L)
-                }
-            } finally {
-                if (!stoppedPlayback) {
-                    audioCoordinator?.resetSleepFadeGain()
-                }
-                updateSleepTimerState(SleepTimerState.Off)
-            }
-        }
+        sleepTimerController.setSleepTimerEndOfTrack()
     }
 
     fun cancelSleepTimer() {
-        cancelSleepTimerInternal(resetGain = true)
-    }
-
-    private fun cancelSleepTimerInternal(resetGain: Boolean) {
-        sleepTimerJob?.cancel()
-        sleepTimerJob = null
-        if (resetGain) {
-            audioCoordinator?.resetSleepFadeGain()
-        }
-        updateSleepTimerState(SleepTimerState.Off)
-    }
-
-    private suspend fun executeSleepTimerFadeAndPause(availableWindowMs: Long): Boolean {
-        val safeWindow = availableWindowMs.coerceAtLeast(0L)
-        if (audioCoordinator != null) {
-            audioCoordinator.fadeOutAndHoldTail(totalWindowMs = safeWindow)
-        } else if (safeWindow > 0L) {
-            delay(safeWindow)
-        }
-        var stopped = false
-        try {
-            commandMutex.withLock {
-                val player = activeConnectedPlayerOrNull()
-                if (player != null) {
-                    player.pause()
-                    stopped = true
-                }
-            }
-        } finally {
-            // Only reset gain immediately if pause did NOT dispatch (e.g. cancelled/disconnected).
-            // When pause dispatched, onPlayWhenReadyChanged(false) resets sleepFadeGain AFTER
-            // ExoPlayer actually pauses, preventing an audible volume swell right before silence.
-            if (!stopped) {
-                audioCoordinator?.resetSleepFadeGain()
-            }
-        }
-        return stopped
-    }
-
-    private fun updateSleepTimerState(state: SleepTimerState) {
-        audioCoordinator?.updateSleepTimerState(state)
-        _playbackState.value = _playbackState.value.copy(sleepTimer = state)
+        sleepTimerController.cancelSleepTimer(resetGain = true)
     }
 
     private suspend fun ensureConnectedAndPrepared(autoPlay: Boolean): Pair<Player, Boolean>? {
@@ -961,7 +906,7 @@ class PlayerControllerManager internal constructor(
                     recommendationSummary = buildRecommendationSummary(anchor, nextMode),
                     smartInjectedTrackIds = smartInjectedTrackIds.toSet(),
                 )
-                saveCurrentSnapshotAsync()
+                saveCurrentSnapshotAsync(persistQueue = true)
                 if (player != null) {
                     maybePrefetchRecommendationsLocked(player)
                 }
@@ -977,6 +922,7 @@ class PlayerControllerManager internal constructor(
     }
 
     fun refreshUpNext() {
+        if (isOfflineModeCurrentlyEnabled()) return
         scope.launch(mainDispatcher) {
             var expectedEpoch = 0L
             var expectedUserId: String? = null
@@ -1080,7 +1026,7 @@ class PlayerControllerManager internal constructor(
 
             // Snapshot preferences and local tracks BEFORE issuing any player commands.
             val snapshot = preferencesDataSource.readPlaybackSnapshot(userId).first()
-            val remoteSession = if (resolveCrossDeviceResumeEnabled()) {
+            val remoteSession = if (!resolveOfflineModeEnabled() && resolveCrossDeviceResumeEnabled()) {
                 runCatching {
                     withTimeoutOrNull(REMOTE_SESSION_FETCH_TIMEOUT_MS) {
                         libraryRepository.fetchRemotePlaybackSession(userId)
@@ -1119,7 +1065,7 @@ class PlayerControllerManager internal constructor(
 
             withContext(mainDispatcher) {
                 stopPositionTicker()
-                cancelSleepTimerInternal(resetGain = true)
+                sleepTimerController.cancelSleepTimer(resetGain = true)
                 sessionEpoch += 1L
                 inFlightRecommendationJob?.cancel()
                 inFlightRecommendationKey = null
@@ -1214,13 +1160,17 @@ class PlayerControllerManager internal constructor(
                             shuffleEnabled = currentState.shuffleEnabled,
                             repeatMode = currentState.repeatMode,
                         )
+                        val queueToPersist = currentState.queue.take(MAX_PERSISTED_QUEUE_SIZE)
+                        if (queueToPersist.isNotEmpty()) {
+                            libraryRepository.savePersistedQueue(previousUserId, queueToPersist)
+                        }
                     }
                 }
             }
 
             withContext(mainDispatcher) {
                 stopPositionTicker()
-                cancelSleepTimerInternal(resetGain = true)
+                sleepTimerController.cancelSleepTimer(resetGain = true)
                 sessionEpoch += 1L
                 trackedTrack = null
                 trackedAccumulatedPlayMs = 0L
@@ -1234,6 +1184,7 @@ class PlayerControllerManager internal constructor(
                 activeShuffleMode = ShuffleMode.OFF
                 sessionAnchorTrack = null
                 unshuffledQueueSnapshot = null
+                cachedLikedTracks = emptyList()
                 recommender.resetSession()
 
                 activeUserId = null
@@ -1254,6 +1205,23 @@ class PlayerControllerManager internal constructor(
 
     private suspend fun buildRestoreQueue(userId: String, savedTrackId: String?): List<Track> {
         if (savedTrackId.isNullOrBlank()) return emptyList()
+        val persistedQueue = runCatching {
+            libraryRepository.getPersistedQueue(userId)
+        }.getOrDefault(emptyList())
+        if (persistedQueue.isNotEmpty()) {
+            if (persistedQueue.any { it.id == savedTrackId }) {
+                return persistedQueue
+            }
+            val savedInHistory = libraryDao.observeHistory(userId).first()
+                .firstOrNull { it.trackId == savedTrackId }
+                ?.let { entity -> runCatching { entity.trackSnapshotJson.toTrack(json) }.getOrNull() }
+            val fallbackTrack = savedInHistory ?: findTrackInLocalSources(userId, savedTrackId)
+            return if (fallbackTrack != null) {
+                listOf(fallbackTrack) + persistedQueue
+            } else {
+                persistedQueue
+            }
+        }
         val historyTracks = libraryDao.observeHistory(userId).first()
             .mapNotNull { entity -> runCatching { entity.trackSnapshotJson.toTrack(json) }.getOrNull() }
         if (historyTracks.any { it.id == savedTrackId }) {
@@ -1448,6 +1416,7 @@ class PlayerControllerManager internal constructor(
                         shuffleEnabled = shuffleEnabled,
                         repeatMode = repeatMode,
                     )
+                    libraryRepository.clearPersistedQueue(uid)
                 }
             }
         }
@@ -1456,6 +1425,7 @@ class PlayerControllerManager internal constructor(
     private fun saveCurrentSnapshotAsync(
         overridePositionMs: Long? = null,
         forceRemoteSync: Boolean = false,
+        persistQueue: Boolean = false,
     ) {
         if (isQueueRebuilding || isRestoring) return
         val uid = activeUserId ?: authRepository.currentUser.value?.uid ?: return
@@ -1466,6 +1436,7 @@ class PlayerControllerManager internal constructor(
             runCatching {
                 var pendingRemoteSession: RemotePlaybackSession? = null
                 snapshotMutex.withLock {
+                    if (isQueueRebuilding || isRestoring) return@withLock
                     val latestState = _playbackState.value
                     val latestTrackId = latestState.currentTrack?.id ?: fallbackTrackId
                     val latestPosition = if (overridePositionMs != null && latestTrackId == fallbackTrackId) {
@@ -1480,10 +1451,19 @@ class PlayerControllerManager internal constructor(
                         shuffleEnabled = latestState.shuffleEnabled,
                         repeatMode = latestState.repeatMode,
                     )
+                    if (persistQueue) {
+                        val queueToPersist = latestState.queue.take(MAX_PERSISTED_QUEUE_SIZE)
+                        if (queueToPersist.isNotEmpty()) {
+                            libraryRepository.savePersistedQueue(uid, queueToPersist)
+                        } else {
+                            libraryRepository.clearPersistedQueue(uid)
+                        }
+                    }
                     val latestTrack = latestState.currentTrack
                     if (
                         latestTrack != null &&
                         !latestTrack.isLocalDeviceTrack &&
+                        !isOfflineModeCurrentlyEnabled() &&
                         resolveCrossDeviceResumeEnabled()
                     ) {
                         val now = System.currentTimeMillis()
@@ -1573,6 +1553,27 @@ class PlayerControllerManager internal constructor(
             ?.autoplayEnabled
             ?: autoplayEnabled
 
+    private fun isOfflineModeCurrentlyEnabled(): Boolean =
+        (settingsRepository?.settings as? StateFlow<com.mood.app.domain.model.UserSettings>)
+            ?.value
+            ?.offlineModeEnabled
+            ?: offlineModeEnabled
+
+    private suspend fun resolveOfflineModeEnabled(): Boolean {
+        val repo = settingsRepository ?: return offlineModeEnabled
+        val live = runCatching {
+            withTimeoutOrNull(SETTINGS_READ_TIMEOUT_MS) { repo.settings.first().offlineModeEnabled }
+        }.getOrNull()
+        if (live != null) {
+            offlineModeEnabled = live
+            return live
+        }
+        return offlineModeEnabled
+    }
+
+    private fun isTrackPlayableOffline(track: Track): Boolean =
+        track.isLocalDeviceTrack || downloadTracker?.isTrackDownloaded(track.id) == true
+
     private suspend fun resolveCrossDeviceResumeEnabled(): Boolean {
         val repo = settingsRepository ?: return crossDeviceResumeEnabled
         val live = runCatching {
@@ -1586,7 +1587,9 @@ class PlayerControllerManager internal constructor(
     }
 
     private fun shouldAutoRecommendLocked(): Boolean {
-        if (musicRepository == null || !isAutoplayCurrentlyEnabled()) return false
+        if (musicRepository == null || !isAutoplayCurrentlyEnabled() || isOfflineModeCurrentlyEnabled()) {
+            return false
+        }
         if (isQueueRebuilding || isRestoring) return false
         if (_playbackState.value.sleepTimer is SleepTimerState.EndOfTrack) return false
         val queue = activeQueue
@@ -1658,6 +1661,7 @@ class PlayerControllerManager internal constructor(
                 seedTrack = currentTrack,
                 additionalSeeds = additionalSeeds,
                 queueTracks = activeQueue.take(currentIndex + 1),
+                likedTracks = cachedLikedTracks,
                 limit = tail.size,
                 nowMs = System.currentTimeMillis(),
                 diversityTemperature = RecommendationContext.DEFAULT_LIVE_TEMPERATURE,
@@ -1758,7 +1762,8 @@ class PlayerControllerManager internal constructor(
         val anchorSnapshot = sessionAnchorTrack
         val job = scope.async(Dispatchers.IO) {
             if (repo == null) return@async emptyList()
-            if (settingsRepository?.settings?.first()?.autoplayEnabled == false) {
+            val liveSettings = settingsRepository?.settings?.first()
+            if (liveSettings?.autoplayEnabled == false || liveSettings?.offlineModeEnabled == true) {
                 return@async emptyList()
             }
             try {
@@ -1775,6 +1780,7 @@ class PlayerControllerManager internal constructor(
                 } else {
                     emptyList()
                 }
+                cachedLikedTracks = likedTracks
                 val historyTracks = if (!userId.isNullOrBlank()) {
                     runCatching {
                         libraryDao.observeHistory(userId, limit = 40).first()
@@ -1860,6 +1866,7 @@ class PlayerControllerManager internal constructor(
             recommendationSummary = buildRecommendationSummary(anchor, activeShuffleMode),
             smartInjectedTrackIds = smartInjectedTrackIds.toSet(),
         )
+        saveCurrentSnapshotAsync(persistQueue = true)
 
         if (autoAdvance) {
             advanceToQueueIndexLocked(player = player, targetIndex = insertStartIndex)
@@ -1870,7 +1877,7 @@ class PlayerControllerManager internal constructor(
         expectedEpoch: Long,
         expectedUserId: String?,
     ) {
-        if (musicRepository == null) return
+        if (musicRepository == null || isOfflineModeCurrentlyEnabled()) return
         val seedTrack = sessionAnchorTrack ?: _playbackState.value.currentTrack ?: return
         val deferred = getOrCreateRecommendationDeferredLocked(
             expectedEpoch = expectedEpoch,
@@ -1931,6 +1938,7 @@ class PlayerControllerManager internal constructor(
             recommendationSummary = buildRecommendationSummary(anchor ?: activeQueue[currentIndex], activeShuffleMode),
             smartInjectedTrackIds = smartInjectedTrackIds.toSet(),
         )
+        saveCurrentSnapshotAsync(persistQueue = true)
     }
 
     private fun replaceQueueTailLocked(
@@ -2005,12 +2013,17 @@ class PlayerControllerManager internal constructor(
             startPositionTicker()
         }
         recordHistoryAsync(nextTrack)
-        saveCurrentSnapshotAsync(overridePositionMs = 0L, forceRemoteSync = true)
+        saveCurrentSnapshotAsync(
+            overridePositionMs = 0L,
+            forceRemoteSync = true,
+            persistQueue = true,
+        )
     }
 
     companion object {
         private const val POSITION_TICK_INTERVAL_MS = 500L
         private const val SNAPSHOT_SAVE_INTERVAL_MS = 5_000L
+        private const val MAX_PERSISTED_QUEUE_SIZE = 150
         private const val REMOTE_SESSION_SYNC_INTERVAL_MS = 30_000L
         private const val REMOTE_SESSION_FETCH_TIMEOUT_MS = 2_500L
         private const val SETTINGS_READ_TIMEOUT_MS = 500L
@@ -2018,6 +2031,8 @@ class PlayerControllerManager internal constructor(
         private const val PREFETCH_REMAINING_THRESHOLD = 1
         private const val CANDIDATE_FETCH_LIMIT = 24
         private const val DEFAULT_PLAYBACK_ERROR = "Unable to play track"
+        private const val OFFLINE_MODE_TRACK_UNAVAILABLE_ERROR =
+            "Offline mode is on — only downloaded or local tracks can be played"
 
         private suspend fun connectMediaController(
             context: Context,

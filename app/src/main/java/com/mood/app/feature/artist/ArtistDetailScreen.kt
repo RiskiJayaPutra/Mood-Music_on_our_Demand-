@@ -1,0 +1,412 @@
+package com.mood.app.feature.artist
+
+import androidx.compose.foundation.Image
+import androidx.compose.foundation.background
+import androidx.compose.foundation.clickable
+import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.PaddingValues
+import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.WindowInsets
+import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.lazy.LazyColumn
+import androidx.compose.foundation.lazy.LazyRow
+import androidx.compose.foundation.lazy.items
+import androidx.compose.foundation.lazy.itemsIndexed
+import androidx.compose.foundation.shape.CircleShape
+import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.automirrored.rounded.ArrowBack
+import androidx.compose.material.icons.rounded.Album
+import androidx.compose.material.icons.rounded.PlayArrow
+import androidx.compose.material.icons.rounded.Shuffle
+import androidx.compose.material3.Button
+import androidx.compose.material3.ExperimentalMaterial3Api
+import androidx.compose.material3.Icon
+import androidx.compose.material3.IconButton
+import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.OutlinedButton
+import androidx.compose.material3.Surface
+import androidx.compose.material3.Text
+import androidx.compose.material3.TopAppBar
+import androidx.compose.material3.TopAppBarDefaults
+import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.setValue
+import androidx.compose.ui.Alignment
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.clip
+import androidx.compose.ui.graphics.Brush
+import androidx.compose.ui.layout.ContentScale
+import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.style.TextAlign
+import androidx.compose.ui.text.style.TextOverflow
+import androidx.compose.ui.unit.dp
+import androidx.hilt.navigation.compose.hiltViewModel
+import androidx.lifecycle.compose.collectAsStateWithLifecycle
+import coil3.compose.AsyncImage
+import coil3.request.ImageRequest
+import coil3.request.crossfade
+import com.mood.app.domain.model.AlbumDetail
+import com.mood.app.domain.model.ArtistDetail
+import com.mood.app.domain.model.DownloadState
+import com.mood.app.domain.model.Track
+import com.mood.app.ui.components.AddToPlaylistSheet
+import com.mood.app.ui.components.MoodEmptyState
+import com.mood.app.ui.components.MoodErrorState
+import com.mood.app.ui.components.TrackArtwork
+import com.mood.app.ui.components.TrackListSkeleton
+import com.mood.app.ui.components.TrackRow
+import com.mood.app.ui.motion.rememberDeterministicArtworkPainter
+
+/**
+ * Dedicated Artist Profile screen featuring a circular hero avatar, Play All / Shuffle controls,
+ * Top Official Tracks list, and horizontal Albums shelf.
+ */
+@OptIn(ExperimentalMaterial3Api::class)
+@Composable
+fun ArtistDetailScreen(
+    onBack: () -> Unit,
+    onAlbumClick: (albumId: String, albumTitle: String, artistName: String) -> Unit,
+    onShowMessage: (String) -> Unit,
+    contentPadding: PaddingValues = PaddingValues(),
+    viewModel: ArtistDetailViewModel = hiltViewModel(),
+) {
+    val uiState by viewModel.uiState.collectAsStateWithLifecycle()
+    var playlistTargetTrack by remember { mutableStateOf<Track?>(null) }
+
+    LaunchedEffect(viewModel) {
+        viewModel.events.collect { message ->
+            onShowMessage(message)
+        }
+    }
+
+    Column(
+        modifier = Modifier
+            .fillMaxSize()
+            .background(MaterialTheme.colorScheme.background),
+    ) {
+        TopAppBar(
+            modifier = Modifier
+                .background(MaterialTheme.colorScheme.background)
+                .padding(top = contentPadding.calculateTopPadding()),
+            windowInsets = WindowInsets(0, 0, 0, 0),
+            colors = TopAppBarDefaults.topAppBarColors(
+                containerColor = MaterialTheme.colorScheme.background,
+            ),
+            navigationIcon = {
+                IconButton(onClick = onBack) {
+                    Icon(
+                        imageVector = Icons.AutoMirrored.Rounded.ArrowBack,
+                        contentDescription = "Kembali",
+                        tint = MaterialTheme.colorScheme.onBackground,
+                    )
+                }
+            },
+            title = {
+                Text(
+                    text = uiState.artistName,
+                    style = MaterialTheme.typography.titleLarge,
+                    color = MaterialTheme.colorScheme.onBackground,
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis,
+                )
+            },
+        )
+
+        when {
+            uiState.isLoading && uiState.detail == null -> {
+                LazyColumn(
+                    modifier = Modifier.fillMaxSize(),
+                    contentPadding = PaddingValues(bottom = contentPadding.calculateBottomPadding() + 24.dp),
+                ) {
+                    item(key = "artist-skeleton") {
+                        TrackListSkeleton(itemCount = 6)
+                    }
+                }
+            }
+            uiState.errorMessage != null && uiState.detail == null -> {
+                Box(
+                    modifier = Modifier.fillMaxSize(),
+                    contentAlignment = Alignment.Center,
+                ) {
+                    MoodErrorState(
+                        message = uiState.errorMessage.orEmpty(),
+                        onRetry = viewModel::loadArtist,
+                    )
+                }
+            }
+            else -> {
+                val detail = uiState.detail
+                LazyColumn(
+                    modifier = Modifier.fillMaxSize(),
+                    contentPadding = PaddingValues(bottom = contentPadding.calculateBottomPadding() + 28.dp),
+                ) {
+                    if (detail != null) {
+                        item(key = "artist-hero") {
+                            ArtistHeroHeader(
+                                detail = detail,
+                                hasTracks = detail.topTracks.isNotEmpty(),
+                                onPlayAll = { viewModel.playAll(shuffle = false) },
+                                onShuffle = { viewModel.playAll(shuffle = true) },
+                            )
+                        }
+
+                        if (detail.topTracks.isNotEmpty()) {
+                            item(key = "artist-tracks-header") {
+                                Text(
+                                    text = "Lagu Populer",
+                                    style = MaterialTheme.typography.titleLarge,
+                                    fontWeight = FontWeight.Bold,
+                                    color = MaterialTheme.colorScheme.onBackground,
+                                    modifier = Modifier.padding(start = 16.dp, end = 16.dp, top = 20.dp, bottom = 8.dp),
+                                )
+                            }
+                            itemsIndexed(
+                                items = detail.topTracks,
+                                key = { _, track -> "artist_track_${track.id}" },
+                            ) { index, track ->
+                                TrackRow(
+                                    track = track,
+                                    isLiked = track.id in uiState.likedTrackIds,
+                                    downloadState = uiState.downloadStates[track.id] ?: DownloadState.NotDownloaded,
+                                    isCurrentTrack = track.id == uiState.currentTrackId,
+                                    isPlaying = uiState.isPlaying,
+                                    onClick = { viewModel.playTrackAt(index) },
+                                    onToggleLike = { viewModel.toggleLike(track) },
+                                    onDownloadClick = { viewModel.downloadOrRemove(track) },
+                                    onPlayNextClick = { viewModel.playNext(track) },
+                                    onAddToQueueClick = { viewModel.addToQueue(track) },
+                                    onAddToPlaylistClick = { playlistTargetTrack = track },
+                                )
+                            }
+                        } else {
+                            item(key = "artist-empty-tracks") {
+                                MoodEmptyState(
+                                    title = "Belum ada lagu ditemukan",
+                                    subtitle = "Coba muat ulang untuk melihat katalog resmi artis ini.",
+                                    actionLabel = "Muat Ulang",
+                                    onAction = viewModel::loadArtist,
+                                )
+                            }
+                        }
+
+                        if (detail.albums.isNotEmpty()) {
+                            item(key = "artist-albums-header") {
+                                Text(
+                                    text = "Album & Rilisan",
+                                    style = MaterialTheme.typography.titleLarge,
+                                    fontWeight = FontWeight.Bold,
+                                    color = MaterialTheme.colorScheme.onBackground,
+                                    modifier = Modifier.padding(start = 16.dp, end = 16.dp, top = 24.dp, bottom = 10.dp),
+                                )
+                            }
+                            item(key = "artist-albums-shelf") {
+                                LazyRow(
+                                    contentPadding = PaddingValues(horizontal = 16.dp),
+                                    horizontalArrangement = Arrangement.spacedBy(12.dp),
+                                ) {
+                                    items(
+                                        items = detail.albums,
+                                        key = { album -> album.albumId },
+                                    ) { album ->
+                                        ArtistAlbumCard(
+                                            album = album,
+                                            onClick = {
+                                                onAlbumClick(
+                                                    album.albumId,
+                                                    album.title,
+                                                    album.artistName.ifBlank { detail.artistName },
+                                                )
+                                            },
+                                        )
+                                    }
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+
+    playlistTargetTrack?.let { target ->
+        AddToPlaylistSheet(
+            track = target,
+            playlists = uiState.userPlaylists,
+            onSelectPlaylist = { playlist -> viewModel.addToPlaylist(playlist.id, target) },
+            onDismiss = { playlistTargetTrack = null },
+        )
+    }
+}
+
+@Composable
+private fun ArtistHeroHeader(
+    detail: ArtistDetail,
+    hasTracks: Boolean,
+    onPlayAll: () -> Unit,
+    onShuffle: () -> Unit,
+) {
+    val context = LocalContext.current
+    val fallbackPainter = rememberDeterministicArtworkPainter(detail.artistName)
+    val heroGradient = Brush.verticalGradient(
+        colors = listOf(
+            MaterialTheme.colorScheme.primary.copy(alpha = 0.22f),
+            MaterialTheme.colorScheme.background,
+        ),
+    )
+
+    Column(
+        modifier = Modifier
+            .fillMaxWidth()
+            .background(heroGradient)
+            .padding(horizontal = 20.dp, vertical = 16.dp),
+        horizontalAlignment = Alignment.CenterHorizontally,
+    ) {
+        if (detail.avatarUrl.isNullOrBlank()) {
+            Image(
+                painter = fallbackPainter,
+                contentDescription = detail.artistName,
+                contentScale = ContentScale.Crop,
+                modifier = Modifier
+                    .size(124.dp)
+                    .clip(CircleShape),
+            )
+        } else {
+            AsyncImage(
+                model = ImageRequest.Builder(context)
+                    .data(detail.avatarUrl)
+                    .crossfade(true)
+                    .build(),
+                contentDescription = detail.artistName,
+                placeholder = fallbackPainter,
+                error = fallbackPainter,
+                fallback = fallbackPainter,
+                contentScale = ContentScale.Crop,
+                modifier = Modifier
+                    .size(124.dp)
+                    .clip(CircleShape),
+            )
+        }
+
+        Spacer(modifier = Modifier.height(14.dp))
+
+        Text(
+            text = detail.artistName,
+            style = MaterialTheme.typography.headlineMedium,
+            fontWeight = FontWeight.Bold,
+            color = MaterialTheme.colorScheme.onBackground,
+            textAlign = TextAlign.Center,
+            maxLines = 2,
+            overflow = TextOverflow.Ellipsis,
+        )
+
+        if (!detail.subscriberCountText.isNullOrBlank()) {
+            Spacer(modifier = Modifier.height(4.dp))
+            Text(
+                text = detail.subscriberCountText,
+                style = MaterialTheme.typography.bodyMedium,
+                color = MaterialTheme.colorScheme.onSurfaceVariant,
+            )
+        }
+
+        Spacer(modifier = Modifier.height(16.dp))
+
+        Row(
+            modifier = Modifier.fillMaxWidth(),
+            horizontalArrangement = Arrangement.spacedBy(12.dp, Alignment.CenterHorizontally),
+        ) {
+            Button(
+                onClick = onPlayAll,
+                enabled = hasTracks,
+                shape = RoundedCornerShape(24.dp),
+                modifier = Modifier.weight(1f),
+            ) {
+                Icon(
+                    imageVector = Icons.Rounded.PlayArrow,
+                    contentDescription = null,
+                    modifier = Modifier.size(20.dp),
+                )
+                Spacer(modifier = Modifier.width(6.dp))
+                Text("Putar Semua")
+            }
+            OutlinedButton(
+                onClick = onShuffle,
+                enabled = hasTracks,
+                shape = RoundedCornerShape(24.dp),
+                modifier = Modifier.weight(1f),
+            ) {
+                Icon(
+                    imageVector = Icons.Rounded.Shuffle,
+                    contentDescription = null,
+                    modifier = Modifier.size(18.dp),
+                )
+                Spacer(modifier = Modifier.width(6.dp))
+                Text("Acak")
+            }
+        }
+    }
+}
+
+@Composable
+private fun ArtistAlbumCard(
+    album: AlbumDetail,
+    onClick: () -> Unit,
+) {
+    Surface(
+        modifier = Modifier
+            .width(148.dp)
+            .clip(RoundedCornerShape(14.dp))
+            .clickable(onClick = onClick),
+        shape = RoundedCornerShape(14.dp),
+        color = MaterialTheme.colorScheme.surface,
+    ) {
+        Column(modifier = Modifier.padding(10.dp)) {
+            TrackArtwork(
+                artworkUrl = album.artworkUrl,
+                contentDescription = album.title,
+                fallbackTitle = album.title,
+                sizeDp = 128,
+                cornerDp = 10,
+            )
+            Spacer(modifier = Modifier.height(8.dp))
+            Text(
+                text = album.title,
+                style = MaterialTheme.typography.titleSmall,
+                fontWeight = FontWeight.SemiBold,
+                color = MaterialTheme.colorScheme.onSurface,
+                maxLines = 2,
+                overflow = TextOverflow.Ellipsis,
+            )
+            Spacer(modifier = Modifier.height(2.dp))
+            Row(
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.spacedBy(4.dp),
+            ) {
+                Icon(
+                    imageVector = Icons.Rounded.Album,
+                    contentDescription = null,
+                    tint = MaterialTheme.colorScheme.onSurfaceVariant,
+                    modifier = Modifier.size(12.dp),
+                )
+                Text(
+                    text = album.releaseYear?.toString() ?: "Album",
+                    style = MaterialTheme.typography.labelSmall,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    maxLines = 1,
+                )
+            }
+        }
+    }
+}

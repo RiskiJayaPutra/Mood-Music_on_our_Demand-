@@ -16,9 +16,13 @@ import androidx.core.content.ContextCompat
 import com.mood.app.di.ApplicationScope
 import com.mood.app.domain.diagnostics.AppDiagnosticLogger
 import com.mood.app.domain.diagnostics.DiagnosticSeverity
+import com.mood.app.domain.model.ChannelTrustTier
 import com.mood.app.domain.model.Track
+import com.mood.app.domain.model.TrackCatalogSource
 import com.mood.app.domain.repository.LocalAudioRepository
 import dagger.hilt.android.qualifiers.ApplicationContext
+import java.io.File
+import java.util.Locale
 import java.util.concurrent.atomic.AtomicBoolean
 import javax.inject.Inject
 import javax.inject.Singleton
@@ -48,10 +52,23 @@ object LocalAudioPermissionHelper {
 }
 
 /**
- * Pure row-to-[Track] mapper for [MediaStore.Audio.Media] queries.
+ * Pure row-to-[Track] mapper, format/folder detector, and folder exclusion helpers for local audio.
  */
 object MediaStoreTrackMapper {
-    private val ALBUM_ART_BASE_URI: Uri = Uri.parse("content://media/external/audio/albumart")
+    private val ALBUM_ART_BASE_URI: Uri by lazy { Uri.parse("content://media/external/audio/albumart") }
+    private const val MAX_LRC_FILE_BYTES = 512L * 1024L
+
+    val COMMON_NOISE_FOLDER_NAMES = setOf(
+        "WhatsApp Audio",
+        "WhatsApp Voice Notes",
+        "Call Recordings",
+        "CallRecordings",
+        "Recordings",
+        "Voice Recorder",
+        "Notifications",
+        "Ringtones",
+        "Alarms",
+    )
 
     fun fromMediaStoreRow(
         mediaId: Long,
@@ -64,6 +81,10 @@ object MediaStoreTrackMapper {
             MediaStore.Audio.Media.EXTERNAL_CONTENT_URI,
             mediaId,
         ).toString(),
+        mimeType: String? = null,
+        displayName: String? = null,
+        relativePath: String? = null,
+        dataPath: String? = null,
     ): Track {
         val title = rawTitle?.trim().takeUnless { it.isNullOrEmpty() } ?: "Unknown Track"
         val artist = rawArtist?.trim()
@@ -77,6 +98,14 @@ object MediaStoreTrackMapper {
         } else {
             ""
         }
+        val formatLabel = detectAudioFormatLabel(
+            mimeType = mimeType,
+            fileName = displayName ?: dataPath,
+        )
+        val folderName = extractParentFolderName(
+            relativePath = relativePath,
+            dataPath = dataPath,
+        )
         return Track(
             id = "${Track.LOCAL_TRACK_ID_PREFIX}$mediaId",
             title = title,
@@ -88,7 +117,107 @@ object MediaStoreTrackMapper {
             streamUrl = contentUri,
             downloadUrl = null,
             isDownloadAllowed = false,
+            catalogSource = TrackCatalogSource.LOCAL_DEVICE,
+            channelTrustTier = ChannelTrustTier.LOCAL_DEVICE,
+            audioFormatLabel = formatLabel,
+            localFolderName = folderName,
         )
+    }
+
+    /**
+     * Resolves a concise uppercase codec/container badge (`FLAC`, `WAV`, `MP3`, `M4A`, `OPUS`, `OGG`, `AAC`)
+     * from the MediaStore MIME type and/or file extension.
+     */
+    fun detectAudioFormatLabel(mimeType: String?, fileName: String?): String? {
+        val ext = fileName
+            ?.trim()
+            ?.substringAfterLast('/', "")
+            ?.substringAfterLast('\\', "")
+            ?.substringAfterLast('.', "")
+            ?.lowercase(Locale.ROOT)
+            .orEmpty()
+        when (ext) {
+            "flac" -> return "FLAC"
+            "wav", "wave" -> return "WAV"
+            "mp3" -> return "MP3"
+            "m4a", "mp4" -> return "M4A"
+            "opus" -> return "OPUS"
+            "ogg", "oga" -> return "OGG"
+            "aac" -> return "AAC"
+            "aiff", "aif" -> return "AIFF"
+            "alac" -> return "ALAC"
+            "wma" -> return "WMA"
+        }
+
+        val mime = mimeType?.trim()?.lowercase(Locale.ROOT).orEmpty()
+        return when {
+            mime.contains("flac") -> "FLAC"
+            mime.contains("wav") || mime.contains("x-wav") -> "WAV"
+            mime == "audio/mpeg" || mime.contains("mp3") -> "MP3"
+            mime.contains("opus") -> "OPUS"
+            mime.contains("ogg") || mime.contains("vorbis") -> "OGG"
+            mime.contains("mp4") || mime.contains("m4a") -> "M4A"
+            mime.contains("aac") -> "AAC"
+            else -> null
+        }
+    }
+
+    /**
+     * Extracts the immediate parent directory name from Android 10+ `RELATIVE_PATH`
+     * (e.g. `"Music/HiRes/"` -> `"HiRes"`) or legacy `DATA` path (`"/storage/emulated/0/WhatsApp Audio/a.mp3"` -> `"WhatsApp Audio"`).
+     */
+    fun extractParentFolderName(relativePath: String?, dataPath: String?): String? {
+        val fromRelative = relativePath
+            ?.replace('\\', '/')
+            ?.trim('/')
+            ?.split('/')
+            ?.lastOrNull { it.isNotBlank() }
+        if (!fromRelative.isNullOrBlank()) return fromRelative
+
+        val normalizedData = dataPath?.replace('\\', '/')?.trim().orEmpty()
+        if (normalizedData.isBlank()) return null
+        val parentPath = normalizedData.substringBeforeLast('/', missingDelimiterValue = "")
+        return parentPath.trim('/').split('/').lastOrNull { it.isNotBlank() }
+    }
+
+    /**
+     * Excludes local tracks whose [Track.localFolderName] matches any entry in [excludedFolders]
+     * (case-insensitive, trimmed).
+     */
+    fun filterExcludedFolders(tracks: List<Track>, excludedFolders: Set<String>): List<Track> {
+        if (excludedFolders.isEmpty()) return tracks
+        val normalizedExcluded = excludedFolders
+            .map { it.trim().lowercase(Locale.ROOT) }
+            .filter { it.isNotEmpty() }
+            .toSet()
+        if (normalizedExcluded.isEmpty()) return tracks
+        return tracks.filter { track ->
+            val folder = track.localFolderName?.trim()?.lowercase(Locale.ROOT)
+            folder == null || folder !in normalizedExcluded
+        }
+    }
+
+    /**
+     * Reads a sibling `.lrc` lyrics file next to [audioFilePath] (e.g. `song.flac` -> `song.lrc`),
+     * safely capped at 512 KB.
+     */
+    fun readSidecarLrcForAudioPath(audioFilePath: String?): String? {
+        val cleanedPath = audioFilePath?.trim().orEmpty()
+        if (cleanedPath.isBlank()) return null
+        return runCatching {
+            val audioFile = File(cleanedPath)
+            val parent = audioFile.parentFile ?: return@runCatching null
+            val baseName = audioFile.nameWithoutExtension
+            if (baseName.isBlank()) return@runCatching null
+            val candidates = listOf(
+                File(parent, "$baseName.lrc"),
+                File(parent, "$baseName.LRC"),
+            )
+            val lrcFile = candidates.firstOrNull { file ->
+                file.exists() && file.isFile && file.canRead() && file.length() in 1L..MAX_LRC_FILE_BYTES
+            } ?: return@runCatching null
+            lrcFile.readText(Charsets.UTF_8).takeIf { it.isNotBlank() }
+        }.getOrNull()
     }
 
     fun filterTracks(tracks: List<Track>, rawQuery: String): List<Track> {
@@ -97,7 +226,8 @@ object MediaStoreTrackMapper {
         return tracks.filter { track ->
             track.title.contains(needle, ignoreCase = true) ||
                 track.artistName.contains(needle, ignoreCase = true) ||
-                track.albumName.contains(needle, ignoreCase = true)
+                track.albumName.contains(needle, ignoreCase = true) ||
+                track.localFolderName?.contains(needle, ignoreCase = true) == true
         }
     }
 }
@@ -194,6 +324,7 @@ class MediaStoreLocalAudioRepository private constructor(
             }.getOrNull()
         }
 
+    @Suppress("DEPRECATION")
     override suspend fun refreshLocalTracks(): Result<List<Track>> = withContext(Dispatchers.IO) {
         if (!hasReadAudioPermission()) {
             _localTracks.value = emptyList()
@@ -201,14 +332,21 @@ class MediaStoreLocalAudioRepository private constructor(
         }
 
         try {
-            val projection = arrayOf(
-                MediaStore.Audio.Media._ID,
-                MediaStore.Audio.Media.TITLE,
-                MediaStore.Audio.Media.ARTIST,
-                MediaStore.Audio.Media.ALBUM,
-                MediaStore.Audio.Media.ALBUM_ID,
-                MediaStore.Audio.Media.DURATION,
-            )
+            val projection = buildList {
+                add(MediaStore.Audio.Media._ID)
+                add(MediaStore.Audio.Media.TITLE)
+                add(MediaStore.Audio.Media.ARTIST)
+                add(MediaStore.Audio.Media.ALBUM)
+                add(MediaStore.Audio.Media.ALBUM_ID)
+                add(MediaStore.Audio.Media.DURATION)
+                add(MediaStore.Audio.Media.MIME_TYPE)
+                add(MediaStore.Audio.Media.DISPLAY_NAME)
+                add(MediaStore.Audio.Media.DATA)
+                if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) {
+                    add(MediaStore.Audio.Media.RELATIVE_PATH)
+                }
+            }.toTypedArray()
+
             val selection = "${MediaStore.Audio.Media.IS_MUSIC} != 0 AND ${MediaStore.Audio.Media.DURATION} >= ?"
             val selectionArgs = arrayOf(MIN_DURATION_MS.toString())
             val sortOrder = "${MediaStore.Audio.Media.DATE_ADDED} DESC, ${MediaStore.Audio.Media.TITLE} ASC"
@@ -227,6 +365,14 @@ class MediaStoreLocalAudioRepository private constructor(
                 val albumCol = cursor.getColumnIndexOrThrow(MediaStore.Audio.Media.ALBUM)
                 val albumIdCol = cursor.getColumnIndexOrThrow(MediaStore.Audio.Media.ALBUM_ID)
                 val durationCol = cursor.getColumnIndexOrThrow(MediaStore.Audio.Media.DURATION)
+                val mimeCol = cursor.getColumnIndex(MediaStore.Audio.Media.MIME_TYPE)
+                val displayNameCol = cursor.getColumnIndex(MediaStore.Audio.Media.DISPLAY_NAME)
+                val dataCol = cursor.getColumnIndex(MediaStore.Audio.Media.DATA)
+                val relativePathCol = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) {
+                    cursor.getColumnIndex(MediaStore.Audio.Media.RELATIVE_PATH)
+                } else {
+                    -1
+                }
 
                 while (cursor.moveToNext()) {
                     val mediaId = cursor.getLong(idCol)
@@ -239,6 +385,10 @@ class MediaStoreLocalAudioRepository private constructor(
                         rawAlbum = cursor.getString(albumCol),
                         albumId = cursor.getLong(albumIdCol),
                         durationMs = durationMs,
+                        mimeType = if (mimeCol >= 0) cursor.getString(mimeCol) else null,
+                        displayName = if (displayNameCol >= 0) cursor.getString(displayNameCol) else null,
+                        relativePath = if (relativePathCol >= 0) cursor.getString(relativePathCol) else null,
+                        dataPath = if (dataCol >= 0) cursor.getString(dataCol) else null,
                     )
                 }
             }
@@ -273,9 +423,41 @@ class MediaStoreLocalAudioRepository private constructor(
         return MediaStoreTrackMapper.filterTracks(current, query)
     }
 
-    private companion object {
-        const val TAG = "LocalAudio"
-        const val MIN_DURATION_MS = 5_000L
-        const val OBSERVER_DEBOUNCE_MS = 750L
+    companion object {
+        private const val TAG = "LocalAudio"
+        private const val MIN_DURATION_MS = 5_000L
+        private const val OBSERVER_DEBOUNCE_MS = 750L
+
+        /**
+         * Safely checks for a sibling `.lrc` sidecar file next to a local device [Track]
+         * (supporting both `file://` URIs and `content://` MediaStore URIs via `DATA` column).
+         */
+        @Suppress("DEPRECATION")
+        fun findSidecarLrcText(context: Context, track: Track): String? {
+            if (!track.isLocalDeviceTrack) return null
+            return runCatching {
+                val uriString = track.streamUrl.trim()
+                val filePath = when {
+                    uriString.startsWith("file://", ignoreCase = true) -> {
+                        Uri.parse(uriString).path
+                    }
+                    uriString.startsWith("content://", ignoreCase = true) -> {
+                        val uri = Uri.parse(uriString)
+                        context.contentResolver.query(
+                            uri,
+                            arrayOf(MediaStore.Audio.Media.DATA),
+                            null,
+                            null,
+                            null,
+                        )?.use { cursor ->
+                            val dataIdx = cursor.getColumnIndex(MediaStore.Audio.Media.DATA)
+                            if (dataIdx >= 0 && cursor.moveToFirst()) cursor.getString(dataIdx) else null
+                        }
+                    }
+                    else -> null
+                }
+                MediaStoreTrackMapper.readSidecarLrcForAudioPath(filePath)
+            }.getOrNull()
+        }
     }
 }

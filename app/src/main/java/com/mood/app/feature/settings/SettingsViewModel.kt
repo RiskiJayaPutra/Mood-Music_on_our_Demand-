@@ -9,6 +9,7 @@ import com.mood.app.domain.diagnostics.AppDiagnosticLogger
 import com.mood.app.domain.diagnostics.DiagnosticEntry
 import com.mood.app.domain.diagnostics.DiagnosticReportFormatter
 import com.mood.app.domain.diagnostics.DiagnosticSeverity
+import com.mood.app.domain.model.AppThemeMode
 import com.mood.app.domain.model.AppUpdateStatus
 import com.mood.app.domain.model.AudioQualityPreference
 import com.mood.app.domain.model.DownloadState
@@ -286,6 +287,33 @@ class SettingsViewModel private constructor(
                     "Sinkronisasi posisi lintas perangkat dimatikan"
                 },
             )
+        }
+    }
+
+    fun setOfflineModeEnabled(enabled: Boolean) {
+        viewModelScope.launch {
+            settingsRepository.setOfflineModeEnabled(enabled)
+            _events.trySend(
+                if (enabled) {
+                    "Mode Offline aktif — hanya memutar lagu tersimpan & lokal"
+                } else {
+                    "Mode Offline dimatikan"
+                },
+            )
+        }
+    }
+
+    fun setThemeMode(mode: AppThemeMode) {
+        viewModelScope.launch {
+            settingsRepository.setThemeMode(mode)
+            _events.trySend("Tema diubah ke ${mode.displayTitle}")
+        }
+    }
+
+    fun clearExcludedLocalFolders() {
+        viewModelScope.launch {
+            settingsRepository.setExcludedLocalFolders(emptySet())
+            _events.trySend("Semua folder audio lokal ditampilkan kembali")
         }
     }
 

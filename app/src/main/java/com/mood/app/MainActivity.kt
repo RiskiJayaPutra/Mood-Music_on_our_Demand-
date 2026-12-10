@@ -9,16 +9,14 @@ import androidx.activity.compose.setContent
 import androidx.activity.enableEdgeToEdge
 import androidx.activity.viewModels
 import androidx.compose.animation.AnimatedVisibility
-import androidx.compose.animation.fadeIn
-import androidx.compose.animation.fadeOut
-import androidx.compose.animation.slideInVertically
-import androidx.compose.animation.slideOutVertically
 import androidx.compose.material3.SnackbarHostState
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.key
+import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.setValue
 import androidx.hilt.navigation.compose.hiltViewModel
 import androidx.lifecycle.ViewModel
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
@@ -26,6 +24,7 @@ import androidx.lifecycle.viewModelScope
 import androidx.navigation.NavDestination.Companion.hasRoute
 import androidx.navigation.compose.currentBackStackEntryAsState
 import androidx.navigation.compose.rememberNavController
+import com.mood.app.domain.model.AppThemeMode
 import com.mood.app.domain.model.MoodCategory
 import com.mood.app.domain.model.PlaylistShareHelper
 import com.mood.app.domain.model.PlaylistSource
@@ -35,12 +34,14 @@ import com.mood.app.domain.repository.AuthRepository
 import com.mood.app.domain.repository.LibraryRepository
 import com.mood.app.domain.repository.MusicRepository
 import com.mood.app.domain.repository.PlayerRepository
+import com.mood.app.domain.repository.SettingsRepository
 import com.mood.app.feature.auth.AuthScreen
 import com.mood.app.feature.player.MiniPlayerBar
 import com.mood.app.feature.player.NowPlayingScreen
 import com.mood.app.feature.player.PlayerViewModel
 import com.mood.app.feature.widget.MoodWidgetUpdater
 import com.mood.app.media.download.DownloadCommandDispatcher
+import com.mood.app.ui.motion.MoodMotion
 import com.mood.app.ui.navigation.MainScaffold
 import com.mood.app.ui.navigation.MoodNavHost
 import com.mood.app.ui.navigation.MoodRoute
@@ -56,11 +57,15 @@ import kotlinx.coroutines.Job
 import kotlinx.coroutines.channels.Channel
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.MutableStateFlow
+import kotlinx.coroutines.flow.SharingStarted
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.flow.combine
+import kotlinx.coroutines.flow.distinctUntilChanged
 import kotlinx.coroutines.flow.distinctUntilChangedBy
+import kotlinx.coroutines.flow.map
 import kotlinx.coroutines.flow.receiveAsFlow
+import kotlinx.coroutines.flow.stateIn
 import kotlinx.coroutines.launch
 
 /** Coordinates app-level session lifecycle (sync, deep links, playback restore/clear) and active mood theme. */
@@ -70,11 +75,21 @@ class MainSessionViewModel @Inject constructor(
     private val libraryRepository: LibraryRepository,
     private val playerRepository: PlayerRepository,
     private val musicRepository: MusicRepository,
+    private val settingsRepository: SettingsRepository,
     private val downloadCommandDispatcher: DownloadCommandDispatcher,
     moodWidgetUpdater: MoodWidgetUpdater,
 ) : ViewModel() {
 
     val currentUser: StateFlow<UserProfile?> = authRepository.currentUser
+
+    val themeMode: StateFlow<AppThemeMode> = settingsRepository.settings
+        .map { it.themeMode }
+        .distinctUntilChanged()
+        .stateIn(
+            scope = viewModelScope,
+            started = SharingStarted.WhileSubscribed(5_000L),
+            initialValue = AppThemeMode.DARK,
+        )
 
     private val _activeMood = MutableStateFlow(MoodCategory.CHILL)
     val activeMood: StateFlow<MoodCategory> = _activeMood.asStateFlow()
@@ -215,10 +230,26 @@ class MainActivity : ComponentActivity() {
         setContent {
             val currentUser by sessionViewModel.currentUser.collectAsStateWithLifecycle()
             val activeMood by sessionViewModel.activeMood.collectAsStateWithLifecycle()
+            val themeMode by sessionViewModel.themeMode.collectAsStateWithLifecycle()
             val pendingSharedPlaylistId by sessionViewModel.pendingSharedPlaylistId.collectAsStateWithLifecycle()
             val pendingOpenNowPlaying by sessionViewModel.pendingOpenNowPlaying.collectAsStateWithLifecycle()
 
-            MoodTheme(activeMoodAccent = activeMood.accentColor()) {
+            LaunchedEffect(themeMode) {
+                val barStyle = if (themeMode == AppThemeMode.LIGHT) {
+                    SystemBarStyle.light(AndroidColor.TRANSPARENT, AndroidColor.TRANSPARENT)
+                } else {
+                    SystemBarStyle.dark(AndroidColor.TRANSPARENT)
+                }
+                enableEdgeToEdge(
+                    statusBarStyle = barStyle,
+                    navigationBarStyle = barStyle,
+                )
+            }
+
+            MoodTheme(
+                activeMoodAccent = activeMood.accentColor(),
+                themeMode = themeMode,
+            ) {
                 AuthGate(
                     currentUser = currentUser,
                     sessionEvents = sessionViewModel.events,
@@ -262,6 +293,13 @@ private fun AuthGate(
             val backStackEntry by navController.currentBackStackEntryAsState()
             val currentDestination = backStackEntry?.destination
             val isNowPlaying = currentDestination?.hasRoute(MoodRoute.NowPlaying::class) == true
+            val isOnSearchTab = currentDestination?.hasRoute(MoodRoute.Search::class) == true
+            var isSearchOverlayActive by remember { mutableStateOf(false) }
+            LaunchedEffect(isOnSearchTab) {
+                if (!isOnSearchTab) {
+                    isSearchOverlayActive = false
+                }
+            }
             val playerViewModel: PlayerViewModel = hiltViewModel()
             val playerUiState by playerViewModel.uiState.collectAsStateWithLifecycle()
 
@@ -309,12 +347,12 @@ private fun AuthGate(
                 currentDestination = currentDestination,
                 onNavigateToTab = { route -> navController.navigateToBottomTab(route) },
                 snackbarHostState = snackbarHostState,
-                showBottomBar = !isNowPlaying,
+                showBottomBar = !isNowPlaying && !isSearchOverlayActive,
                 miniPlayerContent = {
                     AnimatedVisibility(
-                        visible = playerUiState.isMiniPlayerVisible && !isNowPlaying,
-                        enter = slideInVertically(initialOffsetY = { it }) + fadeIn(),
-                        exit = slideOutVertically(targetOffsetY = { it }) + fadeOut(),
+                        visible = playerUiState.isMiniPlayerVisible && !isNowPlaying && !isSearchOverlayActive,
+                        enter = MoodMotion.BarEnter,
+                        exit = MoodMotion.BarExit,
                     ) {
                         MiniPlayerBar(
                             uiState = playerUiState,
@@ -336,6 +374,7 @@ private fun AuthGate(
                     innerPadding = innerPadding,
                     snackbarHostState = snackbarHostState,
                     onMoodChanged = onMoodChanged,
+                    onSearchActiveChanged = { active -> isSearchOverlayActive = active },
                     onOpenNowPlaying = {
                         navController.navigate(MoodRoute.NowPlaying) {
                             launchSingleTop = true
@@ -348,6 +387,16 @@ private fun AuthGate(
                             onBack = onBack,
                             onOpenArtistSearch = {
                                 navController.navigateToArtistSearch()
+                            },
+                            onOpenArtistDetail = { artistName, channelId ->
+                                navController.navigate(
+                                    MoodRoute.ArtistDetail(
+                                        artistName = artistName,
+                                        channelId = channelId,
+                                    ),
+                                ) {
+                                    launchSingleTop = true
+                                }
                             },
                         )
                     },

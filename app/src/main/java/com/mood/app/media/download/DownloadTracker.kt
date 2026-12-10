@@ -118,6 +118,23 @@ class DownloadTracker internal constructor(
         }
     }
 
+    /**
+     * Verifies that [trackId] is genuinely completed in Media3's [DownloadManager.downloadIndex]
+     * (`Download.STATE_COMPLETED`), avoiding false positives from 1-byte partial stream caches
+     * or queued/in-progress/failed downloads.
+     */
+    fun isTrackDownloaded(trackId: String): Boolean {
+        if (trackId.isBlank() || trackId in removedTrackIds) return false
+        val manager = downloadManager
+        if (manager != null) {
+            val download = runCatching {
+                manager.downloadIndex.getDownload(trackId)
+            }.getOrNull()
+            return download?.state == Download.STATE_COMPLETED
+        }
+        return statesFlow.value[trackId] is DownloadState.Completed
+    }
+
     fun observeDownloadsForUser(userId: String): Flow<Map<String, DownloadState>> =
         combine(downloadOwnershipDao.observeUserDownloads(userId), statesFlow) { ownedEntities, states ->
             buildMap {

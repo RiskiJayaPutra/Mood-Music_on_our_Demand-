@@ -17,8 +17,9 @@ import androidx.sqlite.db.SupportSQLiteDatabase
         TrackAffinityEntity::class,
         CachedLyricsEntity::class,
         RecentSearchEntity::class,
+        PersistedQueueItemEntity::class,
     ],
-    version = 6,
+    version = 7,
     exportSchema = true,
 )
 abstract class MoodDatabase : RoomDatabase() {
@@ -105,6 +106,32 @@ abstract class MoodDatabase : RoomDatabase() {
                 db.execSQL("ALTER TABLE `track_affinities` ADD COLUMN `afternoonListenMs` INTEGER NOT NULL DEFAULT 0")
                 db.execSQL("ALTER TABLE `track_affinities` ADD COLUMN `eveningListenMs` INTEGER NOT NULL DEFAULT 0")
                 db.execSQL("ALTER TABLE `track_affinities` ADD COLUMN `lateNightListenMs` INTEGER NOT NULL DEFAULT 0")
+            }
+        }
+
+        val MIGRATION_6_7 = object : Migration(6, 7) {
+            override fun migrate(db: SupportSQLiteDatabase) {
+                db.execSQL(
+                    """
+                    CREATE TABLE IF NOT EXISTS `persisted_queue` (
+                        `userId` TEXT NOT NULL,
+                        `position` INTEGER NOT NULL,
+                        `trackId` TEXT NOT NULL,
+                        `trackSnapshotJson` TEXT NOT NULL,
+                        `updatedAt` INTEGER NOT NULL,
+                        PRIMARY KEY(`userId`, `position`)
+                    )
+                    """.trimIndent(),
+                )
+                db.execSQL(
+                    "CREATE INDEX IF NOT EXISTS `index_persisted_queue_userId` ON `persisted_queue` (`userId`)",
+                )
+                db.execSQL(
+                    "CREATE INDEX IF NOT EXISTS `index_track_affinities_userId_lastPlayedAt` ON `track_affinities` (`userId`, `lastPlayedAt`)",
+                )
+                db.execSQL(
+                    "CREATE INDEX IF NOT EXISTS `index_recent_searches_userId_searchedAt` ON `recent_searches` (`userId`, `searchedAt`)",
+                )
             }
         }
     }

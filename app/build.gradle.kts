@@ -13,11 +13,6 @@ if (file("google-services.json").exists()) {
 }
 
 val localPropertiesFile = rootProject.layout.projectDirectory.file("local.properties")
-val jamendoClientId: String = providers.fileContents(localPropertiesFile).asText.map { text ->
-    val props = Properties().apply { load(text.reader()) }
-    props.getProperty("JAMENDO_CLIENT_ID", "").trim().replace("\"", "\\\"")
-}.orElse("").get()
-
 val updateManifestUrl: String = providers.fileContents(localPropertiesFile).asText.map { text ->
     val props = Properties().apply { load(text.reader()) }
     props.getProperty("UPDATE_MANIFEST_URL", "").trim().replace("\"", "\\\"")
@@ -43,11 +38,10 @@ android {
         applicationId = "com.mood.app"
         minSdk = 26
         targetSdk = 35
-        versionCode = 11
-        versionName = "3.5.0"
+        versionCode = 12
+        versionName = "4.0.0"
 
         testInstrumentationRunner = "androidx.test.runner.AndroidJUnitRunner"
-        buildConfigField("String", "JAMENDO_CLIENT_ID", "\"$jamendoClientId\"")
         buildConfigField("String", "UPDATE_MANIFEST_URL", "\"$updateManifestUrl\"")
         buildConfigField("String", "GOOGLE_WEB_CLIENT_ID", "\"$googleWebClientId\"")
     }
@@ -159,8 +153,6 @@ dependencies {
     implementation(libs.media3.common)
     implementation(libs.work.runtime.ktx)
 
-    implementation(libs.retrofit)
-    implementation(libs.retrofit.kotlinx.serialization)
     implementation(libs.okhttp)
     implementation(libs.okhttp.logging)
     implementation(libs.kotlinx.serialization.json)

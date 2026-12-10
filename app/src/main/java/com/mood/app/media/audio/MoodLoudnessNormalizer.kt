@@ -46,6 +46,9 @@ class MoodLoudnessNormalizer(
     private var attachedSessionId: Int = AUDIO_SESSION_ID_UNSET
     private var enhancer: LoudnessEffectHandle? = null
 
+    var lastAppliedGainMb: Int = DEFAULT_COMPRESSOR_TARGET_MB
+        private set
+
     /**
      * Re-evaluates normalization state against [enabled] and [audioSessionId].
      * Always tears down any prior effect in its own `try` before constructing against a new session.
@@ -70,7 +73,10 @@ class MoodLoudnessNormalizer(
                 enhancer?.setTargetGain(targetGainMb)
                 enhancer?.setEnabled(true)
             }
-            if (updated.isSuccess) return
+            if (updated.isSuccess) {
+                lastAppliedGainMb = targetGainMb
+                return
+            }
             // Existing effect handle died on this session: release and recreate below.
             releasePriorSafely()
             attachedSessionId = AUDIO_SESSION_ID_UNSET
@@ -83,15 +89,18 @@ class MoodLoudnessNormalizer(
             created.setEnabled(true)
             enhancer = created
             attachedSessionId = audioSessionId
+            lastAppliedGainMb = targetGainMb
         } catch (_: Throwable) {
             enhancer = null
             attachedSessionId = AUDIO_SESSION_ID_UNSET
+            lastAppliedGainMb = DEFAULT_COMPRESSOR_TARGET_MB
         }
     }
 
     fun release() {
         releasePriorSafely()
         attachedSessionId = AUDIO_SESSION_ID_UNSET
+        lastAppliedGainMb = DEFAULT_COMPRESSOR_TARGET_MB
     }
 
     private fun releasePriorSafely() {

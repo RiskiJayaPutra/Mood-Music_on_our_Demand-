@@ -1,9 +1,12 @@
 package com.mood.app.ui.components
 
 import androidx.compose.foundation.ExperimentalFoundationApi
+import androidx.compose.foundation.Image
+import androidx.compose.foundation.LocalIndication
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.combinedClickable
+import androidx.compose.foundation.interaction.MutableInteractionSource
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -16,7 +19,6 @@ import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
-import androidx.compose.material.icons.automirrored.rounded.QueueMusic
 import androidx.compose.material.icons.rounded.DeleteOutline
 import androidx.compose.material3.Checkbox
 import androidx.compose.material3.Icon
@@ -29,7 +31,6 @@ import androidx.compose.runtime.remember
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
-import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.hapticfeedback.HapticFeedbackType
 import androidx.compose.ui.layout.ContentScale
@@ -37,11 +38,12 @@ import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalHapticFeedback
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
-import coil3.compose.SubcomposeAsyncImage
+import coil3.compose.AsyncImage
 import coil3.request.ImageRequest
 import coil3.request.crossfade
 import com.mood.app.domain.model.Playlist
-import com.mood.app.feature.player.deterministicTitlePalette
+import com.mood.app.ui.motion.pressScale
+import com.mood.app.ui.motion.rememberDeterministicArtworkPainter
 
 /** Horizontal carousel card for curated Jamendo playlists on Home. */
 @Composable
@@ -52,60 +54,80 @@ fun CuratedPlaylistCard(
 ) {
     val cardShape = RoundedCornerShape(14.dp)
     val context = LocalContext.current
+    val interactionSource = remember { MutableInteractionSource() }
+    val fallbackPainter = rememberDeterministicArtworkPainter(playlist.name)
 
-    Surface(
+    Column(
         modifier = modifier
             .width(152.dp)
-            .clip(cardShape)
-            .clickable(onClick = onClick),
-        shape = cardShape,
-        color = MaterialTheme.colorScheme.surface,
+            .pressScale(interactionSource = interactionSource, pressedScale = 0.965f),
+        horizontalAlignment = Alignment.CenterHorizontally,
     ) {
-        Column(modifier = Modifier.padding(10.dp)) {
-            val artShape = RoundedCornerShape(10.dp)
-            if (playlist.artworkUrl.isNullOrBlank()) {
-                PlaylistArtworkFallback(
-                    title = playlist.name,
-                    modifier = Modifier
-                        .size(132.dp)
-                        .clip(artShape),
+        // Subtle stacked-edge visual accent distinguishing playlists from single tracks.
+        Box(
+            modifier = Modifier
+                .fillMaxWidth(0.76f)
+                .height(3.dp)
+                .clip(RoundedCornerShape(topStart = 4.dp, topEnd = 4.dp))
+                .background(MaterialTheme.colorScheme.primary.copy(alpha = 0.35f)),
+        )
+        Surface(
+            modifier = Modifier
+                .fillMaxWidth()
+                .clip(cardShape)
+                .clickable(
+                    interactionSource = interactionSource,
+                    indication = LocalIndication.current,
+                    onClick = onClick,
+                ),
+            shape = cardShape,
+            color = MaterialTheme.colorScheme.surface,
+        ) {
+            Column(modifier = Modifier.padding(10.dp)) {
+                val artShape = RoundedCornerShape(10.dp)
+                if (playlist.artworkUrl.isNullOrBlank()) {
+                    Image(
+                        painter = fallbackPainter,
+                        contentDescription = "Sampul ${playlist.name}",
+                        contentScale = ContentScale.Crop,
+                        modifier = Modifier
+                            .size(132.dp)
+                            .clip(artShape),
+                    )
+                } else {
+                    AsyncImage(
+                        model = ImageRequest.Builder(context)
+                            .data(playlist.artworkUrl)
+                            .crossfade(true)
+                            .build(),
+                        contentDescription = "Sampul ${playlist.name}",
+                        placeholder = fallbackPainter,
+                        error = fallbackPainter,
+                        fallback = fallbackPainter,
+                        contentScale = ContentScale.Crop,
+                        modifier = Modifier
+                            .size(132.dp)
+                            .clip(artShape),
+                    )
+                }
+
+                Spacer(modifier = Modifier.height(10.dp))
+
+                Text(
+                    text = playlist.name,
+                    style = MaterialTheme.typography.titleMedium,
+                    color = MaterialTheme.colorScheme.onSurface,
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis,
                 )
-            } else {
-                SubcomposeAsyncImage(
-                    model = ImageRequest.Builder(context)
-                        .data(playlist.artworkUrl)
-                        .crossfade(true)
-                        .build(),
-                    contentDescription = "Sampul ${playlist.name}",
-                    contentScale = ContentScale.Crop,
-                    modifier = Modifier
-                        .size(132.dp)
-                        .clip(artShape),
-                    loading = {
-                        PlaylistArtworkFallback(title = playlist.name, modifier = Modifier.matchParentSize())
-                    },
-                    error = {
-                        PlaylistArtworkFallback(title = playlist.name, modifier = Modifier.matchParentSize())
-                    },
+                Text(
+                    text = if (playlist.trackCount > 0) "${playlist.trackCount} lagu" else "Playlist kurasi",
+                    style = MaterialTheme.typography.bodyMedium,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis,
                 )
             }
-
-            Spacer(modifier = Modifier.height(10.dp))
-
-            Text(
-                text = playlist.name,
-                style = MaterialTheme.typography.titleMedium,
-                color = MaterialTheme.colorScheme.onSurface,
-                maxLines = 1,
-                overflow = TextOverflow.Ellipsis,
-            )
-            Text(
-                text = if (playlist.trackCount > 0) "${playlist.trackCount} lagu" else "Playlist kurasi",
-                style = MaterialTheme.typography.bodyMedium,
-                color = MaterialTheme.colorScheme.onSurfaceVariant,
-                maxLines = 1,
-                overflow = TextOverflow.Ellipsis,
-            )
         }
     }
 }
@@ -198,32 +220,5 @@ fun UserPlaylistRow(
                 )
             }
         }
-    }
-}
-
-@Composable
-private fun PlaylistArtworkFallback(
-    title: String = "",
-    modifier: Modifier = Modifier,
-) {
-    val palette = remember(title) { deterministicTitlePalette(title) }
-    val gradient = remember(palette) {
-        Brush.linearGradient(
-            colors = listOf(
-                palette.accent.copy(alpha = 0.58f),
-                palette.backgroundTint,
-            ),
-        )
-    }
-    Box(
-        modifier = modifier.background(gradient),
-        contentAlignment = Alignment.Center,
-    ) {
-        Icon(
-            imageVector = Icons.AutoMirrored.Rounded.QueueMusic,
-            contentDescription = null,
-            tint = Color.White.copy(alpha = 0.9f),
-            modifier = Modifier.size(36.dp),
-        )
     }
 }

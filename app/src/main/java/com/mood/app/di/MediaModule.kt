@@ -5,6 +5,8 @@ import androidx.annotation.OptIn
 import androidx.media3.common.util.UnstableApi
 import androidx.media3.exoplayer.offline.DownloadManager
 import androidx.media3.exoplayer.offline.DownloadNotificationHelper
+import androidx.media3.exoplayer.scheduler.Requirements
+import com.mood.app.data.local.prefs.UserSettingsDataSource
 import com.mood.app.data.repository.DownloadRepositoryImpl
 import com.mood.app.data.repository.PlayerRepositoryImpl
 import com.mood.app.domain.repository.DownloadRepository
@@ -23,6 +25,10 @@ import java.util.concurrent.Executors
 import java.util.concurrent.TimeUnit
 import javax.inject.Qualifier
 import javax.inject.Singleton
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.flow.first
+import kotlinx.coroutines.runBlocking
+import kotlinx.coroutines.withTimeoutOrNull
 import okhttp3.OkHttpClient
 
 /**
@@ -61,6 +67,7 @@ abstract class MediaModule {
         private const val MEDIA_WRITE_TIMEOUT_SECONDS = 20L
         private const val DOWNLOAD_THREAD_POOL_SIZE = 2
         private const val MAX_PARALLEL_DOWNLOADS = 2
+        private const val INITIAL_SETTINGS_READ_TIMEOUT_MS = 500L
 
         @Provides
         @Singleton
@@ -79,14 +86,29 @@ abstract class MediaModule {
         fun provideDownloadManager(
             @ApplicationContext context: Context,
             mediaCacheProvider: MediaCacheProvider,
-        ): DownloadManager = DownloadManager(
-            context,
-            mediaCacheProvider.databaseProvider,
-            mediaCacheProvider.downloadCache,
-            mediaCacheProvider.resolvingUpstreamDataSourceFactory,
-            Executors.newFixedThreadPool(DOWNLOAD_THREAD_POOL_SIZE),
-        ).apply {
-            maxParallelDownloads = MAX_PARALLEL_DOWNLOADS
+            userSettingsDataSource: UserSettingsDataSource,
+        ): DownloadManager {
+            // Read persisted Wi-Fi-only preference synchronously before DownloadManager starts
+            // queued transfers so cellular downloads never race ahead on cold app launch.
+            val initialWifiOnly = runCatching {
+                runBlocking(Dispatchers.IO) {
+                    withTimeoutOrNull(INITIAL_SETTINGS_READ_TIMEOUT_MS) {
+                        userSettingsDataSource.settings.first().downloadOverWifiOnly
+                    }
+                }
+            }.getOrNull() ?: false
+            return DownloadManager(
+                context,
+                mediaCacheProvider.databaseProvider,
+                mediaCacheProvider.downloadCache,
+                mediaCacheProvider.resolvingUpstreamDataSourceFactory,
+                Executors.newFixedThreadPool(DOWNLOAD_THREAD_POOL_SIZE),
+            ).apply {
+                maxParallelDownloads = MAX_PARALLEL_DOWNLOADS
+                requirements = Requirements(
+                    if (initialWifiOnly) Requirements.NETWORK_UNMETERED else Requirements.NETWORK,
+                )
+            }
         }
 
         @Provides

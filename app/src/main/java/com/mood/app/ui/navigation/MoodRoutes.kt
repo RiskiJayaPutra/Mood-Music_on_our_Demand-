@@ -33,4 +33,17 @@ sealed interface MoodRoute {
 
     @Serializable
     data object Insights : MoodRoute
+
+    @Serializable
+    data class ArtistDetail(
+        val artistName: String,
+        val channelId: String? = null,
+    ) : MoodRoute
+
+    @Serializable
+    data class AlbumDetail(
+        val albumId: String,
+        val albumTitle: String,
+        val artistName: String,
+    ) : MoodRoute
 }

@@ -16,6 +16,10 @@ data class RemoteTrackAffinity(
     val earlySkipCount: Int,
     val totalListenMs: Long,
     val lastPlayedAt: Long,
+    val morningListenMs: Long = 0L,
+    val afternoonListenMs: Long = 0L,
+    val eveningListenMs: Long = 0L,
+    val lateNightListenMs: Long = 0L,
 )
 
 /**
@@ -41,6 +45,13 @@ interface LibraryRemoteDataSource {
     fun observeAffinities(userId: String): Flow<List<RemoteTrackAffinity>> = flowOf(emptyList())
 
     suspend fun upsertAffinity(userId: String, affinity: RemoteTrackAffinity) = Unit
+
+    suspend fun upsertAffinitiesBatch(
+        userId: String,
+        affinities: List<RemoteTrackAffinity>,
+    ) {
+        affinities.forEach { upsertAffinity(userId, it) }
+    }
 
     suspend fun publishSharedPlaylist(
         ownerUid: String,

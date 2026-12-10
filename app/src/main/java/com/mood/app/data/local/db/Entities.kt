@@ -3,7 +3,10 @@ package com.mood.app.data.local.db
 import androidx.room.ColumnInfo
 import androidx.room.Entity
 import androidx.room.Index
+import com.mood.app.domain.model.ChannelTrustTier
 import com.mood.app.domain.model.Track
+import com.mood.app.domain.model.TrackCatalogSource
+import com.mood.app.domain.policy.OfficialChannelClassifier
 import kotlinx.serialization.Serializable
 import kotlinx.serialization.json.Json
 
@@ -60,6 +63,7 @@ data class UserDownloadEntity(
 @Entity(
     tableName = "track_affinities",
     primaryKeys = ["userId", "trackId"],
+    indices = [Index(name = "index_track_affinities_userId_lastPlayedAt", value = ["userId", "lastPlayedAt"])],
 )
 data class TrackAffinityEntity(
     val userId: String,
@@ -93,12 +97,26 @@ data class CachedLyricsEntity(
 @Entity(
     tableName = "recent_searches",
     primaryKeys = ["userId", "queryKey"],
+    indices = [Index(name = "index_recent_searches_userId_searchedAt", value = ["userId", "searchedAt"])],
 )
 data class RecentSearchEntity(
     val userId: String,
     val queryKey: String,
     val queryText: String,
     val searchedAt: Long,
+)
+
+@Entity(
+    tableName = "persisted_queue",
+    primaryKeys = ["userId", "position"],
+    indices = [Index(name = "index_persisted_queue_userId", value = ["userId"])],
+)
+data class PersistedQueueItemEntity(
+    val userId: String,
+    val position: Int,
+    val trackId: String,
+    val trackSnapshotJson: String,
+    val updatedAt: Long,
 )
 
 /**
@@ -117,6 +135,14 @@ data class TrackSnapshotDto(
     val downloadUrl: String? = null,
     val isDownloadAllowed: Boolean = false,
     val releaseYear: Int? = null,
+    val channelId: String? = null,
+    val channelName: String = "",
+    val isUploaderVerified: Boolean = false,
+    val catalogSource: String? = null,
+    val channelTrustTier: String? = null,
+    val loudnessDb: Float? = null,
+    val audioFormatLabel: String? = null,
+    val localFolderName: String? = null,
 )
 
 fun Track.toSnapshotDto(): TrackSnapshotDto = TrackSnapshotDto(
@@ -131,21 +157,55 @@ fun Track.toSnapshotDto(): TrackSnapshotDto = TrackSnapshotDto(
     downloadUrl = downloadUrl,
     isDownloadAllowed = isDownloadAllowed,
     releaseYear = releaseYear,
+    channelId = channelId,
+    channelName = channelName,
+    isUploaderVerified = isUploaderVerified,
+    catalogSource = catalogSource.name,
+    channelTrustTier = channelTrustTier.name,
+    loudnessDb = loudnessDb,
+    audioFormatLabel = audioFormatLabel,
+    localFolderName = localFolderName,
 )
 
-fun TrackSnapshotDto.toDomain(): Track = Track(
-    id = id,
-    title = title,
-    artistName = artistName,
-    albumName = albumName,
-    albumId = albumId,
-    durationSec = durationSec,
-    artworkUrl = artworkUrl,
-    streamUrl = streamUrl,
-    downloadUrl = downloadUrl,
-    isDownloadAllowed = isDownloadAllowed,
-    releaseYear = releaseYear,
-)
+fun TrackSnapshotDto.toDomain(): Track {
+    val parsedSource = catalogSource
+        ?.let { raw -> runCatching { TrackCatalogSource.valueOf(raw) }.getOrNull() }
+        ?: if (id.startsWith(Track.LOCAL_TRACK_ID_PREFIX)) {
+            TrackCatalogSource.LOCAL_DEVICE
+        } else {
+            TrackCatalogSource.UNKNOWN
+        }
+    val parsedTier = channelTrustTier
+        ?.let { raw -> runCatching { ChannelTrustTier.valueOf(raw) }.getOrNull() }
+        ?: OfficialChannelClassifier.inferFromLegacySnapshot(
+            id = id,
+            title = title,
+            artistName = artistName,
+            artworkUrl = artworkUrl,
+            streamUrl = streamUrl,
+        )
+    return Track(
+        id = id,
+        title = title,
+        artistName = artistName,
+        albumName = albumName,
+        albumId = albumId,
+        durationSec = durationSec,
+        artworkUrl = artworkUrl,
+        streamUrl = streamUrl,
+        downloadUrl = downloadUrl,
+        isDownloadAllowed = isDownloadAllowed,
+        releaseYear = releaseYear,
+        channelId = channelId,
+        channelName = channelName,
+        isUploaderVerified = isUploaderVerified,
+        catalogSource = parsedSource,
+        channelTrustTier = parsedTier,
+        loudnessDb = loudnessDb,
+        audioFormatLabel = audioFormatLabel,
+        localFolderName = localFolderName,
+    )
+}
 
 fun Track.toSnapshotJson(json: Json): String =
     json.encodeToString(TrackSnapshotDto.serializer(), toSnapshotDto())

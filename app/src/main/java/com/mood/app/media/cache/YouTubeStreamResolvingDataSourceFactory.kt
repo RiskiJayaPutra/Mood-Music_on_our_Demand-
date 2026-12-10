@@ -9,13 +9,16 @@ import androidx.media3.datasource.HttpDataSource
 import androidx.media3.datasource.TransferListener
 import com.mood.app.data.remote.youtube.YouTubeAudioStreamResolver
 import com.mood.app.data.remote.youtube.YouTubeMapper
+import java.io.IOException
+import java.net.SocketTimeoutException
 import javax.inject.Inject
 import javax.inject.Singleton
 
 /**
  * Media3 [DataSource.Factory] that lazily resolves canonical YouTube watch URLs into fresh
- * progressive audio stream URLs and automatically invalidates + retries once when an IP-bound or
- * expired CDN URL returns HTTP 403 / 410 (e.g. after switching Wi-Fi <-> cellular).
+ * progressive audio stream URLs and automatically invalidates + retries once when an IP-bound,
+ * expired, or transiently failing CDN URL returns HTTP 403 / 410 / 503 or [SocketTimeoutException]
+ * (e.g. after switching Wi-Fi <-> cellular or during a CDN edge stall on seek).
  */
 @OptIn(UnstableApi::class)
 @Singleton
@@ -50,16 +53,34 @@ internal class YouTubeResolvingDataSource(
         val firstResolvedSpec = buildResolvedSpec(dataSpec, rawUri)
         return try {
             upstream.open(firstResolvedSpec)
-        } catch (httpError: HttpDataSource.InvalidResponseCodeException) {
-            if (httpError.responseCode == HTTP_FORBIDDEN || httpError.responseCode == HTTP_GONE) {
+        } catch (error: IOException) {
+            if (isRetryableOpenError(error)) {
                 runCatching { upstream.close() }
                 streamResolver.invalidate(rawUri)
                 val freshSpec = buildResolvedSpec(dataSpec, rawUri)
                 upstream.open(freshSpec)
             } else {
-                throw httpError
+                throw error
             }
         }
+    }
+
+    private fun isRetryableOpenError(error: Throwable): Boolean {
+        if (error is HttpDataSource.InvalidResponseCodeException) {
+            return error.responseCode == HTTP_FORBIDDEN ||
+                error.responseCode == HTTP_GONE ||
+                error.responseCode == HTTP_SERVICE_UNAVAILABLE
+        }
+        var current: Throwable? = error
+        var depth = 0
+        while (current != null && depth < MAX_CAUSE_DEPTH) {
+            if (current is SocketTimeoutException) {
+                return true
+            }
+            current = current.cause
+            depth++
+        }
+        return false
     }
 
     private fun buildResolvedSpec(original: DataSpec, rawUri: String): DataSpec {
@@ -84,5 +105,7 @@ internal class YouTubeResolvingDataSource(
     private companion object {
         const val HTTP_FORBIDDEN = 403
         const val HTTP_GONE = 410
+        const val HTTP_SERVICE_UNAVAILABLE = 503
+        const val MAX_CAUSE_DEPTH = 8
     }
 }

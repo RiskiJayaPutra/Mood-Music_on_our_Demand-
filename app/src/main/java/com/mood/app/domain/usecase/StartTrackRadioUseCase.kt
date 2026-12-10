@@ -2,6 +2,7 @@ package com.mood.app.domain.usecase
 
 import com.mood.app.domain.model.AppError
 import com.mood.app.domain.model.Track
+import com.mood.app.domain.policy.TrackVisibilityPolicy
 import com.mood.app.domain.recommendation.MoodMixerEngine
 import com.mood.app.domain.recommendation.RecommendationContext
 import com.mood.app.domain.recommendation.SpotifyStyleTrackRecommender
@@ -61,6 +62,13 @@ class StartTrackRadioUseCase(
             return Result.failure(error)
         }
 
+        val likedIds = likedTracks.map { it.id }.toSet()
+        val eligibleCandidates = TrackVisibilityPolicy.filterAndRankForDiscovery(
+            tracks = rawCandidates,
+            likedTrackIds = likedIds,
+            deduplicateByCoreTitle = false,
+        )
+
         val ranked = recommender.recommendNext(
             context = RecommendationContext(
                 seedTrack = seedTrack,
@@ -69,8 +77,9 @@ class StartTrackRadioUseCase(
                 historyTracks = historyTracks,
                 persistedAffinities = affinities,
                 limit = radioSize,
+                strictNonOfficialLikedOnly = true,
             ),
-            candidates = rawCandidates,
+            candidates = eligibleCandidates,
         )
 
         val spaced = MoodMixerEngine.enforceArtistSpacing(

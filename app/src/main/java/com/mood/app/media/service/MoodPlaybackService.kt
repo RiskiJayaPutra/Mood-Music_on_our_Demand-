@@ -21,6 +21,7 @@ import androidx.media3.exoplayer.ExoPlayer
 import androidx.media3.exoplayer.audio.AudioSink
 import androidx.media3.exoplayer.audio.DefaultAudioSink
 import androidx.media3.exoplayer.source.DefaultMediaSourceFactory
+import androidx.media3.exoplayer.source.ShuffleOrder
 import androidx.media3.session.LibraryResult
 import androidx.media3.session.MediaLibraryService
 import androidx.media3.session.MediaSession
@@ -29,17 +30,22 @@ import com.google.common.util.concurrent.Futures
 import com.google.common.util.concurrent.ListenableFuture
 import com.google.common.util.concurrent.SettableFuture
 import com.mood.app.MainActivity
+import com.mood.app.data.local.prefs.PlaybackPreferencesDataSource
+import com.mood.app.data.remote.youtube.YouTubeAudioStreamResolver
 import com.mood.app.domain.model.RepeatMode
 import com.mood.app.domain.model.Track
 import com.mood.app.domain.repository.AuthRepository
 import com.mood.app.domain.repository.DownloadRepository
 import com.mood.app.domain.repository.LibraryRepository
+import com.mood.app.domain.repository.MusicRepository
 import com.mood.app.feature.widget.MoodWidgetUpdater
+import com.mood.app.media.audio.CrossfadePolicy
 import com.mood.app.media.audio.MoodLoudnessNormalizer
 import com.mood.app.media.audio.PlaybackAudioCoordinator
-import com.mood.app.media.audio.CrossfadePolicy
 import com.mood.app.media.cache.MediaCacheProvider
+import com.mood.app.media.controller.extractLoudnessDbFromExtras
 import dagger.hilt.android.AndroidEntryPoint
+import java.util.LinkedHashMap
 import javax.inject.Inject
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
@@ -54,6 +60,7 @@ import kotlinx.coroutines.flow.launchIn
 import kotlinx.coroutines.flow.onEach
 import kotlinx.coroutines.isActive
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.withContext
 
 /**
  * Background [MediaLibraryService] owning the audio pipeline ([ExoPlayer] dual-slot crossfade,
@@ -81,6 +88,15 @@ class MoodPlaybackService : MediaLibraryService() {
     @Inject
     lateinit var downloadRepository: DownloadRepository
 
+    @Inject
+    lateinit var musicRepository: MusicRepository
+
+    @Inject
+    lateinit var playbackPreferencesDataSource: PlaybackPreferencesDataSource
+
+    @Inject
+    lateinit var audioStreamResolver: YouTubeAudioStreamResolver
+
     private class ManagedPlayerSlot(
         val player: ExoPlayer,
         val normalizer: MoodLoudnessNormalizer,
@@ -88,6 +104,12 @@ class MoodPlaybackService : MediaLibraryService() {
     )
 
     private val serviceScope = CoroutineScope(SupervisorJob() + Dispatchers.Main.immediate)
+
+    private val searchCacheLock = Any()
+    private val searchResultCache = object : LinkedHashMap<String, List<MediaItem>>(16, 0.75f, true) {
+        override fun removeEldestEntry(eldest: MutableMap.MutableEntry<String, List<MediaItem>>?): Boolean =
+            size > MAX_CACHED_SEARCH_QUERIES
+    }
 
     private var activeSlot: ManagedPlayerSlot? = null
     private var spareSlot: ManagedPlayerSlot? = null
@@ -270,6 +292,94 @@ class MoodPlaybackService : MediaLibraryService() {
             return future
         }
 
+        override fun onSearch(
+            session: MediaLibrarySession,
+            browser: MediaSession.ControllerInfo,
+            query: String,
+            params: LibraryParams?,
+        ): ListenableFuture<LibraryResult<Void>> {
+            val trimmed = query.trim()
+            if (trimmed.isEmpty()) {
+                return Futures.immediateFuture(LibraryResult.ofError(LibraryResult.RESULT_ERROR_BAD_VALUE))
+            }
+            val future = SettableFuture.create<LibraryResult<Void>>()
+            serviceScope.launch {
+                val result = runCatching {
+                    val items = withContext(Dispatchers.IO) { searchPlayableItems(trimmed) }
+                    cacheSearchResults(trimmed, items)
+                    session.notifySearchResultChanged(browser, query, items.size, params)
+                    LibraryResult.ofVoid(params)
+                }.getOrElse {
+                    LibraryResult.ofError(LibraryResult.RESULT_ERROR_UNKNOWN)
+                }
+                future.set(result)
+            }
+            return future
+        }
+
+        override fun onGetSearchResult(
+            session: MediaLibrarySession,
+            browser: MediaSession.ControllerInfo,
+            query: String,
+            page: Int,
+            pageSize: Int,
+            params: LibraryParams?,
+        ): ListenableFuture<LibraryResult<ImmutableList<MediaItem>>> {
+            val trimmed = query.trim()
+            if (trimmed.isEmpty()) {
+                return Futures.immediateFuture(LibraryResult.ofItemList(ImmutableList.of(), params))
+            }
+            getCachedSearchResults(trimmed)?.let { cached ->
+                return Futures.immediateFuture(
+                    LibraryResult.ofItemList(
+                        MoodMediaBrowseTree.paginate(cached, page, pageSize),
+                        params,
+                    ),
+                )
+            }
+            val future = SettableFuture.create<LibraryResult<ImmutableList<MediaItem>>>()
+            serviceScope.launch(Dispatchers.IO) {
+                val result = runCatching {
+                    val items = searchPlayableItems(trimmed)
+                    cacheSearchResults(trimmed, items)
+                    LibraryResult.ofItemList(
+                        MoodMediaBrowseTree.paginate(items, page, pageSize),
+                        params,
+                    )
+                }.getOrElse {
+                    LibraryResult.ofError(LibraryResult.RESULT_ERROR_UNKNOWN)
+                }
+                future.set(result)
+            }
+            return future
+        }
+
+        @Deprecated("Deprecated in MediaLibrarySession.Callback")
+        override fun onPlaybackResumption(
+            mediaSession: MediaSession,
+            controller: MediaSession.ControllerInfo,
+        ): ListenableFuture<MediaSession.MediaItemsWithStartPosition> =
+            onPlaybackResumption(mediaSession, controller, /* isForPlayback = */ true)
+
+        override fun onPlaybackResumption(
+            mediaSession: MediaSession,
+            controller: MediaSession.ControllerInfo,
+            isForPlayback: Boolean,
+        ): ListenableFuture<MediaSession.MediaItemsWithStartPosition> {
+            val future = SettableFuture.create<MediaSession.MediaItemsWithStartPosition>()
+            serviceScope.launch(Dispatchers.IO) {
+                val resumption = runCatching { buildPlaybackResumptionItems(isForPlayback) }.getOrNull()
+                if (resumption != null) {
+                    future.set(resumption)
+                } else {
+                    future.setException(
+                        UnsupportedOperationException("No recent playback items available for resumption"),
+                    )
+                }
+            }
+            return future
+        }
+
         override fun onAddMediaItems(
             mediaSession: MediaSession,
             controller: MediaSession.ControllerInfo,
@@ -278,19 +388,28 @@ class MoodPlaybackService : MediaLibraryService() {
             if (controller.packageName == packageName) {
                 return Futures.immediateFuture(mediaItems)
             }
-            // External clients (Android Auto / Assistant) may enqueue tracks or playable browse
-            // folders (favorites, downloads, recent, playlist) resolved from the signed-in user's library.
+            // External clients (Android Auto / Assistant) may enqueue tracks, voice search queries,
+            // cached search results, or playable browse folders resolved from the user's library.
             val future = SettableFuture.create<MutableList<MediaItem>>()
             serviceScope.launch(Dispatchers.IO) {
                 val resolved = mutableListOf<MediaItem>()
                 for (requested in mediaItems) {
                     val requestedId = requested.mediaId
+                    val voiceQuery = requested.requestMetadata.searchQuery?.trim().orEmpty()
+                    if (requestedId.isBlank() && voiceQuery.isNotEmpty()) {
+                        resolved += searchPlayableItems(voiceQuery)
+                        continue
+                    }
                     val expanded = expandPlayableBrowseNode(requestedId)
                     if (expanded != null) {
                         resolved += expanded
                     } else {
-                        resolveTrackById(requestedId)?.let { track ->
+                        val track = resolveTrackById(requestedId)
+                            ?: musicRepository.getTrackById(requestedId).getOrNull()
+                        if (track != null) {
                             resolved += MoodMediaBrowseTree.buildPlayableTrackItem(track)
+                        } else {
+                            findCachedSearchItem(requestedId)?.let { resolved += it }
                         }
                     }
                 }
@@ -303,6 +422,12 @@ class MoodPlaybackService : MediaLibraryService() {
     private val activePlayerListener = object : Player.Listener {
         override fun onAudioSessionIdChanged(audioSessionId: Int) {
             applyLoudnessToSlot(activeSlot)
+        }
+
+        override fun onPlaybackStateChanged(playbackState: Int) {
+            if (playbackState == Player.STATE_READY) {
+                applyLoudnessToSlot(activeSlot)
+            }
         }
 
         override fun onMediaItemTransition(mediaItem: MediaItem?, reason: Int) {
@@ -530,6 +655,109 @@ class MoodPlaybackService : MediaLibraryService() {
         return null
     }
 
+    private suspend fun searchPlayableItems(query: String): List<MediaItem> {
+        val remoteTracks = musicRepository.searchTracks(
+            query = query,
+            page = 0,
+            pageSize = MAX_AUTO_SEARCH_RESULTS,
+        ).getOrDefault(emptyList())
+        if (remoteTracks.isNotEmpty()) {
+            return remoteTracks
+                .distinctBy { it.id }
+                .take(MAX_AUTO_SEARCH_RESULTS)
+                .map(MoodMediaBrowseTree::buildPlayableTrackItem)
+        }
+
+        val userId = authRepository.currentUser.value?.uid ?: return emptyList()
+        val localCandidates = buildList {
+            addAll(runCatching { downloadRepository.observeDownloadedTracks(userId).first() }.getOrDefault(emptyList()))
+            addAll(runCatching { libraryRepository.observeLikedTracks(userId).first() }.getOrDefault(emptyList()))
+            addAll(runCatching { libraryRepository.observeHistory(userId).first() }.getOrDefault(emptyList()))
+        }
+        return localCandidates
+            .distinctBy { it.id }
+            .filter { track ->
+                track.title.contains(query, ignoreCase = true) ||
+                    track.artistName.contains(query, ignoreCase = true) ||
+                    track.albumName.contains(query, ignoreCase = true)
+            }
+            .take(MAX_AUTO_SEARCH_RESULTS)
+            .map(MoodMediaBrowseTree::buildPlayableTrackItem)
+    }
+
+    private suspend fun buildPlaybackResumptionItems(
+        isForPlayback: Boolean,
+    ): MediaSession.MediaItemsWithStartPosition? {
+        val userId = authRepository.currentUser.value?.uid ?: return null
+        val snapshot = runCatching {
+            playbackPreferencesDataSource.readPlaybackSnapshot(userId).first()
+        }.getOrNull()
+
+        val history = runCatching { libraryRepository.observeHistory(userId).first() }.getOrDefault(emptyList())
+        val liked = runCatching { libraryRepository.observeLikedTracks(userId).first() }.getOrDefault(emptyList())
+        val downloads = runCatching { downloadRepository.observeDownloadedTracks(userId).first() }.getOrDefault(emptyList())
+
+        val snapshotTrackId = snapshot?.trackId?.takeIf { it.isNotBlank() }
+        val primaryTrack = snapshotTrackId?.let { id ->
+            history.firstOrNull { it.id == id }
+                ?: liked.firstOrNull { it.id == id }
+                ?: downloads.firstOrNull { it.id == id }
+                ?: resolveTrackById(id)
+                ?: musicRepository.getTrackById(id).getOrNull()
+        } ?: history.firstOrNull()
+            ?: liked.firstOrNull()
+            ?: downloads.firstOrNull()
+            ?: return null
+
+        val queueTracks = if (!isForPlayback) {
+            listOf(primaryTrack)
+        } else {
+            val seenIds = LinkedHashSet<String>()
+            buildList {
+                if (seenIds.add(primaryTrack.id)) add(primaryTrack)
+                for (candidate in history + liked + downloads) {
+                    if (size >= MAX_RESUMPTION_QUEUE_SIZE) break
+                    if (seenIds.add(candidate.id)) add(candidate)
+                }
+            }
+        }
+
+        val mediaItems = queueTracks.map(MoodMediaBrowseTree::buildPlayableTrackItem)
+        val startPositionMs = if (snapshot != null && snapshotTrackId == primaryTrack.id) {
+            snapshot.positionMs.coerceAtLeast(0L)
+        } else {
+            0L
+        }
+        return MediaSession.MediaItemsWithStartPosition(
+            mediaItems,
+            0,
+            startPositionMs,
+        )
+    }
+
+    private fun normalizeSearchKey(query: String): String = query.trim().lowercase()
+
+    private fun cacheSearchResults(query: String, items: List<MediaItem>) {
+        synchronized(searchCacheLock) {
+            searchResultCache[normalizeSearchKey(query)] = items
+        }
+    }
+
+    private fun getCachedSearchResults(query: String): List<MediaItem>? =
+        synchronized(searchCacheLock) {
+            searchResultCache[normalizeSearchKey(query)]
+        }
+
+    private fun findCachedSearchItem(mediaId: String): MediaItem? {
+        if (mediaId.isBlank()) return null
+        return synchronized(searchCacheLock) {
+            searchResultCache.values
+                .asSequence()
+                .flatten()
+                .firstOrNull { it.mediaId == mediaId }
+        }
+    }
+
     private fun createPlayerSlot(): ManagedPlayerSlot {
         val renderersFactory = object : DefaultRenderersFactory(this) {
             override fun buildAudioSink(
@@ -569,12 +797,14 @@ class MoodPlaybackService : MediaLibraryService() {
 
     private fun applyLoudnessToSlot(slot: ManagedPlayerSlot?) {
         slot ?: return
-        val extras = slot.player.currentMediaItem?.mediaMetadata?.extras
-        val loudnessDb = if (extras != null && extras.containsKey(EXTRA_LOUDNESS_DB)) {
-            extras.getFloat(EXTRA_LOUDNESS_DB)
-        } else {
-            null
-        }
+        val currentItem = slot.player.currentMediaItem
+        val metadataLoudnessDb = extractLoudnessDbFromExtras(currentItem?.mediaMetadata?.extras)
+        val mediaId = currentItem?.mediaId?.takeIf { it.isNotBlank() }
+        val mediaUri = currentItem?.localConfiguration?.uri?.toString()
+            ?: currentItem?.requestMetadata?.mediaUri?.toString()
+        val loudnessDb = metadataLoudnessDb
+            ?: mediaId?.let { audioStreamResolver.cachedLoudnessDb(it) }
+            ?: mediaUri?.let { audioStreamResolver.cachedLoudnessDb(it) }
         slot.normalizer.apply(
             enabled = audioCoordinator.loudnessNormalizationEnabled.value,
             audioSessionId = slot.player.audioSessionId,
@@ -613,6 +843,14 @@ class MoodPlaybackService : MediaLibraryService() {
             else -> RepeatMode.OFF
         }
         val durationMs = player.duration
+        val currentMediaItem = player.currentMediaItem
+        val nextMediaItem = if (hasNext) player.getMediaItemAt(nextIndex) else null
+        val isSameAlbum = CrossfadePolicy.isSameAlbumTransition(
+            currentAlbumTitle = currentMediaItem?.mediaMetadata?.albumTitle?.toString(),
+            currentArtist = currentMediaItem?.mediaMetadata?.artist?.toString(),
+            nextAlbumTitle = nextMediaItem?.mediaMetadata?.albumTitle?.toString(),
+            nextArtist = nextMediaItem?.mediaMetadata?.artist?.toString(),
+        )
         if (!CrossfadePolicy.shouldCrossfade(
                 crossfadeDurationSec = crossfadeSec,
                 repeatMode = repeatMode,
@@ -620,6 +858,8 @@ class MoodPlaybackService : MediaLibraryService() {
                 trackDurationMs = durationMs,
                 suppressCrossfade = audioCoordinator.suppressCrossfadeForSleepTimer,
                 shuffleEnabled = player.shuffleModeEnabled,
+                allowLinearizedShuffle = true,
+                isSameAlbumTransition = isSameAlbum,
             )
         ) {
             return
@@ -634,8 +874,8 @@ class MoodPlaybackService : MediaLibraryService() {
 
         if (remainingWallMs > fadeMs + PRELOAD_HEADROOM_MS) return
 
-        val nextMediaItem = player.getMediaItemAt(nextIndex)
-        val nextId = nextMediaItem.mediaId
+        val resolvedNextItem = nextMediaItem ?: return
+        val nextId = resolvedNextItem.mediaId
         if (preloadedForNextIndex != nextIndex || preloadedForNextId != nextId) {
             prepareSpareSlot(source = player, startIndex = nextIndex, targetMediaId = nextId)
         }
@@ -660,13 +900,31 @@ class MoodPlaybackService : MediaLibraryService() {
             items += source.getMediaItemAt(index)
         }
         spare.player.volume = 0f
-        spare.player.shuffleModeEnabled = source.shuffleModeEnabled
         spare.player.repeatMode = source.repeatMode
         spare.player.playbackParameters = source.playbackParameters
         spare.player.setMediaItems(items, startIndex, 0L)
+        spare.player.shuffleModeEnabled = source.shuffleModeEnabled
+        if (source.shuffleModeEnabled) {
+            extractShuffledOrderIndices(source, items.size)?.let { shuffledIndices ->
+                spare.player.setShuffleOrder(ShuffleOrder.DefaultShuffleOrder(shuffledIndices, 0L))
+            }
+        }
         spare.player.prepare()
         preloadedForNextIndex = startIndex
         preloadedForNextId = targetMediaId
+    }
+
+    private fun extractShuffledOrderIndices(source: ExoPlayer, expectedSize: Int): IntArray? {
+        val timeline = source.currentTimeline
+        if (timeline.isEmpty || timeline.windowCount != expectedSize) return null
+        val order = IntArray(expectedSize)
+        var idx = timeline.getFirstWindowIndex(/* shuffleModeEnabled = */ true)
+        var pos = 0
+        while (idx != C.INDEX_UNSET && pos < expectedSize) {
+            order[pos++] = idx
+            idx = timeline.getNextWindowIndex(idx, Player.REPEAT_MODE_OFF, /* shuffleModeEnabled = */ true)
+        }
+        return if (pos == expectedSize) order else null
     }
 
     private fun startCrossfadeTransition(fadeMs: Long, targetMediaId: String) {
@@ -769,11 +1027,14 @@ class MoodPlaybackService : MediaLibraryService() {
         )
     }
 
-    private companion object {
-        const val CROSSFADE_POLL_INTERVAL_MS = 200L
-        const val CROSSFADE_RAMP_STEP_MS = 25L
-        const val PRELOAD_HEADROOM_MS = 2_500L
-        const val AUDIO_FOCUS_DUCK_GAIN = 0.25f
+    companion object {
+        private const val CROSSFADE_POLL_INTERVAL_MS = 200L
+        private const val CROSSFADE_RAMP_STEP_MS = 25L
+        private const val PRELOAD_HEADROOM_MS = 2_500L
+        private const val AUDIO_FOCUS_DUCK_GAIN = 0.25f
+        private const val MAX_AUTO_SEARCH_RESULTS = 20
+        private const val MAX_CACHED_SEARCH_QUERIES = 16
+        private const val MAX_RESUMPTION_QUEUE_SIZE = 25
         const val EXTRA_LOUDNESS_DB = "com.mood.app.EXTRA_LOUDNESS_DB"
     }
 }

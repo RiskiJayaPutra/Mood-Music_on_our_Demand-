@@ -8,6 +8,8 @@ import androidx.datastore.preferences.core.emptyPreferences
 import androidx.datastore.preferences.core.floatPreferencesKey
 import androidx.datastore.preferences.core.intPreferencesKey
 import androidx.datastore.preferences.core.stringPreferencesKey
+import androidx.datastore.preferences.core.stringSetPreferencesKey
+import com.mood.app.domain.model.AppThemeMode
 import com.mood.app.domain.model.AudioQualityPreference
 import com.mood.app.domain.model.EqualizerPreset
 import com.mood.app.domain.model.EqualizerSettings
@@ -51,6 +53,8 @@ class UserSettingsDataSource(
                 bandGainsDb = eqBands,
                 bassBoostDb = prefs[EQ_BASS_BOOST_DB_KEY] ?: 0f,
             ).sanitized()
+            val themeMode = AppThemeMode.entries.firstOrNull { it.name == prefs[THEME_MODE_KEY] }
+                ?: AppThemeMode.DARK
             UserSettings(
                 autoplayEnabled = prefs[AUTOPLAY_KEY] ?: true,
                 audioQuality = quality,
@@ -61,6 +65,10 @@ class UserSettingsDataSource(
                 playbackSpeed = UserSettings.sanitizeSpeed(prefs[PLAYBACK_SPEED_KEY] ?: 1.0f),
                 playbackPitch = UserSettings.sanitizePitch(prefs[PLAYBACK_PITCH_KEY] ?: 1.0f),
                 crossDeviceResumeEnabled = prefs[CROSS_DEVICE_RESUME_KEY] ?: true,
+                offlineModeEnabled = prefs[OFFLINE_MODE_KEY] ?: false,
+                themeMode = themeMode,
+                excludedLocalFolders = prefs[EXCLUDED_LOCAL_FOLDERS_KEY] ?: emptySet(),
+                lyricTimingOffsetMs = UserSettings.sanitizeLyricOffsetMs(prefs[LYRIC_OFFSET_MS_KEY] ?: 0),
             )
         }
 
@@ -184,6 +192,30 @@ class UserSettingsDataSource(
         }
     }
 
+    suspend fun setOfflineModeEnabled(enabled: Boolean) {
+        dataStore.edit { prefs ->
+            prefs[OFFLINE_MODE_KEY] = enabled
+        }
+    }
+
+    suspend fun setThemeMode(mode: AppThemeMode) {
+        dataStore.edit { prefs ->
+            prefs[THEME_MODE_KEY] = mode.name
+        }
+    }
+
+    suspend fun setExcludedLocalFolders(folders: Set<String>) {
+        dataStore.edit { prefs ->
+            prefs[EXCLUDED_LOCAL_FOLDERS_KEY] = folders.map { it.trim() }.filter { it.isNotEmpty() }.toSet()
+        }
+    }
+
+    suspend fun setLyricTimingOffsetMs(offsetMs: Int) {
+        dataStore.edit { prefs ->
+            prefs[LYRIC_OFFSET_MS_KEY] = UserSettings.sanitizeLyricOffsetMs(offsetMs)
+        }
+    }
+
     private companion object {
         val AUTOPLAY_KEY = booleanPreferencesKey("settings_autoplay_enabled")
         val AUDIO_QUALITY_KEY = stringPreferencesKey("settings_audio_quality")
@@ -197,6 +229,10 @@ class UserSettingsDataSource(
         val PLAYBACK_SPEED_KEY = floatPreferencesKey("settings_playback_speed")
         val PLAYBACK_PITCH_KEY = floatPreferencesKey("settings_playback_pitch")
         val CROSS_DEVICE_RESUME_KEY = booleanPreferencesKey("settings_cross_device_resume")
+        val OFFLINE_MODE_KEY = booleanPreferencesKey("settings_offline_mode_enabled")
+        val THEME_MODE_KEY = stringPreferencesKey("settings_theme_mode")
+        val EXCLUDED_LOCAL_FOLDERS_KEY = stringSetPreferencesKey("settings_excluded_local_folders")
+        val LYRIC_OFFSET_MS_KEY = intPreferencesKey("settings_lyric_timing_offset_ms")
 
         fun parseBandGains(raw: String?): List<Float> {
             val parsed = raw.orEmpty()

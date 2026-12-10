@@ -1,5 +1,6 @@
 package com.mood.app.domain.repository
 
+import com.mood.app.domain.model.AppThemeMode
 import com.mood.app.domain.model.AudioQualityPreference
 import com.mood.app.domain.model.EqualizerPreset
 import com.mood.app.domain.model.StorageUsageSummary
@@ -39,6 +40,14 @@ interface SettingsRepository {
     suspend fun resetSpeedAndPitch() {}
 
     suspend fun setCrossDeviceResumeEnabled(enabled: Boolean) {}
+
+    suspend fun setOfflineModeEnabled(enabled: Boolean) {}
+
+    suspend fun setThemeMode(mode: AppThemeMode) {}
+
+    suspend fun setExcludedLocalFolders(folders: Set<String>) {}
+
+    suspend fun setLyricTimingOffsetMs(offsetMs: Int) {}
 
     suspend fun getStorageUsage(): StorageUsageSummary
 
