@@ -30,6 +30,7 @@ import androidx.compose.foundation.layout.fillMaxHeight
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.offset
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
@@ -312,8 +313,9 @@ fun NowPlayingScreen(
                 }
 
                 BoxWithConstraints(modifier = Modifier.fillMaxSize()) {
+                    val viewportHeight = maxHeight
                     val isLandscape = maxWidth > maxHeight && maxWidth >= 600.dp
-                    val isCompactHeight = maxHeight < 560.dp
+                    val isCompactHeight = viewportHeight < 560.dp
 
                     when {
                         isLandscape -> {
@@ -364,20 +366,27 @@ fun NowPlayingScreen(
                                             .padding(vertical = 8.dp),
                                         verticalArrangement = Arrangement.spacedBy(16.dp),
                                     ) {
-                                        NowPlayingControlsSection(
-                                            uiState = uiState,
-                                            accentColor = paletteColors.accent,
-                                            onToggleLike = viewModel::onToggleLike,
-                                            onScrubChange = viewModel::onScrubChange,
-                                            onScrubCommit = viewModel::onScrubCommit,
-                                            onToggleShuffle = viewModel::toggleShuffle,
-                                            onSkipPrevious = viewModel::skipPrevious,
-                                            onTogglePlayPause = viewModel::togglePlayPause,
-                                            onSkipNext = viewModel::skipNext,
-                                            onCycleRepeat = viewModel::cycleRepeatMode,
-                                            onStartRadioClick = viewModel::startRadioFromCurrentTrack,
-                                            onArtistClick = openArtist,
-                                        )
+                                        Column(
+                                            modifier = Modifier
+                                                .fillMaxWidth()
+                                                .heightIn(min = (viewportHeight - 72.dp).coerceAtLeast(220.dp)),
+                                            verticalArrangement = Arrangement.Center,
+                                        ) {
+                                            NowPlayingControlsSection(
+                                                uiState = uiState,
+                                                accentColor = paletteColors.accent,
+                                                onToggleLike = viewModel::onToggleLike,
+                                                onScrubChange = viewModel::onScrubChange,
+                                                onScrubCommit = viewModel::onScrubCommit,
+                                                onToggleShuffle = viewModel::toggleShuffle,
+                                                onSkipPrevious = viewModel::skipPrevious,
+                                                onTogglePlayPause = viewModel::togglePlayPause,
+                                                onSkipNext = viewModel::skipNext,
+                                                onCycleRepeat = viewModel::cycleRepeatMode,
+                                                onStartRadioClick = viewModel::startRadioFromCurrentTrack,
+                                                onArtistClick = openArtist,
+                                            )
+                                        }
                                         NowPlayingLyricsPreviewCard(
                                             lyricsState = uiState.lyricsState,
                                             activeLyricIndex = uiState.activeLyricIndex,
@@ -496,51 +505,77 @@ fun NowPlayingScreen(
                                     .padding(horizontal = 24.dp),
                                 horizontalAlignment = Alignment.CenterHorizontally,
                             ) {
-                                NowPlayingHeaderBar(
-                                    subtitle = topBarSubtitle,
-                                    accentColor = paletteColors.accent,
-                                    hasActiveToolBadge = hasActiveToolBadge,
-                                    onBack = onBack,
-                                    onShareTrack = openTrackShareStudio,
-                                    onOpenTools = { showToolsSheet = true },
-                                    modifier = pullDownModifier,
-                                )
+                                // First viewport page: fills full screen height so Lyrics Preview stays
+                                // cleanly hidden below the fold until the user scrolls down.
+                                val heroPageModifier = if (isCompactHeight) {
+                                    Modifier
+                                        .fillMaxWidth()
+                                        .heightIn(min = viewportHeight)
+                                        .padding(bottom = 16.dp)
+                                } else {
+                                    Modifier
+                                        .fillMaxWidth()
+                                        .height(viewportHeight)
+                                        .padding(bottom = 24.dp)
+                                }
+                                Column(
+                                    modifier = heroPageModifier,
+                                    horizontalAlignment = Alignment.CenterHorizontally,
+                                ) {
+                                    NowPlayingHeaderBar(
+                                        subtitle = topBarSubtitle,
+                                        accentColor = paletteColors.accent,
+                                        hasActiveToolBadge = hasActiveToolBadge,
+                                        onBack = onBack,
+                                        onShareTrack = openTrackShareStudio,
+                                        onOpenTools = { showToolsSheet = true },
+                                        modifier = pullDownModifier,
+                                    )
 
-                                Spacer(modifier = Modifier.height(if (isCompactHeight) 8.dp else 14.dp))
+                                    if (isCompactHeight) {
+                                        Spacer(modifier = Modifier.height(10.dp))
+                                    } else {
+                                        Spacer(modifier = Modifier.weight(0.9f))
+                                    }
 
-                                NowPlayingArtworkPager(
-                                    queue = uiState.queue,
-                                    currentIndex = uiState.currentIndex,
-                                    fallbackTrack = track,
-                                    repeatMode = uiState.repeatMode,
-                                    positionMs = uiState.displayPositionMs,
-                                    durationMs = uiState.durationMs,
-                                    accentColor = paletteColors.accent,
-                                    onSwipeNext = viewModel::skipNext,
-                                    onSwipePrevious = viewModel::skipPrevious,
-                                    onJumpToQueueIndex = viewModel::onJumpToQueueIndex,
-                                    onSeekByDelta = viewModel::seekByDelta,
-                                    modifier = Modifier.size(artworkSize),
-                                )
+                                    NowPlayingArtworkPager(
+                                        queue = uiState.queue,
+                                        currentIndex = uiState.currentIndex,
+                                        fallbackTrack = track,
+                                        repeatMode = uiState.repeatMode,
+                                        positionMs = uiState.displayPositionMs,
+                                        durationMs = uiState.durationMs,
+                                        accentColor = paletteColors.accent,
+                                        onSwipeNext = viewModel::skipNext,
+                                        onSwipePrevious = viewModel::skipPrevious,
+                                        onJumpToQueueIndex = viewModel::onJumpToQueueIndex,
+                                        onSeekByDelta = viewModel::seekByDelta,
+                                        modifier = Modifier.size(artworkSize),
+                                    )
 
-                                Spacer(modifier = Modifier.height(if (isCompactHeight) 14.dp else 22.dp))
+                                    if (isCompactHeight) {
+                                        Spacer(modifier = Modifier.height(16.dp))
+                                    } else {
+                                        Spacer(modifier = Modifier.weight(1.1f))
+                                    }
 
-                                NowPlayingControlsSection(
-                                    uiState = uiState,
-                                    accentColor = paletteColors.accent,
-                                    onToggleLike = viewModel::onToggleLike,
-                                    onScrubChange = viewModel::onScrubChange,
-                                    onScrubCommit = viewModel::onScrubCommit,
-                                    onToggleShuffle = viewModel::toggleShuffle,
-                                    onSkipPrevious = viewModel::skipPrevious,
-                                    onTogglePlayPause = viewModel::togglePlayPause,
-                                    onSkipNext = viewModel::skipNext,
-                                    onCycleRepeat = viewModel::cycleRepeatMode,
-                                    onStartRadioClick = viewModel::startRadioFromCurrentTrack,
-                                    onArtistClick = openArtist,
-                                )
+                                    NowPlayingControlsSection(
+                                        uiState = uiState,
+                                        accentColor = paletteColors.accent,
+                                        onToggleLike = viewModel::onToggleLike,
+                                        onScrubChange = viewModel::onScrubChange,
+                                        onScrubCommit = viewModel::onScrubCommit,
+                                        onToggleShuffle = viewModel::toggleShuffle,
+                                        onSkipPrevious = viewModel::skipPrevious,
+                                        onTogglePlayPause = viewModel::togglePlayPause,
+                                        onSkipNext = viewModel::skipNext,
+                                        onCycleRepeat = viewModel::cycleRepeatMode,
+                                        onStartRadioClick = viewModel::startRadioFromCurrentTrack,
+                                        onArtistClick = openArtist,
+                                    )
+                                }
 
-                                Spacer(modifier = Modifier.height(24.dp))
+                                Spacer(modifier = Modifier.height(12.dp))
 
                                 NowPlayingLyricsPreviewCard(
                                     lyricsState = uiState.lyricsState,
@@ -742,6 +777,7 @@ fun NowPlayingScreen(
                 activeSelectableIndex = activeSelectableIndex,
                 positionMs = uiState.displayPositionMs,
                 durationMs = uiState.durationMs,
+                isPlaying = uiState.isPlaying,
                 onShareTextLink = { shareTrackLink(context, track) },
             ),
             accentColor = paletteColors.accent,

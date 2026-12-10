@@ -105,7 +105,7 @@ object YouTubeMapper {
             Image.ResolutionLevel.HIGH -> 3
             Image.ResolutionLevel.MEDIUM -> 2
             Image.ResolutionLevel.LOW -> 1
-            Image.ResolutionLevel.UNKNOWN, null -> 0
+            Image.ResolutionLevel.UNKNOWN -> 0
         }
         if (explicitRank > 0) return explicitRank
         val maxDim = maxOf(image.width, image.height)

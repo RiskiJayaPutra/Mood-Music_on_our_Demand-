@@ -154,6 +154,7 @@ object ShareCardRenderer {
         brandLogoBitmap: Bitmap? = null,
         positionMs: Long = 0L,
         durationMs: Long = 0L,
+        isPlaying: Boolean = true,
         renderScale: Float = 1f,
     ): Bitmap {
         val logicalW = aspectRatio.widthPx.toFloat()
@@ -207,6 +208,7 @@ object ShareCardRenderer {
                 brandLogoBitmap = brandLogoBitmap,
                 positionMs = positionMs,
                 durationMs = durationMs,
+                isPlaying = isPlaying,
             )
         }
 
@@ -493,6 +495,7 @@ object ShareCardRenderer {
         brandLogoBitmap: Bitmap?,
         positionMs: Long,
         durationMs: Long,
+        isPlaying: Boolean,
     ) {
         val contentLeft = safe.side
         val contentRight = w - safe.side
@@ -517,19 +520,19 @@ object ShareCardRenderer {
         // Pre-measure showcase block for true optical vertical & horizontal centering
         val isVinyl = preset == ShareCardThemePreset.VINYL
         val artSize = when (aspectRatio) {
-            ShareCardAspectRatio.STORY_9_16 -> 740f
-            ShareCardAspectRatio.FEED_4_5 -> 580f
-            ShareCardAspectRatio.SQUARE_1_1 -> 460f
+            ShareCardAspectRatio.STORY_9_16 -> 680f
+            ShareCardAspectRatio.FEED_4_5 -> 530f
+            ShareCardAspectRatio.SQUARE_1_1 -> 390f
         }
         val gapToMeta = when (aspectRatio) {
-            ShareCardAspectRatio.STORY_9_16 -> 64f
-            ShareCardAspectRatio.FEED_4_5 -> 44f
-            ShareCardAspectRatio.SQUARE_1_1 -> 32f
+            ShareCardAspectRatio.STORY_9_16 -> 56f
+            ShareCardAspectRatio.FEED_4_5 -> 38f
+            ShareCardAspectRatio.SQUARE_1_1 -> 24f
         }
         val titleSize = when (aspectRatio) {
-            ShareCardAspectRatio.STORY_9_16 -> 60f
-            ShareCardAspectRatio.FEED_4_5 -> 54f
-            ShareCardAspectRatio.SQUARE_1_1 -> 48f
+            ShareCardAspectRatio.STORY_9_16 -> 58f
+            ShareCardAspectRatio.FEED_4_5 -> 52f
+            ShareCardAspectRatio.SQUARE_1_1 -> 44f
         }
         val titlePaint = crispTextPaint(
             color = palette.primaryInk,
@@ -542,7 +545,7 @@ object ShareCardRenderer {
         )
         val artistPaint = crispTextPaint(
             color = palette.secondaryInk,
-            size = if (aspectRatio == ShareCardAspectRatio.SQUARE_1_1) 32f else 36f,
+            size = if (aspectRatio == ShareCardAspectRatio.SQUARE_1_1) 30f else 36f,
             typeface = Typeface.create(Typeface.SANS_SERIF, Typeface.NORMAL),
         )
 
@@ -572,15 +575,27 @@ object ShareCardRenderer {
         val stageH = (stageBottom - stageTop).coerceAtLeast(320f)
 
         val scrubberGap = when (aspectRatio) {
-            ShareCardAspectRatio.STORY_9_16 -> 52f
-            ShareCardAspectRatio.FEED_4_5 -> 36f
-            ShareCardAspectRatio.SQUARE_1_1 -> 28f
+            ShareCardAspectRatio.STORY_9_16 -> 44f
+            ShareCardAspectRatio.FEED_4_5 -> 30f
+            ShareCardAspectRatio.SQUARE_1_1 -> 20f
         }
-        val scrubberTotalH = 44f
+        val scrubberTotalH = 42f
+        val transportGap = when (aspectRatio) {
+            ShareCardAspectRatio.STORY_9_16 -> 40f
+            ShareCardAspectRatio.FEED_4_5 -> 28f
+            ShareCardAspectRatio.SQUARE_1_1 -> 18f
+        }
+        val transportCircleSize = when (aspectRatio) {
+            ShareCardAspectRatio.STORY_9_16 -> 98f
+            ShareCardAspectRatio.FEED_4_5 -> 84f
+            ShareCardAspectRatio.SQUARE_1_1 -> 70f
+        }
         val effectiveDurationMs = if (durationMs > 0L) durationMs else track.durationSec * 1000L
         val baseBlockH = artSize + gapToMeta + titleLayout.height + 12f + artistLayout.height
         val showScrubber = effectiveDurationMs > 0L && (baseBlockH + scrubberGap + scrubberTotalH) <= stageH
-        val totalBlockH = baseBlockH + if (showScrubber) scrubberGap + scrubberTotalH else 0f
+        val blockWithScrubberH = baseBlockH + if (showScrubber) scrubberGap + scrubberTotalH else 0f
+        val showTransportControls = (blockWithScrubberH + transportGap + transportCircleSize) <= stageH
+        val totalBlockH = blockWithScrubberH + if (showTransportControls) transportGap + transportCircleSize else 0f
         val blockTop = (stageTop + (stageH - totalBlockH) * 0.48f).coerceAtLeast(stageTop)
 
         // Centered Hero Artwork (full circular vinyl on VINYL, rounded cover on other presets)
@@ -653,6 +668,20 @@ object ShareCardRenderer {
             val shownPosMs = if (positionMs > 0L) positionMs else (effectiveDurationMs * progress).toLong()
             canvas.drawText(formatDurationMs(shownPosMs), scrubberLeft, barY + 38f, timePaintLeft)
             canvas.drawText(formatDurationMs(effectiveDurationMs), scrubberRight, barY + 38f, timePaintRight)
+            cursorY = barY + scrubberTotalH
+        }
+
+        // Centered Media Transport Controls (Previous | Pause/Continue | Next) — Lagu card only
+        if (showTransportControls) {
+            val transportCenterY = cursorY + transportGap + transportCircleSize / 2f
+            drawTrackCardTransportControls(
+                canvas = canvas,
+                centerX = w / 2f,
+                centerY = transportCenterY,
+                circleDiameter = transportCircleSize,
+                isPlaying = isPlaying,
+                palette = palette,
+            )
         }
 
         // Signature Footer
@@ -665,6 +694,120 @@ object ShareCardRenderer {
             badgeLabel = badge,
             palette = palette,
             brandLogoBitmap = brandLogoBitmap,
+        )
+    }
+
+    private fun drawTrackCardTransportControls(
+        canvas: Canvas,
+        centerX: Float,
+        centerY: Float,
+        circleDiameter: Float,
+        isPlaying: Boolean,
+        palette: CardPalette,
+    ) {
+        val radius = circleDiameter / 2f
+        val sideOffset = circleDiameter * 1.62f
+        val skipSize = circleDiameter * 0.44f
+
+        // Center Pause / Continue circular button with high-contrast ink
+        val circleFill = palette.primaryInk
+        val circleLum = relativeLuminance(circleFill)
+        val glyphInk = if (circleLum > 0.35) COLOR_INK_DARK else COLOR_INK_LIGHT
+
+        val shadowPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
+            color = withAlpha(0xFF000000.toInt(), 64)
+        }
+        canvas.drawCircle(centerX, centerY + 4f, radius, shadowPaint)
+
+        val circlePaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
+            color = circleFill
+        }
+        canvas.drawCircle(centerX, centerY, radius, circlePaint)
+
+        val centerGlyphPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
+            color = glyphInk
+            style = Paint.Style.FILL
+        }
+        if (isPlaying) {
+            // Pause icon (two rounded vertical bars)
+            val barW = circleDiameter * 0.115f
+            val barH = circleDiameter * 0.36f
+            val barGap = circleDiameter * 0.11f
+            val barCorner = barW * 0.45f
+            val leftBarRight = centerX - barGap / 2f
+            val rightBarLeft = centerX + barGap / 2f
+            canvas.drawRoundRect(
+                RectF(leftBarRight - barW, centerY - barH / 2f, leftBarRight, centerY + barH / 2f).snap(),
+                barCorner,
+                barCorner,
+                centerGlyphPaint,
+            )
+            canvas.drawRoundRect(
+                RectF(rightBarLeft, centerY - barH / 2f, rightBarLeft + barW, centerY + barH / 2f).snap(),
+                barCorner,
+                barCorner,
+                centerGlyphPaint,
+            )
+        } else {
+            // Play / Continue triangle (optically shifted right slightly)
+            val triH = circleDiameter * 0.38f
+            val triW = triH * 0.86f
+            val triLeft = centerX - triW * 0.40f
+            val playPath = Path().apply {
+                moveTo(triLeft, centerY - triH / 2f)
+                lineTo(triLeft + triW, centerY)
+                lineTo(triLeft, centerY + triH / 2f)
+                close()
+            }
+            canvas.drawPath(playPath, centerGlyphPaint)
+        }
+
+        // Left (Previous |◀) and Right (Next ▶|) icons
+        val skipPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
+            color = withAlpha(palette.primaryInk, 224)
+            style = Paint.Style.FILL
+        }
+        val barW = skipSize * 0.16f
+        val barH = skipSize * 0.74f
+        val triW = skipSize * 0.56f
+        val triH = skipSize * 0.72f
+        val totalSkipW = barW + triW
+        val barRadius = barW * 0.45f
+
+        // Previous icon on the left
+        val prevCenterX = centerX - sideOffset
+        val prevBarLeft = prevCenterX - totalSkipW / 2f
+        canvas.drawRoundRect(
+            RectF(prevBarLeft, centerY - barH / 2f, prevBarLeft + barW, centerY + barH / 2f).snap(),
+            barRadius,
+            barRadius,
+            skipPaint,
+        )
+        val prevTriTipX = prevBarLeft + barW
+        val prevTriPath = Path().apply {
+            moveTo(prevTriTipX, centerY)
+            lineTo(prevTriTipX + triW, centerY - triH / 2f)
+            lineTo(prevTriTipX + triW, centerY + triH / 2f)
+            close()
+        }
+        canvas.drawPath(prevTriPath, skipPaint)
+
+        // Next icon on the right
+        val nextCenterX = centerX + sideOffset
+        val nextTriLeft = nextCenterX - totalSkipW / 2f
+        val nextTriTipX = nextTriLeft + triW
+        val nextTriPath = Path().apply {
+            moveTo(nextTriLeft, centerY - triH / 2f)
+            lineTo(nextTriTipX, centerY)
+            lineTo(nextTriLeft, centerY + triH / 2f)
+            close()
+        }
+        canvas.drawPath(nextTriPath, skipPaint)
+        canvas.drawRoundRect(
+            RectF(nextTriTipX, centerY - barH / 2f, nextTriTipX + barW, centerY + barH / 2f).snap(),
+            barRadius,
+            barRadius,
+            skipPaint,
         )
     }
 

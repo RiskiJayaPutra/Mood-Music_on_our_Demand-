@@ -111,6 +111,7 @@ sealed interface ShareStudioContent {
         val activeSelectableIndex: Int = 0,
         val positionMs: Long = 0L,
         val durationMs: Long = 0L,
+        val isPlaying: Boolean = true,
         val onShareTextLink: (() -> Unit)? = null,
     ) : ShareStudioContent
 
@@ -178,7 +179,7 @@ fun ShareStudioSheet(
     }
 
     val renderContentKey: Any = when (content) {
-        is ShareStudioContent.TrackOrLyric -> content.track
+        is ShareStudioContent.TrackOrLyric -> Pair(content.track, content.isPlaying)
         is ShareStudioContent.Insights -> content
     }
 
@@ -1009,6 +1010,7 @@ private fun renderStudioCard(
         brandLogoBitmap = assets.brandLogo,
         positionMs = content.positionMs,
         durationMs = content.durationMs,
+        isPlaying = content.isPlaying,
         renderScale = renderScale,
     )
     is ShareStudioContent.Insights -> ShareCardRenderer.renderInsightsStudioCard(
