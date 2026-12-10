@@ -46,7 +46,9 @@ service cloud.firestore {
     }
 
     match /users/{userId} {
-      allow read, write: if isOwner(userId);
+      allow read, delete: if isOwner(userId);
+      allow create, update: if isOwner(userId)
+        && request.resource.data.keys().size() <= 20;
 
       match /liked_tracks/{trackId} {
         allow read, delete: if isOwner(userId);

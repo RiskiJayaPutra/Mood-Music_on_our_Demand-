@@ -20,3 +20,11 @@
 
 # Keep BuildConfig fields read by runtime diagnostics/config
 -keep class com.mood.app.BuildConfig { *; }
+
+# Strip verbose/debug/info logs from minified release builds
+-assumenosideeffects class android.util.Log {
+    public static boolean isLoggable(java.lang.String, int);
+    public static int v(...);
+    public static int d(...);
+    public static int i(...);
+}

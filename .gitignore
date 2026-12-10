@@ -15,6 +15,7 @@ captures/
 *.apk
 *.ap_
 *.aab
+releases/
 *.dex
 *.class
 *.hprof
@@ -31,9 +32,10 @@ api-keys.properties
 .env.*
 !.env.example
 app/google-services.json
+**/google-services*.json
 google-services*.json
 firebase*.json
-service-account*.json
+*service-account*.json
 *firebase-adminsdk*.json
 *.jks
 *.keystore
@@ -43,6 +45,22 @@ service-account*.json
 *.key
 *.crt
 *.cer
+*.bks
+*.pk8
+*.x509
+
+# ==============================================================================
+# Private Operator Scripts, User Data & Diagnostic Exports (NEVER COMMIT)
+# ==============================================================================
+backend/scripts/
+*.csv
+*.mood.json
+*.db
+*.sqlite
+*.sqlite3
+crash*.log
+last_crash.log
+mood_diagnostics*.txt
 
 # ==============================================================================
 # AI Agent Skills, Prompts & Internal Tooling
