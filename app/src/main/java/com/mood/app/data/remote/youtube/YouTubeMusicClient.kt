@@ -8,6 +8,7 @@ import com.mood.app.domain.model.PagedResult
 import com.mood.app.domain.model.Playlist
 import com.mood.app.domain.model.Track
 import com.mood.app.domain.model.TrackCatalogSource
+import com.mood.app.domain.policy.CoreSongTitleDeduplicator
 import com.mood.app.domain.policy.TrackVisibilityPolicy
 import com.mood.app.domain.recommendation.TrackContextExtractor
 import java.util.LinkedHashMap
@@ -16,7 +17,10 @@ import javax.inject.Inject
 import javax.inject.Singleton
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.async
+import kotlinx.coroutines.coroutineScope
 import kotlinx.coroutines.withContext
+import kotlinx.coroutines.withTimeoutOrNull
 import org.schabi.newpipe.extractor.InfoItem
 import org.schabi.newpipe.extractor.Page
 import org.schabi.newpipe.extractor.ServiceList
@@ -47,8 +51,19 @@ interface YouTubeMusicClient {
         return PagedResult(items = items, hasNextPage = items.size >= pageSize)
     }
     fun hasMoreSearchTracks(query: String, mood: MoodCategory?, page: Int): Boolean? = null
+    fun hasMoreSearchPlaylists(query: String, mood: MoodCategory?, page: Int): Boolean? = null
+    fun hasMoreSearchArtists(query: String, page: Int): Boolean? = null
     suspend fun searchPlaylists(query: String, mood: MoodCategory?, page: Int, pageSize: Int): List<Playlist> = emptyList()
+    suspend fun searchPlaylistsPaged(query: String, mood: MoodCategory?, page: Int, pageSize: Int): PagedResult<Playlist> {
+        val items = searchPlaylists(query, mood, page, pageSize)
+        return PagedResult(items = items, hasNextPage = items.size >= pageSize)
+    }
     suspend fun searchArtists(query: String, page: Int, pageSize: Int): List<ArtistSummary> = emptyList()
+    suspend fun searchArtistsPaged(query: String, page: Int, pageSize: Int): PagedResult<ArtistSummary> {
+        val items = searchArtists(query, page, pageSize)
+        return PagedResult(items = items, hasNextPage = items.size >= pageSize)
+    }
+    suspend fun getSearchSuggestions(query: String): List<String> = emptyList()
     suspend fun getCuratedPlaylists(page: Int, pageSize: Int): List<Playlist>
     suspend fun getCuratedPlaylistDetail(playlistId: String): Playlist
     suspend fun getRelatedTracks(track: Track, limit: Int = 20): List<Track> = emptyList()
@@ -73,7 +88,19 @@ class NewPipeYouTubeMusicClient @Inject constructor(
         val page: Int,
     )
 
+    private data class SearchCacheKey(
+        val normalizedQuery: String,
+        val mood: MoodCategory?,
+        val filter: String,
+    )
+
+    private data class TimedCacheEntry<T>(
+        val value: T,
+        val cachedAtMs: Long,
+    )
+
     private val paginationLock = Any()
+    private val cacheLock = Any()
     private val nextPages = object : LinkedHashMap<PaginationKey, Page>(16, 0.75f, true) {
         override fun removeEldestEntry(eldest: MutableMap.MutableEntry<PaginationKey, Page>?): Boolean =
             size > MAX_PAGINATION_CACHE_ENTRIES
@@ -81,6 +108,14 @@ class NewPipeYouTubeMusicClient @Inject constructor(
     private val activeSearchFilter = object : LinkedHashMap<String, String>(16, 0.75f, true) {
         override fun removeEldestEntry(eldest: MutableMap.MutableEntry<String, String>?): Boolean =
             size > MAX_PAGINATION_CACHE_ENTRIES
+    }
+    private val page0SearchCache = object : LinkedHashMap<SearchCacheKey, TimedCacheEntry<Any>>(16, 0.75f, true) {
+        override fun removeEldestEntry(eldest: MutableMap.MutableEntry<SearchCacheKey, TimedCacheEntry<Any>>?): Boolean =
+            size > MAX_SEARCH_CACHE_ENTRIES
+    }
+    private val relatedTracksCache = object : LinkedHashMap<String, TimedCacheEntry<List<Track>>>(16, 0.75f, true) {
+        override fun removeEldestEntry(eldest: MutableMap.MutableEntry<String, TimedCacheEntry<List<Track>>>?): Boolean =
+            size > MAX_RELATED_CACHE_ENTRIES
     }
 
     private fun getActiveFilter(key: String): String? = synchronized(paginationLock) { activeSearchFilter[key] }
@@ -94,6 +129,37 @@ class NewPipeYouTubeMusicClient @Inject constructor(
         } else {
             nextPages.remove(key)
         }
+    }
+
+    @Suppress("UNCHECKED_CAST")
+    private fun <T> getCachedPage0Search(key: SearchCacheKey): T? = synchronized(cacheLock) {
+        val entry = page0SearchCache[key] ?: return@synchronized null
+        val ageMs = System.currentTimeMillis() - entry.cachedAtMs
+        if (ageMs in 0L..SEARCH_CACHE_TTL_MS) {
+            entry.value as? T
+        } else {
+            page0SearchCache.remove(key)
+            null
+        }
+    }
+
+    private fun putCachedPage0Search(key: SearchCacheKey, value: Any) = synchronized(cacheLock) {
+        page0SearchCache[key] = TimedCacheEntry(value = value, cachedAtMs = System.currentTimeMillis())
+    }
+
+    private fun getCachedRelated(key: String): List<Track>? = synchronized(cacheLock) {
+        val entry = relatedTracksCache[key] ?: return@synchronized null
+        val ageMs = System.currentTimeMillis() - entry.cachedAtMs
+        if (ageMs in 0L..RELATED_CACHE_TTL_MS) {
+            entry.value
+        } else {
+            relatedTracksCache.remove(key)
+            null
+        }
+    }
+
+    private fun putCachedRelated(key: String, tracks: List<Track>) = synchronized(cacheLock) {
+        relatedTracksCache[key] = TimedCacheEntry(value = tracks, cachedAtMs = System.currentTimeMillis())
     }
 
     override suspend fun getTracksByMood(
@@ -175,8 +241,9 @@ class NewPipeYouTubeMusicClient @Inject constructor(
     ): List<Track> = searchTracksPaged(query, mood, page, pageSize).items
 
     override fun hasMoreSearchTracks(query: String, mood: MoodCategory?, page: Int): Boolean? {
+        val sanitized = TrackVisibilityPolicy.sanitizeSearchQueryForRemote(query)
         val combinedQuery = listOfNotNull(
-            query.trim().takeIf { it.isNotEmpty() },
+            sanitized.takeIf { it.isNotEmpty() },
             mood?.label?.lowercase(),
         ).joinToString(" ")
         if (combinedQuery.isBlank()) return false
@@ -189,6 +256,44 @@ class NewPipeYouTubeMusicClient @Inject constructor(
         return (songsNext != null && Page.isValid(songsNext)) || (videosNext != null && Page.isValid(videosNext))
     }
 
+    override fun hasMoreSearchPlaylists(query: String, mood: MoodCategory?, page: Int): Boolean? {
+        val combinedQuery = listOfNotNull(
+            query.trim().takeIf { it.isNotEmpty() },
+            mood?.label?.lowercase(),
+        ).joinToString(" ")
+        if (combinedQuery.isBlank()) return false
+        val safePage = page.coerceAtLeast(0)
+        val filter = getActiveFilter("pl:$combinedQuery") ?: YoutubeSearchQueryHandlerFactory.MUSIC_PLAYLISTS
+        val next = getNextPage(PaginationKey(combinedQuery, filter, safePage))
+        return next != null && Page.isValid(next)
+    }
+
+    override fun hasMoreSearchArtists(query: String, page: Int): Boolean? {
+        val trimmed = query.trim()
+        if (trimmed.isBlank()) return false
+        val safePage = page.coerceAtLeast(0)
+        val filter = getActiveFilter("ar:$trimmed") ?: YoutubeSearchQueryHandlerFactory.MUSIC_ARTISTS
+        val next = getNextPage(PaginationKey(trimmed, filter, safePage))
+        return next != null && Page.isValid(next)
+    }
+
+    override suspend fun getSearchSuggestions(query: String): List<String> = withContext(Dispatchers.IO) {
+        val cleanQuery = query.trim()
+        if (cleanQuery.length < 2) return@withContext emptyList()
+        runCatching {
+            initializer.ensureInitialized()
+            ServiceList.YouTube.suggestionExtractor
+                .suggestionList(cleanQuery)
+                .orEmpty()
+                .map { it.trim() }
+                .filter { it.isNotBlank() }
+                .distinctBy { it.lowercase(Locale.ROOT) }
+                .take(MAX_SUGGESTIONS)
+        }.onFailure { throwable ->
+            if (throwable is CancellationException) throw throwable
+        }.getOrDefault(emptyList())
+    }
+
     override suspend fun searchTracksPaged(
         query: String,
         mood: MoodCategory?,
@@ -196,11 +301,23 @@ class NewPipeYouTubeMusicClient @Inject constructor(
         pageSize: Int,
     ): PagedResult<Track> = withContext(Dispatchers.IO) {
         val trimmed = query.trim()
+        val sanitized = TrackVisibilityPolicy.sanitizeSearchQueryForRemote(trimmed)
         val combinedQuery = listOfNotNull(
-            trimmed.takeIf { it.isNotEmpty() },
+            sanitized.takeIf { it.isNotEmpty() },
             mood?.label?.lowercase(),
         ).joinToString(" ")
         if (combinedQuery.isBlank()) return@withContext PagedResult(emptyList(), hasNextPage = false)
+
+        val cacheKey = SearchCacheKey(
+            normalizedQuery = combinedQuery.lowercase(Locale.ROOT),
+            mood = mood,
+            filter = CACHE_FILTER_TRACKS,
+        )
+        if (page == 0) {
+            getCachedPage0Search<PagedResult<Track>>(cacheKey)?.let { cached ->
+                return@withContext cached
+            }
+        }
 
         val rememberedFilter = if (page > 0) getActiveFilter(combinedQuery) else null
         if (rememberedFilter != null) {
@@ -212,57 +329,97 @@ class NewPipeYouTubeMusicClient @Inject constructor(
             )
         }
 
-        val musicSongs = executeTrackSearchPaged(
-            query = combinedQuery,
-            filter = YoutubeSearchQueryHandlerFactory.MUSIC_SONGS,
-            page = page,
-            pageSize = pageSize,
-        )
-
-        // When the user explicitly searches for a specific cover/live artist (e.g. "all i ask bruno mars",
-        // "terlalu cinta afgan") or regional indie song that has < 3 full-intent matches in studio
-        // MUSIC_SONGS, automatically blend VIDEOS so those non-official/live versions are discoverable!
-        val fullIntentInSongs = TrackVisibilityPolicy.countFullIntentMatches(
-            query = trimmed.ifBlank { combinedQuery },
-            candidates = musicSongs.items,
-        )
-        if (musicSongs.items.isNotEmpty() && fullIntentInSongs >= MIN_FULL_INTENT_SONGS_BEFORE_VIDEO_BLEND) {
-            putActiveFilter(combinedQuery, YoutubeSearchQueryHandlerFactory.MUSIC_SONGS)
-            return@withContext musicSongs
-        }
-
-        val videoSongs = runCatching {
-            executeTrackSearchPaged(
+        // When query expresses cover/live/acoustic/indie intent, run MUSIC_SONGS and VIDEOS in parallel.
+        val parallelVideoBlend = page == 0 && hasParallelVideoBlendIntent(trimmed)
+        val (musicSongs, videoSongs) = if (parallelVideoBlend) {
+            coroutineScope {
+                val songsDeferred = async {
+                    executeTrackSearchPaged(
+                        query = combinedQuery,
+                        filter = YoutubeSearchQueryHandlerFactory.MUSIC_SONGS,
+                        page = page,
+                        pageSize = pageSize,
+                    )
+                }
+                val videosDeferred = async {
+                    runCatching {
+                        executeTrackSearchPaged(
+                            query = combinedQuery,
+                            filter = YoutubeSearchQueryHandlerFactory.VIDEOS,
+                            page = page,
+                            pageSize = pageSize,
+                        )
+                    }.onFailure { throwable ->
+                        if (throwable is CancellationException) throw throwable
+                    }.getOrDefault(PagedResult(emptyList(), hasNextPage = false))
+                }
+                songsDeferred.await() to videosDeferred.await()
+            }
+        } else {
+            val songs = executeTrackSearchPaged(
                 query = combinedQuery,
-                filter = YoutubeSearchQueryHandlerFactory.VIDEOS,
+                filter = YoutubeSearchQueryHandlerFactory.MUSIC_SONGS,
                 page = page,
                 pageSize = pageSize,
             )
-        }.onFailure { throwable ->
-            if (throwable is CancellationException) throw throwable
-        }.getOrDefault(PagedResult(emptyList(), hasNextPage = false))
+
+            // When the user explicitly searches for a specific cover/live artist (e.g. "all i ask bruno mars",
+            // "terlalu cinta afgan") or regional indie song that has < 3 full-intent matches in studio
+            // MUSIC_SONGS, automatically blend VIDEOS so those non-official/live versions are discoverable!
+            val fullIntentInSongs = TrackVisibilityPolicy.countFullIntentMatches(
+                query = sanitized.ifBlank { combinedQuery },
+                candidates = songs.items,
+            )
+            if (songs.items.isNotEmpty() && fullIntentInSongs >= MIN_FULL_INTENT_SONGS_BEFORE_VIDEO_BLEND) {
+                putActiveFilter(combinedQuery, YoutubeSearchQueryHandlerFactory.MUSIC_SONGS)
+                if (page == 0) {
+                    putCachedPage0Search(cacheKey, songs)
+                }
+                return@withContext songs
+            }
+
+            val videos = runCatching {
+                executeTrackSearchPaged(
+                    query = combinedQuery,
+                    filter = YoutubeSearchQueryHandlerFactory.VIDEOS,
+                    page = page,
+                    pageSize = pageSize,
+                )
+            }.onFailure { throwable ->
+                if (throwable is CancellationException) throw throwable
+            }.getOrDefault(PagedResult(emptyList(), hasNextPage = false))
+            songs to videos
+        }
 
         if (musicSongs.items.isEmpty()) {
             if (videoSongs.items.isNotEmpty()) {
                 putActiveFilter(combinedQuery, YoutubeSearchQueryHandlerFactory.VIDEOS)
             }
+            if (page == 0 && videoSongs.items.isNotEmpty()) {
+                putCachedPage0Search(cacheKey, videoSongs)
+            }
             return@withContext videoSongs
         }
 
-        // Blend official MUSIC_SONGS + VIDEOS (deduped by videoId), preferring MUSIC_SONGS filter if more pages exist
+        // Blend official MUSIC_SONGS + VIDEOS (deduped by videoId), keeping MUSIC_SONGS nextPage
+        // token whenever available so pagination never loses licensed songs continuation.
         val merged = LinkedHashMap<String, Track>(musicSongs.items.size + videoSongs.items.size)
         musicSongs.items.forEach { merged.putIfAbsent(it.id, it) }
         videoSongs.items.forEach { merged.putIfAbsent(it.id, it) }
         val nextFilter = when {
-            videoSongs.hasNextPage -> YoutubeSearchQueryHandlerFactory.VIDEOS
             musicSongs.hasNextPage -> YoutubeSearchQueryHandlerFactory.MUSIC_SONGS
+            videoSongs.hasNextPage -> YoutubeSearchQueryHandlerFactory.VIDEOS
             else -> YoutubeSearchQueryHandlerFactory.MUSIC_SONGS
         }
         putActiveFilter(combinedQuery, nextFilter)
-        PagedResult(
+        val result = PagedResult(
             items = merged.values.toList(),
             hasNextPage = musicSongs.hasNextPage || videoSongs.hasNextPage,
         )
+        if (page == 0 && result.items.isNotEmpty()) {
+            putCachedPage0Search(cacheKey, result)
+        }
+        result
     }
 
     override suspend fun searchPlaylists(
@@ -270,17 +427,35 @@ class NewPipeYouTubeMusicClient @Inject constructor(
         mood: MoodCategory?,
         page: Int,
         pageSize: Int,
-    ): List<Playlist> = withContext(Dispatchers.IO) {
+    ): List<Playlist> = searchPlaylistsPaged(query, mood, page, pageSize).items
+
+    override suspend fun searchPlaylistsPaged(
+        query: String,
+        mood: MoodCategory?,
+        page: Int,
+        pageSize: Int,
+    ): PagedResult<Playlist> = withContext(Dispatchers.IO) {
         val combinedQuery = listOfNotNull(
             query.trim().takeIf { it.isNotEmpty() },
             mood?.label?.lowercase(),
         ).joinToString(" ")
-        if (combinedQuery.isBlank()) return@withContext emptyList()
+        if (combinedQuery.isBlank()) return@withContext PagedResult(emptyList(), hasNextPage = false)
 
-        val cacheKey = "pl:$combinedQuery"
-        val rememberedFilter = if (page > 0) getActiveFilter(cacheKey) else null
+        val searchCacheKey = SearchCacheKey(
+            normalizedQuery = combinedQuery.lowercase(Locale.ROOT),
+            mood = mood,
+            filter = CACHE_FILTER_PLAYLISTS,
+        )
+        if (page == 0) {
+            getCachedPage0Search<PagedResult<Playlist>>(searchCacheKey)?.let { cached ->
+                return@withContext cached
+            }
+        }
+
+        val filterCacheKey = "pl:$combinedQuery"
+        val rememberedFilter = if (page > 0) getActiveFilter(filterCacheKey) else null
         if (rememberedFilter != null) {
-            return@withContext executePlaylistSearch(
+            return@withContext executePlaylistSearchPaged(
                 query = combinedQuery,
                 filter = rememberedFilter,
                 page = page,
@@ -288,25 +463,31 @@ class NewPipeYouTubeMusicClient @Inject constructor(
             )
         }
 
-        val musicPlaylists = executePlaylistSearch(
+        val musicPlaylists = executePlaylistSearchPaged(
             query = combinedQuery,
             filter = YoutubeSearchQueryHandlerFactory.MUSIC_PLAYLISTS,
             page = page,
             pageSize = pageSize,
         )
-        if (musicPlaylists.isNotEmpty()) {
-            putActiveFilter(cacheKey, YoutubeSearchQueryHandlerFactory.MUSIC_PLAYLISTS)
+        if (musicPlaylists.items.isNotEmpty()) {
+            putActiveFilter(filterCacheKey, YoutubeSearchQueryHandlerFactory.MUSIC_PLAYLISTS)
+            if (page == 0) {
+                putCachedPage0Search(searchCacheKey, musicPlaylists)
+            }
             return@withContext musicPlaylists
         }
 
-        val fallback = executePlaylistSearch(
+        val fallback = executePlaylistSearchPaged(
             query = combinedQuery,
             filter = YoutubeSearchQueryHandlerFactory.PLAYLISTS,
             page = page,
             pageSize = pageSize,
         )
-        if (fallback.isNotEmpty()) {
-            putActiveFilter(cacheKey, YoutubeSearchQueryHandlerFactory.PLAYLISTS)
+        if (fallback.items.isNotEmpty()) {
+            putActiveFilter(filterCacheKey, YoutubeSearchQueryHandlerFactory.PLAYLISTS)
+            if (page == 0) {
+                putCachedPage0Search(searchCacheKey, fallback)
+            }
         }
         fallback
     }
@@ -315,14 +496,31 @@ class NewPipeYouTubeMusicClient @Inject constructor(
         query: String,
         page: Int,
         pageSize: Int,
-    ): List<ArtistSummary> = withContext(Dispatchers.IO) {
-        val trimmed = query.trim()
-        if (trimmed.isBlank()) return@withContext emptyList()
+    ): List<ArtistSummary> = searchArtistsPaged(query, page, pageSize).items
 
-        val cacheKey = "ar:$trimmed"
-        val rememberedFilter = if (page > 0) getActiveFilter(cacheKey) else null
+    override suspend fun searchArtistsPaged(
+        query: String,
+        page: Int,
+        pageSize: Int,
+    ): PagedResult<ArtistSummary> = withContext(Dispatchers.IO) {
+        val trimmed = query.trim()
+        if (trimmed.isBlank()) return@withContext PagedResult(emptyList(), hasNextPage = false)
+
+        val searchCacheKey = SearchCacheKey(
+            normalizedQuery = trimmed.lowercase(Locale.ROOT),
+            mood = null,
+            filter = CACHE_FILTER_ARTISTS,
+        )
+        if (page == 0) {
+            getCachedPage0Search<PagedResult<ArtistSummary>>(searchCacheKey)?.let { cached ->
+                return@withContext cached
+            }
+        }
+
+        val filterCacheKey = "ar:$trimmed"
+        val rememberedFilter = if (page > 0) getActiveFilter(filterCacheKey) else null
         if (rememberedFilter != null) {
-            return@withContext executeArtistSearch(
+            return@withContext executeArtistSearchPaged(
                 query = trimmed,
                 filter = rememberedFilter,
                 page = page,
@@ -330,25 +528,31 @@ class NewPipeYouTubeMusicClient @Inject constructor(
             )
         }
 
-        val musicArtists = executeArtistSearch(
+        val musicArtists = executeArtistSearchPaged(
             query = trimmed,
             filter = YoutubeSearchQueryHandlerFactory.MUSIC_ARTISTS,
             page = page,
             pageSize = pageSize,
         )
-        if (musicArtists.isNotEmpty()) {
-            putActiveFilter(cacheKey, YoutubeSearchQueryHandlerFactory.MUSIC_ARTISTS)
+        if (musicArtists.items.isNotEmpty()) {
+            putActiveFilter(filterCacheKey, YoutubeSearchQueryHandlerFactory.MUSIC_ARTISTS)
+            if (page == 0) {
+                putCachedPage0Search(searchCacheKey, musicArtists)
+            }
             return@withContext musicArtists
         }
 
-        val fallbackChannels = executeArtistSearch(
+        val fallbackChannels = executeArtistSearchPaged(
             query = trimmed,
             filter = YoutubeSearchQueryHandlerFactory.CHANNELS,
             page = page,
             pageSize = pageSize,
         )
-        if (fallbackChannels.isNotEmpty()) {
-            putActiveFilter(cacheKey, YoutubeSearchQueryHandlerFactory.CHANNELS)
+        if (fallbackChannels.items.isNotEmpty()) {
+            putActiveFilter(filterCacheKey, YoutubeSearchQueryHandlerFactory.CHANNELS)
+            if (page == 0) {
+                putCachedPage0Search(searchCacheKey, fallbackChannels)
+            }
         }
         fallbackChannels
     }
@@ -408,28 +612,65 @@ class NewPipeYouTubeMusicClient @Inject constructor(
         val safeLimit = limit.coerceAtLeast(1)
         initializer.ensureInitialized()
 
-        val relatedFromStream = if (track.isLocalDeviceTrack) {
-            // Never probe YouTube with a local device track ID (e.g. `local:42`).
-            emptyList()
-        } else {
-            val cachedRelated = audioStreamResolver.getCachedRelatedTracks(track.id).orEmpty()
-            if (cachedRelated.isNotEmpty()) {
-                cachedRelated
-            } else {
-                val watchUrl = YouTubeMapper.extractYouTubeVideoId(track.streamUrl)
-                    ?.let(YouTubeMapper::canonicalWatchUrl)
-                    ?: YouTubeMapper.canonicalWatchUrl(track.id)
-                runCatching {
-                    val info = StreamInfo.getInfo(ServiceList.YouTube, watchUrl)
-                    info.relatedItems
-                        .filterIsInstance<StreamInfoItem>()
-                        .mapNotNull { YouTubeMapper.toTrack(it, catalogSource = TrackCatalogSource.YOUTUBE_RELATED) }
-                }.onFailure { throwable ->
-                    if (throwable is CancellationException) throw throwable
-                }.getOrDefault(emptyList())
+        val seedContext = TrackContextExtractor.extract(track)
+        val relatedCacheKey = "${track.id}|$seedContext"
+        getCachedRelated(relatedCacheKey)?.let { cached ->
+            if (cached.isNotEmpty()) {
+                return@withContext cached.take(safeLimit)
             }
         }
 
+        // Run Source 1 (Direct YouTube StreamInfo relatedItems) and Source 2 (Contextual official
+        // MUSIC_SONGS discovery query) in parallel with a soft 2.5s timeout on secondary enrichment.
+        val (relatedFromStream, contextualResults) = coroutineScope {
+            val directDeferred = async {
+                if (track.isLocalDeviceTrack) {
+                    // Never probe YouTube with a local device track ID (e.g. `local:42`).
+                    emptyList()
+                } else {
+                    val cachedRelated = audioStreamResolver.getCachedRelatedTracks(track.id).orEmpty()
+                    if (cachedRelated.isNotEmpty()) {
+                        cachedRelated
+                    } else {
+                        val watchUrl = YouTubeMapper.extractYouTubeVideoId(track.streamUrl)
+                            ?.let(YouTubeMapper::canonicalWatchUrl)
+                            ?: YouTubeMapper.canonicalWatchUrl(track.id)
+                        runCatching {
+                            val info = StreamInfo.getInfo(ServiceList.YouTube, watchUrl)
+                            info.relatedItems
+                                .filterIsInstance<StreamInfoItem>()
+                                .mapNotNull { YouTubeMapper.toTrack(it, catalogSource = TrackCatalogSource.YOUTUBE_RELATED) }
+                        }.onFailure { throwable ->
+                            if (throwable is CancellationException) throw throwable
+                        }.getOrDefault(emptyList())
+                    }
+                }
+            }
+
+            val contextualDeferred = async {
+                withTimeoutOrNull(SECONDARY_ENRICHMENT_TIMEOUT_MS) {
+                    val contextualQuery = TrackContextExtractor.buildContextualDiscoveryQuery(track, seedContext)
+                    runCatching {
+                        executeTrackSearchPaged(
+                            query = contextualQuery,
+                            filter = YoutubeSearchQueryHandlerFactory.MUSIC_SONGS,
+                            page = 0,
+                            pageSize = (safeLimit / 2).coerceAtLeast(12),
+                            filterQualityMusic = true,
+                        ).items
+                    }.onFailure { throwable ->
+                        if (throwable is CancellationException) throw throwable
+                    }.getOrDefault(emptyList())
+                }.orEmpty()
+            }
+
+            directDeferred.await() to contextualDeferred.await()
+        }
+
+        // Preserve strict source provenance order:
+        // 1) DIRECT_RELATED (original YouTube song-to-song co-occurrence ranking)
+        // 2) CONTEXTUAL_SEARCH
+        // 3) HOP2_RELATED
         val combined = LinkedHashMap<String, Track>()
         val seedArtistLower = track.artistName.lowercase().trim()
         relatedFromStream.forEach { candidate ->
@@ -438,34 +679,9 @@ class NewPipeYouTubeMusicClient @Inject constructor(
             }
         }
 
-        // Source 2: Contextual Vibe + Era + Language official MUSIC_SONGS discovery query.
-        // Always augment whenever official tracks in pool < safeLimit so official Art Tracks
-        // dominate recommendations instead of unofficial YouTube Web fan videos.
-        val seedContext = TrackContextExtractor.extract(track)
-        val officialCountInPool = combined.values.count { it.isOfficialMusic }
-        val distinctOfficialArtistsInPool = combined.values
-            .filter { it.isOfficialMusic }
-            .map { it.artistName.lowercase().trim() }
-            .filter { it.isNotBlank() && it != seedArtistLower }
-            .toSet()
-        if (officialCountInPool < safeLimit || distinctOfficialArtistsInPool.size < MIN_DISTINCT_ARTISTS_IN_POOL) {
-            val contextualQuery = TrackContextExtractor.buildContextualDiscoveryQuery(track, seedContext)
-            val contextualResults = runCatching {
-                executeTrackSearchPaged(
-                    query = contextualQuery,
-                    filter = YoutubeSearchQueryHandlerFactory.MUSIC_SONGS,
-                    page = 0,
-                    pageSize = (safeLimit / 2).coerceAtLeast(12),
-                    filterQualityMusic = true,
-                ).items
-            }.onFailure { throwable ->
-                if (throwable is CancellationException) throw throwable
-            }.getOrDefault(emptyList())
-
-            contextualResults.forEach { candidate ->
-                if (candidate.id != track.id && YouTubeMapper.isQualityMusicTrack(candidate)) {
-                    combined.putIfAbsent(candidate.id, candidate)
-                }
+        contextualResults.forEach { candidate ->
+            if (candidate.id != track.id && YouTubeMapper.isQualityMusicTrack(candidate)) {
+                combined.putIfAbsent(candidate.id, candidate)
             }
         }
 
@@ -485,17 +701,19 @@ class NewPipeYouTubeMusicClient @Inject constructor(
         }
         if (hopSeed != null && combined.values.count { it.isOfficialMusic } < safeLimit) {
             val hopCandidates = audioStreamResolver.getCachedRelatedTracks(hopSeed.id)
-                ?: runCatching {
-                    val hopUrl = YouTubeMapper.extractYouTubeVideoId(hopSeed.streamUrl)
-                        ?.let(YouTubeMapper::canonicalWatchUrl)
-                        ?: YouTubeMapper.canonicalWatchUrl(hopSeed.id)
-                    StreamInfo.getInfo(ServiceList.YouTube, hopUrl)
-                        .relatedItems
-                        .filterIsInstance<StreamInfoItem>()
-                        .mapNotNull { YouTubeMapper.toTrack(it, catalogSource = TrackCatalogSource.YOUTUBE_RELATED) }
-                }.onFailure { throwable ->
-                    if (throwable is CancellationException) throw throwable
-                }.getOrDefault(emptyList())
+                ?: withTimeoutOrNull(SECONDARY_ENRICHMENT_TIMEOUT_MS) {
+                    runCatching {
+                        val hopUrl = YouTubeMapper.extractYouTubeVideoId(hopSeed.streamUrl)
+                            ?.let(YouTubeMapper::canonicalWatchUrl)
+                            ?: YouTubeMapper.canonicalWatchUrl(hopSeed.id)
+                        StreamInfo.getInfo(ServiceList.YouTube, hopUrl)
+                            .relatedItems
+                            .filterIsInstance<StreamInfoItem>()
+                            .mapNotNull { YouTubeMapper.toTrack(it, catalogSource = TrackCatalogSource.YOUTUBE_RELATED) }
+                    }.onFailure { throwable ->
+                        if (throwable is CancellationException) throw throwable
+                    }.getOrDefault(emptyList())
+                }.orEmpty()
 
             hopCandidates.take(10).forEach { candidate ->
                 if (candidate.id != track.id && YouTubeMapper.isQualityMusicTrack(candidate)) {
@@ -504,10 +722,11 @@ class NewPipeYouTubeMusicClient @Inject constructor(
             }
         }
 
-        // Return official candidates ahead of any non-official ones so caller limits never starve official pool
-        combined.values
-            .sortedByDescending { it.channelTrustTier.priorityRank }
-            .take(safeLimit)
+        val ordered = combined.values.toList()
+        if (ordered.isNotEmpty()) {
+            putCachedRelated(relatedCacheKey, ordered)
+        }
+        ordered.take(safeLimit)
     }
 
     override suspend fun getTrackById(trackId: String): Track? = withContext(Dispatchers.IO) {
@@ -843,29 +1062,46 @@ class NewPipeYouTubeMusicClient @Inject constructor(
         filter: String,
         page: Int,
         pageSize: Int,
-    ): List<Playlist> {
-        val (items, _) = fetchSearchPageItems(query = query, filter = filter, page = page)
-        return items.asSequence()
+    ): List<Playlist> = executePlaylistSearchPaged(query, filter, page, pageSize).items
+
+    private fun executePlaylistSearchPaged(
+        query: String,
+        filter: String,
+        page: Int,
+        pageSize: Int,
+    ): PagedResult<Playlist> {
+        val (items, hasNextPage) = fetchSearchPageItems(query = query, filter = filter, page = page)
+        val mapped = items.asSequence()
             .filterIsInstance<PlaylistInfoItem>()
             .mapNotNull { item -> YouTubeMapper.toPlaylist(item) }
             .distinctBy { it.id }
             .take(pageSize.coerceAtLeast(1))
             .toList()
+        return PagedResult(items = mapped, hasNextPage = hasNextPage)
     }
 
-    private fun executeArtistSearch(
+    private fun executeArtistSearchPaged(
         query: String,
         filter: String,
         page: Int,
         pageSize: Int,
-    ): List<ArtistSummary> {
-        val (items, _) = fetchSearchPageItems(query = query, filter = filter, page = page)
-        return items.asSequence()
+    ): PagedResult<ArtistSummary> {
+        val (items, hasNextPage) = fetchSearchPageItems(query = query, filter = filter, page = page)
+        val mapped = items.asSequence()
             .filterIsInstance<ChannelInfoItem>()
             .mapNotNull { item -> YouTubeMapper.toArtistSummary(item) }
             .distinctBy { it.id }
             .take(pageSize.coerceAtLeast(1))
             .toList()
+        return PagedResult(items = mapped, hasNextPage = hasNextPage)
+    }
+
+    private fun hasParallelVideoBlendIntent(query: String): Boolean {
+        if (query.isBlank()) return false
+        if (CoreSongTitleDeduplicator.detectVersionBucket(query) != CoreSongTitleDeduplicator.TrackVersionBucket.STUDIO) {
+            return true
+        }
+        return PARALLEL_VIDEO_INTENT_REGEX.containsMatchIn(query)
     }
 
     private fun fetchSearchPageItems(
@@ -911,10 +1147,23 @@ class NewPipeYouTubeMusicClient @Inject constructor(
     private companion object {
         const val TRENDING_MUSIC_QUERY = "lagu hits pop indonesia barat terpopuler 2025 2026"
         const val CURATED_PLAYLIST_QUERY = "playlist lagu pop hits indonesia akustik santai"
-        const val MIN_DISTINCT_ARTISTS_IN_POOL = 5
         const val MIN_FULL_INTENT_SONGS_BEFORE_VIDEO_BLEND = 3
         const val MAX_PAGINATION_CACHE_ENTRIES = 64
+        const val MAX_SEARCH_CACHE_ENTRIES = 64
+        const val MAX_RELATED_CACHE_ENTRIES = 64
+        const val MAX_SUGGESTIONS = 8
+        const val SEARCH_CACHE_TTL_MS = 5L * 60L * 1000L
+        const val RELATED_CACHE_TTL_MS = 20L * 60L * 1000L
+        const val SECONDARY_ENRICHMENT_TIMEOUT_MS = 2_500L
+        const val CACHE_FILTER_TRACKS = "TRACKS"
+        const val CACHE_FILTER_PLAYLISTS = "PLAYLISTS"
+        const val CACHE_FILTER_ARTISTS = "ARTISTS"
         val TOPIC_SUFFIX_REGEX = Regex("\\s*-\\s*topic$", RegexOption.IGNORE_CASE)
         val YEAR_REGEX = Regex("\\b(19\\d{2}|20\\d{2})\\b")
+        val PARALLEL_VIDEO_INTENT_REGEX = Regex(
+            pattern = "\\b(cover|indie|daerah|koplo|fancam|karaoke|mashup|live|akustik|acoustic|" +
+                "remix|sped\\s*up|slowed|nightcore|unplugged|session|concert|konser)\\b",
+            option = RegexOption.IGNORE_CASE,
+        )
     }
 }

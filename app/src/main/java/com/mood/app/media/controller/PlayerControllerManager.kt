@@ -14,6 +14,8 @@ import com.mood.app.data.local.db.LibraryDao
 import com.mood.app.data.local.db.toTrack
 import com.mood.app.data.local.db.toTrackList
 import com.mood.app.data.local.prefs.PlaybackPreferencesDataSource
+import com.mood.app.data.remote.youtube.YouTubeAudioStreamResolver
+import com.mood.app.data.remote.youtube.YouTubeMapper
 import com.mood.app.di.ApplicationScope
 import com.mood.app.domain.diagnostics.AppDiagnosticLogger
 import com.mood.app.domain.diagnostics.DiagnosticSeverity
@@ -84,6 +86,7 @@ class PlayerControllerManager internal constructor(
     private val audioCoordinator: PlaybackAudioCoordinator? = null,
     private val diagnosticLogger: AppDiagnosticLogger? = null,
     private val downloadTracker: DownloadTracker? = null,
+    private val audioStreamResolver: YouTubeAudioStreamResolver? = null,
     private val playerConnector: suspend () -> Player,
 ) {
 
@@ -101,6 +104,7 @@ class PlayerControllerManager internal constructor(
         audioCoordinator: PlaybackAudioCoordinator,
         diagnosticLogger: AppDiagnosticLogger,
         downloadTracker: DownloadTracker,
+        audioStreamResolver: YouTubeAudioStreamResolver,
         json: Json,
         @ApplicationScope scope: CoroutineScope,
     ) : this(
@@ -118,6 +122,7 @@ class PlayerControllerManager internal constructor(
         audioCoordinator = audioCoordinator,
         diagnosticLogger = diagnosticLogger,
         downloadTracker = downloadTracker,
+        audioStreamResolver = audioStreamResolver,
         playerConnector = { error("Replaced in init") },
     ) {
         this.mediaControllerConnector = { connectMediaController(context, ::onControllerDisconnected) }
@@ -218,8 +223,15 @@ class PlayerControllerManager internal constructor(
     private var sessionAnchorTrack: Track? = null
     private var unshuffledQueueSnapshot: List<Track>? = null
     private val smartInjectedTrackIds = mutableSetOf<String>()
+    private var lastRecoveredErrorTrackId: String? = null
+    private var lastPreresolvedKey: String? = null
+    private var preresolveNextTrackJob: Job? = null
     @Volatile
     private var cachedLikedTracks: List<Track> = emptyList()
+    @Volatile
+    private var cachedHistoryTracks: List<Track> = emptyList()
+    @Volatile
+    private var cachedPersistedAffinities: List<TrackAffinity> = emptyList()
 
     private data class RecommendationRequestKey(
         val sessionEpoch: Long,
@@ -243,6 +255,9 @@ class PlayerControllerManager internal constructor(
         }
 
         override fun onPlaybackStateChanged(playbackState: Int) {
+            if (playbackState == Player.STATE_READY) {
+                lastRecoveredErrorTrackId = null
+            }
             syncStateFromPlayer()
             if (playbackState == Player.STATE_ENDED || playbackState == Player.STATE_IDLE) {
                 stopPositionTicker()
@@ -299,6 +314,8 @@ class PlayerControllerManager internal constructor(
             }
 
             if (nextTrack?.id != previousTrack?.id || trackedTrack == null) {
+                lastRecoveredErrorTrackId = null
+                lastPreresolvedKey = null
                 startTrackingTrack(nextTrack)
             } else {
                 lastCommandWasManualNext = false
@@ -318,7 +335,12 @@ class PlayerControllerManager internal constructor(
                 )
             }
 
-            activeConnectedPlayerOrNull()?.let(::maybePrefetchRecommendationsLocked)
+            val connectedPlayer = activeConnectedPlayerOrNull()
+            connectedPlayer?.let(::maybePrefetchRecommendationsLocked)
+            maybePreresolveNextTrackLocked(
+                currentTrackId = nextTrack?.id,
+                nextTrack = resolveNextUpcomingTrackLocked(connectedPlayer),
+            )
         }
 
         override fun onShuffleModeEnabledChanged(shuffleModeEnabled: Boolean) {
@@ -338,6 +360,35 @@ class PlayerControllerManager internal constructor(
         }
 
         override fun onPlayerError(error: PlaybackException) {
+            val currentState = _playbackState.value
+            val failingTrack = currentState.currentTrack
+            val player = activeConnectedPlayerOrNull()
+            if (failingTrack != null &&
+                player != null &&
+                !failingTrack.isLocalDeviceTrack &&
+                !isOfflineModeCurrentlyEnabled() &&
+                YouTubeMapper.isYouTubeWatchUrl(failingTrack.streamUrl) &&
+                lastRecoveredErrorTrackId != failingTrack.id
+            ) {
+                lastRecoveredErrorTrackId = failingTrack.id
+                val resumePositionMs = player.currentPosition
+                    .coerceAtLeast(currentState.positionMs)
+                    .coerceAtLeast(0L)
+                val resumeIndex = player.currentMediaItemIndex
+                    .takeIf { it in activeQueue.indices }
+                    ?: currentState.currentIndex.coerceIn(0, activeQueue.lastIndex.coerceAtLeast(0))
+                diagnosticLogger?.record(
+                    severity = DiagnosticSeverity.WARN,
+                    tag = "Player",
+                    message = "Auto-recovering ${failingTrack.id} at ${resumePositionMs}ms after ${error.errorCodeName}",
+                )
+                audioStreamResolver?.invalidate(failingTrack.streamUrl)
+                player.seekTo(resumeIndex, resumePositionMs)
+                player.prepare()
+                player.play()
+                return
+            }
+
             stopPositionTicker()
             val errorMsg = error.localizedMessage ?: DEFAULT_PLAYBACK_ERROR
             diagnosticLogger?.record(
@@ -383,6 +434,10 @@ class PlayerControllerManager internal constructor(
                 inFlightRecommendationJob?.cancel()
                 inFlightRecommendationKey = null
                 inFlightRecommendationJob = null
+                preresolveNextTrackJob?.cancel()
+                preresolveNextTrackJob = null
+                lastPreresolvedKey = null
+                lastRecoveredErrorTrackId = null
                 autoAppendedTrackIds.clear()
                 smartInjectedTrackIds.clear()
                 unshuffledQueueSnapshot = null
@@ -395,10 +450,15 @@ class PlayerControllerManager internal constructor(
 
                 val effectiveQueue = if (activeShuffleMode != ShuffleMode.OFF && playableTracks.size > safeIndex + 2) {
                     unshuffledQueueSnapshot = playableTracks
+                    val uid = activeUserId ?: authRepository.currentUser.value?.uid
+                    val affinities = withTimeoutOrNull(SETTINGS_READ_TIMEOUT_MS) {
+                        withContext(Dispatchers.IO) { loadPersistedAffinityMap(uid) }
+                    } ?: cachedPersistedAffinities.associateBy { it.track.id }
                     val prefix = playableTracks.take(safeIndex + 1)
                     val balancedTail = SmartShuffleEngine.buildBalancedOrder(
                         upcoming = playableTracks.drop(safeIndex + 1),
                         anchorArtist = selectedTrack.artistName,
+                        affinities = affinities,
                     )
                     prefix + balancedTail
                 } else {
@@ -446,6 +506,10 @@ class PlayerControllerManager internal constructor(
                     persistQueue = true,
                 )
                 maybePrefetchRecommendationsLocked(player)
+                maybePreresolveNextTrackLocked(
+                    currentTrackId = selectedTrack.id,
+                    nextTrack = effectiveQueue.getOrNull(safeIndex + 1),
+                )
                 if (activeShuffleMode == ShuffleMode.SMART) {
                     launchSmartWeaveIfNeededLocked(
                         expectedEpoch = sessionEpoch,
@@ -1179,12 +1243,18 @@ class PlayerControllerManager internal constructor(
                 inFlightRecommendationJob?.cancel()
                 inFlightRecommendationKey = null
                 inFlightRecommendationJob = null
+                preresolveNextTrackJob?.cancel()
+                preresolveNextTrackJob = null
+                lastPreresolvedKey = null
+                lastRecoveredErrorTrackId = null
                 autoAppendedTrackIds.clear()
                 smartInjectedTrackIds.clear()
                 activeShuffleMode = ShuffleMode.OFF
                 sessionAnchorTrack = null
                 unshuffledQueueSnapshot = null
                 cachedLikedTracks = emptyList()
+                cachedHistoryTracks = emptyList()
+                cachedPersistedAffinities = emptyList()
                 recommender.resetSession()
 
                 activeUserId = null
@@ -1379,6 +1449,12 @@ class PlayerControllerManager internal constructor(
                             isEarlySkip = outcome.isEarlySkip,
                         )
                     }
+                }
+                if (updatedDuration > 0L && (updatedDuration - pos) <= NEXT_TRACK_PRERESOLVE_WINDOW_MS) {
+                    maybePreresolveNextTrackLocked(
+                        currentTrackId = activeTrack?.id,
+                        nextTrack = resolveNextUpcomingTrackLocked(player),
+                    )
                 }
                 sinceLastSaveMs += POSITION_TICK_INTERVAL_MS
                 if (sinceLastSaveMs >= SNAPSHOT_SAVE_INTERVAL_MS) {
@@ -1636,12 +1712,9 @@ class PlayerControllerManager internal constructor(
         }
     }
 
-    private fun rerankAutoAppendedTailOnSkipLocked(player: Player) {
+    private suspend fun rerankAutoAppendedTailOnSkipLocked(player: Player) {
         val currentTrack = _playbackState.value.currentTrack ?: return
-        val playedBeforeSkip = maxOf(
-            trackedAccumulatedPlayMs,
-            if (trackedTrack?.id == currentTrack.id) player.currentPosition.coerceAtLeast(0L) else 0L,
-        )
+        val playedBeforeSkip = trackedAccumulatedPlayMs
         if (trackedTrack?.id == currentTrack.id) {
             flushTrackedOutcome(
                 track = currentTrack,
@@ -1653,25 +1726,49 @@ class PlayerControllerManager internal constructor(
         val currentIndex = _playbackState.value.currentIndex
         if (currentIndex !in activeQueue.indices) return
         val tail = activeQueue.drop(currentIndex + 1)
-        if (tail.size <= 1 || tail.any { it.id !in autoAppendedTrackIds }) return
+        val autoIndices = tail.indices.filter { idx -> tail[idx].id in autoAppendedTrackIds }
+        if (autoIndices.size <= 1) return
+        val autoSubset = autoIndices.map { tail[it] }
+
+        val uid = activeUserId ?: authRepository.currentUser.value?.uid
+        val affinitiesForRerank = cachedPersistedAffinities.ifEmpty {
+            withTimeoutOrNull(SETTINGS_READ_TIMEOUT_MS) {
+                withContext(Dispatchers.IO) { loadRecommendationAffinities(uid) }
+            }.orEmpty()
+        }
+        val historyForRerank = cachedHistoryTracks.ifEmpty {
+            withTimeoutOrNull(SETTINGS_READ_TIMEOUT_MS) {
+                withContext(Dispatchers.IO) { loadRecentHistoryTracks(uid) }
+            }.orEmpty()
+        }
+        val fixedTailTracks = tail.filter { it.id !in autoAppendedTrackIds }
 
         val additionalSeeds = listOfNotNull(sessionAnchorTrack).filter { it.id != currentTrack.id }
-        val rerankedTail = recommender.recommendNext(
+        val rerankedAuto = recommender.recommendNext(
             context = RecommendationContext(
                 seedTrack = currentTrack,
                 additionalSeeds = additionalSeeds,
-                queueTracks = activeQueue.take(currentIndex + 1),
+                queueTracks = activeQueue.take(currentIndex + 1) + fixedTailTracks,
                 likedTracks = cachedLikedTracks,
-                limit = tail.size,
+                historyTracks = historyForRerank,
+                persistedAffinities = affinitiesForRerank,
+                limit = autoSubset.size,
                 nowMs = System.currentTimeMillis(),
                 diversityTemperature = RecommendationContext.DEFAULT_LIVE_TEMPERATURE,
                 diversitySeed = System.nanoTime(),
             ),
-            candidates = tail,
+            candidates = autoSubset,
         )
-        if (rerankedTail.isEmpty() || rerankedTail.map { it.id } == tail.map { it.id }) return
+        if (rerankedAuto.isEmpty()) return
+        val rerankedIds = rerankedAuto.map { it.id }.toSet()
+        val completedRerankedAuto = rerankedAuto + autoSubset.filter { it.id !in rerankedIds }
+        if (completedRerankedAuto.map { it.id } == autoSubset.map { it.id }) return
 
-        val updatedQueue = activeQueue.take(currentIndex + 1) + rerankedTail
+        val updatedTail = tail.toMutableList()
+        autoIndices.forEachIndexed { pos, tailIndex ->
+            updatedTail[tailIndex] = completedRerankedAuto[pos]
+        }
+        val updatedQueue = activeQueue.take(currentIndex + 1) + updatedTail
         replaceQueueTailLocked(player, currentIndex, updatedQueue)
         _playbackState.value = _playbackState.value.copy(queue = updatedQueue)
     }
@@ -1691,10 +1788,7 @@ class PlayerControllerManager internal constructor(
                 return@withLock
             }
             val currentOrSeed = _playbackState.value.currentTrack ?: activeQueue.lastOrNull() ?: return@withLock
-            val playedBeforeCommand = maxOf(
-                trackedAccumulatedPlayMs,
-                if (trackedTrack?.id == currentOrSeed.id) player.currentPosition.coerceAtLeast(0L) else 0L,
-            )
+            val playedBeforeCommand = trackedAccumulatedPlayMs
             if (trackedTrack?.id == currentOrSeed.id) {
                 val effectiveDuration = if (wasManualSkip) {
                     playedBeforeCommand
@@ -1781,32 +1875,10 @@ class PlayerControllerManager internal constructor(
                     emptyList()
                 }
                 cachedLikedTracks = likedTracks
-                val historyTracks = if (!userId.isNullOrBlank()) {
-                    runCatching {
-                        libraryDao.observeHistory(userId, limit = 40).first()
-                            .mapNotNull { entity -> runCatching { entity.trackSnapshotJson.toTrack(json) }.getOrNull() }
-                    }.getOrDefault(emptyList())
-                } else {
-                    emptyList()
-                }
-                val persistedAffinities = if (!userId.isNullOrBlank()) {
-                    runCatching {
-                        libraryDao.observeTrackAffinities(userId, limit = 80).first()
-                            .mapNotNull { entity ->
-                                runCatching { entity.trackSnapshotJson.toTrack(json) }.getOrNull()?.let { track ->
-                                    TrackAffinity(
-                                        track = track,
-                                        positivePlayCount = entity.positivePlayCount,
-                                        earlySkipCount = entity.earlySkipCount,
-                                        totalListenMs = entity.totalListenMs,
-                                        lastPlayedAt = entity.lastPlayedAt,
-                                    )
-                                }
-                            }
-                    }.getOrDefault(emptyList())
-                } else {
-                    emptyList()
-                }
+                val historyTracks = loadRecentHistoryTracks(userId)
+                cachedHistoryTracks = historyTracks
+                val persistedAffinities = loadRecommendationAffinities(userId)
+                cachedPersistedAffinities = persistedAffinities
 
                 recommender.recommendNext(
                     context = RecommendationContext(
@@ -1971,23 +2043,75 @@ class PlayerControllerManager internal constructor(
             )
         }
 
-    private suspend fun loadPersistedAffinityMap(userId: String?): Map<String, TrackAffinity> {
-        if (userId.isNullOrBlank()) return emptyMap()
+    private fun resolveNextUpcomingTrackLocked(player: Player?): Track? {
+        val queue = activeQueue
+        if (queue.isEmpty()) return null
+        val currentIndex = player?.currentMediaItemIndex?.takeIf { it in queue.indices }
+            ?: _playbackState.value.currentIndex
+        if (currentIndex !in queue.indices) return null
+        return when {
+            currentIndex + 1 in queue.indices -> queue[currentIndex + 1]
+            _playbackState.value.repeatMode == RepeatMode.ALL && queue.size > 1 -> queue.first()
+            else -> null
+        }
+    }
+
+    private fun maybePreresolveNextTrackLocked(
+        currentTrackId: String?,
+        nextTrack: Track?,
+    ) {
+        val resolver = audioStreamResolver ?: return
+        if (isOfflineModeCurrentlyEnabled()) return
+        val target = nextTrack ?: return
+        if (target.isLocalDeviceTrack || isTrackPlayableOffline(target)) return
+        if (!YouTubeMapper.isYouTubeWatchUrl(target.streamUrl)) return
+
+        val preresolveKey = "${currentTrackId.orEmpty()}->${target.id}"
+        if (lastPreresolvedKey == preresolveKey) return
+        lastPreresolvedKey = preresolveKey
+
+        preresolveNextTrackJob?.cancel()
+        preresolveNextTrackJob = scope.launch(Dispatchers.IO) {
+            runCatching { resolver.resolveAudioUrl(target.streamUrl) }
+        }
+    }
+
+    private suspend fun loadRecentHistoryTracks(userId: String?): List<Track> {
+        if (userId.isNullOrBlank()) return emptyList()
         return runCatching {
-            libraryDao.observeTrackAffinities(userId, limit = 80).first()
+            libraryDao.observeHistory(userId, limit = 40).first()
+                .mapNotNull { entity -> runCatching { entity.trackSnapshotJson.toTrack(json) }.getOrNull() }
+        }.getOrDefault(emptyList())
+    }
+
+    private suspend fun loadRecommendationAffinities(userId: String?): List<TrackAffinity> {
+        if (userId.isNullOrBlank()) return emptyList()
+        val loaded = runCatching {
+            libraryDao.observeRecommendationAffinities(userId, limit = RECOMMENDATION_AFFINITY_LIMIT).first()
                 .mapNotNull { entity ->
                     runCatching { entity.trackSnapshotJson.toTrack(json) }.getOrNull()?.let { track ->
-                        track.id to TrackAffinity(
+                        TrackAffinity(
                             track = track,
                             positivePlayCount = entity.positivePlayCount,
                             earlySkipCount = entity.earlySkipCount,
                             totalListenMs = entity.totalListenMs,
                             lastPlayedAt = entity.lastPlayedAt,
+                            morningListenMs = entity.morningListenMs,
+                            afternoonListenMs = entity.afternoonListenMs,
+                            eveningListenMs = entity.eveningListenMs,
+                            lateNightListenMs = entity.lateNightListenMs,
                         )
                     }
-                }.toMap()
-        }.getOrDefault(emptyMap())
+                }
+        }.getOrDefault(emptyList())
+        if (loaded.isNotEmpty()) {
+            cachedPersistedAffinities = loaded
+        }
+        return loaded
     }
+
+    private suspend fun loadPersistedAffinityMap(userId: String?): Map<String, TrackAffinity> =
+        loadRecommendationAffinities(userId).associateBy { it.track.id }
 
     private fun advanceToQueueIndexLocked(
         player: Player,
@@ -2029,6 +2153,8 @@ class PlayerControllerManager internal constructor(
         private const val SETTINGS_READ_TIMEOUT_MS = 500L
         private const val MAX_REMOTE_CLOCK_SKEW_FUTURE_MS = 5L * 60L * 1000L
         private const val PREFETCH_REMAINING_THRESHOLD = 1
+        private const val NEXT_TRACK_PRERESOLVE_WINDOW_MS = 20_000L
+        private const val RECOMMENDATION_AFFINITY_LIMIT = 500
         private const val CANDIDATE_FETCH_LIMIT = 24
         private const val DEFAULT_PLAYBACK_ERROR = "Unable to play track"
         private const val OFFLINE_MODE_TRACK_UNAVAILABLE_ERROR =

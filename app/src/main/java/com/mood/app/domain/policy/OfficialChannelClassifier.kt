@@ -105,6 +105,11 @@ object OfficialChannelClassifier {
         option = RegexOption.IGNORE_CASE,
     )
 
+    private val OFFICIAL_CHANNEL_SIGNAL_REGEX = Regex(
+        pattern = "(\\s*-\\s*topic$|\\bofficial\\b|\\bvevo\\b|\\brecords\\b|\\bmusic\\b|\\bmusik\\b|\\brecordings\\b|\\bentertainment\\b)",
+        option = RegexOption.IGNORE_CASE,
+    )
+
     /** Normalized names of trusted Indonesian & Global record labels and official studio channels. */
     private val TRUSTED_OFFICIAL_LABEL_NAMES = setOf(
         "musica studio s",
@@ -306,7 +311,8 @@ object OfficialChannelClassifier {
 
     /**
      * Checks whether a verified uploader name corresponds to the artist performing the track
-     * (either `"Artist - Song"` prefix matches uploader, or title doesn't credit a different artist).
+     * (positive evidence required: `"Artist - Song"` match, artist token match in title, or
+     * explicit official channel/label suffix without unofficial channel signals).
      */
     private fun uploaderMatchesTitleArtist(uploaderName: String, title: String): Boolean {
         val cleanUploader = normalizeName(uploaderName)
@@ -325,14 +331,19 @@ object OfficialChannelClassifier {
         if (dashIdx > 0) {
             val left = normalizeName(title.substring(0, dashIdx))
             val right = normalizeName(title.substring(dashIdx + 3))
-            return left.contains(cleanUploader) ||
-                cleanUploader.contains(left) ||
-                right.contains(cleanUploader)
+            return (left.isNotEmpty() && (left.contains(cleanUploader) || cleanUploader.contains(left))) ||
+                (right.isNotEmpty() && right.contains(cleanUploader))
         }
 
-        // Single clean title (no "OtherArtist - Title" mismatch) on a verified non-blacklisted channel
-        // (e.g., official artist channel uploading "Takut" under uploader "Idgitaf").
-        return true
+        // No " - " separator: require positive evidence instead of blindly trusting any verified uploader.
+        val titleTokens = normalizedTitle.split(" ").filter { it.length >= 3 }.toSet()
+        val uploaderTokens = cleanUploader.split(" ").filter { it.length >= 3 }
+        if (uploaderTokens.isNotEmpty() && uploaderTokens.any { it in titleTokens }) {
+            return true
+        }
+
+        return OFFICIAL_CHANNEL_SIGNAL_REGEX.containsMatchIn(uploaderName) &&
+            !UNOFFICIAL_CHANNEL_REGEX.containsMatchIn(uploaderName)
     }
 
     private fun normalizeChannelId(raw: String?): String? =

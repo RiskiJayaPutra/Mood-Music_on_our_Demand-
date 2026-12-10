@@ -15,6 +15,8 @@ import com.mood.app.domain.model.Track
 interface PaginationTokenProvider {
     fun hasMoreTracksForMood(mood: MoodCategory, page: Int): Boolean?
     fun hasMoreSearchTracks(query: String, mood: MoodCategory? = null, page: Int = 0): Boolean?
+    fun hasMoreSearchPlaylists(query: String, mood: MoodCategory? = null, page: Int = 0): Boolean? = null
+    fun hasMoreSearchArtists(query: String, page: Int = 0): Boolean? = null
 }
 
 /**
@@ -63,11 +65,30 @@ interface MusicRepository {
         pageSize: Int = 20,
     ): Result<List<Playlist>> = Result.success(emptyList())
 
+    suspend fun searchPlaylistsPaged(
+        query: String,
+        mood: MoodCategory? = null,
+        page: Int = 0,
+        pageSize: Int = 20,
+    ): Result<PagedResult<Playlist>> = searchPlaylists(query, mood, page, pageSize).map { items ->
+        PagedResult(items = items, hasNextPage = items.size >= pageSize)
+    }
+
     suspend fun searchArtists(
         query: String,
         page: Int = 0,
         pageSize: Int = 20,
     ): Result<List<ArtistSummary>> = Result.success(emptyList())
+
+    suspend fun searchArtistsPaged(
+        query: String,
+        page: Int = 0,
+        pageSize: Int = 20,
+    ): Result<PagedResult<ArtistSummary>> = searchArtists(query, page, pageSize).map { items ->
+        PagedResult(items = items, hasNextPage = items.size >= pageSize)
+    }
+
+    suspend fun getSearchSuggestions(query: String): List<String> = emptyList()
 
     suspend fun getCuratedPlaylists(
         page: Int = 0,

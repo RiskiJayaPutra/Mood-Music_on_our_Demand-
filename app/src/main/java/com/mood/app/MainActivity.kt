@@ -2,6 +2,7 @@ package com.mood.app
 
 import android.content.Intent
 import android.graphics.Color as AndroidColor
+import android.net.Uri
 import android.os.Bundle
 import androidx.activity.ComponentActivity
 import androidx.activity.SystemBarStyle
@@ -25,11 +26,13 @@ import androidx.navigation.NavDestination.Companion.hasRoute
 import androidx.navigation.compose.currentBackStackEntryAsState
 import androidx.navigation.compose.rememberNavController
 import com.mood.app.domain.model.AppThemeMode
+import com.mood.app.domain.model.AppUpdateStatus
 import com.mood.app.domain.model.MoodCategory
 import com.mood.app.domain.model.PlaylistShareHelper
 import com.mood.app.domain.model.PlaylistSource
 import com.mood.app.domain.model.TrackShareHelper
 import com.mood.app.domain.model.UserProfile
+import com.mood.app.domain.repository.AppUpdateChecker
 import com.mood.app.domain.repository.AuthRepository
 import com.mood.app.domain.repository.LibraryRepository
 import com.mood.app.domain.repository.MusicRepository
@@ -41,6 +44,8 @@ import com.mood.app.feature.player.NowPlayingScreen
 import com.mood.app.feature.player.PlayerViewModel
 import com.mood.app.feature.widget.MoodWidgetUpdater
 import com.mood.app.media.download.DownloadCommandDispatcher
+import com.mood.app.ui.components.ForceUpdateScreen
+import com.mood.app.ui.components.OptionalUpdateDialog
 import com.mood.app.ui.motion.MoodMotion
 import com.mood.app.ui.navigation.MainScaffold
 import com.mood.app.ui.navigation.MoodNavHost
@@ -77,6 +82,7 @@ class MainSessionViewModel @Inject constructor(
     private val musicRepository: MusicRepository,
     private val settingsRepository: SettingsRepository,
     private val downloadCommandDispatcher: DownloadCommandDispatcher,
+    private val appUpdateChecker: AppUpdateChecker,
     moodWidgetUpdater: MoodWidgetUpdater,
 ) : ViewModel() {
 
@@ -99,6 +105,12 @@ class MainSessionViewModel @Inject constructor(
     val pendingSharedPlaylistId: StateFlow<String?> = _pendingSharedPlaylistId.asStateFlow()
     private val _pendingOpenNowPlaying = MutableStateFlow(false)
     val pendingOpenNowPlaying: StateFlow<Boolean> = _pendingOpenNowPlaying.asStateFlow()
+    private val _pendingAppUpdate = MutableStateFlow<AppUpdateStatus.UpdateAvailable?>(null)
+    val pendingAppUpdate: StateFlow<AppUpdateStatus.UpdateAvailable?> = _pendingAppUpdate.asStateFlow()
+    private val _isCheckingUpdate = MutableStateFlow(false)
+    val isCheckingUpdate: StateFlow<Boolean> = _isCheckingUpdate.asStateFlow()
+    private val _optionalUpdateDismissed = MutableStateFlow(false)
+    val optionalUpdateDismissed: StateFlow<Boolean> = _optionalUpdateDismissed.asStateFlow()
     private val _events = Channel<String>(Channel.BUFFERED)
     val events: Flow<String> = _events.receiveAsFlow()
 
@@ -106,9 +118,11 @@ class MainSessionViewModel @Inject constructor(
     private var syncJob: Job? = null
     private var restoreJob: Job? = null
     private var deepLinkTrackJob: Job? = null
+    private var updateCheckJob: Job? = null
 
     init {
         moodWidgetUpdater.ensureObserving()
+        recheckAppUpdate()
         viewModelScope.launch {
             authRepository.currentUser
                 .distinctUntilChangedBy { it?.uid }
@@ -118,6 +132,7 @@ class MainSessionViewModel @Inject constructor(
                         lastSyncedUid = uid
                         syncJob?.cancel()
                         restoreJob?.cancel()
+                        recheckAppUpdate(force = true)
                         downloadCommandDispatcher.resumeDownloads()
                         syncJob = launch { libraryRepository.syncFromRemote(uid) }
                         restoreJob = launch {
@@ -208,6 +223,42 @@ class MainSessionViewModel @Inject constructor(
     fun onMoodChanged(mood: MoodCategory) {
         _activeMood.value = mood
     }
+
+    fun recheckAppUpdate(force: Boolean = false) {
+        if (!force && _isCheckingUpdate.value) return
+        updateCheckJob?.cancel()
+        updateCheckJob = viewModelScope.launch {
+            _isCheckingUpdate.value = true
+            try {
+                when (val status = appUpdateChecker.checkForUpdate()) {
+                    is AppUpdateStatus.UpdateAvailable -> {
+                        val previousVersionCode = _pendingAppUpdate.value?.latestVersionCode
+                        _pendingAppUpdate.value = status
+                        if (status.isMandatory || previousVersionCode != status.latestVersionCode) {
+                            _optionalUpdateDismissed.value = false
+                        }
+                    }
+
+                    is AppUpdateStatus.UpToDate -> {
+                        _pendingAppUpdate.value = null
+                        _optionalUpdateDismissed.value = false
+                    }
+
+                    is AppUpdateStatus.NotConfigured,
+                    is AppUpdateStatus.Error -> Unit
+                }
+            } finally {
+                _isCheckingUpdate.value = false
+            }
+        }
+    }
+
+    fun dismissOptionalUpdate() {
+        val current = _pendingAppUpdate.value ?: return
+        if (!current.isMandatory) {
+            _optionalUpdateDismissed.value = true
+        }
+    }
 }
 
 /** Single-activity host for the MOOD Compose UI. */
@@ -233,9 +284,13 @@ class MainActivity : ComponentActivity() {
             val themeMode by sessionViewModel.themeMode.collectAsStateWithLifecycle()
             val pendingSharedPlaylistId by sessionViewModel.pendingSharedPlaylistId.collectAsStateWithLifecycle()
             val pendingOpenNowPlaying by sessionViewModel.pendingOpenNowPlaying.collectAsStateWithLifecycle()
+            val pendingAppUpdate by sessionViewModel.pendingAppUpdate.collectAsStateWithLifecycle()
+            val isCheckingUpdate by sessionViewModel.isCheckingUpdate.collectAsStateWithLifecycle()
+            val optionalUpdateDismissed by sessionViewModel.optionalUpdateDismissed.collectAsStateWithLifecycle()
+            val isMandatoryUpdateBlocking = pendingAppUpdate?.isMandatory == true
 
-            LaunchedEffect(themeMode) {
-                val barStyle = if (themeMode == AppThemeMode.LIGHT) {
+            LaunchedEffect(themeMode, isMandatoryUpdateBlocking) {
+                val barStyle = if (themeMode == AppThemeMode.LIGHT && !isMandatoryUpdateBlocking) {
                     SystemBarStyle.light(AndroidColor.TRANSPARENT, AndroidColor.TRANSPARENT)
                 } else {
                     SystemBarStyle.dark(AndroidColor.TRANSPARENT)
@@ -250,7 +305,7 @@ class MainActivity : ComponentActivity() {
                 activeMoodAccent = activeMood.accentColor(),
                 themeMode = themeMode,
             ) {
-                AuthGate(
+                MoodApp(
                     currentUser = currentUser,
                     sessionEvents = sessionViewModel.events,
                     pendingSharedPlaylistId = pendingSharedPlaylistId,
@@ -258,7 +313,27 @@ class MainActivity : ComponentActivity() {
                     pendingOpenNowPlaying = pendingOpenNowPlaying,
                     onConsumeOpenNowPlaying = sessionViewModel::consumePendingOpenNowPlaying,
                     onMoodChanged = sessionViewModel::onMoodChanged,
+                    pendingUpdate = pendingAppUpdate,
+                    isCheckingUpdate = isCheckingUpdate,
+                    optionalDismissed = optionalUpdateDismissed,
+                    onDownloadUpdate = { update -> openUpdateDownloadUrl(update.downloadUrl) },
+                    onRecheckUpdate = { sessionViewModel.recheckAppUpdate(force = true) },
+                    onDismissOptionalUpdate = sessionViewModel::dismissOptionalUpdate,
                 )
+            }
+        }
+    }
+
+    private fun openUpdateDownloadUrl(rawUrl: String) {
+        val trimmed = rawUrl.trim()
+        if (trimmed.isEmpty()) return
+        runCatching {
+            val uri = Uri.parse(trimmed)
+            if (uri.scheme.equals("https", ignoreCase = true)) {
+                val viewIntent = Intent(Intent.ACTION_VIEW, uri).apply {
+                    addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+                }
+                startActivity(viewIntent)
             }
         }
     }
@@ -271,6 +346,51 @@ class MainActivity : ComponentActivity() {
 
     companion object {
         const val EXTRA_OPEN_NOW_PLAYING = "com.mood.app.EXTRA_OPEN_NOW_PLAYING"
+    }
+}
+
+@Composable
+private fun MoodApp(
+    currentUser: UserProfile?,
+    sessionEvents: Flow<String>,
+    pendingSharedPlaylistId: String?,
+    onConsumeSharedPlaylistId: () -> Unit,
+    pendingOpenNowPlaying: Boolean,
+    onConsumeOpenNowPlaying: () -> Unit,
+    onMoodChanged: (MoodCategory) -> Unit,
+    pendingUpdate: AppUpdateStatus.UpdateAvailable?,
+    isCheckingUpdate: Boolean,
+    optionalDismissed: Boolean,
+    onDownloadUpdate: (AppUpdateStatus.UpdateAvailable) -> Unit,
+    onRecheckUpdate: () -> Unit,
+    onDismissOptionalUpdate: () -> Unit,
+) {
+    if (pendingUpdate != null && pendingUpdate.isMandatory) {
+        ForceUpdateScreen(
+            update = pendingUpdate,
+            isRechecking = isCheckingUpdate,
+            onDownloadUpdate = { onDownloadUpdate(pendingUpdate) },
+            onRecheck = onRecheckUpdate,
+        )
+        return
+    }
+
+    AuthGate(
+        currentUser = currentUser,
+        sessionEvents = sessionEvents,
+        pendingSharedPlaylistId = pendingSharedPlaylistId,
+        onConsumeSharedPlaylistId = onConsumeSharedPlaylistId,
+        pendingOpenNowPlaying = pendingOpenNowPlaying,
+        onConsumeOpenNowPlaying = onConsumeOpenNowPlaying,
+        onMoodChanged = onMoodChanged,
+    )
+
+    if (pendingUpdate != null && !optionalDismissed) {
+        OptionalUpdateDialog(
+            update = pendingUpdate,
+            onDownloadUpdate = { onDownloadUpdate(pendingUpdate) },
+            onDismiss = onDismissOptionalUpdate,
+        )
     }
 }
 

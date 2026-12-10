@@ -6,6 +6,7 @@ import com.mood.app.domain.policy.TrackVisibilityPolicy
 import com.mood.app.domain.recommendation.MoodMixerEngine
 import com.mood.app.domain.recommendation.RecommendationContext
 import com.mood.app.domain.recommendation.SpotifyStyleTrackRecommender
+import com.mood.app.domain.recommendation.TrackContextExtractor
 import com.mood.app.domain.repository.AuthRepository
 import com.mood.app.domain.repository.LibraryRepository
 import com.mood.app.domain.repository.MusicRepository
@@ -77,6 +78,7 @@ class StartTrackRadioUseCase(
                 historyTracks = historyTracks,
                 persistedAffinities = affinities,
                 limit = radioSize,
+                diversityTemperature = SpotifyStyleTrackRecommender.DEFAULT_LIVE_TEMPERATURE,
                 strictNonOfficialLikedOnly = true,
             ),
             candidates = eligibleCandidates,
@@ -134,8 +136,10 @@ class StartTrackRadioUseCase(
         if (relatedList.size >= 4) {
             return Result.success(relatedList)
         }
+        val contextualQuery = TrackContextExtractor.buildContextualDiscoveryQuery(seedTrack)
+            .ifBlank { seedTrack.artistName.ifBlank { seedTrack.title } }
         val fallbackSearch = musicRepository.searchTracks(
-            query = seedTrack.artistName.ifBlank { seedTrack.title },
+            query = contextualQuery,
             mood = null,
             page = 0,
             pageSize = fetchLimit,

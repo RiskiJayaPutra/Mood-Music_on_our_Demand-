@@ -10,23 +10,28 @@ import com.mood.app.domain.model.PagedResult
 import com.mood.app.domain.model.Playlist
 import com.mood.app.domain.model.SearchFilterType
 import com.mood.app.domain.model.Track
+import com.mood.app.domain.policy.CoreSongTitleDeduplicator
 import com.mood.app.domain.policy.TrackVisibilityPolicy
 import com.mood.app.domain.repository.AuthRepository
 import com.mood.app.domain.repository.DownloadRepository
 import com.mood.app.domain.repository.LibraryRepository
 import com.mood.app.domain.repository.LocalAudioRepository
 import com.mood.app.domain.repository.MusicRepository
+import com.mood.app.domain.repository.PaginationTokenProvider
 import com.mood.app.domain.repository.PlayerRepository
 import com.mood.app.domain.usecase.DownloadTrackUseCase
 import com.mood.app.domain.usecase.SearchTracksUseCase
 import com.mood.app.domain.usecase.ToggleLikeTrackUseCase
 import com.mood.app.ui.components.toReadableMessage
 import dagger.hilt.android.lifecycle.HiltViewModel
+import java.util.Locale
 import javax.inject.Inject
+import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.ExperimentalCoroutinesApi
 import kotlinx.coroutines.FlowPreview
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.channels.Channel
+import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
@@ -58,6 +63,7 @@ data class SearchUiState(
     val recommendedTracks: List<Track> = emptyList(),
     val isLoadingRecommendations: Boolean = false,
     val recentSearches: List<String> = emptyList(),
+    val searchSuggestions: List<String> = emptyList(),
     val likedTrackIds: Set<String> = emptySet(),
     val downloadStates: Map<String, DownloadState> = emptyMap(),
     val userPlaylists: List<Playlist> = emptyList(),
@@ -93,8 +99,15 @@ private sealed interface SearchDispatch {
         val result: Result<PagedResult<Track>>,
     ) : SearchDispatch
     data class LocalTracksLoaded(val tracks: List<Track>, val hasPermission: Boolean) : SearchDispatch
-    data class PlaylistsLoaded(val result: Result<List<Playlist>>) : SearchDispatch
-    data class ArtistsLoaded(val result: Result<List<ArtistSummary>>) : SearchDispatch
+    data class PlaylistsLoaded(
+        val query: String,
+        val mood: MoodCategory?,
+        val result: Result<List<Playlist>>,
+    ) : SearchDispatch
+    data class ArtistsLoaded(
+        val query: String,
+        val result: Result<List<ArtistSummary>>,
+    ) : SearchDispatch
 }
 
 /** Handles debounced multi-filter search (Songs, Playlists, Artists, Device Local) and per-user recent search history. */
@@ -167,6 +180,7 @@ class SearchViewModel @Inject constructor(
 
     private var currentPage = 0
     private var loadMoreJob: Job? = null
+    private var suggestionsJob: Job? = null
     private var recommendationsJob: Job? = null
     private var lastRecommendedUserId: String? = null
     private var recommendationsLoadedOnce: Boolean = false
@@ -344,7 +358,13 @@ class SearchViewModel @Inject constructor(
                                     page = 0,
                                     pageSize = PAGE_SIZE,
                                 ) ?: Result.success(emptyList())
-                                emit(SearchDispatch.PlaylistsLoaded(result))
+                                emit(
+                                    SearchDispatch.PlaylistsLoaded(
+                                        query = tuple.query,
+                                        mood = tuple.mood,
+                                        result = result,
+                                    ),
+                                )
                             }
                             SearchFilterType.ARTISTS -> {
                                 val effectiveQuery = tuple.query.ifBlank { tuple.mood?.label.orEmpty() }
@@ -357,7 +377,12 @@ class SearchViewModel @Inject constructor(
                                         pageSize = PAGE_SIZE,
                                     ) ?: Result.success(emptyList())
                                 }
-                                emit(SearchDispatch.ArtistsLoaded(result))
+                                emit(
+                                    SearchDispatch.ArtistsLoaded(
+                                        query = effectiveQuery,
+                                        result = result,
+                                    ),
+                                )
                             }
                             SearchFilterType.LOCAL -> {
                                 val hasPermission = localAudioRepository.hasReadAudioPermission()
@@ -458,11 +483,13 @@ class SearchViewModel @Inject constructor(
                     is SearchDispatch.PlaylistsLoaded -> {
                         dispatch.result.fold(
                             onSuccess = { playlists ->
+                                val tokenHasMore = (musicRepository as? PaginationTokenProvider)
+                                    ?.hasMoreSearchPlaylists(dispatch.query, dispatch.mood, 0)
                                 _uiState.update {
                                     it.copy(
                                         playlistResults = playlists,
                                         isLoading = false,
-                                        hasMore = playlists.size >= PAGE_SIZE,
+                                        hasMore = tokenHasMore ?: (playlists.size >= PAGE_SIZE),
                                         hasSearched = true,
                                         errorMessage = null,
                                     )
@@ -484,11 +511,13 @@ class SearchViewModel @Inject constructor(
                     is SearchDispatch.ArtistsLoaded -> {
                         dispatch.result.fold(
                             onSuccess = { artists ->
+                                val tokenHasMore = (musicRepository as? PaginationTokenProvider)
+                                    ?.hasMoreSearchArtists(dispatch.query, 0)
                                 _uiState.update {
                                     it.copy(
                                         artistResults = artists,
                                         isLoading = false,
-                                        hasMore = artists.size >= PAGE_SIZE,
+                                        hasMore = tokenHasMore ?: (artists.size >= PAGE_SIZE),
                                         hasSearched = true,
                                         errorMessage = null,
                                     )
@@ -515,12 +544,15 @@ class SearchViewModel @Inject constructor(
     fun onQueryChange(query: String) {
         loadMoreJob?.cancel()
         loadMoreJob = null
+        suggestionsJob?.cancel()
+        suggestionsJob = null
         val activeRequest = _searchRequest.value
         _searchRequest.value = activeRequest.copy(
             query = query,
             immediate = false,
             initiated = true,
         )
+        val trimmed = query.trim()
         val shouldClearNow = activeRequest.filter != SearchFilterType.LOCAL &&
             query.isBlank() &&
             activeRequest.mood == null
@@ -531,6 +563,7 @@ class SearchViewModel @Inject constructor(
                     results = emptyList(),
                     playlistResults = emptyList(),
                     artistResults = emptyList(),
+                    searchSuggestions = emptyList(),
                     isLoading = false,
                     isLoadingMore = false,
                     hasMore = false,
@@ -538,12 +571,67 @@ class SearchViewModel @Inject constructor(
                     errorMessage = null,
                 )
             } else {
-                state.copy(query = query, isLoadingMore = false, errorMessage = null)
+                state.copy(
+                    query = query,
+                    searchSuggestions = if (trimmed.length < 2) emptyList() else state.searchSuggestions,
+                    isLoadingMore = false,
+                    errorMessage = null,
+                )
+            }
+        }
+
+        if (trimmed.length >= 2 && activeRequest.filter != SearchFilterType.LOCAL) {
+            fetchSuggestionsDebounced(trimmed)
+        }
+    }
+
+    private fun fetchSuggestionsDebounced(trimmedQuery: String) {
+        suggestionsJob = viewModelScope.launch {
+            delay(SUGGESTIONS_DEBOUNCE_MILLIS)
+            if (_uiState.value.query.trim() != trimmedQuery) return@launch
+            val remoteSuggestions = try {
+                musicRepository?.getSearchSuggestions(trimmedQuery).orEmpty()
+            } catch (ce: CancellationException) {
+                throw ce
+            } catch (_: Throwable) {
+                emptyList()
+            }
+            if (_uiState.value.query.trim() != trimmedQuery) return@launch
+
+            val matchingRecent = _uiState.value.recentSearches.filter { recent ->
+                recent.contains(trimmedQuery, ignoreCase = true) &&
+                    !recent.equals(trimmedQuery, ignoreCase = true)
+            }
+            val merged = buildList {
+                val seen = HashSet<String>()
+                matchingRecent.forEach { item ->
+                    val cleaned = item.trim()
+                    if (cleaned.isNotBlank() && seen.add(cleaned.lowercase(Locale.ROOT))) {
+                        add(cleaned)
+                    }
+                }
+                remoteSuggestions.forEach { item ->
+                    val cleaned = item.trim()
+                    if (cleaned.isNotBlank() && seen.add(cleaned.lowercase(Locale.ROOT))) {
+                        add(cleaned)
+                    }
+                }
+            }.take(MAX_SUGGESTIONS)
+
+            _uiState.update { state ->
+                if (state.query.trim() == trimmedQuery) {
+                    state.copy(searchSuggestions = merged)
+                } else {
+                    state
+                }
             }
         }
     }
 
     fun submitQuery() {
+        suggestionsJob?.cancel()
+        suggestionsJob = null
+        _uiState.update { it.copy(searchSuggestions = emptyList()) }
         val current = _searchRequest.value
         val trimmed = current.query.trim()
         if (current.filter != SearchFilterType.LOCAL && trimmed.isEmpty() && current.mood == null) return
@@ -559,11 +647,17 @@ class SearchViewModel @Inject constructor(
         }
     }
 
+    fun selectSuggestion(suggestion: String) {
+        selectRecentSearch(suggestion)
+    }
+
     fun selectRecentSearch(query: String) {
         val trimmed = query.trim()
         if (trimmed.isEmpty()) return
         loadMoreJob?.cancel()
         loadMoreJob = null
+        suggestionsJob?.cancel()
+        suggestionsJob = null
         _searchRequest.update {
             SearchRequest(
                 query = trimmed,
@@ -579,6 +673,7 @@ class SearchViewModel @Inject constructor(
                 query = trimmed,
                 selectedMood = null,
                 selectedFilter = SearchFilterType.SONGS,
+                searchSuggestions = emptyList(),
                 isLoadingMore = false,
                 errorMessage = null,
             )
@@ -678,6 +773,8 @@ class SearchViewModel @Inject constructor(
     fun clearSearchSession() {
         loadMoreJob?.cancel()
         loadMoreJob = null
+        suggestionsJob?.cancel()
+        suggestionsJob = null
         currentPage = 0
         rawSearchResults = emptyList()
         _searchRequest.value = SearchRequest(
@@ -695,6 +792,7 @@ class SearchViewModel @Inject constructor(
                 results = emptyList(),
                 playlistResults = emptyList(),
                 artistResults = emptyList(),
+                searchSuggestions = emptyList(),
                 isLoading = false,
                 isLoadingMore = false,
                 hasMore = false,
@@ -745,23 +843,43 @@ class SearchViewModel @Inject constructor(
                                 return@launch
                             }
                             currentPage = nextPage
-                            rawSearchResults = (rawSearchResults + paged.items).distinctBy { it.id }
+                            val existingResults = _uiState.value.results
+                            val existingIds = existingResults.mapTo(HashSet()) { it.id }
+                            val newRawItems = paged.items.filter { it.id !in existingIds }
+                            rawSearchResults = (rawSearchResults + newRawItems).distinctBy { it.id }
                             val likedIds = _uiState.value.likedTrackIds
-                            val ranked = if (requestedQuery.isNotBlank()) {
+                            val rankedNewPage = if (requestedQuery.isNotBlank()) {
                                 TrackVisibilityPolicy.rankExplicitSearchResults(
                                     query = requestedQuery,
-                                    tracks = rawSearchResults,
+                                    tracks = newRawItems,
                                     likedTrackIds = likedIds,
                                 )
                             } else {
                                 TrackVisibilityPolicy.filterAndRankForDiscovery(
-                                    tracks = rawSearchResults,
+                                    tracks = newRawItems,
                                     likedTrackIds = likedIds,
                                 )
                             }
+                            val preserveVersion = requestedQuery.isNotBlank() &&
+                                CoreSongTitleDeduplicator.detectVersionBucket(requestedQuery) !=
+                                CoreSongTitleDeduplicator.TrackVersionBucket.STUDIO
+                            val dedupKeySelector: (Track) -> String = if (requestedQuery.isNotBlank()) {
+                                { track ->
+                                    CoreSongTitleDeduplicator.searchDedupKey(
+                                        track = track,
+                                        preserveVersionBucket = preserveVersion,
+                                    )
+                                }
+                            } else {
+                                { track -> CoreSongTitleDeduplicator.extractCoreSongTitle(track).ifBlank { track.id } }
+                            }
+                            val existingDedupKeys = existingResults.mapTo(HashSet(), dedupKeySelector)
+                            val appendedNewItems = rankedNewPage.filter { candidate ->
+                                candidate.id !in existingIds && existingDedupKeys.add(dedupKeySelector(candidate))
+                            }
                             _uiState.update {
                                 it.copy(
-                                    results = ranked,
+                                    results = it.results + appendedNewItems,
                                     isLoadingMore = false,
                                     hasMore = paged.hasNextPage,
                                 )
@@ -796,11 +914,13 @@ class SearchViewModel @Inject constructor(
                             }
                             currentPage = nextPage
                             val merged = (_uiState.value.playlistResults + morePlaylists).distinctBy { it.id }
+                            val tokenHasMore = (musicRepository as? PaginationTokenProvider)
+                                ?.hasMoreSearchPlaylists(requestedQuery, requestedMood, nextPage)
                             _uiState.update {
                                 it.copy(
                                     playlistResults = merged,
                                     isLoadingMore = false,
-                                    hasMore = morePlaylists.size >= PAGE_SIZE,
+                                    hasMore = tokenHasMore ?: (morePlaylists.size >= PAGE_SIZE),
                                 )
                             }
                         },
@@ -837,11 +957,13 @@ class SearchViewModel @Inject constructor(
                             }
                             currentPage = nextPage
                             val merged = (_uiState.value.artistResults + moreArtists).distinctBy { it.id }
+                            val tokenHasMore = (musicRepository as? PaginationTokenProvider)
+                                ?.hasMoreSearchArtists(effectiveQuery, nextPage)
                             _uiState.update {
                                 it.copy(
                                     artistResults = merged,
                                     isLoadingMore = false,
-                                    hasMore = moreArtists.size >= PAGE_SIZE,
+                                    hasMore = tokenHasMore ?: (moreArtists.size >= PAGE_SIZE),
                                 )
                             }
                         },
@@ -970,6 +1092,8 @@ class SearchViewModel @Inject constructor(
 
     private companion object {
         const val DEBOUNCE_MILLIS = 400L
+        const val SUGGESTIONS_DEBOUNCE_MILLIS = 150L
+        const val MAX_SUGGESTIONS = 8
         const val PAGE_SIZE = 20
 
         val NO_OP_LOCAL_AUDIO_REPOSITORY = object : LocalAudioRepository {

@@ -65,7 +65,10 @@ import androidx.compose.material3.FilterChip
 import androidx.compose.material3.FilterChipDefaults
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
+import androidx.compose.material3.LinearProgressIndicator
 import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.SuggestionChip
+import androidx.compose.material3.SuggestionChipDefaults
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
@@ -266,6 +269,11 @@ fun SearchScreen(
                         focusManager.clearFocus()
                         keyboardController?.hide()
                         viewModel.selectRecentSearch(query)
+                    },
+                    onSelectSuggestion = { suggestion ->
+                        focusManager.clearFocus()
+                        keyboardController?.hide()
+                        viewModel.selectSuggestion(suggestion)
                     },
                     onFillRecentQuery = viewModel::fillQuery,
                     onDeleteRecentQuery = viewModel::deleteRecentSearch,
@@ -548,6 +556,7 @@ private fun SearchActiveModeContent(
     onFilterSelected: (SearchFilterType) -> Unit,
     onMoodFilterToggle: (MoodCategory?) -> Unit,
     onSelectRecentQuery: (String) -> Unit,
+    onSelectSuggestion: (String) -> Unit,
     onFillRecentQuery: (String) -> Unit,
     onDeleteRecentQuery: (String) -> Unit,
     onClearAllRecent: () -> Unit,
@@ -715,6 +724,18 @@ private fun SearchActiveModeContent(
                         )
                     }
                 }
+                uiState.selectedFilter != SearchFilterType.LOCAL &&
+                    uiState.query.isNotBlank() &&
+                    uiState.searchSuggestions.isNotEmpty() &&
+                    (uiState.isLoading || !uiState.hasSearched) -> {
+                    LiveAutocompleteSuggestionsSection(
+                        suggestions = uiState.searchSuggestions,
+                        isLoading = uiState.isLoading,
+                        contentBottomPadding = activeBottomPadding + 24.dp,
+                        onSelectSuggestion = onSelectSuggestion,
+                        onFillSuggestion = onFillRecentQuery,
+                    )
+                }
                 uiState.isLoading && !uiState.hasAnyResultsForActiveFilter -> {
                     Box(
                         modifier = Modifier
@@ -781,6 +802,18 @@ private fun SearchActiveModeContent(
                         modifier = Modifier.fillMaxSize(),
                         contentPadding = PaddingValues(bottom = activeBottomPadding + 24.dp),
                     ) {
+                        if (uiState.selectedFilter != SearchFilterType.LOCAL &&
+                            uiState.query.isNotBlank() &&
+                            uiState.searchSuggestions.isNotEmpty()
+                        ) {
+                            item(key = "live-suggestion-chips", contentType = "suggestion-chips") {
+                                LiveSuggestionChipStrip(
+                                    suggestions = uiState.searchSuggestions,
+                                    onSelectSuggestion = onSelectSuggestion,
+                                )
+                            }
+                        }
+
                         when (uiState.selectedFilter) {
                             SearchFilterType.SONGS -> {
                                 items(
@@ -866,6 +899,112 @@ private fun SearchActiveModeContent(
                     }
                 }
             }
+        }
+    }
+}
+
+@Composable
+private fun LiveAutocompleteSuggestionsSection(
+    suggestions: List<String>,
+    isLoading: Boolean,
+    contentBottomPadding: Dp,
+    onSelectSuggestion: (String) -> Unit,
+    onFillSuggestion: (String) -> Unit,
+) {
+    Column(modifier = Modifier.fillMaxSize()) {
+        if (isLoading) {
+            LinearProgressIndicator(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .height(2.dp),
+                color = MaterialTheme.colorScheme.primary,
+                trackColor = MoodColors.ElevatedSurface,
+            )
+        }
+        LazyColumn(
+            modifier = Modifier.fillMaxSize(),
+            contentPadding = PaddingValues(top = 4.dp, bottom = contentBottomPadding),
+        ) {
+            items(
+                items = suggestions,
+                key = { suggestion -> "suggestion-${suggestion.lowercase()}" },
+                contentType = { "suggestion-row" },
+            ) { suggestion ->
+                Row(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .animateItem()
+                        .clickable { onSelectSuggestion(suggestion) }
+                        .padding(start = 16.dp, end = 4.dp, top = 2.dp, bottom = 2.dp),
+                    verticalAlignment = Alignment.CenterVertically,
+                ) {
+                    Icon(
+                        imageVector = Icons.Rounded.Search,
+                        contentDescription = null,
+                        tint = MaterialTheme.colorScheme.onSurfaceVariant,
+                        modifier = Modifier.size(20.dp),
+                    )
+                    Spacer(modifier = Modifier.width(12.dp))
+                    Text(
+                        text = suggestion,
+                        style = MaterialTheme.typography.bodyLarge,
+                        color = MaterialTheme.colorScheme.onBackground,
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis,
+                        modifier = Modifier.weight(1f),
+                    )
+                    IconButton(
+                        onClick = { onFillSuggestion(suggestion) },
+                        modifier = Modifier.size(48.dp),
+                    ) {
+                        Icon(
+                            imageVector = Icons.Rounded.NorthWest,
+                            contentDescription = "Isi $suggestion ke kolom cari",
+                            tint = MaterialTheme.colorScheme.onSurfaceVariant,
+                            modifier = Modifier.size(18.dp),
+                        )
+                    }
+                }
+            }
+        }
+    }
+}
+
+@Composable
+private fun LiveSuggestionChipStrip(
+    suggestions: List<String>,
+    onSelectSuggestion: (String) -> Unit,
+) {
+    Row(
+        modifier = Modifier
+            .fillMaxWidth()
+            .horizontalScroll(rememberScrollState())
+            .padding(horizontal = 16.dp, vertical = 4.dp),
+        horizontalArrangement = Arrangement.spacedBy(8.dp),
+    ) {
+        suggestions.take(6).forEach { suggestion ->
+            SuggestionChip(
+                onClick = { onSelectSuggestion(suggestion) },
+                icon = {
+                    Icon(
+                        imageVector = Icons.Rounded.Search,
+                        contentDescription = null,
+                        modifier = Modifier.size(16.dp),
+                    )
+                },
+                label = {
+                    Text(
+                        text = suggestion,
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis,
+                    )
+                },
+                colors = SuggestionChipDefaults.suggestionChipColors(
+                    containerColor = MoodColors.ElevatedSurface,
+                    labelColor = MaterialTheme.colorScheme.onSurface,
+                    iconContentColor = MaterialTheme.colorScheme.onSurfaceVariant,
+                ),
+            )
         }
     }
 }

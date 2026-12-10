@@ -27,12 +27,17 @@ class YouTubeStreamResolvingDataSourceFactory @Inject constructor(
 ) {
     fun wrap(delegate: DataSource.Factory): DataSource.Factory =
         DataSource.Factory {
-            YouTubeResolvingDataSource(
-                upstream = YouTubeChunkedRangeDataSource(
-                    upstream = delegate.createDataSource(),
-                ),
-                streamResolver = streamResolver,
+            var resolvingRef: YouTubeResolvingDataSource? = null
+            val chunkedUpstream = YouTubeChunkedRangeDataSource(
+                upstream = delegate.createDataSource(),
+                chunkSizeBytes = YouTubeChunkedRangeDataSource.DEFAULT_CHUNK_SIZE_BYTES,
+                initialChunkSizeBytes = YouTubeChunkedRangeDataSource.DEFAULT_INITIAL_CHUNK_SIZE_BYTES,
+                onChunkRetryRefreshUri = { _, _ -> resolvingRef?.refreshActiveWatchUri() },
             )
+            YouTubeResolvingDataSource(
+                upstream = chunkedUpstream,
+                streamResolver = streamResolver,
+            ).also { resolvingRef = it }
         }
 }
 
@@ -42,6 +47,9 @@ internal class YouTubeResolvingDataSource(
     private val streamResolver: YouTubeAudioStreamResolver,
 ) : DataSource {
 
+    @Volatile
+    private var lastRawWatchUrl: String? = null
+
     override fun addTransferListener(transferListener: TransferListener) {
         upstream.addTransferListener(transferListener)
     }
@@ -49,9 +57,11 @@ internal class YouTubeResolvingDataSource(
     override fun open(dataSpec: DataSpec): Long {
         val rawUri = dataSpec.uri.toString()
         if (!YouTubeMapper.isYouTubeWatchUrl(rawUri)) {
+            lastRawWatchUrl = null
             return upstream.open(dataSpec)
         }
 
+        lastRawWatchUrl = rawUri
         val firstResolvedSpec = buildResolvedSpec(dataSpec, rawUri)
         return try {
             upstream.open(firstResolvedSpec)
@@ -64,6 +74,16 @@ internal class YouTubeResolvingDataSource(
             } else {
                 throw error
             }
+        }
+    }
+
+    internal fun refreshActiveWatchUri(): Uri? {
+        val rawWatchUrl = lastRawWatchUrl ?: return null
+        streamResolver.invalidate(rawWatchUrl)
+        return try {
+            Uri.parse(streamResolver.resolveAudioUrlBlocking(rawWatchUrl))
+        } catch (_: Exception) {
+            null
         }
     }
 
@@ -101,6 +121,7 @@ internal class YouTubeResolvingDataSource(
         upstream.responseHeaders
 
     override fun close() {
+        lastRawWatchUrl = null
         upstream.close()
     }
 

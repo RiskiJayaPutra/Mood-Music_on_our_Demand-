@@ -94,6 +94,12 @@ class MusicRepositoryImpl @Inject constructor(
     override fun hasMoreSearchTracks(query: String, mood: MoodCategory?, page: Int): Boolean? =
         youTubeMusicClient.hasMoreSearchTracks(query, mood, page.coerceAtLeast(0))
 
+    override fun hasMoreSearchPlaylists(query: String, mood: MoodCategory?, page: Int): Boolean? =
+        youTubeMusicClient.hasMoreSearchPlaylists(query, mood, page.coerceAtLeast(0))
+
+    override fun hasMoreSearchArtists(query: String, page: Int): Boolean? =
+        youTubeMusicClient.hasMoreSearchArtists(query, page.coerceAtLeast(0))
+
     override suspend fun searchPlaylists(
         query: String,
         mood: MoodCategory?,
@@ -101,6 +107,20 @@ class MusicRepositoryImpl @Inject constructor(
         pageSize: Int,
     ): Result<List<Playlist>> = safeCall {
         youTubeMusicClient.searchPlaylists(
+            query = query,
+            mood = mood,
+            page = page.coerceAtLeast(0),
+            pageSize = pageSize.coerceAtLeast(1),
+        )
+    }
+
+    override suspend fun searchPlaylistsPaged(
+        query: String,
+        mood: MoodCategory?,
+        page: Int,
+        pageSize: Int,
+    ): Result<PagedResult<Playlist>> = safeCall {
+        youTubeMusicClient.searchPlaylistsPaged(
             query = query,
             mood = mood,
             page = page.coerceAtLeast(0),
@@ -118,6 +138,30 @@ class MusicRepositoryImpl @Inject constructor(
             page = page.coerceAtLeast(0),
             pageSize = pageSize.coerceAtLeast(1),
         )
+    }
+
+    override suspend fun searchArtistsPaged(
+        query: String,
+        page: Int,
+        pageSize: Int,
+    ): Result<PagedResult<ArtistSummary>> = safeCall {
+        youTubeMusicClient.searchArtistsPaged(
+            query = query,
+            page = page.coerceAtLeast(0),
+            pageSize = pageSize.coerceAtLeast(1),
+        )
+    }
+
+    override suspend fun getSearchSuggestions(query: String): List<String> {
+        val cleaned = query.trim()
+        if (cleaned.length < 2) return emptyList()
+        return try {
+            youTubeMusicClient.getSearchSuggestions(cleaned)
+        } catch (ce: CancellationException) {
+            throw ce
+        } catch (_: Throwable) {
+            emptyList()
+        }
     }
 
     override suspend fun getCuratedPlaylists(

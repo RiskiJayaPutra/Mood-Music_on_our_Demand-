@@ -26,6 +26,7 @@ import com.mood.app.domain.recommendation.TimeOfDayBucket
 import com.mood.app.domain.recommendation.TimeOfDayRecommender
 import com.mood.app.domain.repository.LibraryRepository
 import java.io.IOException
+import java.util.Collections
 import java.util.Locale
 import java.util.UUID
 import java.util.concurrent.atomic.AtomicLong
@@ -64,6 +65,7 @@ class LibraryRepositoryImpl @Inject constructor(
     private val writeMutex = Mutex()
     private var syncJob: Job? = null
     private val syncGeneration = AtomicLong(0L)
+    private val pendingLocalPlaylistIds: MutableSet<String> = Collections.synchronizedSet(mutableSetOf())
 
     override fun observeLikedTracks(userId: String): Flow<List<Track>> =
         libraryDao.observeLikedTracks(userId).map { entities ->
@@ -186,13 +188,16 @@ class LibraryRepositoryImpl @Inject constructor(
         )
         executeLockedWithRollback(
             writeOptimistic = {
+                pendingLocalPlaylistIds.add(entity.playlistId)
                 libraryDao.upsertPlaylist(entity)
                 entity.toDomain()
             },
             remoteCall = { playlist ->
                 remoteDataSource.upsertPlaylist(userId, playlist.withoutLocalDeviceTracks(), now)
+                pendingLocalPlaylistIds.remove(entity.playlistId)
             },
             rollback = {
+                pendingLocalPlaylistIds.remove(entity.playlistId)
                 libraryDao.deletePlaylist(userId, entity.playlistId)
             },
         )
@@ -291,13 +296,16 @@ class LibraryRepositoryImpl @Inject constructor(
             )
             executeLockedWithRollback(
                 writeOptimistic = {
+                    pendingLocalPlaylistIds.add(entity.playlistId)
                     libraryDao.upsertPlaylist(entity)
                     entity.toDomain()
                 },
                 remoteCall = { playlist ->
                     remoteDataSource.upsertPlaylist(userId, playlist, now)
+                    pendingLocalPlaylistIds.remove(entity.playlistId)
                 },
                 rollback = {
+                    pendingLocalPlaylistIds.remove(entity.playlistId)
                     libraryDao.deletePlaylist(userId, entity.playlistId)
                 },
             )
@@ -322,14 +330,20 @@ class LibraryRepositoryImpl @Inject constructor(
                 )
             val now = System.currentTimeMillis()
             val updated = previous.copy(name = trimmedName, updatedAt = now)
+            val wasPending = playlistId in pendingLocalPlaylistIds
             executeLockedWithRollback(
                 writeOptimistic = {
+                    pendingLocalPlaylistIds.add(playlistId)
                     libraryDao.upsertPlaylist(updated)
                 },
                 remoteCall = {
                     remoteDataSource.upsertPlaylist(userId, updated.toDomain().withoutLocalDeviceTracks(), now)
+                    pendingLocalPlaylistIds.remove(playlistId)
                 },
                 rollback = {
+                    if (!wasPending) {
+                        pendingLocalPlaylistIds.remove(playlistId)
+                    }
                     libraryDao.upsertPlaylist(previous)
                 },
             )
@@ -339,14 +353,19 @@ class LibraryRepositoryImpl @Inject constructor(
     override suspend fun deletePlaylist(userId: String, playlistId: String): Result<Unit> =
         writeMutex.withLock {
             val previous = libraryDao.observePlaylist(userId, playlistId).first()
+            val wasPending = playlistId in pendingLocalPlaylistIds
             executeLockedWithRollback(
                 writeOptimistic = {
+                    pendingLocalPlaylistIds.remove(playlistId)
                     libraryDao.deletePlaylist(userId, playlistId)
                 },
                 remoteCall = {
                     remoteDataSource.deletePlaylist(userId, playlistId)
                 },
                 rollback = {
+                    if (wasPending) {
+                        pendingLocalPlaylistIds.add(playlistId)
+                    }
                     if (previous != null) {
                         libraryDao.upsertPlaylist(previous)
                     }
@@ -367,19 +386,32 @@ class LibraryRepositoryImpl @Inject constructor(
         if (currentTracks.any { it.id == track.id }) {
             return@withLock Result.success(Unit)
         }
+        if (currentTracks.size >= MAX_PLAYLIST_TRACKS) {
+            return@withLock Result.failure(
+                AppError.UnknownError(
+                    IllegalStateException(PLAYLIST_TRACK_LIMIT_ERROR_MESSAGE),
+                ),
+            )
+        }
         val now = System.currentTimeMillis()
         val updated = previous.copy(
             tracksJson = (currentTracks + track).toSnapshotJson(json),
             updatedAt = now,
         )
+        val wasPending = playlistId in pendingLocalPlaylistIds
         executeLockedWithRollback(
             writeOptimistic = {
+                pendingLocalPlaylistIds.add(playlistId)
                 libraryDao.upsertPlaylist(updated)
             },
             remoteCall = {
                 remoteDataSource.upsertPlaylist(userId, updated.toDomain().withoutLocalDeviceTracks(), now)
+                pendingLocalPlaylistIds.remove(playlistId)
             },
             rollback = {
+                if (!wasPending) {
+                    pendingLocalPlaylistIds.remove(playlistId)
+                }
                 libraryDao.upsertPlaylist(previous)
             },
         )
@@ -404,14 +436,20 @@ class LibraryRepositoryImpl @Inject constructor(
             tracksJson = updatedTracks.toSnapshotJson(json),
             updatedAt = now,
         )
+        val wasPending = playlistId in pendingLocalPlaylistIds
         executeLockedWithRollback(
             writeOptimistic = {
+                pendingLocalPlaylistIds.add(playlistId)
                 libraryDao.upsertPlaylist(updated)
             },
             remoteCall = {
                 remoteDataSource.upsertPlaylist(userId, updated.toDomain().withoutLocalDeviceTracks(), now)
+                pendingLocalPlaylistIds.remove(playlistId)
             },
             rollback = {
+                if (!wasPending) {
+                    pendingLocalPlaylistIds.remove(playlistId)
+                }
                 libraryDao.upsertPlaylist(previous)
             },
         )
@@ -440,14 +478,20 @@ class LibraryRepositoryImpl @Inject constructor(
             tracksJson = reordered.toSnapshotJson(json),
             updatedAt = now,
         )
+        val wasPending = playlistId in pendingLocalPlaylistIds
         executeLockedWithRollback(
             writeOptimistic = {
+                pendingLocalPlaylistIds.add(playlistId)
                 libraryDao.upsertPlaylist(updated)
             },
             remoteCall = {
                 remoteDataSource.upsertPlaylist(userId, updated.toDomain().withoutLocalDeviceTracks(), now)
+                pendingLocalPlaylistIds.remove(playlistId)
             },
             rollback = {
+                if (!wasPending) {
+                    pendingLocalPlaylistIds.remove(playlistId)
+                }
                 libraryDao.upsertPlaylist(previous)
             },
         )
@@ -678,12 +722,15 @@ class LibraryRepositoryImpl @Inject constructor(
         playlists: List<Pair<Playlist, Long>>,
         expectedGeneration: Long,
     ) {
-        val newerLocalPlaylistsToPush = mutableListOf<Pair<Playlist, Long>>()
+        val localPlaylistsToPush = mutableListOf<Pair<Playlist, Long>>()
         writeMutex.withLock {
             if (syncGeneration.get() != expectedGeneration) return
             val existingById = libraryDao.getPlaylistsSnapshot(userId).associateBy { it.playlistId }
+            val pendingIds = synchronized(pendingLocalPlaylistIds) { pendingLocalPlaylistIds.toSet() }
             val baseTime = System.currentTimeMillis()
+            val remoteIds = HashSet<String>(playlists.size)
             val entities = playlists.mapIndexed { index, (playlist, remoteUpdatedAt) ->
+                remoteIds += playlist.id
                 val existing = existingById[playlist.id]
                 val existingTracks = existing
                     ?.let { row ->
@@ -692,10 +739,10 @@ class LibraryRepositoryImpl @Inject constructor(
                     .orEmpty()
                 val resolvedUpdatedAt = if (remoteUpdatedAt > 0L) remoteUpdatedAt else baseTime - index
 
-                if (existing != null && existing.updatedAt > resolvedUpdatedAt) {
-                    // Local offline edit is strictly newer than the incoming remote snapshot:
+                if (existing != null && (existing.updatedAt > resolvedUpdatedAt || playlist.id in pendingIds)) {
+                    // Local offline edit is pending remote ACK or strictly newer than the incoming remote snapshot:
                     // preserve local edits instead of overwriting with stale cloud state.
-                    newerLocalPlaylistsToPush += existing.toDomain().withoutLocalDeviceTracks() to existing.updatedAt
+                    localPlaylistsToPush += existing.toDomain().withoutLocalDeviceTracks() to existing.updatedAt
                     existing
                 } else {
                     val localOnlyTracks = existingTracks.filter { it.isLocalDeviceTrack }
@@ -713,13 +760,26 @@ class LibraryRepositoryImpl @Inject constructor(
                         updatedAt = resolvedUpdatedAt,
                     )
                 }
+            }.toMutableList()
+
+            existingById.forEach { (playlistId, existing) ->
+                if (playlistId !in remoteIds && playlistId in pendingIds) {
+                    entities += existing
+                    localPlaylistsToPush += existing.toDomain().withoutLocalDeviceTracks() to existing.updatedAt
+                }
             }
+
             libraryDao.replacePlaylistsForUser(userId, entities)
         }
-        newerLocalPlaylistsToPush.forEach { (playlist, updatedAt) ->
+        localPlaylistsToPush.forEach { (playlist, updatedAt) ->
             if (syncGeneration.get() != expectedGeneration) return
-            runCatching {
+            try {
                 remoteDataSource.upsertPlaylist(userId, playlist, updatedAt)
+                pendingLocalPlaylistIds.remove(playlist.id)
+            } catch (ce: CancellationException) {
+                throw ce
+            } catch (_: Throwable) {
+                // Keep playlist ID pending so subsequent remote snapshots preserve it and retry.
             }
         }
     }
@@ -916,9 +976,11 @@ class LibraryRepositoryImpl @Inject constructor(
         )
     }
 
-    private companion object {
-        const val TAG = "LibraryRepositoryImpl"
-        const val MAX_HISTORY_ROWS = 500
-        const val MAX_PERSISTED_QUEUE_SIZE = 150
+    companion object {
+        private const val TAG = "LibraryRepositoryImpl"
+        private const val MAX_HISTORY_ROWS = 500
+        private const val MAX_PERSISTED_QUEUE_SIZE = 150
+        const val MAX_PLAYLIST_TRACKS = 300
+        const val PLAYLIST_TRACK_LIMIT_ERROR_MESSAGE = "Playlist sudah mencapai batas maksimal 300 lagu."
     }
 }

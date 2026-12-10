@@ -1,0 +1,10 @@
+{
+  "versionCode": 13,
+  "versionName": "4.1.0",
+  "minRequiredVersionCode": 13,
+  "mandatory": true,
+  "title": "Pembaruan Wajib MOOD v4.1.0",
+  "message": "Versi MOOD yang kamu gunakan sudah usang. Perbarui ke v4.1.0 untuk mendapatkan mesin rekomendasi baru, pencarian live autocomplete, lirik lebih akurat, download super cepat, dan pemutaran tanpa jeda.",
+  "releaseNotes": "- Algoritma Next-Track & Smart Shuffle v4.1 (anti-drift bahasa, paralel & cache)\n- Pencarian lebih pintar: Live Autocomplete, bahasa gaul/typo Indonesia, filter Official-First ketat\n- Lirik lebih akurat untuk lagu Indonesia/K-Pop & animasi halus\n- Pre-resolution lagu berikutnya (pindah lagu & crossfade tanpa jeda) + download chunked super cepat\n- Tampilan NowPlaying & Koleksi lebih bersih dan kontras tinggi",
+  "downloadUrl": "https://github.com/RiskiJayaPutra/Mood-Music_on_our_Demand-/releases/latest"
+}

@@ -3,9 +3,10 @@ package com.mood.app.domain.policy
 import com.mood.app.domain.model.ChannelTrustTier
 import com.mood.app.domain.model.Track
 import java.util.Locale
+import kotlin.math.abs
 
 /**
- * Central visibility & ranking policy for MOOD v4.0.0:
+ * Central visibility & ranking policy for MOOD v4.1.0:
  *
  * 1. **Discovery / Non-Search Surfaces** (Home, Pre-Search Recommendations, Time-of-Day,
  *    Mungkin Kamu Suka, Sering Kamu Putar, Autoplay/Next Music, Smart Shuffle, MOOD Radio,
@@ -13,9 +14,11 @@ import java.util.Locale
  *    - Prioritize Official Art Tracks & Official Channels.
  *    - Strictly HIDE `NON_OFFICIAL` tracks UNLESS the user has explicitly liked (`track.id in likedTrackIds`).
  *
- * 2. **Explicit Search** (when the user types a query like `"terlalu cinta afgan"` or
- *    `"all i ask bruno mars"` or `"lagu indie daerah"`):
+ * 2. **Explicit Search** (when the user types a query like `"terlalu cinta afgan"`,
+ *    `"all i ask bruno mars"`, `"hati2 dijalan"`, or `"tulus monokrom live"`):
  *    - Non-official & live cover tracks remain searchable!
+ *    - Indonesian colloquial query normalization + Levenshtein distance <= 1 fuzzy token matching.
+ *    - Version-aware deduplication and unrequested sped-up/8D/karaoke/remix demotion.
  *    - 4-Tier intent-aware ranking:
  *      1) Matches requested title + artist intent AND Official,
  *      2) Matches requested title + artist intent AND Non-Official (when no official version exists),
@@ -25,6 +28,32 @@ import java.util.Locale
 object TrackVisibilityPolicy {
 
     private val NON_ALNUM_REGEX = Regex("[^\\p{L}\\p{N}]+")
+    private val WHITESPACE_REGEX = Regex("\\s+")
+    private val INDONESIAN_REDUPLICATION_REGEX = Regex("(?<![a-z0-9])([a-z]{2,})2\\b")
+    private val NON_REDUPLICATION_PREFIXES = setOf(
+        "part", "vol", "ver", "cd", "ps", "mp", "track", "side", "disc", "pt", "act", "no", "ep",
+    )
+    private val INDONESIAN_COLLOQUIAL_TOKENS = mapOf(
+        "yg" to "yang",
+        "gak" to "tidak",
+        "ga" to "tidak",
+        "nggak" to "tidak",
+        "ngga" to "tidak",
+        "dgn" to "dengan",
+        "utk" to "untuk",
+        "sm" to "sama",
+        "dijalan" to "di jalan",
+        "disini" to "di sini",
+        "disana" to "di sana",
+    )
+    private val LEADING_REMOTE_LYRIC_REGEX = Regex(
+        pattern = "^(?:(?:lirik\\s+lagu|lagu\\s+lirik|lirik|lyrics?|lyric\\s+video)\\b\\s*)+",
+        option = RegexOption.IGNORE_CASE,
+    )
+    private val TRAILING_REMOTE_LYRIC_REGEX = Regex(
+        pattern = "(?:\\s*\\b(?:lirik\\s+lagu|lagu\\s+lirik|lirik|lyrics?|lyric\\s+video))+$",
+        option = RegexOption.IGNORE_CASE,
+    )
     private val SEARCH_STOP_WORDS = setOf(
         "lagu", "song", "songs", "music", "musik", "official", "audio", "video", "mv",
         "lirik", "lyric", "lyrics", "the", "and", "dan", "yang", "di", "ke", "dari",
@@ -41,6 +70,54 @@ object TrackVisibilityPolicy {
         "non stop",
     )
     private const val LONG_UNOFFICIAL_DURATION_THRESHOLD_SEC = 720
+
+    /**
+     * Normalizes Indonesian colloquialisms (`hati2` -> `hati hati`, `dijalan` -> `di jalan`,
+     * `yg` -> `yang`, `gak`/`ga`/`nggak`/`ngga` -> `tidak`, etc.) while keeping words like
+     * `dirimu` intact.
+     */
+    fun normalizeIndonesianQuery(rawQuery: String): String {
+        val lowered = rawQuery
+            .lowercase(Locale.ROOT)
+            .replace(NON_ALNUM_REGEX, " ")
+            .trim()
+        if (lowered.isEmpty()) return ""
+
+        val expandedReduplication = INDONESIAN_REDUPLICATION_REGEX.replace(lowered) { match ->
+            val word = match.groupValues[1]
+            if (word in NON_REDUPLICATION_PREFIXES) {
+                match.value
+            } else {
+                "$word $word"
+            }
+        }
+
+        return expandedReduplication
+            .split(" ")
+            .filter { it.isNotBlank() }
+            .joinToString(" ") { token -> INDONESIAN_COLLOQUIAL_TOKENS[token] ?: token }
+            .replace(WHITESPACE_REGEX, " ")
+            .trim()
+    }
+
+    /**
+     * Strips leading/trailing `"lirik"`, `"lyrics"`, `"lirik lagu"` when other query tokens remain
+     * so remote YouTube Music search returns official tracks rather than fan lyric videos.
+     */
+    fun sanitizeSearchQueryForRemote(rawQuery: String): String {
+        val trimmed = rawQuery.replace(WHITESPACE_REGEX, " ").trim()
+        if (trimmed.isEmpty()) return ""
+
+        var cleaned = trimmed
+        repeat(2) {
+            cleaned = cleaned
+                .replace(LEADING_REMOTE_LYRIC_REGEX, "")
+                .replace(TRAILING_REMOTE_LYRIC_REGEX, "")
+                .replace(WHITESPACE_REGEX, " ")
+                .trim()
+        }
+        return cleaned.ifBlank { trimmed }
+    }
 
     /**
      * Returns `true` if [track] is allowed to appear on discovery, Home, recommendation,
@@ -122,10 +199,18 @@ object TrackVisibilityPolicy {
         likedTrackIds: Set<String> = emptySet(),
     ): List<Track> {
         if (tracks.isEmpty()) return emptyList()
+        val requestedBucket = CoreSongTitleDeduplicator.detectVersionBucket(query)
+        val preserveVersionBucket = requestedBucket != CoreSongTitleDeduplicator.TrackVersionBucket.STUDIO
         val deduped = deduplicatePreferringOfficial(
             tracks = tracks,
             likedTrackIds = likedTrackIds,
-            keySelector = { track -> CoreSongTitleDeduplicator.searchDedupKey(track) },
+            requestedBucket = requestedBucket,
+            keySelector = { track ->
+                CoreSongTitleDeduplicator.searchDedupKey(
+                    track = track,
+                    preserveVersionBucket = preserveVersionBucket,
+                )
+            },
         )
         val queryTokens = extractSearchTokens(query)
         val wantsLongForm = hasLongFormQueryIntent(query)
@@ -133,6 +218,7 @@ object TrackVisibilityPolicy {
             return deduped.withIndex()
                 .sortedWith(
                     compareBy<IndexedValue<Track>> { isLongUnofficialCompilation(it.value, wantsLongForm) }
+                        .thenBy { unrequestedVariantPenalty(it.value, requestedBucket) }
                         .thenByDescending { it.value.isOfficialMusic }
                         .thenByDescending { it.value.channelTrustTier.priorityRank }
                         .thenByDescending { it.value.id in likedTrackIds }
@@ -144,7 +230,12 @@ object TrackVisibilityPolicy {
         return deduped.withIndex()
             .sortedWith(
                 compareBy<IndexedValue<Track>> { isLongUnofficialCompilation(it.value, wantsLongForm) }
+                    .thenBy { unrequestedVariantPenalty(it.value, requestedBucket) }
                     .thenByDescending { computeQueryIntentTier(queryTokens, it.value) }
+                    .thenByDescending {
+                        preserveVersionBucket &&
+                            CoreSongTitleDeduplicator.detectVersionBucket(it.value.title) == requestedBucket
+                    }
                     .thenByDescending { it.value.isOfficialMusic }
                     .thenByDescending { it.value.channelTrustTier.priorityRank }
                     .thenByDescending { it.value.id in likedTrackIds }
@@ -167,7 +258,7 @@ object TrackVisibilityPolicy {
 
     internal fun computeQueryIntentTier(queryTokens: List<String>, track: Track): Int {
         if (queryTokens.isEmpty()) return INTENT_TIER_PARTIAL
-        val haystack = buildString {
+        val rawHaystack = buildString {
             append(track.title)
             append(' ')
             append(track.artistName)
@@ -175,7 +266,8 @@ object TrackVisibilityPolicy {
             append(track.channelName)
             append(' ')
             append(track.albumName)
-        }.lowercase(Locale.ROOT).replace(NON_ALNUM_REGEX, " ")
+        }
+        val haystack = normalizeIndonesianQuery(rawHaystack)
         val haystackTokens = haystack.split(" ").filter { it.isNotBlank() }.toSet()
         val haystackCompact = haystack.replace(" ", "")
         val queryCompact = queryTokens.joinToString("")
@@ -187,7 +279,8 @@ object TrackVisibilityPolicy {
         val matched = queryTokens.count { token ->
             token in haystackTokens ||
                 (token.length >= 4 && haystack.contains(token)) ||
-                (token.length >= 4 && haystackCompact.contains(token))
+                (token.length >= 4 && haystackCompact.contains(token)) ||
+                (token.length >= 4 && haystackTokens.any { ht -> ht.length >= 4 && isWithinEditDistanceOne(token, ht) })
         }
         val ratio = matched.toDouble() / queryTokens.size.toDouble()
         return when {
@@ -197,11 +290,51 @@ object TrackVisibilityPolicy {
         }
     }
 
+    private fun unrequestedVariantPenalty(
+        track: Track,
+        requestedBucket: CoreSongTitleDeduplicator.TrackVersionBucket,
+    ): Int {
+        if (requestedBucket != CoreSongTitleDeduplicator.TrackVersionBucket.STUDIO) return 0
+        return when (CoreSongTitleDeduplicator.detectVersionBucket(track.title)) {
+            CoreSongTitleDeduplicator.TrackVersionBucket.SPED_UP_SLOWED,
+            CoreSongTitleDeduplicator.TrackVersionBucket.KARAOKE_INSTRUMENTAL,
+            -> 2
+            CoreSongTitleDeduplicator.TrackVersionBucket.REMIX -> if (track.isOfficialMusic) 0 else 1
+            else -> 0
+        }
+    }
+
+    private fun isWithinEditDistanceOne(a: String, b: String): Boolean {
+        val lenA = a.length
+        val lenB = b.length
+        if (abs(lenA - lenB) > 1) return false
+        if (a == b) return true
+        var i = 0
+        var j = 0
+        var edits = 0
+        while (i < lenA && j < lenB) {
+            if (a[i] == b[j]) {
+                i++
+                j++
+            } else {
+                edits++
+                if (edits > 1) return false
+                when {
+                    lenA > lenB -> i++
+                    lenB > lenA -> j++
+                    else -> {
+                        i++
+                        j++
+                    }
+                }
+            }
+        }
+        if (i < lenA || j < lenB) edits++
+        return edits <= 1
+    }
+
     private fun hasLongFormQueryIntent(query: String): Boolean {
-        val normalized = query
-            .lowercase(Locale.ROOT)
-            .replace(NON_ALNUM_REGEX, " ")
-            .trim()
+        val normalized = normalizeIndonesianQuery(query)
         if (normalized.isEmpty()) return false
         if (LONG_FORM_INTENT_PHRASES.any { phrase -> normalized.contains(phrase) }) {
             return true
@@ -213,9 +346,7 @@ object TrackVisibilityPolicy {
     private fun isLongUnofficialCompilation(track: Track, wantsLongForm: Boolean): Boolean =
         !wantsLongForm && !track.isOfficialMusic && track.durationSec > LONG_UNOFFICIAL_DURATION_THRESHOLD_SEC
 
-    private fun extractSearchTokens(query: String): List<String> = query
-        .lowercase(Locale.ROOT)
-        .replace(NON_ALNUM_REGEX, " ")
+    private fun extractSearchTokens(query: String): List<String> = normalizeIndonesianQuery(query)
         .split(" ")
         .filter { it.length >= 2 && it !in SEARCH_STOP_WORDS }
         .distinct()
@@ -223,13 +354,15 @@ object TrackVisibilityPolicy {
     private fun deduplicatePreferringOfficial(
         tracks: List<Track>,
         likedTrackIds: Set<String>,
+        requestedBucket: CoreSongTitleDeduplicator.TrackVersionBucket =
+            CoreSongTitleDeduplicator.TrackVersionBucket.STUDIO,
         keySelector: (Track) -> String,
     ): List<Track> {
         val chosenByKey = LinkedHashMap<String, Track>(tracks.size)
         for (track in tracks) {
             val key = keySelector(track)
             val existing = chosenByKey[key]
-            if (existing == null || isPreferredOver(track, existing, likedTrackIds)) {
+            if (existing == null || isPreferredOver(track, existing, likedTrackIds, requestedBucket)) {
                 chosenByKey[key] = track
             }
         }
@@ -240,7 +373,14 @@ object TrackVisibilityPolicy {
         candidate: Track,
         existing: Track,
         likedTrackIds: Set<String>,
+        requestedBucket: CoreSongTitleDeduplicator.TrackVersionBucket =
+            CoreSongTitleDeduplicator.TrackVersionBucket.STUDIO,
     ): Boolean {
+        val candPenalty = unrequestedVariantPenalty(candidate, requestedBucket)
+        val existingPenalty = unrequestedVariantPenalty(existing, requestedBucket)
+        if (candPenalty != existingPenalty) {
+            return candPenalty < existingPenalty
+        }
         if (candidate.channelTrustTier.priorityRank != existing.channelTrustTier.priorityRank) {
             return candidate.channelTrustTier.priorityRank > existing.channelTrustTier.priorityRank
         }

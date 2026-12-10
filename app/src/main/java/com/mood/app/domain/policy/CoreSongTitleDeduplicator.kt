@@ -11,12 +11,41 @@ import java.util.Locale
  */
 object CoreSongTitleDeduplicator {
 
+    enum class TrackVersionBucket {
+        STUDIO,
+        LIVE,
+        ACOUSTIC,
+        REMIX,
+        SPED_UP_SLOWED,
+        KARAOKE_INSTRUMENTAL,
+    }
+
     private val BRACKET_CONTENT_REGEX = Regex("\\s*[\\(\\[\\{][^\\)\\]\\}]*[\\)\\]\\}]")
     private val FEAT_TAIL_REGEX = Regex(
         pattern = "\\s+(feat\\.?|ft\\.?|featuring|prod\\.?\\s*by|with)\\b.*$",
         option = RegexOption.IGNORE_CASE,
     )
     private val TRAILING_PIPE_OR_SLASH_REGEX = Regex("\\s*(\\|+|//+|•).*$")
+    private val SPED_UP_SLOWED_REGEX = Regex(
+        pattern = "\\b(sped\\s*up|speed\\s*up|slowed|dj\\s+slow|nightcore|8d(\\s*audio)?|bass\\s*boosted|reverb)\\b",
+        option = RegexOption.IGNORE_CASE,
+    )
+    private val KARAOKE_INSTRUMENTAL_REGEX = Regex(
+        pattern = "\\b(karaoke|instrumental|minus\\s*one|no\\s*vocal|off\\s*vocal|backing\\s*track)\\b",
+        option = RegexOption.IGNORE_CASE,
+    )
+    private val REMIX_REGEX = Regex(
+        pattern = "\\b(remix|dj\\s+remix|dj\\s+viral|dj\\s+tiktok|koplo|jedag\\s*jedug|mashup|megamix|bootleg|club\\s*mix|extended\\s*mix|vip\\s*mix)\\b",
+        option = RegexOption.IGNORE_CASE,
+    )
+    private val LIVE_REGEX = Regex(
+        pattern = "\\b(live|concert|konser|fancam|on\\s*air|tiny\\s*desk|live\\s+session|live\\s+lounge|live\\s+at|live\\s+from)\\b",
+        option = RegexOption.IGNORE_CASE,
+    )
+    private val ACOUSTIC_REGEX = Regex(
+        pattern = "\\b(acoustic|akustik|unplugged|stripped|piano\\s+version|guitar\\s+version|piano\\s+cover|guitar\\s+cover|fingerstyle)\\b",
+        option = RegexOption.IGNORE_CASE,
+    )
     private val VERSION_NOISE_WORDS = setOf(
         "official", "video", "audio", "music", "mv", "visualizer", "lyric", "lyrics", "lirik",
         "lagu", "hd", "hq", "4k", "acoustic", "akustik", "live", "session", "lounge", "cover",
@@ -135,15 +164,51 @@ object CoreSongTitleDeduplicator {
     }
 
     /**
+     * Classifies [text] (a track title or user search query) into a coarse [TrackVersionBucket]
+     * so live/acoustic/remix/sped-up/karaoke versions can be preserved when explicitly requested
+     * or demoted when unrequested.
+     */
+    fun detectVersionBucket(text: String): TrackVersionBucket {
+        val trimmed = text.trim()
+        if (trimmed.isEmpty()) return TrackVersionBucket.STUDIO
+        return when {
+            SPED_UP_SLOWED_REGEX.containsMatchIn(trimmed) -> TrackVersionBucket.SPED_UP_SLOWED
+            KARAOKE_INSTRUMENTAL_REGEX.containsMatchIn(trimmed) -> TrackVersionBucket.KARAOKE_INSTRUMENTAL
+            REMIX_REGEX.containsMatchIn(trimmed) -> TrackVersionBucket.REMIX
+            LIVE_REGEX.containsMatchIn(trimmed) -> TrackVersionBucket.LIVE
+            ACOUSTIC_REGEX.containsMatchIn(trimmed) -> TrackVersionBucket.ACOUSTIC
+            else -> TrackVersionBucket.STUDIO
+        }
+    }
+
+    /**
+     * Returns the canonical core-song deduplication key for [track], falling back to [Track.id].
+     */
+    fun canonicalKey(track: Track): String =
+        extractCoreSongTitle(track).ifBlank { track.id }
+
+    /**
      * Deduplication key for explicit Search results: keeps distinct artist covers separate
      * (e.g. `"all i ask|adele"` vs `"all i ask|bruno mars"`) while collapsing duplicate uploads
      * of the same artist's version in favor of the official channel.
      */
-    fun searchDedupKey(track: Track): String {
+    fun searchDedupKey(track: Track): String =
+        searchDedupKey(track = track, preserveVersionBucket = false)
+
+    /**
+     * Version-aware search deduplication key. When [preserveVersionBucket] is `true`, appends
+     * `"|<TrackVersionBucket>"` so explicitly searched variants like `"Monokrom (Live)"` do not
+     * collide with Studio `"Monokrom"`.
+     */
+    fun searchDedupKey(track: Track, preserveVersionBucket: Boolean): String {
         val coreTitle = extractCoreSongTitle(track)
         val artist = extractPerformerHint(track)
         if (coreTitle.isEmpty()) return track.id
-        return "$coreTitle|$artist"
+        return if (preserveVersionBucket) {
+            "$coreTitle|$artist|${detectVersionBucket(track.title).name}"
+        } else {
+            "$coreTitle|$artist"
+        }
     }
 
     /**

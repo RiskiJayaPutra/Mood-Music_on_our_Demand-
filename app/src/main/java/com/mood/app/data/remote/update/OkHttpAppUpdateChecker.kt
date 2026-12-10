@@ -1,9 +1,11 @@
 package com.mood.app.data.remote.update
 
+import com.google.firebase.firestore.FirebaseFirestore
 import com.mood.app.BuildConfig
 import com.mood.app.di.MediaOkHttpClient
 import com.mood.app.domain.diagnostics.AppDiagnosticLogger
 import com.mood.app.domain.diagnostics.DiagnosticSeverity
+import com.mood.app.domain.model.AppUpdatePolicy
 import com.mood.app.domain.model.AppUpdateStatus
 import com.mood.app.domain.repository.AppUpdateChecker
 import java.net.URI
@@ -11,7 +13,9 @@ import javax.inject.Inject
 import javax.inject.Singleton
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.tasks.await
 import kotlinx.coroutines.withContext
+import kotlinx.coroutines.withTimeoutOrNull
 import kotlinx.serialization.Serializable
 import kotlinx.serialization.json.Json
 import okhttp3.OkHttpClient
@@ -23,10 +27,15 @@ internal data class RemoteUpdateManifestDto(
     val versionName: String = "",
     val downloadUrl: String = "",
     val releaseNotes: String = "",
+    val minRequiredVersionCode: Int = 0,
+    val mandatory: Boolean = false,
+    val title: String = "",
+    val message: String = "",
 )
 
 /**
- * Fetches a lightweight JSON manifest from [manifestUrl] to detect newer MOOD APK releases.
+ * Fetches a lightweight JSON manifest from [manifestUrl] and optionally checks Cloud Firestore
+ * (`app_config/release`) to detect newer MOOD APK releases and enforce mandatory updates.
  */
 @Singleton
 class OkHttpAppUpdateChecker(
@@ -37,6 +46,7 @@ class OkHttpAppUpdateChecker(
     private val currentVersionName: String,
     private val diagnosticLogger: AppDiagnosticLogger? = null,
     private val allowCleartextForTesting: Boolean = false,
+    private val firestore: FirebaseFirestore? = null,
 ) : AppUpdateChecker {
 
     @Inject
@@ -44,6 +54,7 @@ class OkHttpAppUpdateChecker(
         @MediaOkHttpClient okHttpClient: OkHttpClient,
         json: Json,
         diagnosticLogger: AppDiagnosticLogger,
+        firestore: FirebaseFirestore,
     ) : this(
         okHttpClient = okHttpClient,
         json = json,
@@ -52,17 +63,43 @@ class OkHttpAppUpdateChecker(
         currentVersionName = BuildConfig.VERSION_NAME,
         diagnosticLogger = diagnosticLogger,
         allowCleartextForTesting = false,
+        firestore = firestore,
     )
 
     override suspend fun checkForUpdate(): AppUpdateStatus {
         val trimmedUrl = manifestUrl.trim()
-        if (trimmedUrl.isEmpty()) {
+        if (trimmedUrl.isEmpty() && firestore == null) {
             return AppUpdateStatus.NotConfigured(
                 currentVersionName = currentVersionName,
                 currentVersionCode = currentVersionCode,
             )
         }
 
+        val httpStatus: AppUpdateStatus? = if (trimmedUrl.isEmpty()) {
+            null
+        } else {
+            checkHttpManifest(trimmedUrl)
+        }
+
+        val firestoreUpdate = checkFirestoreReleaseConfig(trimmedUrl)
+
+        val httpUpdate = httpStatus as? AppUpdateStatus.UpdateAvailable
+        val mergedUpdate = mergeUpdateCandidates(
+            currentVersionCode = currentVersionCode,
+            httpUpdate = httpUpdate,
+            firestoreUpdate = firestoreUpdate,
+        )
+        if (mergedUpdate != null) {
+            return mergedUpdate
+        }
+
+        return httpStatus ?: AppUpdateStatus.NotConfigured(
+            currentVersionName = currentVersionName,
+            currentVersionCode = currentVersionCode,
+        )
+    }
+
+    private suspend fun checkHttpManifest(trimmedUrl: String): AppUpdateStatus {
         if (!isAllowedManifestUrl(trimmedUrl, allowCleartextForTesting)) {
             return AppUpdateStatus.Error("URL manifest update tidak valid")
         }
@@ -96,6 +133,12 @@ class OkHttpAppUpdateChecker(
                     if (!isTrustedDownloadUrl(dto.downloadUrl, trimmedUrl)) {
                         return@withContext AppUpdateStatus.Error("Tautan unduhan update tidak aman")
                     }
+                    val isMandatory = AppUpdatePolicy.isMandatoryUpdate(
+                        currentVersionCode = currentVersionCode,
+                        latestVersionCode = dto.versionCode,
+                        minRequiredVersionCode = dto.minRequiredVersionCode,
+                        mandatoryFlag = dto.mandatory,
+                    )
                     AppUpdateStatus.UpdateAvailable(
                         currentVersionName = currentVersionName,
                         currentVersionCode = currentVersionCode,
@@ -103,6 +146,10 @@ class OkHttpAppUpdateChecker(
                         latestVersionCode = dto.versionCode,
                         downloadUrl = dto.downloadUrl.trim(),
                         releaseNotes = dto.releaseNotes.trim(),
+                        minRequiredVersionCode = dto.minRequiredVersionCode,
+                        isMandatory = isMandatory,
+                        title = dto.title.trim(),
+                        message = dto.message.trim(),
                     )
                 }
             } catch (cancelled: CancellationException) {
@@ -115,9 +162,73 @@ class OkHttpAppUpdateChecker(
         }
     }
 
-    private companion object {
+    private suspend fun checkFirestoreReleaseConfig(
+        manifestUrl: String,
+    ): AppUpdateStatus.UpdateAvailable? {
+        val db = firestore ?: return null
+        return try {
+            val snapshot = withTimeoutOrNull(FIRESTORE_CHECK_TIMEOUT_MS) {
+                db.collection(COLLECTION_APP_CONFIG)
+                    .document(DOCUMENT_RELEASE)
+                    .get()
+                    .await()
+            } ?: return null
+
+            if (!snapshot.exists()) return null
+
+            val versionCode = (snapshot.getLong("versionCode") ?: return null).toInt()
+            if (versionCode <= currentVersionCode) return null
+
+            val downloadUrl = snapshot.getString("downloadUrl")?.trim().orEmpty()
+            if (!isTrustedDownloadUrl(downloadUrl, manifestUrl)) {
+                diagnosticLogger?.record(
+                    DiagnosticSeverity.WARN,
+                    TAG,
+                    "Tautan unduhan pada Firestore app_config/release tidak aman",
+                )
+                return null
+            }
+
+            val versionName = snapshot.getString("versionName")?.trim().orEmpty()
+                .ifBlank { versionCode.toString() }
+            val minRequiredVersionCode = (snapshot.getLong("minRequiredVersionCode") ?: 0L).toInt()
+            val mandatoryFlag = snapshot.getBoolean("mandatory") ?: false
+            val title = snapshot.getString("title")?.trim().orEmpty()
+            val message = snapshot.getString("message")?.trim().orEmpty()
+            val releaseNotes = snapshot.getString("releaseNotes")?.trim().orEmpty()
+            val isMandatory = AppUpdatePolicy.isMandatoryUpdate(
+                currentVersionCode = currentVersionCode,
+                latestVersionCode = versionCode,
+                minRequiredVersionCode = minRequiredVersionCode,
+                mandatoryFlag = mandatoryFlag,
+            )
+
+            AppUpdateStatus.UpdateAvailable(
+                currentVersionName = currentVersionName,
+                currentVersionCode = currentVersionCode,
+                latestVersionName = versionName,
+                latestVersionCode = versionCode,
+                downloadUrl = downloadUrl,
+                releaseNotes = releaseNotes,
+                minRequiredVersionCode = minRequiredVersionCode,
+                isMandatory = isMandatory,
+                title = title,
+                message = message,
+            )
+        } catch (cancelled: CancellationException) {
+            throw cancelled
+        } catch (_: Throwable) {
+            // Ignore Firestore permission/network/offline errors so HTTP manifest remains resilient.
+            null
+        }
+    }
+
+    internal companion object {
         const val TAG = "AppUpdate"
         const val MAX_MANIFEST_BYTES = 64 * 1024
+        const val FIRESTORE_CHECK_TIMEOUT_MS = 4_000L
+        const val COLLECTION_APP_CONFIG = "app_config"
+        const val DOCUMENT_RELEASE = "release"
 
         val TRUSTED_DOWNLOAD_HOSTS: Set<String> = setOf(
             "github.com",
@@ -125,6 +236,45 @@ class OkHttpAppUpdateChecker(
             "release-assets.githubusercontent.com",
             "raw.githubusercontent.com",
         )
+
+        fun mergeUpdateCandidates(
+            currentVersionCode: Int,
+            httpUpdate: AppUpdateStatus.UpdateAvailable?,
+            firestoreUpdate: AppUpdateStatus.UpdateAvailable?,
+        ): AppUpdateStatus.UpdateAvailable? {
+            if (httpUpdate == null) return firestoreUpdate
+            if (firestoreUpdate == null) return httpUpdate
+
+            val primary = when {
+                firestoreUpdate.latestVersionCode > httpUpdate.latestVersionCode -> firestoreUpdate
+                httpUpdate.latestVersionCode > firestoreUpdate.latestVersionCode -> httpUpdate
+                firestoreUpdate.isMandatory && !httpUpdate.isMandatory -> firestoreUpdate
+                httpUpdate.isMandatory && !firestoreUpdate.isMandatory -> httpUpdate
+                else -> firestoreUpdate
+            }
+            val secondary = if (primary === firestoreUpdate) httpUpdate else firestoreUpdate
+
+            val mergedMinRequired = maxOf(
+                httpUpdate.minRequiredVersionCode,
+                firestoreUpdate.minRequiredVersionCode,
+            )
+            val mergedMandatory = httpUpdate.isMandatory ||
+                firestoreUpdate.isMandatory ||
+                AppUpdatePolicy.isMandatoryUpdate(
+                    currentVersionCode = currentVersionCode,
+                    latestVersionCode = primary.latestVersionCode,
+                    minRequiredVersionCode = mergedMinRequired,
+                    mandatoryFlag = false,
+                )
+
+            return primary.copy(
+                minRequiredVersionCode = mergedMinRequired,
+                isMandatory = mergedMandatory,
+                title = primary.title.ifBlank { secondary.title },
+                message = primary.message.ifBlank { secondary.message },
+                releaseNotes = primary.releaseNotes.ifBlank { secondary.releaseNotes },
+            )
+        }
 
         fun readBoundedUtf8(stream: java.io.InputStream, maxBytes: Int): String {
             val buffer = ByteArray(4096)
@@ -161,6 +311,7 @@ class OkHttpAppUpdateChecker(
             if (!uri.scheme.equals("https", ignoreCase = true)) return false
             val host = uri.host?.lowercase()?.takeIf { it.isNotBlank() } ?: return false
             if (host in TRUSTED_DOWNLOAD_HOSTS) return true
+            if (manifestUrl.isBlank()) return false
             val manifestHost = runCatching { URI(manifestUrl).host?.lowercase() }.getOrNull()
             return manifestHost != null && host == manifestHost
         }

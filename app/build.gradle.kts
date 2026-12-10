@@ -13,10 +13,14 @@ if (file("google-services.json").exists()) {
 }
 
 val localPropertiesFile = rootProject.layout.projectDirectory.file("local.properties")
+val defaultUpdateManifestUrl =
+    "https://raw.githubusercontent.com/RiskiJayaPutra/Mood-Music_on_our_Demand-/main/release-manifest.json"
 val updateManifestUrl: String = providers.fileContents(localPropertiesFile).asText.map { text ->
     val props = Properties().apply { load(text.reader()) }
-    props.getProperty("UPDATE_MANIFEST_URL", "").trim().replace("\"", "\\\"")
-}.orElse("").get()
+    props.getProperty("UPDATE_MANIFEST_URL", "").trim()
+}.orElse("").map { configured ->
+    configured.ifBlank { defaultUpdateManifestUrl }.replace("\"", "\\\"")
+}.get()
 
 val googleWebClientId: String = providers.fileContents(localPropertiesFile).asText.map { text ->
     val props = Properties().apply { load(text.reader()) }
@@ -55,8 +59,8 @@ android {
         applicationId = "com.mood.app"
         minSdk = 26
         targetSdk = 35
-        versionCode = 12
-        versionName = "4.0.0"
+        versionCode = 13
+        versionName = "4.1.0"
 
         testInstrumentationRunner = "androidx.test.runner.AndroidJUnitRunner"
         buildConfigField("String", "UPDATE_MANIFEST_URL", "\"$updateManifestUrl\"")

@@ -81,6 +81,11 @@ service cloud.firestore {
           && request.resource.data.positionMs >= 0
           && request.resource.data.track is map;
       }
+
+      match /notifications/{notificationId} {
+        allow read, update, delete: if isOwner(userId);
+        allow create: if false;
+      }
     }
 
     // Shared unlisted playlist snapshots opened via mood://playlist/{shareId}.
@@ -98,6 +103,13 @@ service cloud.firestore {
         && isValidSharedPlaylistPayload(request.resource.data);
       allow delete: if isSignedIn()
         && resource.data.ownerUid == request.auth.uid;
+    }
+
+    // Remote release configuration (mandatory/optional update policy).
+    // Readable by signed-in users; client writes are strictly forbidden.
+    match /app_config/{docId} {
+      allow read: if isSignedIn();
+      allow write: if false;
     }
 
     // Deny all other paths by default.

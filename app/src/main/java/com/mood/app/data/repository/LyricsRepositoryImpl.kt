@@ -11,6 +11,7 @@ import com.mood.app.domain.model.Track
 import com.mood.app.domain.model.TrackLyrics
 import com.mood.app.domain.repository.LyricsRepository
 import dagger.hilt.android.qualifiers.ApplicationContext
+import java.util.concurrent.ConcurrentHashMap
 import javax.inject.Inject
 import javax.inject.Singleton
 import kotlinx.coroutines.CancellationException
@@ -21,7 +22,8 @@ import kotlinx.coroutines.flow.flowOn
 
 /**
  * Cache-first [LyricsRepository] backed by local `.lrc` sidecar files for device audio,
- * Room [LyricsDao] for offline display, and [LrcLibClient] for synchronized LRC / plain lyrics lookup.
+ * Room [LyricsDao] for offline display, a 24-hour in-memory negative cache for unavailable tracks,
+ * and [LrcLibClient] for synchronized LRC / plain lyrics lookup.
  */
 @Singleton
 class LyricsRepositoryImpl internal constructor(
@@ -30,6 +32,8 @@ class LyricsRepositoryImpl internal constructor(
     private val nowMs: () -> Long,
     private val localLrcReader: suspend (Track) -> String? = { null },
 ) : LyricsRepository {
+
+    private val negativeCache = ConcurrentHashMap<String, Long>()
 
     @Inject
     constructor(
@@ -52,7 +56,28 @@ class LyricsRepositoryImpl internal constructor(
         nowMs = System::currentTimeMillis,
     )
 
-    override fun observeLyrics(track: Track): Flow<LyricsState> = flow {
+    /**
+     * Clears any 24-hour negative-cache entry for [trackId] (called on explicit retry/force refresh).
+     */
+    fun clearNegativeCache(trackId: String) {
+        negativeCache.remove(trackId)
+    }
+
+    /**
+     * Clears all negative-cache entries.
+     */
+    fun clearAllNegativeCache() {
+        negativeCache.clear()
+    }
+
+    override fun observeLyrics(track: Track): Flow<LyricsState> =
+        observeLyrics(track = track, forceRefresh = false)
+
+    fun observeLyrics(track: Track, forceRefresh: Boolean): Flow<LyricsState> = flow {
+        if (forceRefresh) {
+            negativeCache.remove(track.id)
+        }
+
         // 1. Local device tracks check sibling `.lrc` sidecar first before touching cache/network.
         if (track.isLocalDeviceTrack) {
             val sidecarRaw = runCatching { localLrcReader(track) }.getOrNull()?.takeIf { it.isNotBlank() }
@@ -66,6 +91,7 @@ class LyricsRepositoryImpl internal constructor(
                     isInstrumental = false,
                 )
                 if (localLyrics.syncedLines.isNotEmpty() || !localLyrics.plainLyrics.isNullOrBlank()) {
+                    negativeCache.remove(track.id)
                     emit(LyricsState.Available(localLyrics))
                     return@flow
                 }
@@ -87,9 +113,22 @@ class LyricsRepositoryImpl internal constructor(
             cached.fetchedAt > 0L &&
             (now - cached.fetchedAt) in 0L..LYRICS_CACHE_TTL_MS
 
-        if (cachedDomain != null && isCacheFresh) {
+        if (cachedDomain != null && isCacheFresh && !forceRefresh) {
             emit(LyricsState.Available(cachedDomain))
             return@flow
+        }
+
+        // Check 24-hour negative cache before hitting lrclib.net on replays.
+        if (cachedDomain == null && !forceRefresh) {
+            val missedAt = negativeCache[track.id]
+            if (missedAt != null) {
+                if ((now - missedAt) in 0L..NEGATIVE_CACHE_TTL_MS) {
+                    emit(LyricsState.Unavailable)
+                    return@flow
+                } else {
+                    negativeCache.remove(track.id, missedAt)
+                }
+            }
         }
 
         if (cachedDomain != null) {
@@ -103,6 +142,7 @@ class LyricsRepositoryImpl internal constructor(
             val remote = lrcLibClient.fetchLyrics(track)
             if (remote == null) {
                 if (cachedDomain == null) {
+                    recordNegativeCache(track.id, nowMs())
                     emit(LyricsState.Unavailable)
                 }
                 return@flow
@@ -110,10 +150,12 @@ class LyricsRepositoryImpl internal constructor(
             val domain = remote.toDomain(track.id)
             if (!domain.isInstrumental && domain.syncedLines.isEmpty() && domain.plainLyrics.isNullOrBlank()) {
                 if (cachedDomain == null) {
+                    recordNegativeCache(track.id, nowMs())
                     emit(LyricsState.Unavailable)
                 }
                 return@flow
             }
+            negativeCache.remove(track.id)
             emit(LyricsState.Available(domain))
             runCatching {
                 val writeNow = nowMs()
@@ -138,8 +180,21 @@ class LyricsRepositoryImpl internal constructor(
         }
     }.flowOn(Dispatchers.IO)
 
+    private fun recordNegativeCache(trackId: String, timestampMs: Long) {
+        if (negativeCache.size >= MAX_NEGATIVE_CACHE_ENTRIES) {
+            val cutoff = timestampMs - NEGATIVE_CACHE_TTL_MS
+            negativeCache.entries.removeIf { it.value < cutoff }
+            if (negativeCache.size >= MAX_NEGATIVE_CACHE_ENTRIES) {
+                negativeCache.clear()
+            }
+        }
+        negativeCache[trackId] = timestampMs
+    }
+
     companion object {
         internal const val LYRICS_CACHE_TTL_MS = 30L * 24L * 60L * 60L * 1000L
+        internal const val NEGATIVE_CACHE_TTL_MS = 24L * 60L * 60L * 1000L
         internal const val MAX_CACHED_LYRICS_ROWS = 200
+        internal const val MAX_NEGATIVE_CACHE_ENTRIES = 500
     }
 }

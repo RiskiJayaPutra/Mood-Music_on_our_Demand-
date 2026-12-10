@@ -4,7 +4,7 @@
 --   * pgvector (HNSW cosine index) + pgcrypto
 --   * Explicit bigint / timestamptz / text / smallint column types
 --   * Every foreign key column explicitly indexed
---   * Row-Level Security (RLS) enabled on EVERY table with (select auth.uid())
+--   * Row-Level Security (RLS) enabled on EVERY table with (select auth.jwt() ->> 'sub')
 --   * Atomic idempotency_keys table with composite primary key
 --   * match_recommended_tracks() RPC with Official-First OR Liked-Only gate
 --     and geometric skip-pivot support
@@ -152,7 +152,8 @@ create index if not exists idx_idempotency_keys_expires_at
     on public.idempotency_keys (expires_at);
 
 -- 8. Row-Level Security (RLS) on EVERY Table
--- Uses (select auth.uid())::text so Postgres evaluates auth.uid() once per statement (InitPlan), never per row.
+-- Uses (select auth.jwt() ->> 'sub') so Firebase Auth 28-char non-UUID UIDs work natively
+-- and Postgres evaluates the JWT subject once per statement (InitPlan), never per row.
 
 alter table public.channel_trust_registry enable row level security;
 alter table public.canonical_tracks enable row level security;
@@ -192,51 +193,51 @@ create policy "lyrics_offset_votes_owner_select"
     on public.lyrics_offset_votes
     for select
     to authenticated
-    using (user_id = (select auth.uid())::text);
+    using (user_id = (select auth.jwt() ->> 'sub'));
 
 create policy "lyrics_offset_votes_owner_insert"
     on public.lyrics_offset_votes
     for insert
     to authenticated
-    with check (user_id = (select auth.uid())::text);
+    with check (user_id = (select auth.jwt() ->> 'sub'));
 
 create policy "lyrics_offset_votes_owner_update"
     on public.lyrics_offset_votes
     for update
     to authenticated
-    using (user_id = (select auth.uid())::text)
-    with check (user_id = (select auth.uid())::text);
+    using (user_id = (select auth.jwt() ->> 'sub'))
+    with check (user_id = (select auth.jwt() ->> 'sub'));
 
 create policy "playback_events_owner_select"
     on public.playback_events
     for select
     to authenticated
-    using (user_id = (select auth.uid())::text);
+    using (user_id = (select auth.jwt() ->> 'sub'));
 
 create policy "playback_events_owner_insert"
     on public.playback_events
     for insert
     to authenticated
-    with check (user_id = (select auth.uid())::text);
+    with check (user_id = (select auth.jwt() ->> 'sub'));
 
 create policy "idempotency_keys_owner_select"
     on public.idempotency_keys
     for select
     to authenticated
-    using (user_id = (select auth.uid())::text);
+    using (user_id = (select auth.jwt() ->> 'sub'));
 
 create policy "idempotency_keys_owner_insert"
     on public.idempotency_keys
     for insert
     to authenticated
-    with check (user_id = (select auth.uid())::text);
+    with check (user_id = (select auth.jwt() ->> 'sub'));
 
 create policy "idempotency_keys_owner_update"
     on public.idempotency_keys
     for update
     to authenticated
-    using (user_id = (select auth.uid())::text)
-    with check (user_id = (select auth.uid())::text);
+    using (user_id = (select auth.jwt() ->> 'sub'))
+    with check (user_id = (select auth.jwt() ->> 'sub'));
 
 -- 9. Hybrid Vector Recommendation RPC (Official-First OR Liked-Only + Core Title Dedup)
 create or replace function public.match_recommended_tracks(
@@ -262,26 +263,18 @@ stable
 security invoker
 set search_path = public, extensions
 as $$
-    with ranked as (
+    with nearest_candidates as (
         select
             ct.primary_video_id as video_id,
             ct.title,
             ct.normalized_title,
             ct.artist_name,
             ct.channel_id,
-            ctr.channel_name,
             ct.trust_tier,
             ct.release_year,
-            (1.0 - (ct.embedding <=> query_embedding))::double precision as similarity,
-            row_number() over (
-                partition by ct.normalized_title
-                order by (ct.embedding <=> query_embedding) asc
-            ) as title_rank
+            (ct.embedding <=> query_embedding)::double precision as distance
         from public.canonical_tracks ct
-        inner join public.channel_trust_registry ctr
-            on ctr.channel_id = ct.channel_id
         where ct.embedding is not null
-          and ctr.deleted = false
           and ct.primary_video_id <> seed_video_id
           and ct.normalized_title <> seed_normalized_title
           and not (ct.primary_video_id = any(skipped_video_ids))
@@ -289,6 +282,27 @@ as $$
               ct.trust_tier in ('OFFICIAL_ART_TRACK', 'OFFICIAL_CHANNEL')
               or ct.primary_video_id = any(liked_video_ids)
           )
+        order by ct.embedding <=> query_embedding asc
+        limit (greatest(1, least(match_limit, 50)) * 5)
+    ),
+    ranked as (
+        select
+            nc.video_id,
+            nc.title,
+            nc.artist_name,
+            nc.channel_id,
+            ctr.channel_name,
+            nc.trust_tier,
+            nc.release_year,
+            (1.0 - nc.distance)::double precision as similarity,
+            row_number() over (
+                partition by nc.normalized_title
+                order by nc.distance asc
+            ) as title_rank
+        from nearest_candidates nc
+        inner join public.channel_trust_registry ctr
+            on ctr.channel_id = nc.channel_id
+        where ctr.deleted = false
     )
     select
         r.video_id,

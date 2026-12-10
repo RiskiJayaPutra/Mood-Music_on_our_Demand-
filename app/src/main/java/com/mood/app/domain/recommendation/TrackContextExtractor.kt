@@ -40,7 +40,9 @@ enum class LanguageCluster(
 ) {
     INDONESIAN("Indonesia", "indonesia"),
     ENGLISH_WESTERN("Barat", "pop"),
-    EAST_ASIAN("Asia", "kpop jpop"),
+    JAPANESE("Jepang", "jpop japanese music"),
+    KOREAN("Korea", "kpop korean music"),
+    MANDARIN("Mandarin", "mandopop cpop"),
     UNKNOWN("", ""),
 }
 
@@ -69,8 +71,17 @@ data class TrackContext(
 object TrackContextExtractor {
 
     private val NON_ALNUM_REGEX = Regex("[^\\p{L}\\p{N}]+")
-    private val YEAR_REGEX = Regex("\\b(19[7-9]\\d|20[0-2]\\d)\\b")
-    private val CJK_OR_HANGUL_REGEX = Regex("[\\p{IsHangul}\\p{IsHiragana}\\p{IsKatakana}\\p{IsHan}]")
+    private val WHITESPACE_REGEX = Regex("\\s+")
+    private val RELEASED_YEAR_REGEX = Regex(
+        pattern = "released?(?:\\s+on|\\s+date)?\\s*[:\\-]?\\s*(19[5-9]\\d|20[0-2]\\d|2030)\\b",
+        option = RegexOption.IGNORE_CASE,
+    )
+    private val COPYRIGHT_YEAR_REGEX = Regex("(?:[℗©]|\\([pPcC]\\))\\s*(19[5-9]\\d|20[0-2]\\d|2030)\\b")
+    private val BRACKETED_YEAR_REGEX = Regex("[(\\[](19[5-9]\\d|20[0-2]\\d|2030)[)\\]]")
+    private val YEAR_REGEX = Regex("\\b(19[5-9]\\d|20[0-2]\\d|2030)\\b")
+    private val HIRAGANA_KATAKANA_REGEX = Regex("[\\u3040-\\u30FF]")
+    private val HANGUL_REGEX = Regex("[\\uAC00-\\uD7AF\\u1100-\\u11FF\\u3130-\\u318F]")
+    private val CJK_HAN_REGEX = Regex("[\\p{IsHan}]")
 
     private val STOP_WORDS = setOf(
         "official", "video", "audio", "lyrics", "lyric", "lirik", "music", "hd", "hq",
@@ -121,6 +132,41 @@ object TrackContextExtractor {
         "feast", "payung", "banda", "neira", "fourtwnty", "fiersa", "nadin", "amizah",
     )
 
+    private val JAPANESE_TOKEN_MARKERS = setOf(
+        "yoasobi", "radwimps", "aimyon", "vaundy", "higedan", "hakujitsu", "sakayume",
+        "yorushika", "zutomayo", "jpop",
+    )
+
+    private val JAPANESE_ARTIST_ONLY_MARKERS = setOf(
+        "ado", "lisa", "eve",
+    )
+
+    private val JAPANESE_PHRASE_MARKERS = setOf(
+        "king gnu", "kenshi yonezu", "fujii kaze", "official hige dandism",
+        "mrs green apple", "back number", "one ok rock",
+    )
+
+    private val KOREAN_TOKEN_MARKERS = setOf(
+        "bts", "blackpink", "newjeans", "aespa", "seventeen", "twice", "jungkook",
+        "taeyeon", "day6", "enhypen", "bigbang", "kpop",
+    )
+
+    private val KOREAN_ARTIST_ONLY_MARKERS = setOf(
+        "ive", "iu", "txt", "exo",
+    )
+
+    private val KOREAN_PHRASE_MARKERS = setOf(
+        "stray kids", "le sserafim", "red velvet",
+    )
+
+    private val MANDARIN_TOKEN_MARKERS = setOf(
+        "mandopop", "cpop",
+    )
+
+    private val MANDARIN_PHRASE_MARKERS = setOf(
+        "jay chou", "jj lin", "g e m",
+    )
+
     private val INDONESIAN_MARKERS = setOf(
         "kau", "kamu", "aku", "kita", "yang", "dan", "tidak", "tak", "bukan", "dengan",
         "untuk", "dari", "pada", "dalam", "cinta", "hati", "rindu", "pergi", "kembali",
@@ -128,11 +174,24 @@ object TrackContextExtractor {
         "hujan", "sendiri", "bersama", "semua", "jadi", "akan", "bisa", "lagi", "saja",
         "tentang", "dirimu", "diriku", "seperti", "harus", "tetap", "hilang", "luka",
         "menunggu", "terakhir", "usai", "pamit", "sial", "komang", "galau", "lagu",
-        "tulus", "mahalini", "tiara", "andini", "lyodra", "fabio", "asher", "rizky",
-        "febian", "hindia", "pamungkas", "nadin", "amizah", "fiersa", "besari", "noah",
-        "sheila", "dewa", "armada", "judika", "raisya", "raisa", "afgan", "rossa",
-        "keisya", "levronka", "bernadya", "sal", "priadi", "yura", "yunita", "juicy",
-        "luicy", "arash", "buana", "budi", "doremi", "virgoun", "st12", "kangen",
+        "takut", "tulus", "mahalini", "tiara", "andini", "lyodra", "fabio", "asher",
+        "rizky", "febian", "hindia", "pamungkas", "nadin", "amizah", "fiersa", "besari",
+        "noah", "sheila", "dewa", "armada", "judika", "raisya", "raisa", "isyana",
+        "afgan", "rossa", "keisya", "levronka", "bernadya", "sal", "priadi", "yura",
+        "yunita", "juicy", "luicy", "arash", "buana", "budi", "doremi", "virgoun",
+        "st12", "kangen", "idgitaf", "perunggu", "barasuara",
+    )
+
+    private val INDONESIAN_ARTIST_ONLY_MARKERS = setOf(
+        "feast",
+    )
+
+    private val INDONESIAN_PHRASE_MARKERS = setOf(
+        "feby putri", "ghea indrawari", "lomba sihir", "reality club", "sal priadi",
+        "nadin amizah", "fabio asher", "tiara andini", "nadhif basalamah", "juicy luicy",
+        "for revenge", "yura yunita", "kunto aji", "ardhito pramono", "rizky febian",
+        "ziva magnolya", "keisya levronka", "anggi marito", "nyoman paul", "rony parulian",
+        "efek rumah kaca", "the lantis", "adrian khalif",
     )
 
     private val ENGLISH_MARKERS = setOf(
@@ -141,6 +200,27 @@ object TrackContextExtractor {
         "again", "everything", "nothing", "someone", "before", "after", "tonight",
         "forever", "without", "because", "through", "where", "when", "what", "why",
         "dont", "cant", "wont", "youre", "im", "ive", "ill", "she", "him", "her",
+        "drivers", "license", "olivia", "rodrigo", "taylor", "swift", "billie", "eilish",
+        "adele", "sheeran", "bruno", "mars", "weeknd", "ariana", "grande", "bieber",
+        "coldplay", "drake", "sza", "sabrina", "carpenter", "gracie", "abrams", "capaldi",
+        "conan", "gray", "lauv", "lany", "keshi", "joji", "laufey", "mitski", "clairo",
+        "halsey", "lorde", "khalid", "malone", "kendrick", "lamar", "caesar", "giveon",
+        "sad", "cry", "crying", "broken", "heartbreak", "lonely", "tears", "goodbye",
+        "miss", "hurt", "pain", "sorry", "alone", "lost", "memories", "ghost", "happier",
+        "loved", "unfaithful", "glimpse", "falling", "running", "waiting", "thinking",
+        "feeling", "leaving", "together", "remember", "forget", "beautiful", "perfect",
+        "sweet", "happy", "crazy", "better", "little", "summer", "winter", "midnight",
+        "sunset", "coffee", "breeze", "ocean", "river", "street", "city", "eyes", "hands",
+        "mind", "soul", "voice", "story", "dream", "dreams", "stars", "moon", "heaven",
+        "angel", "silence", "flowers", "shadow",
+    )
+
+    private val ENGLISH_PHRASE_MARKERS = setOf(
+        "olivia rodrigo", "ed sheeran", "dua lipa", "lana del rey", "sam smith",
+        "charlie puth", "shawn mendes", "harry styles", "miley cyrus", "post malone",
+        "travis scott", "frank ocean", "daniel caesar", "phoebe bridgers", "stephen sanchez",
+        "benson boone", "teddy swims", "noah kahan", "chappell roan", "tate mcrae",
+        "cigarettes after sex", "arctic monkeys", "imagine dragons", "linkin park",
     )
 
     private val REMIX_MARKERS = setOf("remix", "dj", "jedag", "jedug", "club", "bootleg", "mashup", "koplo", "breakbeat")
@@ -157,8 +237,8 @@ object TrackContextExtractor {
             .filter { it.length >= 2 && it !in STOP_WORDS }
             .toSet()
 
-        val year = track.releaseYear?.takeIf { it in 1960..2030 }
-            ?: YEAR_REGEX.find(rawText)?.groupValues?.getOrNull(1)?.toIntOrNull()?.takeIf { it in 1960..2030 }
+        val year = track.releaseYear?.takeIf { it in MIN_RELEASE_YEAR..MAX_RELEASE_YEAR }
+            ?: extractReleaseYearFromText(rawText)
         val era = yearToEraBucket(year)
 
         val vibeScores = linkedMapOf<VibeTag, Int>()
@@ -174,7 +254,7 @@ object TrackContextExtractor {
         addScore(VibeTag.INDIE_NOSTALGIA, INDIE_KEYWORDS)
 
         val primaryVibe = vibeScores.maxByOrNull { it.value }?.key
-        val language = detectLanguage(rawText, tokens)
+        val language = detectLanguage(rawText, lower, track.artistName, tokens)
         val styleFlag = detectStyleFlag(lower, tokens)
 
         return TrackContext(
@@ -186,6 +266,20 @@ object TrackContextExtractor {
             styleFlag = styleFlag,
             tokens = tokens,
         )
+    }
+
+    /**
+     * Parses a plausible release year (`1950..2030`) from track/video metadata text such as
+     * `"℗ 2021 Sony Music"`, `"Released on: 2020-05-14"`, or `"Album Title (2019)"`.
+     */
+    fun extractReleaseYearFromText(text: String?): Int? {
+        if (text.isNullOrBlank()) return null
+        val match = RELEASED_YEAR_REGEX.find(text)
+            ?: COPYRIGHT_YEAR_REGEX.find(text)
+            ?: BRACKETED_YEAR_REGEX.find(text)
+            ?: YEAR_REGEX.find(text)
+        return match?.groupValues?.getOrNull(1)?.toIntOrNull()
+            ?.takeIf { it in MIN_RELEASE_YEAR..MAX_RELEASE_YEAR }
     }
 
     fun yearToEraBucket(year: Int?): EraBucket = when {
@@ -231,8 +325,11 @@ object TrackContextExtractor {
 
     fun languageAffinityScore(seed: LanguageCluster, candidate: LanguageCluster): Double {
         if (seed == LanguageCluster.UNKNOWN || candidate == LanguageCluster.UNKNOWN) return 0.0
-        return if (seed == candidate) 1.2 else -0.6
+        return if (seed == candidate) 1.2 else -2.8
     }
+
+    fun computeLanguageAffinity(seed: LanguageCluster, candidate: LanguageCluster): Double =
+        languageAffinityScore(seed, candidate)
 
     fun styleAffinityScore(seed: TrackStyleFlag, candidate: TrackStyleFlag): Double = when {
         seed == candidate -> 0.45
@@ -245,30 +342,106 @@ object TrackContextExtractor {
 
     /**
      * Builds a diverse, multi-artist contextual search query matching the seed track's
-     * vibe + language + release era (avoiding the old 1-artist echo chamber).
+     * vibe + language + release era (avoiding both 1-artist echo chambers and cross-language query leaks).
      */
-    fun buildContextualDiscoveryQuery(seed: Track, context: TrackContext): String {
+    fun buildContextualDiscoveryQuery(
+        seed: Track,
+        context: TrackContext = extract(seed),
+    ): String {
         val parts = mutableListOf<String>()
-        when {
-            context.primaryVibe != null -> parts += context.primaryVibe.queryHint
-            context.language == LanguageCluster.INDONESIAN -> parts += "lagu pop"
-            else -> parts += "popular songs"
+        val language = context.language
+        val primaryLead = if (context.primaryVibe != null) {
+            localizedVibeQueryHint(context.primaryVibe, language)
+        } else {
+            when (language) {
+                LanguageCluster.INDONESIAN -> "lagu pop"
+                LanguageCluster.JAPANESE -> "jpop songs"
+                LanguageCluster.KOREAN -> "kpop songs"
+                LanguageCluster.MANDARIN -> "mandopop songs"
+                LanguageCluster.ENGLISH_WESTERN, LanguageCluster.UNKNOWN -> "popular songs"
+            }
         }
-        if (context.language != LanguageCluster.UNKNOWN &&
-            !parts.first().contains(context.language.queryHint, ignoreCase = true)
-        ) {
-            parts += context.language.queryHint
+        parts += primaryLead
+
+        if (language != LanguageCluster.UNKNOWN && !isLanguageHintAlreadyPresent(primaryLead, language)) {
+            parts += language.queryHint
         }
+
         if (context.era != EraBucket.UNKNOWN) {
-            parts += context.era.queryHint
+            parts += localizedEraQueryHint(context.era, language)
         } else {
             parts += "hits"
         }
-        if (context.styleFlag == TrackStyleFlag.ACOUSTIC && !parts.any { it.contains("akustik", true) }) {
-            parts += "akustik"
+
+        if (context.styleFlag == TrackStyleFlag.ACOUSTIC) {
+            val acousticWord = if (language == LanguageCluster.INDONESIAN) "akustik" else "acoustic"
+            if (!parts.any { it.contains("akustik", true) || it.contains("acoustic", true) }) {
+                parts += acousticWord
+            }
         }
+
         val query = parts.joinToString(" ").trim()
         return query.ifBlank { "${seed.artistName} similar songs" }
+    }
+
+    private fun localizedVibeQueryHint(vibe: VibeTag, language: LanguageCluster): String = when (language) {
+        LanguageCluster.INDONESIAN -> when (vibe) {
+            VibeTag.SAD_GALAU -> "lagu galau sedih"
+            VibeTag.CHILL_ACOUSTIC -> "lagu santai akustik"
+            VibeTag.ROMANTIC -> "lagu romantis cinta"
+            VibeTag.UPBEAT_HAPPY -> "lagu semangat pop ceria"
+            VibeTag.ENERGETIC_DANCE -> "lagu dance upbeat energi"
+            VibeTag.INDIE_NOSTALGIA -> "lagu indie pop nostalgia"
+        }
+        LanguageCluster.JAPANESE -> when (vibe) {
+            VibeTag.SAD_GALAU -> "japanese emotional jpop"
+            VibeTag.CHILL_ACOUSTIC -> "chill jpop acoustic"
+            VibeTag.ROMANTIC -> "romantic jpop ballad"
+            VibeTag.UPBEAT_HAPPY -> "upbeat jpop hits"
+            VibeTag.ENERGETIC_DANCE -> "jpop anime rock"
+            VibeTag.INDIE_NOSTALGIA -> "japanese indie city pop"
+        }
+        LanguageCluster.KOREAN -> when (vibe) {
+            VibeTag.SAD_GALAU -> "korean emotional ballad kpop"
+            VibeTag.CHILL_ACOUSTIC -> "chill kpop r&b"
+            VibeTag.ROMANTIC -> "romantic kpop ballad"
+            VibeTag.UPBEAT_HAPPY -> "upbeat kpop hits"
+            VibeTag.ENERGETIC_DANCE -> "energetic kpop dance"
+            VibeTag.INDIE_NOSTALGIA -> "korean indie r&b"
+        }
+        LanguageCluster.MANDARIN -> when (vibe) {
+            VibeTag.SAD_GALAU -> "mandopop ballad"
+            VibeTag.CHILL_ACOUSTIC -> "chill mandopop"
+            VibeTag.ROMANTIC -> "romantic mandopop love songs"
+            VibeTag.UPBEAT_HAPPY -> "upbeat mandopop hits"
+            VibeTag.ENERGETIC_DANCE -> "mandopop dance pop"
+            VibeTag.INDIE_NOSTALGIA -> "classic mandopop indie"
+        }
+        LanguageCluster.ENGLISH_WESTERN, LanguageCluster.UNKNOWN -> when (vibe) {
+            VibeTag.SAD_GALAU -> "sad emotional pop"
+            VibeTag.CHILL_ACOUSTIC -> "chill acoustic indie"
+            VibeTag.ROMANTIC -> "romantic love songs"
+            VibeTag.UPBEAT_HAPPY -> "upbeat pop hits"
+            VibeTag.ENERGETIC_DANCE -> "energetic dance pop"
+            VibeTag.INDIE_NOSTALGIA -> "indie pop nostalgia"
+        }
+    }
+
+    private fun localizedEraQueryHint(era: EraBucket, language: LanguageCluster): String = when {
+        era == EraBucket.CLASSIC_PRE_2010 && language != LanguageCluster.INDONESIAN -> "2000s classic hits"
+        else -> era.queryHint
+    }
+
+    private fun isLanguageHintAlreadyPresent(lead: String, language: LanguageCluster): Boolean {
+        val lowerLead = lead.lowercase(Locale.ROOT)
+        return when (language) {
+            LanguageCluster.INDONESIAN -> lowerLead.contains("indonesia")
+            LanguageCluster.ENGLISH_WESTERN -> lowerLead.contains("pop") || lowerLead.contains("indie") || lowerLead.contains("love songs")
+            LanguageCluster.JAPANESE -> lowerLead.contains("jpop") || lowerLead.contains("japanese")
+            LanguageCluster.KOREAN -> lowerLead.contains("kpop") || lowerLead.contains("korean")
+            LanguageCluster.MANDARIN -> lowerLead.contains("mandopop") || lowerLead.contains("cpop")
+            LanguageCluster.UNKNOWN -> true
+        }
     }
 
     /**
@@ -291,16 +464,65 @@ object TrackContextExtractor {
         }
     }
 
-    private fun detectLanguage(rawText: String, tokens: Set<String>): LanguageCluster {
-        if (CJK_OR_HANGUL_REGEX.containsMatchIn(rawText)) return LanguageCluster.EAST_ASIAN
-        val idHits = tokens.count { it in INDONESIAN_MARKERS }
-        val enHits = tokens.count { it in ENGLISH_MARKERS }
+    private fun detectLanguage(
+        rawText: String,
+        lowerText: String,
+        artistName: String,
+        tokens: Set<String>,
+    ): LanguageCluster {
+        // 1. Definitive scripts first: Hiragana/Katakana -> Japanese, Hangul -> Korean.
+        if (HIRAGANA_KATAKANA_REGEX.containsMatchIn(rawText)) return LanguageCluster.JAPANESE
+        if (HANGUL_REGEX.containsMatchIn(rawText)) return LanguageCluster.KOREAN
+
+        val normalizedPadded = " ${lowerText.replace(NON_ALNUM_REGEX, " ").replace(WHITESPACE_REGEX, " ").trim()} "
+        val artistLower = artistName.lowercase(Locale.ROOT)
+        val artistTokens = artistLower
+            .split(NON_ALNUM_REGEX)
+            .asSequence()
+            .map { it.trim() }
+            .filter { it.length >= 2 }
+            .toSet()
+
+        // 2. Romanized East Asian markers (evaluated before Han-only fallback and English words so
+        //    e.g. "白日 - Hakujitsu" by "King Gnu", "Idol" by "YOASOBI", "Super Shy" by "NewJeans"
+        //    classify accurately into JAPANESE / KOREAN / MANDARIN).
+        val jpHits = tokens.count { it in JAPANESE_TOKEN_MARKERS } +
+            artistTokens.count { it in JAPANESE_ARTIST_ONLY_MARKERS } +
+            JAPANESE_PHRASE_MARKERS.count { normalizedPadded.contains(" $it ") } * 2
+        val krHits = tokens.count { it in KOREAN_TOKEN_MARKERS } +
+            artistTokens.count { it in KOREAN_ARTIST_ONLY_MARKERS } +
+            KOREAN_PHRASE_MARKERS.count { normalizedPadded.contains(" $it ") } * 2
+        val zhHits = tokens.count { it in MANDARIN_TOKEN_MARKERS } +
+            MANDARIN_PHRASE_MARKERS.count { normalizedPadded.contains(" $it ") } * 2 +
+            if (lowerText.contains("g.e.m")) 2 else 0
+
+        if (jpHits > 0 || krHits > 0 || zhHits > 0) {
+            return when {
+                krHits >= jpHits && krHits >= zhHits && krHits > 0 -> LanguageCluster.KOREAN
+                jpHits >= zhHits && jpHits > 0 -> LanguageCluster.JAPANESE
+                else -> LanguageCluster.MANDARIN
+            }
+        }
+
+        // 3. CJK Han without Hiragana/Katakana/Hangul and without JP/KR markers -> Mandarin.
+        if (CJK_HAN_REGEX.containsMatchIn(rawText)) return LanguageCluster.MANDARIN
+
+        // 4. Indonesian vs English/Western markers (artist phrases weighted strongly).
+        val idPhraseHits = INDONESIAN_PHRASE_MARKERS.count { normalizedPadded.contains(" $it ") } * 3 +
+            artistTokens.count { it in INDONESIAN_ARTIST_ONLY_MARKERS } * 2 +
+            if (artistLower.contains(".feast")) 3 else 0
+        val idHits = tokens.count { it in INDONESIAN_MARKERS } + idPhraseHits
+        val enPhraseHits = ENGLISH_PHRASE_MARKERS.count { normalizedPadded.contains(" $it ") } * 3
+        val enHits = tokens.count { it in ENGLISH_MARKERS } + enPhraseHits
         return when {
             idHits > 0 && idHits >= enHits -> LanguageCluster.INDONESIAN
             enHits > 0 && enHits > idHits -> LanguageCluster.ENGLISH_WESTERN
             else -> LanguageCluster.UNKNOWN
         }
     }
+
+    private const val MIN_RELEASE_YEAR = 1950
+    private const val MAX_RELEASE_YEAR = 2030
 
     private fun detectStyleFlag(lowerText: String, tokens: Set<String>): TrackStyleFlag = when {
         lowerText.contains("sped up") || lowerText.contains("slowed") || tokens.any { it in SPED_UP_MARKERS } ->

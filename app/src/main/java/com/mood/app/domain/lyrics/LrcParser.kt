@@ -4,31 +4,88 @@ import com.mood.app.domain.model.LyricLine
 import java.util.Locale
 
 /**
- * Pure Kotlin parser for LRC timestamps and YouTube title/artist noise cleaning before lyric lookup.
+ * Pure Kotlin parser for LRC timestamps (including `[offset:+/-ms]` and Enhanced LRC inline
+ * word-tag stripping) and YouTube/label title/artist noise cleaning before lyric lookup.
  */
 object LrcParser {
 
     private val TIMESTAMP_REGEX = Regex("\\[(\\d{1,3}):(\\d{2})(?:[.:](\\d{1,3}))?\\]")
+    private val OFFSET_TAG_REGEX = Regex("^\\s*\\[offset:\\s*([+-]?\\d+)\\s*\\]\\s*$", RegexOption.IGNORE_CASE)
+    private val METADATA_TAG_REGEX = Regex("^\\s*\\[[a-zA-Z]+:[^\\]]*\\]\\s*$")
+    private val ENHANCED_LRC_WORD_TAG_REGEX = Regex("<\\d{1,3}:\\d{2}(?:[.,:]\\d{1,3})?>")
+    private val TRAILING_PIPE_OR_OST_REGEX = Regex("\\s*(?:\\|+|//+|•).*$")
     private val BRACKETED_YOUTUBE_NOISE_REGEX = Regex(
-        "\\((?:official|music\\s*video|lyric(?:s)?|audio|hd|hq|4k|visualizer|mv|live|feat\\.?|ft\\.?)\\b[^)]*\\)|" +
-            "\\[(?:official|music\\s*video|lyric(?:s)?|audio|hd|hq|4k|visualizer|mv|live)\\b[^\\]]*\\]",
+        "\\((?:official|music\\s*video|video\\s*klip(?:\\s*resmi)?|lyric(?:s)?|lirik(?:\\s*lagu)?|" +
+            "audio|hd|hq|4k|visualizer|mv|live|akustik|acoustic|ost|feat\\.?|ft\\.?)\\b[^)]*\\)|" +
+            "\\[(?:official|music\\s*video|video\\s*klip(?:\\s*resmi)?|lyric(?:s)?|lirik(?:\\s*lagu)?|" +
+            "audio|hd|hq|4k|visualizer|mv|live|akustik|acoustic|ost|feat\\.?|ft\\.?)\\b[^\\]]*\\]",
         RegexOption.IGNORE_CASE,
     )
-    private val TOPIC_VEVO_REGEX = Regex("\\s*-\\s*topic$|vevo$|\\s+official$", RegexOption.IGNORE_CASE)
+    private val FEAT_TAIL_REGEX = Regex(
+        "\\s+(?:feat\\.?|ft\\.?|featuring)\\b.*$",
+        RegexOption.IGNORE_CASE,
+    )
+    private val DASH_SEPARATOR_REGEX = Regex("\\s+[-–—]\\s+")
+    private val TOPIC_VEVO_REGEX = Regex("\\s*-\\s*topic$|(?<=\\S)vevo$|\\s+official$", RegexOption.IGNORE_CASE)
+    private val NON_ALNUM_REGEX = Regex("[^\\p{L}\\p{N}]+")
     private val WHITESPACE_REGEX = Regex("\\s+")
 
+    private val LABEL_UPLOADER_NAMES = setOf(
+        "musica studio s",
+        "musica studios",
+        "trinity optima",
+        "trinity optima production",
+        "hits records",
+        "aquarius musikindo",
+        "nagaswara",
+        "nagaswara official video",
+        "warner music indonesia",
+        "sony music entertainment indonesia",
+        "sony music indonesia",
+        "universal music indonesia",
+        "1thek",
+        "hybe labels",
+        "smtown",
+        "jyp entertainment",
+        "yg entertainment",
+        "starship",
+        "starshiptv",
+        "stone music",
+        "stone music entertainment",
+        "the first take",
+        "vevo",
+        "colors",
+        "genius",
+    )
+
     /**
-     * Parses LRC text with `[mm:ss.xx]` or `[mm:ss.xxx]` timestamps into chronologically sorted [LyricLine] items.
+     * Parses LRC text with `[mm:ss.xx]` or `[mm:ss.xxx]` timestamps into chronologically sorted
+     * [LyricLine] items, applying any `[offset:+/-ms]` header tag and stripping inline Enhanced
+     * LRC `<mm:ss.xx>` word timestamps.
      */
     fun parseSyncedLyrics(rawLrc: String?): List<LyricLine> {
         if (rawLrc.isNullOrBlank()) return emptyList()
-        val parsed = ArrayList<LyricLine>()
+        val lines = rawLrc.lines()
 
-        rawLrc.lineSequence().forEach { line ->
+        var offsetMs = 0L
+        for (line in lines) {
+            val offsetMatch = OFFSET_TAG_REGEX.matchEntire(line)
+            if (offsetMatch != null) {
+                offsetMs = offsetMatch.groupValues[1].toLongOrNull() ?: 0L
+                break
+            }
+        }
+
+        val parsed = ArrayList<LyricLine>()
+        lines.forEach { line ->
             val matches = TIMESTAMP_REGEX.findAll(line).toList()
             if (matches.isEmpty()) return@forEach
 
-            val text = line.replace(TIMESTAMP_REGEX, "").trim()
+            val text = line
+                .replace(TIMESTAMP_REGEX, "")
+                .replace(ENHANCED_LRC_WORD_TAG_REGEX, "")
+                .replace(WHITESPACE_REGEX, " ")
+                .trim()
             if (text.isBlank()) return@forEach
 
             matches.forEach { match ->
@@ -41,12 +98,37 @@ object LrcParser {
                     2 -> (fractionRaw.toLongOrNull() ?: 0L) * 10L
                     else -> fractionRaw.take(3).toLongOrNull() ?: 0L
                 }
-                val totalMs = minutes * 60_000L + seconds * 1_000L + millis
+                val totalMs = (minutes * 60_000L + seconds * 1_000L + millis + offsetMs)
+                    .coerceAtLeast(0L)
                 parsed += LyricLine(timestampMs = totalMs, text = text)
             }
         }
 
         return parsed.sortedBy { it.timestampMs }
+    }
+
+    /**
+     * Alias for [parseSyncedLyrics] supporting `[offset:+/-ms]` and Enhanced LRC tag stripping.
+     */
+    fun parseLrc(rawLrc: String?): List<LyricLine> = parseSyncedLyrics(rawLrc)
+
+    /**
+     * Converts LRC text (including Enhanced LRC word tags and metadata headers) into clean plain
+     * lyrics text. Used when downgrading duration-drifted synced lyrics to plain display.
+     */
+    fun stripLrcTimestamps(rawLrc: String): String {
+        if (rawLrc.isBlank()) return ""
+        return rawLrc.lineSequence()
+            .filterNot { METADATA_TAG_REGEX.matches(it) }
+            .map { line ->
+                line
+                    .replace(TIMESTAMP_REGEX, "")
+                    .replace(ENHANCED_LRC_WORD_TAG_REGEX, "")
+                    .replace(WHITESPACE_REGEX, " ")
+                    .trim()
+            }
+            .filter { it.isNotBlank() }
+            .joinToString("\n")
     }
 
     /**
@@ -73,28 +155,67 @@ object LrcParser {
     }
 
     /**
-     * Strips YouTube Music upload suffixes (`(Official Video)`, `- Topic`, `VEVO`) so LRCLIB matches accurately.
+     * Returns `true` when [uploaderName] matches a known record label or aggregator channel
+     * (e.g., `"Musica Studio's"`, `"Trinity Optima"`, `"1theK"`, `"HYBE LABELS"`, `"VEVO"`).
+     */
+    fun isLabelUploader(uploaderName: String): Boolean {
+        val normalized = uploaderName
+            .lowercase(Locale.ROOT)
+            .replace(NON_ALNUM_REGEX, " ")
+            .trim()
+        if (normalized.isEmpty()) return false
+        return normalized in LABEL_UPLOADER_NAMES ||
+            LABEL_UPLOADER_NAMES.any { label ->
+                label.length >= 6 && (normalized.startsWith("$label ") || normalized.endsWith(" $label"))
+            }
+    }
+
+    /**
+     * Strips YouTube Music & Indonesian upload noise (`(Official Music Video)`, `(Lirik Lagu)`,
+     * `(Video Klip Resmi)`, `(Akustik)`, `| OST ...`, `ft.`/`feat.`, `- Topic`, `VEVO`) and
+     * extracts real artist/title from `"Artist - Song"` uploads by record label channels.
      */
     fun cleanTrackQuery(title: String, artistName: String): Pair<String, String> {
-        val cleanArtist = artistName
+        val rawArtist = artistName.trim()
+        val labelUpload = isLabelUploader(rawArtist)
+
+        var cleanArtist = rawArtist
             .replace(TOPIC_VEVO_REGEX, "")
             .replace(WHITESPACE_REGEX, " ")
             .trim()
 
         var cleanTitle = title
+            .replace(TRAILING_PIPE_OR_OST_REGEX, "")
             .replace(BRACKETED_YOUTUBE_NOISE_REGEX, " ")
             .replace(WHITESPACE_REGEX, " ")
             .trim()
 
-        // Many YouTube titles are formatted as "Artist - Song Title". Strip duplicate leading artist.
-        if (cleanArtist.isNotBlank()) {
-            val prefix = "${cleanArtist.lowercase(Locale.ROOT)} - "
-            if (cleanTitle.lowercase(Locale.ROOT).startsWith(prefix)) {
-                cleanTitle = cleanTitle.substring(prefix.length).trim()
+        val dashParts = cleanTitle
+            .split(DASH_SEPARATOR_REGEX)
+            .map { it.trim() }
+            .filter { it.isNotBlank() }
+
+        if (dashParts.size >= 2) {
+            if (labelUpload || cleanArtist.isBlank()) {
+                // Label channel upload like "NOAH - Separuh Aku" by "Musica Studio's":
+                // left side is the actual performing artist, right side is the song title.
+                cleanArtist = dashParts[0].replace(FEAT_TAIL_REGEX, "").trim()
+                cleanTitle = dashParts.drop(1).joinToString(" - ").trim()
+            } else {
+                val leftNorm = dashParts[0].lowercase(Locale.ROOT)
+                val artistNorm = cleanArtist.lowercase(Locale.ROOT)
+                if (leftNorm == artistNorm || leftNorm.startsWith("$artistNorm ") || artistNorm.startsWith("$leftNorm ")) {
+                    cleanTitle = dashParts.drop(1).joinToString(" - ").trim()
+                }
             }
         }
 
-        return cleanTitle.ifBlank { title.trim() } to cleanArtist.ifBlank { artistName.trim() }
+        cleanTitle = cleanTitle
+            .replace(FEAT_TAIL_REGEX, "")
+            .replace(WHITESPACE_REGEX, " ")
+            .trim()
+
+        return cleanTitle.ifBlank { title.trim() } to cleanArtist.ifBlank { rawArtist }
     }
 
     private const val SYNC_LEAD_MS = 150L

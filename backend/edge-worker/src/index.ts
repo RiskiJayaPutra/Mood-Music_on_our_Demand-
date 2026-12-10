@@ -1,6 +1,7 @@
 export interface Env {
   ENVIRONMENT: string;
   FIREBASE_PROJECT_ID: string;
+  FIREBASE_PROJECT_NUMBER?: string;
   FIREBASE_APP_CHECK_ENFORCE?: string;
   ALLOWED_CORS_ORIGINS: string;
   CLOUD_RUN_ORIGIN: string;
@@ -95,6 +96,12 @@ function applySecurityAndCorsHeaders(
   headers.set("Strict-Transport-Security", "max-age=31536000; includeSubDomains");
   headers.set("Content-Security-Policy", "default-src 'none'; frame-ancestors 'none'");
   headers.set("Vary", appendVary(headers.get("Vary"), "Origin"));
+
+  headers.delete("Access-Control-Allow-Origin");
+  headers.delete("Access-Control-Allow-Credentials");
+  headers.delete("Access-Control-Allow-Methods");
+  headers.delete("Access-Control-Allow-Headers");
+  headers.delete("Access-Control-Max-Age");
 
   if (origin && allowedOrigins.has(origin)) {
     headers.set("Access-Control-Allow-Origin", origin);
@@ -252,14 +259,14 @@ async function verifyFirebaseIdToken(
 
 async function verifyAppCheckToken(
   appCheckHeader: string | null,
-  projectId: string
+  projectNumber: string
 ): Promise<boolean> {
   if (!appCheckHeader || appCheckHeader.trim().length === 0) return false;
   const payload = await verifyRs256Jwt(
     appCheckHeader.trim(),
     FIREBASE_APP_CHECK_JWKS_URL,
-    `https://firebaseappcheck.googleapis.com/${projectId}`,
-    `projects/${projectId}`
+    `https://firebaseappcheck.googleapis.com/${projectNumber}`,
+    `projects/${projectNumber}`
   );
   return payload !== null;
 }
@@ -381,9 +388,11 @@ export default {
 
       const enforceAppCheck = (env.FIREBASE_APP_CHECK_ENFORCE ?? "true").toLowerCase() === "true";
       const appCheckToken = request.headers.get("X-Firebase-AppCheck");
+      const appCheckProjectNumber =
+        env.FIREBASE_PROJECT_NUMBER?.trim() || env.FIREBASE_PROJECT_ID;
       if (appCheckToken) {
         try {
-          appCheckVerified = await verifyAppCheckToken(appCheckToken, env.FIREBASE_PROJECT_ID);
+          appCheckVerified = await verifyAppCheckToken(appCheckToken, appCheckProjectNumber);
         } catch {
           appCheckVerified = false;
         }
@@ -434,6 +443,8 @@ export default {
         }
 
         const hitHeaders = new Headers(cachedResponse.headers);
+        hitHeaders.delete("Access-Control-Allow-Origin");
+        hitHeaders.delete("Access-Control-Allow-Credentials");
         hitHeaders.set("X-Mood-Edge-Cache", "HIT");
         applySecurityAndCorsHeaders(hitHeaders, origin, allowedOrigins);
         return new Response(cachedResponse.body, {
@@ -490,7 +501,13 @@ export default {
     });
 
     if (cacheable && upstreamResponse.status === 200) {
-      const toCache = clientResponse.clone();
+      const cacheHeaders = new Headers(clientResponse.headers);
+      cacheHeaders.delete("Access-Control-Allow-Origin");
+      cacheHeaders.delete("Access-Control-Allow-Credentials");
+      const toCache = new Response(clientResponse.clone().body, {
+        status: clientResponse.status,
+        headers: cacheHeaders,
+      });
       ctx.waitUntil(cache.put(cacheKey, toCache));
     }
 

@@ -221,13 +221,24 @@ object MediaStoreTrackMapper {
     }
 
     fun filterTracks(tracks: List<Track>, rawQuery: String): List<Track> {
-        val needle = rawQuery.trim()
-        if (needle.isEmpty()) return tracks
+        val tokens = rawQuery
+            .trim()
+            .split(Regex("\\s+"))
+            .filter { it.isNotBlank() }
+        if (tokens.isEmpty()) return tracks
         return tracks.filter { track ->
-            track.title.contains(needle, ignoreCase = true) ||
-                track.artistName.contains(needle, ignoreCase = true) ||
-                track.albumName.contains(needle, ignoreCase = true) ||
-                track.localFolderName?.contains(needle, ignoreCase = true) == true
+            val searchable = buildString {
+                append(track.title)
+                append(' ')
+                append(track.artistName)
+                append(' ')
+                append(track.albumName)
+                if (!track.localFolderName.isNullOrBlank()) {
+                    append(' ')
+                    append(track.localFolderName)
+                }
+            }
+            tokens.all { token -> searchable.contains(token, ignoreCase = true) }
         }
     }
 }

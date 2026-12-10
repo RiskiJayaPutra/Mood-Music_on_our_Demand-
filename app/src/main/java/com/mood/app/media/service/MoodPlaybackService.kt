@@ -1030,7 +1030,7 @@ class MoodPlaybackService : MediaLibraryService() {
     companion object {
         private const val CROSSFADE_POLL_INTERVAL_MS = 200L
         private const val CROSSFADE_RAMP_STEP_MS = 25L
-        private const val PRELOAD_HEADROOM_MS = 2_500L
+        private const val PRELOAD_HEADROOM_MS = 5_000L
         private const val AUDIO_FOCUS_DUCK_GAIN = 0.25f
         private const val MAX_AUTO_SEARCH_RESULTS = 20
         private const val MAX_CACHED_SEARCH_QUERIES = 16
