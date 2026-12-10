@@ -5,6 +5,18 @@ import com.mood.app.domain.model.Track
 import com.mood.app.domain.model.TrackCatalogSource
 import java.net.URI
 import java.util.Locale
+import java.util.concurrent.ConcurrentHashMap
+
+/**
+ * Cloud-synced channel trust registry entry applied as an O(1) dynamic overlay on
+ * [OfficialChannelClassifier]. When [deleted] is `true`, any existing override for [channelId]
+ * is removed so local deterministic heuristics resume cleanly.
+ */
+data class CloudTrustOverride(
+    val channelId: String,
+    val trustTier: ChannelTrustTier,
+    val deleted: Boolean = false,
+)
 
 /**
  * Deterministic classifier separating official licensed Art Tracks & official artist/label channels
@@ -22,6 +34,43 @@ object OfficialChannelClassifier {
     private val NON_ALNUM_REGEX = Regex("[^\\p{L}\\p{N}]+")
     private val TOPIC_SUFFIX_REGEX = Regex("\\s*-\\s*topic$", RegexOption.IGNORE_CASE)
     private val VEVO_REGEX = Regex("([A-Za-z0-9]vevo$|\\bvevo\\b)", RegexOption.IGNORE_CASE)
+    private val cloudTrustOverrides = ConcurrentHashMap<String, ChannelTrustTier>()
+
+    /**
+     * Applies a batch of cloud-synced channel trust overrides into the thread-safe O(1) registry.
+     * Blank channel IDs are ignored. Returns the number of valid entries processed.
+     */
+    fun applyCloudTrustDelta(entries: List<CloudTrustOverride>): Int {
+        var applied = 0
+        for (entry in entries) {
+            val normalizedId = normalizeChannelId(entry.channelId) ?: continue
+            if (entry.deleted) {
+                cloudTrustOverrides.remove(normalizedId)
+            } else {
+                cloudTrustOverrides[normalizedId] = entry.trustTier
+            }
+            applied++
+        }
+        return applied
+    }
+
+    /**
+     * Clears all dynamically synced cloud channel trust overrides.
+     */
+    fun clearCloudTrustOverrides() {
+        cloudTrustOverrides.clear()
+    }
+
+    /**
+     * Looks up the current cloud trust override for a normalized [channelId], if present.
+     */
+    fun lookupCloudTrustOverride(channelId: String?): ChannelTrustTier? =
+        normalizeChannelId(channelId)?.let { cloudTrustOverrides[it] }
+
+    /**
+     * Returns the count of active cloud-synced channel trust overrides.
+     */
+    fun cloudTrustOverrideCount(): Int = cloudTrustOverrides.size
 
     /** Unofficial lyrics hubs, reupload channels, cover channels, and remix aggregators. */
     private val UNOFFICIAL_CHANNEL_REGEX = Regex(
@@ -115,9 +164,18 @@ object OfficialChannelClassifier {
         description: String? = null,
         category: String? = null,
         subscriberCount: Long = -1L,
+        channelId: String? = null,
     ): ChannelTrustTier {
         if (catalogSource == TrackCatalogSource.LOCAL_DEVICE) {
             return ChannelTrustTier.LOCAL_DEVICE
+        }
+
+        if (cloudTrustOverrides.isNotEmpty()) {
+            val resolvedChannelId = normalizeChannelId(channelId)
+                ?: normalizeChannelId(extractChannelId(uploaderUrl))
+            if (resolvedChannelId != null) {
+                cloudTrustOverrides[resolvedChannelId]?.let { return it }
+            }
         }
 
         val rawUploader = uploaderName.trim()
@@ -276,6 +334,9 @@ object OfficialChannelClassifier {
         // (e.g., official artist channel uploading "Takut" under uploader "Idgitaf").
         return true
     }
+
+    private fun normalizeChannelId(raw: String?): String? =
+        raw?.trim()?.takeIf { it.isNotEmpty() }
 
     private fun normalizeName(raw: String): String = raw
         .lowercase(Locale.ROOT)

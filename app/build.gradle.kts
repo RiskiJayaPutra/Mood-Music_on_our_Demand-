@@ -23,6 +23,23 @@ val googleWebClientId: String = providers.fileContents(localPropertiesFile).asTe
     props.getProperty("GOOGLE_WEB_CLIENT_ID", "").trim().replace("\"", "\\\"")
 }.orElse("").get()
 
+val moodCloudApiUrl: String = providers.fileContents(localPropertiesFile).asText.map { text ->
+    val props = Properties().apply { load(text.reader()) }
+    props.getProperty("MOOD_CLOUD_API_URL", "").trim()
+}.orElse("")
+    .zip(providers.environmentVariable("MOOD_CLOUD_API_URL").orElse("")) { propVal, envVal ->
+        propVal.ifBlank { envVal.trim() }
+    }
+    .map { raw ->
+        raw.trim()
+            .trimEnd('/')
+            .replace("\\", "\\\\")
+            .replace("\"", "\\\"")
+            .replace("\r", "")
+            .replace("\n", "")
+    }
+    .get()
+
 val keystorePropertiesFile = rootProject.file("keystore.properties")
 val keystoreProperties = Properties().apply {
     if (keystorePropertiesFile.exists()) {
@@ -44,6 +61,7 @@ android {
         testInstrumentationRunner = "androidx.test.runner.AndroidJUnitRunner"
         buildConfigField("String", "UPDATE_MANIFEST_URL", "\"$updateManifestUrl\"")
         buildConfigField("String", "GOOGLE_WEB_CLIENT_ID", "\"$googleWebClientId\"")
+        buildConfigField("String", "MOOD_CLOUD_API_URL", "\"$moodCloudApiUrl\"")
     }
 
     signingConfigs {

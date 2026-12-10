@@ -26,12 +26,23 @@ service cloud.firestore {
         && (!('ownerName' in data) || (data.ownerName is string && data.ownerName.size() <= 80));
     }
 
+    function isSafeHttpUrlOrEmpty(val) {
+      return val is string
+        && val.size() <= 1024
+        && (val.size() == 0 || val.matches('^https?://.*'));
+    }
+
     function isValidTrackPayload(data) {
       return data.id is string
         && data.id.size() > 0
         && data.id.size() <= 128
         && data.title is string
-        && data.title.size() <= 240;
+        && data.title.size() <= 240
+        && (!('artworkUrl' in data) || data.artworkUrl == null || isSafeHttpUrlOrEmpty(data.artworkUrl))
+        && (!('streamUrl' in data) || data.streamUrl == null || isSafeHttpUrlOrEmpty(data.streamUrl))
+        && (!('releaseYear' in data) || data.releaseYear == null || (data.releaseYear is int && data.releaseYear >= 1900 && data.releaseYear <= 2100))
+        && (!('channelId' in data) || data.channelId == null || (data.channelId is string && data.channelId.size() <= 128))
+        && (!('channelTrustTier' in data) || data.channelTrustTier == null || (data.channelTrustTier is string && data.channelTrustTier.size() <= 32));
     }
 
     match /users/{userId} {
@@ -54,7 +65,13 @@ service cloud.firestore {
         allow create, update: if isOwner(userId)
           && request.resource.data.keys().size() <= 32
           && (!('positivePlayCount' in request.resource.data) || (request.resource.data.positivePlayCount is int && request.resource.data.positivePlayCount >= 0))
-          && (!('earlySkipCount' in request.resource.data) || (request.resource.data.earlySkipCount is int && request.resource.data.earlySkipCount >= 0));
+          && (!('earlySkipCount' in request.resource.data) || (request.resource.data.earlySkipCount is int && request.resource.data.earlySkipCount >= 0))
+          && (!('morningListenMs' in request.resource.data) || (request.resource.data.morningListenMs is int && request.resource.data.morningListenMs >= 0))
+          && (!('afternoonListenMs' in request.resource.data) || (request.resource.data.afternoonListenMs is int && request.resource.data.afternoonListenMs >= 0))
+          && (!('eveningListenMs' in request.resource.data) || (request.resource.data.eveningListenMs is int && request.resource.data.eveningListenMs >= 0))
+          && (!('lateNightListenMs' in request.resource.data) || (request.resource.data.lateNightListenMs is int && request.resource.data.lateNightListenMs >= 0))
+          && (!('totalListenMs' in request.resource.data) || (request.resource.data.totalListenMs is int && request.resource.data.totalListenMs >= 0))
+          && (!('lastPlayedAt' in request.resource.data) || (request.resource.data.lastPlayedAt is int && request.resource.data.lastPlayedAt >= 0));
       }
 
       match /playback_state/{docId} {

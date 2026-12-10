@@ -1,2 +1,6 @@
 # Copy this file to local.properties (git-ignored) and set your Android SDK path.
 sdk.dir=C:\\Users\\<USER>\\AppData\\Local\\Android\\Sdk
+
+# Optional: MOOD Hybrid Cloud API base URL (HTTPS, e.g. https://api.moodmusic.app).
+# Leave blank to run fully on-device with zero cloud API calls.
+MOOD_CLOUD_API_URL=

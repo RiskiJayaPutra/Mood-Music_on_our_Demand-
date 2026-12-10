@@ -2,9 +2,13 @@
 # Build & Gradle Outputs
 # ==============================================================================
 .gradle/
+**/.gradle/
 .kotlin/
+**/.kotlin/
 build/
-*/build/
+**/build/
+node_modules/
+.wrangler/
 captures/
 .cxx/
 .externalNativeBuild/

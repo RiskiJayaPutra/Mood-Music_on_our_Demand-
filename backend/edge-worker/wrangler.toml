@@ -1,0 +1,21 @@
+name = "mood-edge-worker"
+main = "src/index.ts"
+compatibility_date = "2025-03-01"
+compatibility_flags = ["nodejs_compat"]
+
+[vars]
+ENVIRONMENT = "production"
+FIREBASE_PROJECT_ID = "mood-prod-placeholder"
+FIREBASE_APP_CHECK_ENFORCE = "true"
+ALLOWED_CORS_ORIGINS = "https://mood.example.com"
+CLOUD_RUN_ORIGIN = "https://mood-api-placeholder-uc.a.run.app"
+RATE_LIMIT_WINDOW_SEC = "60"
+RATE_LIMIT_MAX_REQUESTS = "120"
+
+# Configure secrets via `wrangler secret put`:
+# - EDGE_SHARED_SECRET
+# - UPSTASH_REDIS_REST_URL
+# - UPSTASH_REDIS_REST_TOKEN
+
+[observability]
+enabled = true
