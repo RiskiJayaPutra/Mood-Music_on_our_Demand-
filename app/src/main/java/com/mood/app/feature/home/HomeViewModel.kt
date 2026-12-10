@@ -7,6 +7,7 @@ import com.mood.app.domain.model.MoodCategory
 import com.mood.app.domain.model.Playlist
 import com.mood.app.domain.model.Track
 import com.mood.app.domain.model.TrackAffinity
+import com.mood.app.domain.policy.TrackVisibilityPolicy
 import com.mood.app.domain.recommendation.MoodMixSpec
 import com.mood.app.domain.recommendation.MoodMixerEngine
 import com.mood.app.domain.recommendation.SpotifyStyleTrackRecommender
@@ -104,6 +105,7 @@ class HomeViewModel @Inject constructor(
     private val inFlightDownloadTrackIds = mutableSetOf<String>()
 
     private var latestPersonalInputs: UserHomeData? = null
+    private var rawMoodTracks: List<Track> = emptyList()
     private var lastPersonalUserId: String? = null
     private var lastPersonalSeedSignature: List<String> = emptyList()
     private var lastPersonalFetchAtMs: Long = 0L
@@ -160,7 +162,10 @@ class HomeViewModel @Inject constructor(
             }
             .onEach { data ->
                 latestPersonalInputs = data
-                val frequent = recommender.rankFrequentlyPlayed(data.affinities)
+                val visibleAffinities = data.affinities.filter {
+                    TrackVisibilityPolicy.isVisibleOnDiscovery(it.track, data.likedIds)
+                }
+                val frequent = recommender.rankFrequentlyPlayed(visibleAffinities)
                 val userChanged = data.uid != lastPersonalUserId
                 if (userChanged) {
                     personalRecJob?.cancel()
@@ -170,19 +175,30 @@ class HomeViewModel @Inject constructor(
                 }
 
                 _uiState.update { state ->
+                    val projectedMoodTracks = if (rawMoodTracks.isNotEmpty()) {
+                        TrackVisibilityPolicy.filterAndRankForDiscovery(rawMoodTracks, data.likedIds)
+                    } else {
+                        state.tracks.filter { TrackVisibilityPolicy.isVisibleOnDiscovery(it, data.likedIds) }
+                    }
+                    val projectedRecommended = if (userChanged || data.uid == null) {
+                        emptyList()
+                    } else {
+                        state.recommendedTracks.filter { TrackVisibilityPolicy.isVisibleOnDiscovery(it, data.likedIds) }
+                    }
                     val timeMix = timeOfDayRecommender.buildMix(
-                        affinities = data.affinities,
+                        affinities = visibleAffinities,
                         likedTracks = data.likedTracks,
-                        fallbackTracks = state.tracks,
+                        fallbackTracks = projectedMoodTracks,
                     )
                     state.copy(
+                        tracks = projectedMoodTracks,
                         likedTrackIds = data.likedIds,
                         userPlaylists = data.userPlaylists,
                         timeOfDayTitle = timeMix.bucket.title,
                         timeOfDaySubtitle = timeMix.bucket.subtitle,
                         timeOfDayTracks = timeMix.tracks,
                         frequentlyPlayedTracks = frequent,
-                        recommendedTracks = if (userChanged || data.uid == null) emptyList() else state.recommendedTracks,
+                        recommendedTracks = projectedRecommended,
                         recommendedSubtitle = if (userChanged || data.uid == null) null else state.recommendedSubtitle,
                         isLoadingRecommendations = if (data.uid == null) false else state.isLoadingRecommendations,
                     )
@@ -337,7 +353,7 @@ class HomeViewModel @Inject constructor(
             }
             coroutineScope {
                 val tracksDeferred = async {
-                    getTracksByMoodUseCase(mood = mood, page = 0, pageSize = PAGE_SIZE)
+                    getTracksByMoodUseCase.paged(mood = mood, page = 0, pageSize = PAGE_SIZE)
                 }
                 val playlistsDeferred = if (refreshPlaylists) {
                     async { musicRepository.getCuratedPlaylists(page = 0, pageSize = PLAYLIST_PAGE_SIZE) }
@@ -351,27 +367,34 @@ class HomeViewModel @Inject constructor(
                 val updatedPlaylists = playlistsResult?.getOrNull() ?: _uiState.value.curatedPlaylists
 
                 tracksResult.fold(
-                    onSuccess = { tracks ->
+                    onSuccess = { paged ->
+                        rawMoodTracks = paged.items
                         val personalData = latestPersonalInputs
+                        val likedIds = personalData?.likedIds ?: _uiState.value.likedTrackIds
+                        val visibleTracks = TrackVisibilityPolicy.filterAndRankForDiscovery(
+                            tracks = paged.items,
+                            likedTrackIds = likedIds,
+                        )
                         val timeMix = timeOfDayRecommender.buildMix(
                             affinities = personalData?.affinities.orEmpty(),
                             likedTracks = personalData?.likedTracks.orEmpty(),
-                            fallbackTracks = tracks,
+                            fallbackTracks = visibleTracks,
                         )
                         _uiState.update {
                             it.copy(
-                                tracks = tracks,
+                                tracks = visibleTracks,
                                 curatedPlaylists = updatedPlaylists,
                                 timeOfDayTitle = timeMix.bucket.title,
                                 timeOfDaySubtitle = timeMix.bucket.subtitle,
                                 timeOfDayTracks = timeMix.tracks,
                                 isLoading = false,
-                                hasMore = tracks.size >= PAGE_SIZE,
+                                hasMore = paged.hasNextPage,
                                 errorMessage = null,
                             )
                         }
                     },
                     onFailure = { error ->
+                        rawMoodTracks = emptyList()
                         _uiState.update {
                             it.copy(
                                 tracks = emptyList(),
@@ -396,20 +419,25 @@ class HomeViewModel @Inject constructor(
         loadMoreJob?.cancel()
         loadMoreJob = viewModelScope.launch {
             _uiState.update { it.copy(isLoadingMore = true) }
-            getTracksByMoodUseCase(
+            getTracksByMoodUseCase.paged(
                 mood = requestedMood,
                 page = nextPage,
                 pageSize = PAGE_SIZE,
             ).fold(
-                onSuccess = { moreTracks ->
+                onSuccess = { paged ->
                     if (_uiState.value.selectedMood != requestedMood) return@launch
                     currentPage = nextPage
-                    val merged = (_uiState.value.tracks + moreTracks).distinctBy { it.id }
+                    rawMoodTracks = (rawMoodTracks + paged.items).distinctBy { it.id }
+                    val likedIds = latestPersonalInputs?.likedIds ?: _uiState.value.likedTrackIds
+                    val merged = TrackVisibilityPolicy.filterAndRankForDiscovery(
+                        tracks = rawMoodTracks,
+                        likedTrackIds = likedIds,
+                    )
                     _uiState.update {
                         it.copy(
                             tracks = merged,
                             isLoadingMore = false,
-                            hasMore = moreTracks.size >= PAGE_SIZE,
+                            hasMore = paged.hasNextPage,
                         )
                     }
                 },

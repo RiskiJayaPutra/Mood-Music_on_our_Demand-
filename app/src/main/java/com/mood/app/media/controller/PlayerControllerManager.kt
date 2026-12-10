@@ -176,6 +176,8 @@ class PlayerControllerManager internal constructor(
     private var sessionAnchorTrack: Track? = null
     private var unshuffledQueueSnapshot: List<Track>? = null
     private val smartInjectedTrackIds = mutableSetOf<String>()
+    @Volatile
+    private var cachedLikedTracks: List<Track> = emptyList()
 
     private data class RecommendationRequestKey(
         val sessionEpoch: Long,
@@ -1234,6 +1236,7 @@ class PlayerControllerManager internal constructor(
                 activeShuffleMode = ShuffleMode.OFF
                 sessionAnchorTrack = null
                 unshuffledQueueSnapshot = null
+                cachedLikedTracks = emptyList()
                 recommender.resetSession()
 
                 activeUserId = null
@@ -1658,6 +1661,7 @@ class PlayerControllerManager internal constructor(
                 seedTrack = currentTrack,
                 additionalSeeds = additionalSeeds,
                 queueTracks = activeQueue.take(currentIndex + 1),
+                likedTracks = cachedLikedTracks,
                 limit = tail.size,
                 nowMs = System.currentTimeMillis(),
                 diversityTemperature = RecommendationContext.DEFAULT_LIVE_TEMPERATURE,
@@ -1775,6 +1779,7 @@ class PlayerControllerManager internal constructor(
                 } else {
                     emptyList()
                 }
+                cachedLikedTracks = likedTracks
                 val historyTracks = if (!userId.isNullOrBlank()) {
                     runCatching {
                         libraryDao.observeHistory(userId, limit = 40).first()

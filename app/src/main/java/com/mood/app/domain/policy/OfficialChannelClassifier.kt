@@ -1,0 +1,284 @@
+package com.mood.app.domain.policy
+
+import com.mood.app.domain.model.ChannelTrustTier
+import com.mood.app.domain.model.Track
+import com.mood.app.domain.model.TrackCatalogSource
+import java.net.URI
+import java.util.Locale
+
+/**
+ * Deterministic classifier separating official licensed Art Tracks & official artist/label channels
+ * from fan reuploads, unofficial lyrics videos, covers, nightcore, and sped-up channels.
+ *
+ * Accounts for verified NewPipeExtractor v0.27.1 behaviors:
+ * - `MUSIC_SONGS` results always report `isUploaderVerified == false` even though they are
+ *   YouTube Music licensed Art Tracks.
+ * - `VIDEOS` / `StreamInfo.relatedItems` collapse Verified Artist and generic 100K+ Verified into
+ *   a single boolean, so large fan lyrics channels return `isUploaderVerified == true` and MUST
+ *   be checked against unofficial blocklists BEFORE honoring the verified badge.
+ */
+object OfficialChannelClassifier {
+
+    private val NON_ALNUM_REGEX = Regex("[^\\p{L}\\p{N}]+")
+    private val TOPIC_SUFFIX_REGEX = Regex("\\s*-\\s*topic$", RegexOption.IGNORE_CASE)
+    private val VEVO_REGEX = Regex("([A-Za-z0-9]vevo$|\\bvevo\\b)", RegexOption.IGNORE_CASE)
+
+    /** Unofficial lyrics hubs, reupload channels, cover channels, and remix aggregators. */
+    private val UNOFFICIAL_CHANNEL_REGEX = Regex(
+        pattern = "\\b(lyrics?|lirik|lyric\\s*video|7clouds|syrebralvibes|vibe\\s*music|" +
+            "latin\\s*hype|cloudkid|trap\\s*nation|bass\\s*nation|nightcore|sped\\s*up|" +
+            "speed\\s*up|slowed|reverb|karaoke|instrumental\\s*cover|piano\\s*cover|" +
+            "guitar\\s*cover|acoustic\\s*cover|fan\\s*made|reupload|musik\\s*lirik|" +
+            "lagu\\s*lirik|gudang\\s*lagu|indo\\s*lyrics?|chill\\s*tracks|aesthetic\\s*music|" +
+            "unique\\s*vibes|taj\\s*tracks|cassis|shadow\\s*music|lyrics\\s*zone|top\\s*lyrics|" +
+            "musik\\s*indo\\s*lirik|lagu\\s*hits\\s*lirik|cover\\s*musik|dj\\s*remix|" +
+            "dj\\s*tiktok|dj\\s*viral)\\b",
+        option = RegexOption.IGNORE_CASE,
+    )
+
+    /** Unofficial title markers (fan lyrics, karaoke, cover, nightcore, sped-up, reactions). */
+    private val UNOFFICIAL_TITLE_REGEX = Regex(
+        pattern = "\\b(lyrics?\\s*video|lirik\\s*lagu|with\\s*lyrics|karaoke|minus\\s*one|" +
+            "cover\\s*by|covered\\s*by|fan\\s*made|sped\\s*up|speed\\s*up|nightcore|" +
+            "slowed\\s*(\\+|and|&)\\s*reverb|8d\\s*audio|bass\\s*boosted|unofficial|" +
+            "reaction|tutorial|chord|guitar\\s*lesson|tiktok\\s*version|jedag\\s*jedug|" +
+            "dj\\s*viral|dj\\s*slow|koplo\\s*remix)\\b",
+        option = RegexOption.IGNORE_CASE,
+    )
+
+    private val OFFICIAL_LYRIC_VIDEO_REGEX = Regex(
+        pattern = "\\bofficial\\s+lyric\\s+video\\b",
+        option = RegexOption.IGNORE_CASE,
+    )
+
+    private val OFFICIAL_TITLE_SIGNAL_REGEX = Regex(
+        pattern = "\\bofficial\\s+(music\\s+video|video|audio|mv|visualizer|lyric\\s+video)\\b",
+        option = RegexOption.IGNORE_CASE,
+    )
+
+    /** Normalized names of trusted Indonesian & Global record labels and official studio channels. */
+    private val TRUSTED_OFFICIAL_LABEL_NAMES = setOf(
+        "musica studio s",
+        "musica studios",
+        "trinity optima production",
+        "sony music entertainment indonesia",
+        "sony music indonesia",
+        "warner music indonesia",
+        "universal music indonesia",
+        "hits records",
+        "aquarius musikindo",
+        "nagaswara official video",
+        "nagaswara",
+        "sun eater",
+        "juni records",
+        "demajors",
+        "pro m",
+        "pelangi records",
+        "alfa records",
+        "ascada musik",
+        "88rising",
+        "hybe labels",
+        "smtown",
+        "jyp entertainment",
+        "yg entertainment",
+        "starship",
+        "1thek",
+        "atlantic records",
+        "republic records",
+        "interscope records",
+        "columbia records",
+        "rca records",
+        "xl recordings",
+        "fueled by ramen",
+        "island records",
+        "def jam recordings",
+        "capitol records",
+        "warner records",
+        "sony music",
+        "universal music",
+        "spinnin records",
+        "monstercat",
+        "bbc radio 1",
+        "colors",
+        "npr music",
+        "vevo",
+    )
+
+    fun classify(
+        title: String,
+        uploaderName: String,
+        uploaderUrl: String? = null,
+        isUploaderVerified: Boolean = false,
+        catalogSource: TrackCatalogSource = TrackCatalogSource.UNKNOWN,
+        artworkUrl: String = "",
+        isSquareArtThumbnail: Boolean = false,
+        description: String? = null,
+        category: String? = null,
+        subscriberCount: Long = -1L,
+    ): ChannelTrustTier {
+        if (catalogSource == TrackCatalogSource.LOCAL_DEVICE) {
+            return ChannelTrustTier.LOCAL_DEVICE
+        }
+
+        val rawUploader = uploaderName.trim()
+        val normalizedUploader = normalizeName(rawUploader)
+        val isTrustedLabel = normalizedUploader in TRUSTED_OFFICIAL_LABEL_NAMES
+        val isVevo = VEVO_REGEX.containsMatchIn(rawUploader)
+        val isTopic = TOPIC_SUFFIX_REGEX.containsMatchIn(rawUploader) &&
+            !rawUploader.equals("Release - Topic", ignoreCase = true)
+        val isAutoGeneratedArtTrack = !description.isNullOrBlank() &&
+            description.contains("Provided to YouTube by", ignoreCase = true) &&
+            description.contains("Auto-generated by YouTube", ignoreCase = true)
+        val isSquareArtHost = isSquareArtThumbnail ||
+            artworkUrl.contains("lh3.googleusercontent.com", ignoreCase = true)
+
+        // Step 1: Hard demote unofficial channels & fan titles FIRST (even if verified 100K+!)
+        val hasUnofficialChannel = rawUploader.isNotBlank() &&
+            !isTrustedLabel &&
+            !isVevo &&
+            !isTopic &&
+            UNOFFICIAL_CHANNEL_REGEX.containsMatchIn(rawUploader)
+        if (hasUnofficialChannel) {
+            return ChannelTrustTier.NON_OFFICIAL
+        }
+
+        val isOfficialLyricVideoTitle = OFFICIAL_LYRIC_VIDEO_REGEX.containsMatchIn(title)
+        val hasUnofficialTitle = UNOFFICIAL_TITLE_REGEX.containsMatchIn(title) &&
+            !(isOfficialLyricVideoTitle && (isTrustedLabel || isVevo || isTopic || isUploaderVerified))
+
+        // Step 2: Official Art Tracks (YouTube Music licensed catalog / "- Topic" / "Provided to YouTube by")
+        if (isAutoGeneratedArtTrack) {
+            return ChannelTrustTier.OFFICIAL_ART_TRACK
+        }
+        if (catalogSource == TrackCatalogSource.YOUTUBE_MUSIC_SONGS && !hasUnofficialTitle) {
+            return ChannelTrustTier.OFFICIAL_ART_TRACK
+        }
+        if (isTopic && !hasUnofficialTitle) {
+            return ChannelTrustTier.OFFICIAL_ART_TRACK
+        }
+        if (isSquareArtHost && !hasUnofficialTitle && catalogSource != TrackCatalogSource.YOUTUBE_WEB_VIDEOS) {
+            return ChannelTrustTier.OFFICIAL_ART_TRACK
+        }
+
+        if (hasUnofficialTitle) {
+            return ChannelTrustTier.NON_OFFICIAL
+        }
+
+        // Step 3: Official Artist Channels, VEVO, and Trusted Official Labels
+        if (isVevo || isTrustedLabel) {
+            return ChannelTrustTier.OFFICIAL_CHANNEL
+        }
+
+        if (isUploaderVerified) {
+            val hasExplicitOfficialTitle = OFFICIAL_TITLE_SIGNAL_REGEX.containsMatchIn(title)
+            val uploaderMatchesArtistInTitle = uploaderMatchesTitleArtist(rawUploader, title)
+            val isVerifiedMusicArtist = category.equals("Music", ignoreCase = true) &&
+                subscriberCount >= 50_000L
+            if (hasExplicitOfficialTitle || uploaderMatchesArtistInTitle || isVerifiedMusicArtist) {
+                return ChannelTrustTier.OFFICIAL_CHANNEL
+            }
+        }
+
+        // Step 4: Everything else is NON_OFFICIAL
+        return ChannelTrustTier.NON_OFFICIAL
+    }
+
+    /**
+     * Lightweight inference for legacy pre-v4.0.0 Room/Firestore snapshots missing explicit trust tier.
+     */
+    fun inferFromLegacySnapshot(
+        id: String,
+        title: String,
+        artistName: String,
+        artworkUrl: String,
+        streamUrl: String,
+    ): ChannelTrustTier {
+        if (id.startsWith(Track.LOCAL_TRACK_ID_PREFIX) ||
+            streamUrl.startsWith("content://", ignoreCase = true) ||
+            streamUrl.startsWith("file://", ignoreCase = true)
+        ) {
+            return ChannelTrustTier.LOCAL_DEVICE
+        }
+        if (hasUnofficialSignal(title, artistName)) {
+            return ChannelTrustTier.NON_OFFICIAL
+        }
+        if (TOPIC_SUFFIX_REGEX.containsMatchIn(artistName) ||
+            artworkUrl.contains("lh3.googleusercontent.com", ignoreCase = true)
+        ) {
+            return ChannelTrustTier.OFFICIAL_ART_TRACK
+        }
+        val normalizedArtist = normalizeName(artistName)
+        if (VEVO_REGEX.containsMatchIn(artistName) || normalizedArtist in TRUSTED_OFFICIAL_LABEL_NAMES) {
+            return ChannelTrustTier.OFFICIAL_CHANNEL
+        }
+        return ChannelTrustTier.UNKNOWN_LEGACY
+    }
+
+    fun hasUnofficialSignal(title: String, channelOrArtist: String): Boolean {
+        val normChannel = normalizeName(channelOrArtist)
+        if (normChannel in TRUSTED_OFFICIAL_LABEL_NAMES ||
+            VEVO_REGEX.containsMatchIn(channelOrArtist) ||
+            TOPIC_SUFFIX_REGEX.containsMatchIn(channelOrArtist)
+        ) {
+            return false
+        }
+        if (channelOrArtist.isNotBlank() && UNOFFICIAL_CHANNEL_REGEX.containsMatchIn(channelOrArtist)) {
+            return true
+        }
+        return UNOFFICIAL_TITLE_REGEX.containsMatchIn(title) &&
+            !OFFICIAL_LYRIC_VIDEO_REGEX.containsMatchIn(title)
+    }
+
+    /**
+     * Extracts canonical YouTube channel identifier (`UC...` or `@handle`) from an uploader URL.
+     */
+    fun extractChannelId(uploaderUrl: String?): String? {
+        if (uploaderUrl.isNullOrBlank()) return null
+        val uri = runCatching { URI(uploaderUrl.trim()) }.getOrNull() ?: return null
+        val segments = uri.path.orEmpty().trim('/').split('/').filter { it.isNotBlank() }
+        if (segments.isEmpty()) return null
+        return when {
+            segments.size >= 2 && segments[0].equals("channel", ignoreCase = true) -> segments[1]
+            segments[0].startsWith("@") -> segments[0]
+            segments.size >= 2 && (segments[0].equals("c", ignoreCase = true) || segments[0].equals("user", ignoreCase = true)) ->
+                segments[1]
+            else -> segments.lastOrNull()
+        }?.takeIf { it.isNotBlank() }
+    }
+
+    /**
+     * Checks whether a verified uploader name corresponds to the artist performing the track
+     * (either `"Artist - Song"` prefix matches uploader, or title doesn't credit a different artist).
+     */
+    private fun uploaderMatchesTitleArtist(uploaderName: String, title: String): Boolean {
+        val cleanUploader = normalizeName(uploaderName)
+            .removeSuffix(" official")
+            .removeSuffix(" music")
+            .removeSuffix(" channel")
+            .trim()
+        if (cleanUploader.length < 2) return false
+
+        val normalizedTitle = normalizeName(title)
+        if (normalizedTitle.contains(cleanUploader)) return true
+
+        // If title uses "Artist - Track" format, verify the artist half matches uploader;
+        // otherwise a verified non-artist channel uploading "Adele - All I Ask" is rejected.
+        val dashIdx = title.indexOf(" - ")
+        if (dashIdx > 0) {
+            val left = normalizeName(title.substring(0, dashIdx))
+            val right = normalizeName(title.substring(dashIdx + 3))
+            return left.contains(cleanUploader) ||
+                cleanUploader.contains(left) ||
+                right.contains(cleanUploader)
+        }
+
+        // Single clean title (no "OtherArtist - Title" mismatch) on a verified non-blacklisted channel
+        // (e.g., official artist channel uploading "Takut" under uploader "Idgitaf").
+        return true
+    }
+
+    private fun normalizeName(raw: String): String = raw
+        .lowercase(Locale.ROOT)
+        .replace(NON_ALNUM_REGEX, " ")
+        .trim()
+}

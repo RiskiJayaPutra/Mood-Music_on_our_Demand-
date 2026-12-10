@@ -6,9 +6,11 @@ import com.mood.app.data.remote.youtube.YouTubeMapper
 import com.mood.app.domain.model.ArtistSummary
 import com.mood.app.domain.model.DownloadState
 import com.mood.app.domain.model.MoodCategory
+import com.mood.app.domain.model.PagedResult
 import com.mood.app.domain.model.Playlist
 import com.mood.app.domain.model.SearchFilterType
 import com.mood.app.domain.model.Track
+import com.mood.app.domain.policy.TrackVisibilityPolicy
 import com.mood.app.domain.repository.AuthRepository
 import com.mood.app.domain.repository.DownloadRepository
 import com.mood.app.domain.repository.LibraryRepository
@@ -86,7 +88,10 @@ private data class SearchRequest(
 private sealed interface SearchDispatch {
     data object Cleared : SearchDispatch
     data class Loading(val filter: SearchFilterType) : SearchDispatch
-    data class TracksLoaded(val result: Result<List<Track>>) : SearchDispatch
+    data class TracksLoaded(
+        val query: String,
+        val result: Result<PagedResult<Track>>,
+    ) : SearchDispatch
     data class LocalTracksLoaded(val tracks: List<Track>, val hasPermission: Boolean) : SearchDispatch
     data class PlaylistsLoaded(val result: Result<List<Playlist>>) : SearchDispatch
     data class ArtistsLoaded(val result: Result<List<ArtistSummary>>) : SearchDispatch
@@ -165,6 +170,8 @@ class SearchViewModel @Inject constructor(
     private var recommendationsJob: Job? = null
     private var lastRecommendedUserId: String? = null
     private var recommendationsLoadedOnce: Boolean = false
+    private var rawRecommendedTracks: List<Track> = emptyList()
+    private var rawSearchResults: List<Track> = emptyList()
 
     init {
         observeUserScopedState()
@@ -214,12 +221,23 @@ class SearchViewModel @Inject constructor(
                 }
             }
             .onEach { snapshot ->
-                _uiState.update {
-                    it.copy(
+                _uiState.update { state ->
+                    val updatedRecommended = if (rawRecommendedTracks.isNotEmpty()) {
+                        TrackVisibilityPolicy.filterAndRankForDiscovery(
+                            tracks = rawRecommendedTracks,
+                            likedTrackIds = snapshot.likedIds,
+                        ).take(PAGE_SIZE)
+                    } else {
+                        state.recommendedTracks.filter {
+                            TrackVisibilityPolicy.isVisibleOnDiscovery(it, snapshot.likedIds)
+                        }
+                    }
+                    state.copy(
                         likedTrackIds = snapshot.likedIds,
                         downloadStates = snapshot.downloads,
                         userPlaylists = snapshot.playlists,
                         recentSearches = snapshot.recentSearches,
+                        recommendedTracks = updatedRecommended,
                     )
                 }
                 val currentUid = authRepository.currentUser.value?.uid
@@ -263,14 +281,19 @@ class SearchViewModel @Inject constructor(
                 emptyList()
             }
 
-            val combined = (personalTracks + trendingTracks)
+            val rawCombined = (personalTracks + trendingTracks)
                 .filter { YouTubeMapper.isQualityMusicTrack(it) }
                 .distinctBy { it.id }
-                .take(PAGE_SIZE)
+            rawRecommendedTracks = rawCombined
+            val likedIds = _uiState.value.likedTrackIds
+            val visibleCombined = TrackVisibilityPolicy.filterAndRankForDiscovery(
+                tracks = rawCombined,
+                likedTrackIds = likedIds,
+            ).take(PAGE_SIZE)
 
             _uiState.update {
                 it.copy(
-                    recommendedTracks = combined,
+                    recommendedTracks = visibleCombined,
                     isLoadingRecommendations = false,
                 )
             }
@@ -306,13 +329,13 @@ class SearchViewModel @Inject constructor(
                         emit(SearchDispatch.Loading(tuple.filter))
                         when (tuple.filter) {
                             SearchFilterType.SONGS -> {
-                                val result = searchTracksUseCase(
+                                val result = searchTracksUseCase.paged(
                                     query = tuple.query,
                                     mood = tuple.mood,
                                     page = 0,
                                     pageSize = PAGE_SIZE,
                                 )
-                                emit(SearchDispatch.TracksLoaded(result))
+                                emit(SearchDispatch.TracksLoaded(query = tuple.query, result = result))
                             }
                             SearchFilterType.PLAYLISTS -> {
                                 val result = musicRepository?.searchPlaylists(
@@ -353,6 +376,7 @@ class SearchViewModel @Inject constructor(
                 when (dispatch) {
                     SearchDispatch.Cleared -> {
                         currentPage = 0
+                        rawSearchResults = emptyList()
                         _uiState.update {
                             it.copy(
                                 results = emptyList(),
@@ -377,18 +401,36 @@ class SearchViewModel @Inject constructor(
                     }
                     is SearchDispatch.TracksLoaded -> {
                         dispatch.result.fold(
-                            onSuccess = { tracks ->
+                            onSuccess = { paged ->
+                                rawSearchResults = paged.items
+                                val likedIds = _uiState.value.likedTrackIds
+                                val ranked = if (dispatch.query.isNotBlank()) {
+                                    // Explicit search: 4-tier Query-Intent + Official-First
+                                    // (keeps specific cover/live/indie requests searchable!)
+                                    TrackVisibilityPolicy.rankExplicitSearchResults(
+                                        query = dispatch.query,
+                                        tracks = paged.items,
+                                        likedTrackIds = likedIds,
+                                    )
+                                } else {
+                                    // Pure mood-chip browse (no query typed): strict official + liked-only
+                                    TrackVisibilityPolicy.filterAndRankForDiscovery(
+                                        tracks = paged.items,
+                                        likedTrackIds = likedIds,
+                                    )
+                                }
                                 _uiState.update {
                                     it.copy(
-                                        results = tracks,
+                                        results = ranked,
                                         isLoading = false,
-                                        hasMore = tracks.size >= PAGE_SIZE,
+                                        hasMore = paged.hasNextPage,
                                         hasSearched = true,
                                         errorMessage = null,
                                     )
                                 }
                             },
                             onFailure = { error ->
+                                rawSearchResults = emptyList()
                                 _uiState.update {
                                     it.copy(
                                         results = emptyList(),
@@ -656,13 +698,13 @@ class SearchViewModel @Inject constructor(
             _uiState.update { it.copy(isLoadingMore = true) }
             when (requestedFilter) {
                 SearchFilterType.SONGS -> {
-                    searchTracksUseCase(
+                    searchTracksUseCase.paged(
                         query = requestedQuery,
                         mood = requestedMood,
                         page = nextPage,
                         pageSize = PAGE_SIZE,
                     ).fold(
-                        onSuccess = { moreTracks ->
+                        onSuccess = { paged ->
                             if (_uiState.value.query.trim() != requestedQuery ||
                                 _uiState.value.selectedMood != requestedMood ||
                                 _uiState.value.selectedFilter != requestedFilter
@@ -670,12 +712,25 @@ class SearchViewModel @Inject constructor(
                                 return@launch
                             }
                             currentPage = nextPage
-                            val merged = (_uiState.value.results + moreTracks).distinctBy { it.id }
+                            rawSearchResults = (rawSearchResults + paged.items).distinctBy { it.id }
+                            val likedIds = _uiState.value.likedTrackIds
+                            val ranked = if (requestedQuery.isNotBlank()) {
+                                TrackVisibilityPolicy.rankExplicitSearchResults(
+                                    query = requestedQuery,
+                                    tracks = rawSearchResults,
+                                    likedTrackIds = likedIds,
+                                )
+                            } else {
+                                TrackVisibilityPolicy.filterAndRankForDiscovery(
+                                    tracks = rawSearchResults,
+                                    likedTrackIds = likedIds,
+                                )
+                            }
                             _uiState.update {
                                 it.copy(
-                                    results = merged,
+                                    results = ranked,
                                     isLoadingMore = false,
-                                    hasMore = moreTracks.size >= PAGE_SIZE,
+                                    hasMore = paged.hasNextPage,
                                 )
                             }
                         },

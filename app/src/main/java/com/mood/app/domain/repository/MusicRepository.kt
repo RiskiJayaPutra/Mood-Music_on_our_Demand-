@@ -2,8 +2,18 @@ package com.mood.app.domain.repository
 
 import com.mood.app.domain.model.ArtistSummary
 import com.mood.app.domain.model.MoodCategory
+import com.mood.app.domain.model.PagedResult
 import com.mood.app.domain.model.Playlist
 import com.mood.app.domain.model.Track
+
+/**
+ * Optional capability implemented by real cursor/token-backed repositories to expose whether
+ * the underlying remote source has a valid next-page continuation token after filtering.
+ */
+interface PaginationTokenProvider {
+    fun hasMoreTracksForMood(mood: MoodCategory, page: Int): Boolean?
+    fun hasMoreSearchTracks(query: String, mood: MoodCategory? = null, page: Int = 0): Boolean?
+}
 
 /**
  * Contract for discovering and searching remote music tracks and curated playlists.
@@ -14,6 +24,14 @@ interface MusicRepository {
         page: Int = 0,
         pageSize: Int = 20,
     ): Result<List<Track>>
+
+    suspend fun getTracksByMoodPaged(
+        mood: MoodCategory,
+        page: Int = 0,
+        pageSize: Int = 20,
+    ): Result<PagedResult<Track>> = getTracksByMood(mood, page, pageSize).map { items ->
+        PagedResult(items = items, hasNextPage = items.size >= pageSize)
+    }
 
     suspend fun getTrendingTracks(
         page: Int = 0,
@@ -26,6 +44,15 @@ interface MusicRepository {
         page: Int = 0,
         pageSize: Int = 20,
     ): Result<List<Track>>
+
+    suspend fun searchTracksPaged(
+        query: String,
+        mood: MoodCategory? = null,
+        page: Int = 0,
+        pageSize: Int = 20,
+    ): Result<PagedResult<Track>> = searchTracks(query, mood, page, pageSize).map { items ->
+        PagedResult(items = items, hasNextPage = items.size >= pageSize)
+    }
 
     suspend fun searchPlaylists(
         query: String,

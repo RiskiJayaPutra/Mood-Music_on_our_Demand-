@@ -4,6 +4,7 @@ import com.mood.app.data.local.prefs.UserSettingsDataSource
 import com.mood.app.di.ApplicationScope
 import com.mood.app.domain.model.AudioQualityPreference
 import com.mood.app.domain.model.Track
+import com.mood.app.domain.model.TrackCatalogSource
 import java.io.IOException
 import java.util.LinkedHashMap
 import java.util.concurrent.ConcurrentHashMap
@@ -88,7 +89,7 @@ class NewPipeYouTubeAudioStreamResolver internal constructor(
             ) ?: throw IOException("No progressive audio stream found for $url")
             val related = info.relatedItems
                 .filterIsInstance<StreamInfoItem>()
-                .mapNotNull { YouTubeMapper.toTrack(it) }
+                .mapNotNull { YouTubeMapper.toTrack(it, catalogSource = TrackCatalogSource.YOUTUBE_RELATED) }
                 .distinctBy { it.id }
             cacheRelatedTracks(url, related)
             best.content

@@ -1,11 +1,13 @@
 package com.mood.app.data.remote.firebase
 
 import com.google.firebase.firestore.FirebaseFirestore
+import com.mood.app.domain.model.ChannelTrustTier
 import com.mood.app.domain.model.Playlist
 import com.mood.app.domain.model.PlaylistSource
 import com.mood.app.domain.model.RemotePlaybackSession
 import com.mood.app.domain.model.Track
 import com.mood.app.domain.model.TrackUrlSanitizer
+import com.mood.app.domain.policy.OfficialChannelClassifier
 import javax.inject.Inject
 import javax.inject.Singleton
 import kotlinx.coroutines.channels.awaitClose
@@ -324,6 +326,9 @@ class FirestoreLibraryDataSource @Inject constructor(
         const val FIELD_STREAM_URL = "streamUrl"
         const val FIELD_DOWNLOAD_URL = "downloadUrl"
         const val FIELD_IS_DOWNLOAD_ALLOWED = "isDownloadAllowed"
+        const val FIELD_RELEASE_YEAR = "releaseYear"
+        const val FIELD_CHANNEL_ID = "channelId"
+        const val FIELD_CHANNEL_TRUST_TIER = "channelTrustTier"
         const val FIELD_LIKED_AT = "likedAt"
 
         const val FIELD_NAME = "name"
@@ -343,6 +348,9 @@ class FirestoreLibraryDataSource @Inject constructor(
             FIELD_STREAM_URL to streamUrl,
             FIELD_DOWNLOAD_URL to downloadUrl,
             FIELD_IS_DOWNLOAD_ALLOWED to isDownloadAllowed,
+            FIELD_RELEASE_YEAR to releaseYear,
+            FIELD_CHANNEL_ID to channelId,
+            FIELD_CHANNEL_TRUST_TIER to channelTrustTier.name,
         )
 
         fun Map<*, *>.toTrackOrNull(): Track? {
@@ -356,6 +364,17 @@ class FirestoreLibraryDataSource @Inject constructor(
             val streamUrl = (this[FIELD_STREAM_URL] as? String).orEmpty()
             val downloadUrl = (this[FIELD_DOWNLOAD_URL] as? String)?.takeIf { it.isNotBlank() }
             val isDownloadAllowed = (this[FIELD_IS_DOWNLOAD_ALLOWED] as? Boolean) ?: false
+            val releaseYear = (this[FIELD_RELEASE_YEAR] as? Number)?.toInt()?.takeIf { it in 1960..2030 }
+            val channelId = (this[FIELD_CHANNEL_ID] as? String)?.takeIf { it.isNotBlank() }
+            val trustTier = (this[FIELD_CHANNEL_TRUST_TIER] as? String)
+                ?.let { raw -> runCatching { ChannelTrustTier.valueOf(raw) }.getOrNull() }
+                ?: OfficialChannelClassifier.inferFromLegacySnapshot(
+                    id = id,
+                    title = title,
+                    artistName = artistName,
+                    artworkUrl = artworkUrl,
+                    streamUrl = streamUrl,
+                )
             return Track(
                 id = id,
                 title = title,
@@ -367,6 +386,9 @@ class FirestoreLibraryDataSource @Inject constructor(
                 streamUrl = streamUrl,
                 downloadUrl = downloadUrl,
                 isDownloadAllowed = isDownloadAllowed,
+                releaseYear = releaseYear,
+                channelId = channelId,
+                channelTrustTier = trustTier,
             )
         }
     }

@@ -4,9 +4,11 @@ import com.mood.app.data.remote.youtube.YouTubeMusicClient
 import com.mood.app.domain.model.AppError
 import com.mood.app.domain.model.ArtistSummary
 import com.mood.app.domain.model.MoodCategory
+import com.mood.app.domain.model.PagedResult
 import com.mood.app.domain.model.Playlist
 import com.mood.app.domain.model.Track
 import com.mood.app.domain.repository.MusicRepository
+import com.mood.app.domain.repository.PaginationTokenProvider
 import java.io.IOException
 import javax.inject.Inject
 import javax.inject.Singleton
@@ -20,7 +22,7 @@ import org.schabi.newpipe.extractor.exceptions.ReCaptchaException
 @Singleton
 class MusicRepositoryImpl @Inject constructor(
     private val youTubeMusicClient: YouTubeMusicClient,
-) : MusicRepository {
+) : MusicRepository, PaginationTokenProvider {
 
     override suspend fun getTracksByMood(
         mood: MoodCategory,
@@ -33,6 +35,21 @@ class MusicRepositoryImpl @Inject constructor(
             pageSize = pageSize.coerceAtLeast(1),
         )
     }
+
+    override suspend fun getTracksByMoodPaged(
+        mood: MoodCategory,
+        page: Int,
+        pageSize: Int,
+    ): Result<PagedResult<Track>> = safeCall {
+        youTubeMusicClient.getTracksByMoodPaged(
+            mood = mood,
+            page = page.coerceAtLeast(0),
+            pageSize = pageSize.coerceAtLeast(1),
+        )
+    }
+
+    override fun hasMoreTracksForMood(mood: MoodCategory, page: Int): Boolean? =
+        youTubeMusicClient.hasMoreTracksForMood(mood, page.coerceAtLeast(0))
 
     override suspend fun getTrendingTracks(
         page: Int,
@@ -57,6 +74,23 @@ class MusicRepositoryImpl @Inject constructor(
             pageSize = pageSize.coerceAtLeast(1),
         )
     }
+
+    override suspend fun searchTracksPaged(
+        query: String,
+        mood: MoodCategory?,
+        page: Int,
+        pageSize: Int,
+    ): Result<PagedResult<Track>> = safeCall {
+        youTubeMusicClient.searchTracksPaged(
+            query = query,
+            mood = mood,
+            page = page.coerceAtLeast(0),
+            pageSize = pageSize.coerceAtLeast(1),
+        )
+    }
+
+    override fun hasMoreSearchTracks(query: String, mood: MoodCategory?, page: Int): Boolean? =
+        youTubeMusicClient.hasMoreSearchTracks(query, mood, page.coerceAtLeast(0))
 
     override suspend fun searchPlaylists(
         query: String,

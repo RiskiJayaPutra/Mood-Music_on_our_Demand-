@@ -3,6 +3,8 @@ package com.mood.app.domain.recommendation
 import com.mood.app.domain.model.MoodCategory
 import com.mood.app.domain.model.Track
 import com.mood.app.domain.model.TrackAffinity
+import com.mood.app.domain.policy.CoreSongTitleDeduplicator
+import com.mood.app.domain.policy.TrackVisibilityPolicy
 import java.time.Instant
 import java.time.LocalTime
 import java.time.ZoneId
@@ -84,9 +86,11 @@ class TimeOfDayRecommender(
     ): TimeOfDayMix {
         val activeBucket = currentBucket()
         val safeLimit = limit.coerceAtLeast(1)
+        val likedIds = likedTracks.map { it.id }.toSet()
         val scoredCandidates = LinkedHashMap<String, Pair<Track, Double>>()
 
         affinities.forEach { affinity ->
+            if (!TrackVisibilityPolicy.isVisibleOnDiscovery(affinity.track, likedIds)) return@forEach
             val netPlays = (affinity.positivePlayCount - affinity.earlySkipCount).coerceAtLeast(0)
             if (netPlays == 0 && affinity.positivePlayCount == 0) return@forEach
             val baseScore = 1.0 + ln((netPlays + 1).toDouble())
@@ -97,7 +101,8 @@ class TimeOfDayRecommender(
             } else {
                 0.8
             }
-            val score = baseScore * bucketBoost
+            val officialBoost = if (affinity.track.isOfficialMusic) 0.4 else 0.0
+            val score = baseScore * bucketBoost + officialBoost
             val existing = scoredCandidates[affinity.track.id]
             if (existing == null || score > existing.second) {
                 scoredCandidates[affinity.track.id] = affinity.track to score
@@ -106,24 +111,28 @@ class TimeOfDayRecommender(
 
         likedTracks.forEach { track ->
             val prev = scoredCandidates[track.id]
+            val officialBoost = if (track.isOfficialMusic) 0.4 else 0.0
             if (prev != null) {
                 scoredCandidates[track.id] = prev.first to (prev.second + 1.2)
             } else {
-                scoredCandidates[track.id] = track to 1.4
+                scoredCandidates[track.id] = track to (1.4 + officialBoost)
             }
         }
 
         fallbackTracks.forEachIndexed { index, track ->
+            if (!TrackVisibilityPolicy.isVisibleOnDiscovery(track, likedIds)) return@forEachIndexed
             if (track.id !in scoredCandidates) {
                 val positionWeight = (fallbackTracks.size - index).coerceAtLeast(1).toDouble() /
                     fallbackTracks.size.coerceAtLeast(1).toDouble()
-                scoredCandidates[track.id] = track to (0.6 + positionWeight * 0.6)
+                val officialBoost = if (track.isOfficialMusic) 0.35 else 0.0
+                scoredCandidates[track.id] = track to (0.6 + positionWeight * 0.6 + officialBoost)
             }
         }
 
         val sorted = scoredCandidates.values
             .sortedByDescending { it.second }
             .map { it.first }
+            .distinctBy { CoreSongTitleDeduplicator.extractCoreSongTitle(it).ifBlank { it.id } }
 
         // Enforce artist diversity (max 2 tracks per artist) while filling up to limit.
         val artistCounts = HashMap<String, Int>()

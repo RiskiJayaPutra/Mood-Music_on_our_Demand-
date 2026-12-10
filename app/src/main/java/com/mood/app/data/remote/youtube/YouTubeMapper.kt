@@ -4,6 +4,8 @@ import com.mood.app.domain.model.ArtistSummary
 import com.mood.app.domain.model.Playlist
 import com.mood.app.domain.model.PlaylistSource
 import com.mood.app.domain.model.Track
+import com.mood.app.domain.model.TrackCatalogSource
+import com.mood.app.domain.policy.OfficialChannelClassifier
 import java.net.URI
 import java.net.URLDecoder
 import java.nio.charset.StandardCharsets
@@ -13,7 +15,9 @@ import org.schabi.newpipe.extractor.channel.ChannelInfoItem
 import org.schabi.newpipe.extractor.playlist.PlaylistInfo
 import org.schabi.newpipe.extractor.playlist.PlaylistInfoItem
 import org.schabi.newpipe.extractor.stream.AudioStream
+import org.schabi.newpipe.extractor.stream.ContentAvailability
 import org.schabi.newpipe.extractor.stream.DeliveryMethod
+import org.schabi.newpipe.extractor.stream.StreamInfo
 import org.schabi.newpipe.extractor.stream.StreamInfoItem
 import org.schabi.newpipe.extractor.stream.StreamType
 
@@ -122,21 +126,52 @@ object YouTubeMapper {
         }
     }
 
-    fun toTrack(item: StreamInfoItem, fallbackAlbum: String = "YouTube Music"): Track? {
+    private val TOPIC_SUFFIX_REGEX = Regex("\\s*-\\s*topic$", RegexOption.IGNORE_CASE)
+
+    fun toTrack(
+        item: StreamInfoItem,
+        fallbackAlbum: String = "YouTube Music",
+        catalogSource: TrackCatalogSource = TrackCatalogSource.UNKNOWN,
+    ): Track? {
         if (item.streamType == StreamType.LIVE_STREAM || item.streamType == StreamType.AUDIO_LIVE_STREAM) {
             return null
         }
+        val isShort = runCatching { item.isShortFormContent }.getOrDefault(false)
+        if (isShort) return null
+        val availability = runCatching { item.contentAvailability }.getOrNull()
+        if (availability == ContentAvailability.MEMBERSHIP || availability == ContentAvailability.UPCOMING) {
+            return null
+        }
+
         val videoId = extractYouTubeVideoId(item.url) ?: return null
         val watchUrl = canonicalWatchUrl(videoId)
         val artwork = selectBestThumbnailUrl(item.thumbnails)
             .ifBlank { "https://i.ytimg.com/vi/$videoId/hqdefault.jpg" }
+        val isSquareArt = item.thumbnails.any { it.width >= 120 && it.width == it.height }
         val uploadYear = runCatching { item.uploadDate?.offsetDateTime()?.year }
             .getOrNull()
             ?.takeIf { it in 1960..2030 }
+        val rawTitle = item.name.trim().ifBlank { "Unknown Track" }
+        val rawUploader = item.uploaderName.orEmpty().trim()
+        val displayArtist = rawUploader
+            .replace(TOPIC_SUFFIX_REGEX, "")
+            .trim()
+            .ifBlank { rawUploader.ifBlank { "Unknown Artist" } }
+        val uploaderUrl = runCatching { item.uploaderUrl }.getOrNull()
+        val isVerified = runCatching { item.isUploaderVerified }.getOrDefault(false)
+        val trustTier = OfficialChannelClassifier.classify(
+            title = rawTitle,
+            uploaderName = rawUploader,
+            uploaderUrl = uploaderUrl,
+            isUploaderVerified = isVerified,
+            catalogSource = catalogSource,
+            artworkUrl = artwork,
+            isSquareArtThumbnail = isSquareArt,
+        )
         return Track(
             id = videoId,
-            title = item.name.trim().ifBlank { "Unknown Track" },
-            artistName = item.uploaderName.orEmpty().trim().ifBlank { "Unknown Artist" },
+            title = rawTitle,
+            artistName = displayArtist,
             albumName = fallbackAlbum,
             albumId = "",
             durationSec = item.duration.toInt().coerceAtLeast(0),
@@ -145,6 +180,75 @@ object YouTubeMapper {
             downloadUrl = watchUrl,
             isDownloadAllowed = true,
             releaseYear = uploadYear,
+            channelId = OfficialChannelClassifier.extractChannelId(uploaderUrl),
+            channelName = rawUploader,
+            isUploaderVerified = isVerified,
+            catalogSource = catalogSource,
+            channelTrustTier = trustTier,
+        )
+    }
+
+    fun toTrackFromStreamInfo(
+        videoId: String,
+        info: StreamInfo,
+        fallbackTitle: String = "Shared Track",
+    ): Track? {
+        if (info.streamType == StreamType.LIVE_STREAM ||
+            info.streamType == StreamType.AUDIO_LIVE_STREAM ||
+            info.duration <= 0L
+        ) {
+            return null
+        }
+        val isShort = runCatching { info.isShortFormContent }.getOrDefault(false)
+        if (isShort) return null
+
+        val watchUrl = canonicalWatchUrl(videoId)
+        val artwork = selectBestThumbnailUrl(info.thumbnails)
+            .ifBlank { "https://i.ytimg.com/vi/$videoId/hqdefault.jpg" }
+        val isSquareArt = info.thumbnails.any { it.width >= 120 && it.width == it.height }
+        val uploadYear = runCatching { info.uploadDate?.offsetDateTime()?.year }
+            .getOrNull()
+            ?.takeIf { it in 1960..2030 }
+        val rawTitle = info.name.trim().ifBlank { fallbackTitle }
+        val rawUploader = info.uploaderName.orEmpty().trim()
+        val displayArtist = rawUploader
+            .replace(TOPIC_SUFFIX_REGEX, "")
+            .trim()
+            .ifBlank { rawUploader.ifBlank { "Unknown Artist" } }
+        val uploaderUrl = runCatching { info.uploaderUrl }.getOrNull()
+        val isVerified = runCatching { info.isUploaderVerified }.getOrDefault(false)
+        val description = runCatching { info.description?.content }.getOrNull()
+        val category = runCatching { info.category }.getOrNull()
+        val subCount = runCatching { info.uploaderSubscriberCount }.getOrDefault(-1L)
+        val trustTier = OfficialChannelClassifier.classify(
+            title = rawTitle,
+            uploaderName = rawUploader,
+            uploaderUrl = uploaderUrl,
+            isUploaderVerified = isVerified,
+            catalogSource = TrackCatalogSource.YOUTUBE_STREAM_INFO,
+            artworkUrl = artwork,
+            isSquareArtThumbnail = isSquareArt,
+            description = description,
+            category = category,
+            subscriberCount = subCount,
+        )
+        return Track(
+            id = videoId,
+            title = rawTitle,
+            artistName = displayArtist,
+            albumName = "YouTube Music",
+            albumId = "",
+            durationSec = info.duration.toInt().coerceAtLeast(0),
+            artworkUrl = artwork,
+            streamUrl = watchUrl,
+            downloadUrl = watchUrl,
+            isDownloadAllowed = true,
+            releaseYear = uploadYear,
+            channelId = OfficialChannelClassifier.extractChannelId(uploaderUrl),
+            channelName = rawUploader,
+            isUploaderVerified = isVerified,
+            catalogSource = TrackCatalogSource.YOUTUBE_STREAM_INFO,
+            channelTrustTier = trustTier,
         )
     }
 
@@ -163,7 +267,11 @@ object YouTubeMapper {
 
     fun toPlaylistDetail(playlistId: String, info: PlaylistInfo): Playlist {
         val tracks = info.relatedItems.mapNotNull { item ->
-            toTrack(item, fallbackAlbum = info.name.trim().ifBlank { "Playlist" })
+            toTrack(
+                item = item,
+                fallbackAlbum = info.name.trim().ifBlank { "Playlist" },
+                catalogSource = TrackCatalogSource.YOUTUBE_PLAYLIST,
+            )
         }
         return Playlist(
             id = playlistId,
