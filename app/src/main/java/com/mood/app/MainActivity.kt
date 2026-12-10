@@ -24,6 +24,7 @@ import androidx.lifecycle.viewModelScope
 import androidx.navigation.NavDestination.Companion.hasRoute
 import androidx.navigation.compose.currentBackStackEntryAsState
 import androidx.navigation.compose.rememberNavController
+import com.mood.app.domain.model.AppThemeMode
 import com.mood.app.domain.model.MoodCategory
 import com.mood.app.domain.model.PlaylistShareHelper
 import com.mood.app.domain.model.PlaylistSource
@@ -33,6 +34,7 @@ import com.mood.app.domain.repository.AuthRepository
 import com.mood.app.domain.repository.LibraryRepository
 import com.mood.app.domain.repository.MusicRepository
 import com.mood.app.domain.repository.PlayerRepository
+import com.mood.app.domain.repository.SettingsRepository
 import com.mood.app.feature.auth.AuthScreen
 import com.mood.app.feature.player.MiniPlayerBar
 import com.mood.app.feature.player.NowPlayingScreen
@@ -55,11 +57,15 @@ import kotlinx.coroutines.Job
 import kotlinx.coroutines.channels.Channel
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.MutableStateFlow
+import kotlinx.coroutines.flow.SharingStarted
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.flow.combine
+import kotlinx.coroutines.flow.distinctUntilChanged
 import kotlinx.coroutines.flow.distinctUntilChangedBy
+import kotlinx.coroutines.flow.map
 import kotlinx.coroutines.flow.receiveAsFlow
+import kotlinx.coroutines.flow.stateIn
 import kotlinx.coroutines.launch
 
 /** Coordinates app-level session lifecycle (sync, deep links, playback restore/clear) and active mood theme. */
@@ -69,11 +75,21 @@ class MainSessionViewModel @Inject constructor(
     private val libraryRepository: LibraryRepository,
     private val playerRepository: PlayerRepository,
     private val musicRepository: MusicRepository,
+    private val settingsRepository: SettingsRepository,
     private val downloadCommandDispatcher: DownloadCommandDispatcher,
     moodWidgetUpdater: MoodWidgetUpdater,
 ) : ViewModel() {
 
     val currentUser: StateFlow<UserProfile?> = authRepository.currentUser
+
+    val themeMode: StateFlow<AppThemeMode> = settingsRepository.settings
+        .map { it.themeMode }
+        .distinctUntilChanged()
+        .stateIn(
+            scope = viewModelScope,
+            started = SharingStarted.WhileSubscribed(5_000L),
+            initialValue = AppThemeMode.DARK,
+        )
 
     private val _activeMood = MutableStateFlow(MoodCategory.CHILL)
     val activeMood: StateFlow<MoodCategory> = _activeMood.asStateFlow()
@@ -214,10 +230,26 @@ class MainActivity : ComponentActivity() {
         setContent {
             val currentUser by sessionViewModel.currentUser.collectAsStateWithLifecycle()
             val activeMood by sessionViewModel.activeMood.collectAsStateWithLifecycle()
+            val themeMode by sessionViewModel.themeMode.collectAsStateWithLifecycle()
             val pendingSharedPlaylistId by sessionViewModel.pendingSharedPlaylistId.collectAsStateWithLifecycle()
             val pendingOpenNowPlaying by sessionViewModel.pendingOpenNowPlaying.collectAsStateWithLifecycle()
 
-            MoodTheme(activeMoodAccent = activeMood.accentColor()) {
+            LaunchedEffect(themeMode) {
+                val barStyle = if (themeMode == AppThemeMode.LIGHT) {
+                    SystemBarStyle.light(AndroidColor.TRANSPARENT, AndroidColor.TRANSPARENT)
+                } else {
+                    SystemBarStyle.dark(AndroidColor.TRANSPARENT)
+                }
+                enableEdgeToEdge(
+                    statusBarStyle = barStyle,
+                    navigationBarStyle = barStyle,
+                )
+            }
+
+            MoodTheme(
+                activeMoodAccent = activeMood.accentColor(),
+                themeMode = themeMode,
+            ) {
                 AuthGate(
                     currentUser = currentUser,
                     sessionEvents = sessionViewModel.events,
@@ -355,6 +387,16 @@ private fun AuthGate(
                             onBack = onBack,
                             onOpenArtistSearch = {
                                 navController.navigateToArtistSearch()
+                            },
+                            onOpenArtistDetail = { artistName, channelId ->
+                                navController.navigate(
+                                    MoodRoute.ArtistDetail(
+                                        artistName = artistName,
+                                        channelId = channelId,
+                                    ),
+                                ) {
+                                    launchSingleTop = true
+                                }
                             },
                         )
                     },

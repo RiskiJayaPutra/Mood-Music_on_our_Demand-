@@ -103,5 +103,14 @@ interface LibraryRepository {
 
     suspend fun fetchRemotePlaybackSession(userId: String): RemotePlaybackSession? = null
 
+    suspend fun getPersistedQueue(userId: String): List<Track> = emptyList()
+
+    suspend fun replacePersistedQueue(userId: String, items: List<Track>) = Unit
+
+    suspend fun savePersistedQueue(userId: String, items: List<Track>) =
+        replacePersistedQueue(userId, items)
+
+    suspend fun clearPersistedQueue(userId: String) = Unit
+
     suspend fun syncFromRemote(userId: String): Result<Unit>
 }

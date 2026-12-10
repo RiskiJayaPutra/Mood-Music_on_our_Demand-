@@ -9,13 +9,38 @@ enum class AudioQualityPreference(
     val displayTitle: String,
     val subtitle: String,
 ) {
+    AUTO(
+        displayTitle = "Otomatis",
+        subtitle = "High di Wi-Fi · Hemat di Jaringan Seluler",
+    ),
     HIGH(
         displayTitle = "High Quality",
-        subtitle = "Bitrate terbaik (~128-256 kbps M4A)",
+        subtitle = "Bitrate terbaik (~128-256 kbps Opus/M4A)",
     ),
     DATA_SAVER(
         displayTitle = "Hemat Kuota",
         subtitle = "Bitrate lebih rendah untuk menghemat kuota",
+    ),
+}
+
+/**
+ * App-wide visual theme surface preference.
+ */
+enum class AppThemeMode(
+    val displayTitle: String,
+    val subtitle: String,
+) {
+    DARK(
+        displayTitle = "MOOD Gelap",
+        subtitle = "Abu obsidian hangat standar MOOD",
+    ),
+    AMOLED(
+        displayTitle = "AMOLED Hitam",
+        subtitle = "Hitam pekat #000000 hemat baterai OLED",
+    ),
+    LIGHT(
+        displayTitle = "Terang",
+        subtitle = "Tampilan bersih untuk kondisi cahaya terang",
     ),
 }
 
@@ -118,6 +143,10 @@ data class UserSettings(
     val playbackSpeed: Float = 1.0f,
     val playbackPitch: Float = 1.0f,
     val crossDeviceResumeEnabled: Boolean = true,
+    val offlineModeEnabled: Boolean = false,
+    val themeMode: AppThemeMode = AppThemeMode.DARK,
+    val excludedLocalFolders: Set<String> = emptySet(),
+    val lyricTimingOffsetMs: Int = 0,
 ) {
     companion object {
         val CROSSFADE_OPTIONS_SEC = listOf(0, 3, 5, 8, 12)
@@ -126,6 +155,9 @@ data class UserSettings(
         const val MAX_SPEED = 1.5f
         const val MIN_PITCH = 0.8f
         const val MAX_PITCH = 1.25f
+        const val MIN_LYRIC_OFFSET_MS = -2_000
+        const val MAX_LYRIC_OFFSET_MS = 2_000
+        const val LYRIC_OFFSET_STEP_MS = 250
 
         fun sanitizeSpeed(raw: Float): Float {
             if (!raw.isFinite()) return 1.0f
@@ -135,6 +167,11 @@ data class UserSettings(
         fun sanitizePitch(raw: Float): Float {
             if (!raw.isFinite()) return 1.0f
             return ((raw.coerceIn(MIN_PITCH, MAX_PITCH)) * 20f).roundToInt() / 20f
+        }
+
+        fun sanitizeLyricOffsetMs(raw: Int): Int {
+            val clamped = raw.coerceIn(MIN_LYRIC_OFFSET_MS, MAX_LYRIC_OFFSET_MS)
+            return ((clamped.toFloat() / LYRIC_OFFSET_STEP_MS).roundToInt()) * LYRIC_OFFSET_STEP_MS
         }
     }
 }

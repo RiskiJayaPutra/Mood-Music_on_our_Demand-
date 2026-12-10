@@ -45,6 +45,13 @@ class DownloadRepositoryImpl @Inject constructor(
     override fun observeDownloadedTracks(userId: String): Flow<List<Track>> =
         downloadTracker.observeDownloadedTracks(userId)
 
+    /**
+     * Returns `true` only when [DownloadTracker] verifies `Download.STATE_COMPLETED` in Media3's
+     * download index (never relying on partial 1-byte stream cache checks).
+     */
+    fun isTrackDownloaded(trackId: String): Boolean =
+        downloadTracker.isTrackDownloaded(trackId)
+
     override suspend fun enqueueDownload(userId: String, track: Track): Result<Unit> {
         if (userId.isBlank()) {
             return Result.failure(AppError.NotAuthenticated)

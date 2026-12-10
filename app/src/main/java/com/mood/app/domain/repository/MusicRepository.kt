@@ -1,5 +1,7 @@
 package com.mood.app.domain.repository
 
+import com.mood.app.domain.model.AlbumDetail
+import com.mood.app.domain.model.ArtistDetail
 import com.mood.app.domain.model.ArtistSummary
 import com.mood.app.domain.model.MoodCategory
 import com.mood.app.domain.model.PagedResult
@@ -78,4 +80,15 @@ interface MusicRepository {
         Result.success(emptyList())
 
     suspend fun getTrackById(trackId: String): Result<Track?> = Result.success(null)
+
+    suspend fun getArtistDetail(
+        artistName: String,
+        channelId: String? = null,
+    ): Result<ArtistDetail?> = Result.success(null)
+
+    suspend fun getAlbumDetail(
+        albumId: String,
+        albumTitle: String,
+        artistName: String,
+    ): Result<AlbumDetail?> = Result.success(null)
 }

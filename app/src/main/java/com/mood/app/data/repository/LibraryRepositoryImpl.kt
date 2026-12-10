@@ -6,6 +6,7 @@ import com.google.firebase.firestore.FirebaseFirestoreException
 import com.mood.app.data.local.db.HistoryEntity
 import com.mood.app.data.local.db.LibraryDao
 import com.mood.app.data.local.db.LikedTrackEntity
+import com.mood.app.data.local.db.PersistedQueueItemEntity
 import com.mood.app.data.local.db.TrackAffinityEntity
 import com.mood.app.data.local.db.UserPlaylistEntity
 import com.mood.app.data.local.db.toSnapshotJson
@@ -514,6 +515,10 @@ class LibraryRepositoryImpl @Inject constructor(
                     earlySkipCount = updatedLocal.earlySkipCount,
                     totalListenMs = updatedLocal.totalListenMs,
                     lastPlayedAt = updatedLocal.lastPlayedAt,
+                    morningListenMs = updatedLocal.morningListenMs,
+                    afternoonListenMs = updatedLocal.afternoonListenMs,
+                    eveningListenMs = updatedLocal.eveningListenMs,
+                    lateNightListenMs = updatedLocal.lateNightListenMs,
                 ),
             )
         }
@@ -540,9 +545,41 @@ class LibraryRepositoryImpl @Inject constructor(
             Log.w(TAG, "Cross-device playback session fetch failed", throwable)
         }.getOrNull()
 
+    override suspend fun getPersistedQueue(userId: String): List<Track> {
+        if (userId.isBlank()) return emptyList()
+        return runCatching {
+            libraryDao.getPersistedQueue(userId).mapNotNull { entity ->
+                runCatching { entity.trackSnapshotJson.toTrack(json) }.getOrNull()
+            }
+        }.getOrDefault(emptyList())
+    }
+
+    override suspend fun replacePersistedQueue(userId: String, items: List<Track>) {
+        if (userId.isBlank()) return
+        val now = System.currentTimeMillis()
+        val entities = items.take(MAX_PERSISTED_QUEUE_SIZE).mapIndexed { index, track ->
+            PersistedQueueItemEntity(
+                userId = userId,
+                position = index,
+                trackId = track.id,
+                trackSnapshotJson = track.toSnapshotJson(json),
+                updatedAt = now,
+            )
+        }
+        runCatching {
+            libraryDao.replacePersistedQueue(userId, entities)
+        }
+    }
+
+    override suspend fun clearPersistedQueue(userId: String) {
+        if (userId.isBlank()) return
+        runCatching { libraryDao.clearPersistedQueue(userId) }
+    }
+
     override suspend fun syncFromRemote(userId: String): Result<Unit> {
         val likedReady = CompletableDeferred<Unit>()
         val playlistsReady = CompletableDeferred<Unit>()
+        val affinitiesReady = CompletableDeferred<Unit>()
         val generation: Long
 
         syncMutex.withLock {
@@ -566,13 +603,13 @@ class LibraryRepositoryImpl @Inject constructor(
                     }
                 }
                 launch {
-                    syncAffinitiesStream(userId, generation)
+                    syncAffinitiesStream(userId, generation, affinitiesReady)
                 }
             }
         }
 
         return try {
-            awaitAll(likedReady, playlistsReady)
+            awaitAll(likedReady, playlistsReady, affinitiesReady)
             Result.success(Unit)
         } catch (ce: CancellationException) {
             currentCoroutineContext().ensureActive()
@@ -641,39 +678,59 @@ class LibraryRepositoryImpl @Inject constructor(
         playlists: List<Pair<Playlist, Long>>,
         expectedGeneration: Long,
     ) {
+        val newerLocalPlaylistsToPush = mutableListOf<Pair<Playlist, Long>>()
         writeMutex.withLock {
             if (syncGeneration.get() != expectedGeneration) return
             val existingById = libraryDao.getPlaylistsSnapshot(userId).associateBy { it.playlistId }
             val baseTime = System.currentTimeMillis()
             val entities = playlists.mapIndexed { index, (playlist, remoteUpdatedAt) ->
-                val localOnlyTracks = existingById[playlist.id]
-                    ?.let { existing ->
-                        runCatching { existing.tracksJson.toTrackList(json) }.getOrDefault(emptyList())
+                val existing = existingById[playlist.id]
+                val existingTracks = existing
+                    ?.let { row ->
+                        runCatching { row.tracksJson.toTrackList(json) }.getOrDefault(emptyList())
                     }
-                    ?.filter { it.isLocalDeviceTrack }
                     .orEmpty()
-                val mergedTracks = if (localOnlyTracks.isEmpty()) {
-                    playlist.tracks
-                } else {
-                    (playlist.tracks + localOnlyTracks).distinctBy { it.id }
-                }
                 val resolvedUpdatedAt = if (remoteUpdatedAt > 0L) remoteUpdatedAt else baseTime - index
-                UserPlaylistEntity(
-                    playlistId = playlist.id,
-                    userId = userId,
-                    name = playlist.name,
-                    description = playlist.description,
-                    tracksJson = mergedTracks.toSnapshotJson(json),
-                    updatedAt = resolvedUpdatedAt,
-                )
+
+                if (existing != null && existing.updatedAt > resolvedUpdatedAt) {
+                    // Local offline edit is strictly newer than the incoming remote snapshot:
+                    // preserve local edits instead of overwriting with stale cloud state.
+                    newerLocalPlaylistsToPush += existing.toDomain().withoutLocalDeviceTracks() to existing.updatedAt
+                    existing
+                } else {
+                    val localOnlyTracks = existingTracks.filter { it.isLocalDeviceTrack }
+                    val mergedTracks = if (localOnlyTracks.isEmpty()) {
+                        playlist.tracks
+                    } else {
+                        (playlist.tracks + localOnlyTracks).distinctBy { it.id }
+                    }
+                    UserPlaylistEntity(
+                        playlistId = playlist.id,
+                        userId = userId,
+                        name = playlist.name,
+                        description = playlist.description,
+                        tracksJson = mergedTracks.toSnapshotJson(json),
+                        updatedAt = resolvedUpdatedAt,
+                    )
+                }
             }
             libraryDao.replacePlaylistsForUser(userId, entities)
         }
+        newerLocalPlaylistsToPush.forEach { (playlist, updatedAt) ->
+            if (syncGeneration.get() != expectedGeneration) return
+            runCatching {
+                remoteDataSource.upsertPlaylist(userId, playlist, updatedAt)
+            }
+        }
     }
 
-    private suspend fun syncAffinitiesStream(userId: String, expectedGeneration: Long) {
+    private suspend fun syncAffinitiesStream(
+        userId: String,
+        expectedGeneration: Long,
+        readySignal: CompletableDeferred<Unit>,
+    ) {
         var didBackfillLocal = false
-        runCatching {
+        try {
             remoteDataSource.observeAffinities(userId).collect { remoteItems ->
                 writeMutex.withLock {
                     if (syncGeneration.get() != expectedGeneration) return@withLock
@@ -690,6 +747,10 @@ class LibraryRepositoryImpl @Inject constructor(
                             earlySkipCount = remote.earlySkipCount,
                             totalListenMs = remote.totalListenMs,
                             lastPlayedAt = remote.lastPlayedAt,
+                            morningListenMs = remote.morningListenMs,
+                            afternoonListenMs = remote.afternoonListenMs,
+                            eveningListenMs = remote.eveningListenMs,
+                            lateNightListenMs = remote.lateNightListenMs,
                         )
                     }
                     libraryDao.mergeRemoteAffinities(userId, entities)
@@ -699,10 +760,17 @@ class LibraryRepositoryImpl @Inject constructor(
                     didBackfillLocal = true
                     backfillLocalAffinitiesToRemote(userId, remoteItems, expectedGeneration)
                 }
+                if (!readySignal.isCompleted) {
+                    readySignal.complete(Unit)
+                }
             }
-        }.onFailure { throwable ->
+        } catch (throwable: Throwable) {
             if (throwable is CancellationException) throw throwable
             Log.w(TAG, "Cloud taste affinity sync failed", throwable)
+        } finally {
+            if (!readySignal.isCompleted) {
+                readySignal.complete(Unit)
+            }
         }
     }
 
@@ -712,32 +780,45 @@ class LibraryRepositoryImpl @Inject constructor(
         expectedGeneration: Long,
     ) {
         val remoteMap = remoteItems.associateBy { it.track.id }
-        val localRows = runCatching { libraryDao.observeTrackAffinities(userId, limit = 100).first() }
+        val localRows = runCatching { libraryDao.observeAllTrackAffinities(userId).first() }
             .getOrDefault(emptyList())
-        // Sequential backfill avoids flooding Firestore rate limits on sign-in.
-        for (local in localRows) {
-            if (syncGeneration.get() != expectedGeneration) return
-            val remote = remoteMap[local.trackId]
-            val localAhead = remote == null ||
-                local.positivePlayCount > remote.positivePlayCount ||
-                local.totalListenMs > remote.totalListenMs ||
-                local.lastPlayedAt > remote.lastPlayedAt
-            if (localAhead) {
+        val pendingBatch = buildList {
+            for (local in localRows) {
+                if (syncGeneration.get() != expectedGeneration) return
+                val remote = remoteMap[local.trackId]
+                val localAhead = remote == null ||
+                    local.positivePlayCount > remote.positivePlayCount ||
+                    local.earlySkipCount > remote.earlySkipCount ||
+                    local.totalListenMs > remote.totalListenMs ||
+                    local.lastPlayedAt > remote.lastPlayedAt ||
+                    local.morningListenMs > remote.morningListenMs ||
+                    local.afternoonListenMs > remote.afternoonListenMs ||
+                    local.eveningListenMs > remote.eveningListenMs ||
+                    local.lateNightListenMs > remote.lateNightListenMs
+                if (!localAhead) continue
                 val track = runCatching { local.trackSnapshotJson.toTrack(json) }.getOrNull() ?: continue
                 if (track.isLocalDeviceTrack) continue
-                runCatching {
-                    remoteDataSource.upsertAffinity(
-                        userId = userId,
-                        affinity = RemoteTrackAffinity(
-                            track = track,
-                            positivePlayCount = local.positivePlayCount,
-                            earlySkipCount = local.earlySkipCount,
-                            totalListenMs = local.totalListenMs,
-                            lastPlayedAt = local.lastPlayedAt,
-                        ),
-                    )
-                }
+                add(
+                    RemoteTrackAffinity(
+                        track = track,
+                        positivePlayCount = maxOf(local.positivePlayCount, remote?.positivePlayCount ?: 0),
+                        earlySkipCount = maxOf(local.earlySkipCount, remote?.earlySkipCount ?: 0),
+                        totalListenMs = maxOf(local.totalListenMs, remote?.totalListenMs ?: 0L),
+                        lastPlayedAt = maxOf(local.lastPlayedAt, remote?.lastPlayedAt ?: 0L),
+                        morningListenMs = maxOf(local.morningListenMs, remote?.morningListenMs ?: 0L),
+                        afternoonListenMs = maxOf(local.afternoonListenMs, remote?.afternoonListenMs ?: 0L),
+                        eveningListenMs = maxOf(local.eveningListenMs, remote?.eveningListenMs ?: 0L),
+                        lateNightListenMs = maxOf(local.lateNightListenMs, remote?.lateNightListenMs ?: 0L),
+                    ),
+                )
             }
+        }
+        if (pendingBatch.isEmpty() || syncGeneration.get() != expectedGeneration) return
+        runCatching {
+            remoteDataSource.upsertAffinitiesBatch(
+                userId = userId,
+                affinities = pendingBatch,
+            )
         }
     }
 
@@ -838,5 +919,6 @@ class LibraryRepositoryImpl @Inject constructor(
     private companion object {
         const val TAG = "LibraryRepositoryImpl"
         const val MAX_HISTORY_ROWS = 500
+        const val MAX_PERSISTED_QUEUE_SIZE = 150
     }
 }

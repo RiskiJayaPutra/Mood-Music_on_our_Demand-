@@ -13,6 +13,7 @@ import kotlin.math.abs
 import kotlin.math.cos
 import kotlin.math.pow
 import kotlin.math.roundToInt
+import kotlin.math.roundToLong
 import kotlin.math.sign
 import kotlin.math.sin
 import kotlin.math.sqrt
@@ -124,6 +125,8 @@ class MoodEqualizerAudioProcessor(
 
     override fun onConfigure(inputAudioFormat: AudioProcessor.AudioFormat): AudioProcessor.AudioFormat {
         val supported = inputAudioFormat.encoding == C.ENCODING_PCM_16BIT ||
+            inputAudioFormat.encoding == C.ENCODING_PCM_24BIT ||
+            inputAudioFormat.encoding == C.ENCODING_PCM_32BIT ||
             inputAudioFormat.encoding == C.ENCODING_PCM_FLOAT
         if (!supported || inputAudioFormat.channelCount <= 0 || inputAudioFormat.sampleRate <= 0) {
             return AudioProcessor.AudioFormat.NOT_SET
@@ -184,6 +187,8 @@ class MoodEqualizerAudioProcessor(
 
         when (encoding) {
             C.ENCODING_PCM_16BIT -> processPcm16(inputBuffer, outputBuffer)
+            C.ENCODING_PCM_24BIT -> processPcm24(inputBuffer, outputBuffer)
+            C.ENCODING_PCM_32BIT -> processPcm32(inputBuffer, outputBuffer)
             C.ENCODING_PCM_FLOAT -> processPcmFloat(inputBuffer, outputBuffer)
             else -> copyPassThrough(inputBuffer, outputBuffer, remaining)
         }
@@ -221,6 +226,62 @@ class MoodEqualizerAudioProcessor(
                     .toShort()
                 outputBuffer.putShort(outShort)
             }
+        }
+    }
+
+    private fun processPcm24(inputBuffer: ByteBuffer, outputBuffer: ByteBuffer) {
+        val frameBytes = channelCount * 3
+        val isLittleEndian = ByteOrder.nativeOrder() == ByteOrder.LITTLE_ENDIAN
+        while (inputBuffer.remaining() >= frameBytes) {
+            for (ch in 0 until channelCount) {
+                val sample24 = readPcm24Sample(inputBuffer, isLittleEndian)
+                val sampleNorm = (sample24.toDouble() / PCM_24_SCALE_IN) * preampLinear
+                val filtered = softLimit(runStagesForChannel(ch, sampleNorm))
+                val out24 = (filtered * PCM_24_SCALE_OUT)
+                    .roundToInt()
+                    .coerceIn(PCM_24_MIN, PCM_24_MAX)
+                writePcm24Sample(outputBuffer, out24, isLittleEndian)
+            }
+        }
+    }
+
+    private fun processPcm32(inputBuffer: ByteBuffer, outputBuffer: ByteBuffer) {
+        val frameBytes = channelCount * 4
+        while (inputBuffer.remaining() >= frameBytes) {
+            for (ch in 0 until channelCount) {
+                val sampleNorm = (inputBuffer.int.toDouble() / PCM_32_SCALE_IN) * preampLinear
+                val filtered = softLimit(runStagesForChannel(ch, sampleNorm))
+                val out32 = (filtered * PCM_32_SCALE_OUT)
+                    .roundToLong()
+                    .coerceIn(Int.MIN_VALUE.toLong(), Int.MAX_VALUE.toLong())
+                    .toInt()
+                outputBuffer.putInt(out32)
+            }
+        }
+    }
+
+    private fun readPcm24Sample(buffer: ByteBuffer, isLittleEndian: Boolean): Int =
+        if (isLittleEndian) {
+            val b0 = buffer.get().toInt() and 0xFF
+            val b1 = buffer.get().toInt() and 0xFF
+            val b2 = buffer.get().toInt()
+            (b2 shl 16) or (b1 shl 8) or b0
+        } else {
+            val b2 = buffer.get().toInt()
+            val b1 = buffer.get().toInt() and 0xFF
+            val b0 = buffer.get().toInt() and 0xFF
+            (b2 shl 16) or (b1 shl 8) or b0
+        }
+
+    private fun writePcm24Sample(buffer: ByteBuffer, sample: Int, isLittleEndian: Boolean) {
+        if (isLittleEndian) {
+            buffer.put((sample and 0xFF).toByte())
+            buffer.put(((sample ushr 8) and 0xFF).toByte())
+            buffer.put(((sample ushr 16) and 0xFF).toByte())
+        } else {
+            buffer.put(((sample ushr 16) and 0xFF).toByte())
+            buffer.put(((sample ushr 8) and 0xFF).toByte())
+            buffer.put((sample and 0xFF).toByte())
         }
     }
 
@@ -303,6 +364,12 @@ class MoodEqualizerAudioProcessor(
         private const val STATE_PER_CHANNEL = 4 // x1, x2, y1, y2
         private const val PEAKING_Q = 1.41
         private const val SOFT_LIMIT_KNEE = 0.85
+        private const val PCM_24_MIN = -8_388_608
+        private const val PCM_24_MAX = 8_388_607
+        private const val PCM_24_SCALE_IN = 8_388_608.0
+        private const val PCM_24_SCALE_OUT = 8_388_607.0
+        private const val PCM_32_SCALE_IN = 2_147_483_648.0
+        private const val PCM_32_SCALE_OUT = 2_147_483_647.0
 
         /**
          * Transparent below [SOFT_LIMIT_KNEE], smoothly saturates peaks toward +/-1.0 via `tanh`

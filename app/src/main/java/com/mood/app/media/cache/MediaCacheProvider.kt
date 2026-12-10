@@ -13,6 +13,8 @@ import androidx.media3.datasource.cache.LeastRecentlyUsedCacheEvictor
 import androidx.media3.datasource.cache.NoOpCacheEvictor
 import androidx.media3.datasource.cache.SimpleCache
 import androidx.media3.datasource.okhttp.OkHttpDataSource
+import androidx.media3.exoplayer.offline.DefaultDownloadIndex
+import androidx.media3.exoplayer.offline.Download
 import com.mood.app.data.remote.youtube.OkHttpDownloaderImpl
 import com.mood.app.di.MediaOkHttpClient
 import dagger.hilt.android.qualifiers.ApplicationContext
@@ -111,8 +113,20 @@ class MediaCacheProvider @Inject constructor(
         )
     }
 
-    fun isTrackDownloaded(cacheKey: String): Boolean =
-        downloadCache.isCached(cacheKey, 0L, 1L)
+    private val downloadIndex: DefaultDownloadIndex by lazy {
+        DefaultDownloadIndex(databaseProvider)
+    }
+
+    /**
+     * Verifies via Media3's [DefaultDownloadIndex] that [cacheKey] has genuinely reached
+     * [Download.STATE_COMPLETED], avoiding false positives from 1-byte partial stream caches.
+     */
+    fun isTrackDownloaded(cacheKey: String): Boolean {
+        if (cacheKey.isBlank()) return false
+        return runCatching {
+            downloadIndex.getDownload(cacheKey)?.state == Download.STATE_COMPLETED
+        }.getOrDefault(false)
+    }
 
     fun streamCacheSizeBytes(): Long = runCatching { streamCache.cacheSpace }.getOrDefault(0L)
 

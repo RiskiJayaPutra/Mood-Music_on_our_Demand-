@@ -54,6 +54,7 @@ import androidx.compose.ui.platform.LocalHapticFeedback
 import androidx.compose.ui.unit.IntOffset
 import androidx.compose.ui.unit.dp
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
+import com.mood.app.domain.lyrics.LrcParser
 import com.mood.app.domain.lyrics.toSelectableLines
 import com.mood.app.domain.model.LyricsState
 import com.mood.app.domain.model.Track
@@ -78,6 +79,7 @@ fun NowPlayingScreen(
     viewModel: PlayerViewModel,
     onBack: () -> Unit,
     onOpenArtistSearch: () -> Unit = {},
+    onOpenArtistDetail: ((artistName: String, channelId: String?) -> Unit)? = null,
     modifier: Modifier = Modifier,
     contentPadding: PaddingValues = PaddingValues(0.dp),
 ) {
@@ -220,7 +222,14 @@ fun NowPlayingScreen(
             }
         } else {
             val openArtist = {
-                if (viewModel.openArtistSearch(track.artistName)) {
+                val (_, cleanedArtist) = LrcParser.cleanTrackQuery("", track.artistName)
+                val targetArtist = cleanedArtist.ifBlank { track.artistName.trim() }
+                if (onOpenArtistDetail != null &&
+                    targetArtist.isNotBlank() &&
+                    !targetArtist.equals("Unknown Artist", ignoreCase = true)
+                ) {
+                    onOpenArtistDetail(targetArtist, track.channelId)
+                } else if (viewModel.openArtistSearch(track.artistName)) {
                     onOpenArtistSearch()
                 }
             }
@@ -263,6 +272,8 @@ fun NowPlayingScreen(
                                     onJumpToQueueIndex = viewModel::onJumpToQueueIndex,
                                     onSeekByDelta = viewModel::seekByDelta,
                                     onShareLyricLines = openLyricShareStudio,
+                                    onAdjustLyricOffset = viewModel::adjustLyricTimingOffset,
+                                    onResetLyricOffset = viewModel::resetLyricTimingOffset,
                                     modifier = if (showLyrics) {
                                         Modifier
                                             .width(maxOf(artworkSize, 260.dp))
@@ -331,6 +342,8 @@ fun NowPlayingScreen(
                                 onJumpToQueueIndex = viewModel::onJumpToQueueIndex,
                                 onSeekByDelta = viewModel::seekByDelta,
                                 onShareLyricLines = openLyricShareStudio,
+                                onAdjustLyricOffset = viewModel::adjustLyricTimingOffset,
+                                onResetLyricOffset = viewModel::resetLyricTimingOffset,
                                 modifier = Modifier
                                     .weight(1f)
                                     .fillMaxWidth()
@@ -389,6 +402,8 @@ fun NowPlayingScreen(
                                 onJumpToQueueIndex = viewModel::onJumpToQueueIndex,
                                 onSeekByDelta = viewModel::seekByDelta,
                                 onShareLyricLines = openLyricShareStudio,
+                                onAdjustLyricOffset = viewModel::adjustLyricTimingOffset,
+                                onResetLyricOffset = viewModel::resetLyricTimingOffset,
                                 modifier = Modifier.size(180.dp),
                             )
                             Spacer(modifier = Modifier.height(14.dp))
@@ -449,6 +464,8 @@ fun NowPlayingScreen(
                                     onJumpToQueueIndex = viewModel::onJumpToQueueIndex,
                                     onSeekByDelta = viewModel::seekByDelta,
                                     onShareLyricLines = openLyricShareStudio,
+                                    onAdjustLyricOffset = viewModel::adjustLyricTimingOffset,
+                                    onResetLyricOffset = viewModel::resetLyricTimingOffset,
                                     modifier = if (showLyrics) {
                                         Modifier
                                             .widthIn(max = 440.dp)
@@ -602,6 +619,8 @@ private fun NowPlayingMediaSlot(
     onJumpToQueueIndex: (Int) -> Unit,
     onSeekByDelta: (Long) -> Unit,
     onShareLyricLines: (List<String>) -> Unit,
+    onAdjustLyricOffset: (Int) -> Unit,
+    onResetLyricOffset: () -> Unit,
     modifier: Modifier = Modifier,
 ) {
     AnimatedContent(
@@ -618,6 +637,9 @@ private fun NowPlayingMediaSlot(
                 onSeekToLine = onSeekToLine,
                 onRetryLyrics = onRetryLyrics,
                 onShareLyricLines = onShareLyricLines,
+                lyricTimingOffsetMs = uiState.audioSettings.lyricTimingOffsetMs,
+                onAdjustLyricOffset = onAdjustLyricOffset,
+                onResetLyricOffset = onResetLyricOffset,
                 modifier = Modifier.fillMaxSize(),
             )
         } else {

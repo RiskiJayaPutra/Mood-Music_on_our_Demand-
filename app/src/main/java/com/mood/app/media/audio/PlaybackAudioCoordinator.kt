@@ -27,6 +27,14 @@ import kotlinx.coroutines.flow.stateIn
 object CrossfadePolicy {
     const val MIN_CROSSFADE_TRACK_MS: Long = 20_000L
 
+    private val GENERIC_ALBUM_TITLES = setOf(
+        "single",
+        "youtube music",
+        "unknown album",
+        "unknown",
+        "playlist",
+    )
+
     fun computeFadeWindowMs(crossfadeDurationSec: Int): Long =
         crossfadeDurationSec.coerceAtLeast(0) * 1_000L
 
@@ -45,8 +53,31 @@ object CrossfadePolicy {
     }
 
     /**
+     * Returns `true` when two consecutive tracks share the same non-blank, non-generic album title
+     * (excluding placeholders like `"Single"` or `"YouTube Music"`) and the same non-blank artist,
+     * so gapless album transitions are not interrupted by crossfade.
+     */
+    fun isSameAlbumTransition(
+        currentAlbumTitle: String?,
+        currentArtist: String?,
+        nextAlbumTitle: String?,
+        nextArtist: String?,
+    ): Boolean {
+        val currentAlbum = currentAlbumTitle?.trim().orEmpty()
+        val nextAlbum = nextAlbumTitle?.trim().orEmpty()
+        if (currentAlbum.isEmpty() || nextAlbum.isEmpty()) return false
+        if (currentAlbum.lowercase() in GENERIC_ALBUM_TITLES) return false
+        if (!currentAlbum.equals(nextAlbum, ignoreCase = true)) return false
+
+        val currentArtistNorm = currentArtist?.trim().orEmpty()
+        val nextArtistNorm = nextArtist?.trim().orEmpty()
+        if (currentArtistNorm.isEmpty() || nextArtistNorm.isEmpty()) return false
+        return currentArtistNorm.equals(nextArtistNorm, ignoreCase = true)
+    }
+
+    /**
      * Evaluates whether crossfade is permitted under exclusion rules: disabled setting,
-     * [RepeatMode.ONE], active shuffle mode (dual-player reload would scramble shuffle order),
+     * [RepeatMode.ONE], non-linearized shuffle mode, same-album gapless transition,
      * missing next track, unknown duration, or track shorter than `max(20s, 3 * fade)`.
      */
     fun shouldCrossfade(
@@ -56,9 +87,12 @@ object CrossfadePolicy {
         trackDurationMs: Long,
         suppressCrossfade: Boolean = false,
         shuffleEnabled: Boolean = false,
+        allowLinearizedShuffle: Boolean = false,
+        isSameAlbumTransition: Boolean = false,
     ): Boolean {
         if (suppressCrossfade) return false
-        if (shuffleEnabled) return false
+        if (shuffleEnabled && !allowLinearizedShuffle) return false
+        if (isSameAlbumTransition) return false
         val fadeMs = computeFadeWindowMs(crossfadeDurationSec)
         if (fadeMs <= 0L) return false
         if (repeatMode == RepeatMode.ONE) return false
@@ -132,7 +166,10 @@ class PlaybackAudioCoordinator internal constructor(
         get() = _sleepTimerState.value is SleepTimerState.EndOfTrack
 
     fun createFadeAudioProcessor(): MoodFadeAudioProcessor =
-        MoodFadeAudioProcessor(gainSupplier = { effectiveFadeGain })
+        MoodFadeAudioProcessor(
+            gainSupplier = { effectiveFadeGain },
+            enableHighResPcm = true,
+        )
 
     fun createEqualizerAudioProcessor(): MoodEqualizerAudioProcessor =
         MoodEqualizerAudioProcessor(configSupplier = { equalizer.value })

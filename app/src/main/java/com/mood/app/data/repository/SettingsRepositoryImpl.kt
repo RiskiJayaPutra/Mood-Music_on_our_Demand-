@@ -4,6 +4,7 @@ import androidx.annotation.OptIn
 import androidx.media3.common.util.UnstableApi
 import com.mood.app.data.local.prefs.UserSettingsDataSource
 import com.mood.app.di.ApplicationScope
+import com.mood.app.domain.model.AppThemeMode
 import com.mood.app.domain.model.AudioQualityPreference
 import com.mood.app.domain.model.EqualizerPreset
 import com.mood.app.domain.model.StorageUsageSummary
@@ -115,6 +116,22 @@ class SettingsRepositoryImpl @Inject constructor(
 
     override suspend fun setCrossDeviceResumeEnabled(enabled: Boolean) {
         settingsDataSource.setCrossDeviceResumeEnabled(enabled)
+    }
+
+    override suspend fun setOfflineModeEnabled(enabled: Boolean) {
+        settingsDataSource.setOfflineModeEnabled(enabled)
+    }
+
+    override suspend fun setThemeMode(mode: AppThemeMode) {
+        settingsDataSource.setThemeMode(mode)
+    }
+
+    override suspend fun setExcludedLocalFolders(folders: Set<String>) {
+        settingsDataSource.setExcludedLocalFolders(folders)
+    }
+
+    override suspend fun setLyricTimingOffsetMs(offsetMs: Int) {
+        settingsDataSource.setLyricTimingOffsetMs(offsetMs)
     }
 
     override suspend fun getStorageUsage(): StorageUsageSummary = withContext(Dispatchers.IO) {

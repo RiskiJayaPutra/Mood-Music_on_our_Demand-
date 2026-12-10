@@ -1,7 +1,9 @@
 package com.mood.app.data.repository
 
 import com.mood.app.data.remote.youtube.YouTubeMusicClient
+import com.mood.app.domain.model.AlbumDetail
 import com.mood.app.domain.model.AppError
+import com.mood.app.domain.model.ArtistDetail
 import com.mood.app.domain.model.ArtistSummary
 import com.mood.app.domain.model.MoodCategory
 import com.mood.app.domain.model.PagedResult
@@ -141,6 +143,25 @@ class MusicRepositoryImpl @Inject constructor(
 
     override suspend fun getTrackById(trackId: String): Result<Track?> = safeCall {
         youTubeMusicClient.getTrackById(trackId = trackId)
+    }
+
+    override suspend fun getArtistDetail(
+        artistName: String,
+        channelId: String?,
+    ): Result<ArtistDetail?> = safeCall {
+        youTubeMusicClient.getArtistDetail(artistName = artistName, channelId = channelId)
+    }
+
+    override suspend fun getAlbumDetail(
+        albumId: String,
+        albumTitle: String,
+        artistName: String,
+    ): Result<AlbumDetail?> = safeCall {
+        youTubeMusicClient.getAlbumDetail(
+            albumId = albumId,
+            albumTitle = albumTitle,
+            artistName = artistName,
+        )
     }
 
     private inline fun <T> safeCall(block: () -> T): Result<T> {

@@ -5,6 +5,7 @@ import androidx.lifecycle.viewModelScope
 import com.mood.app.domain.lyrics.LrcParser
 import com.mood.app.domain.model.DownloadState
 import com.mood.app.domain.model.EqualizerPreset
+import com.mood.app.domain.model.LyricLine
 import com.mood.app.domain.model.LyricsState
 import com.mood.app.domain.model.PlaybackState
 import com.mood.app.domain.model.Playlist
@@ -205,7 +206,11 @@ class PlayerViewModel @Inject constructor(
             else -> playback.positionMs
         }
         val activeLyricIndex = (lyricsState as? LyricsState.Available)?.let { available ->
-            LrcParser.findActiveLineIndex(available.lyrics.syncedLines, effectivePositionMs)
+            computeActiveLyricIndex(
+                lines = available.lyrics.syncedLines,
+                positionMs = effectivePositionMs,
+                offsetMs = audioSettings.lyricTimingOffsetMs,
+            )
         } ?: -1
         PlayerUiState(
             playbackState = playback,
@@ -448,6 +453,20 @@ class PlayerViewModel @Inject constructor(
         lyricsRetryTrigger.update { it + 1 }
     }
 
+    fun adjustLyricTimingOffset(deltaMs: Int) {
+        val current = uiState.value.audioSettings.lyricTimingOffsetMs
+        val sanitized = UserSettings.sanitizeLyricOffsetMs(current + deltaMs)
+        viewModelScope.launch {
+            settingsRepository?.setLyricTimingOffsetMs(sanitized)
+        }
+    }
+
+    fun resetLyricTimingOffset() {
+        viewModelScope.launch {
+            settingsRepository?.setLyricTimingOffsetMs(0)
+        }
+    }
+
     fun setSleepTimerMinutes(minutes: Int) {
         playerRepository.setSleepTimerMinutes(minutes)
         if (minutes > 0) {
@@ -531,8 +550,22 @@ class PlayerViewModel @Inject constructor(
         return true
     }
 
-    private companion object {
-        const val SEEK_CATCHUP_TOLERANCE_MS = 1_500L
-        const val PENDING_SEEK_TIMEOUT_MS = 1_500L
+    companion object {
+        private const val SEEK_CATCHUP_TOLERANCE_MS = 1_500L
+        private const val PENDING_SEEK_TIMEOUT_MS = 1_500L
+
+        /**
+         * Computes the active synced lyric index after applying the user's manual
+         * [offsetMs] timing shift (`-2000ms .. +2000ms`).
+         */
+        fun computeActiveLyricIndex(
+            lines: List<LyricLine>,
+            positionMs: Long,
+            offsetMs: Int,
+        ): Int {
+            val sanitizedOffset = UserSettings.sanitizeLyricOffsetMs(offsetMs)
+            val shiftedPositionMs = (positionMs + sanitizedOffset).coerceAtLeast(0L)
+            return LrcParser.findActiveLineIndex(lines, shiftedPositionMs)
+        }
     }
 }

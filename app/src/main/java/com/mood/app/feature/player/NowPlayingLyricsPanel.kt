@@ -61,7 +61,9 @@ import com.mood.app.domain.lyrics.LyricSelectionPolicy
 import com.mood.app.domain.lyrics.LyricSelectionState
 import com.mood.app.domain.lyrics.toSelectableLines
 import com.mood.app.domain.model.LyricsState
+import com.mood.app.domain.model.UserSettings
 import com.mood.app.ui.theme.MoodColors
+import java.util.Locale
 
 /**
  * Self-contained synced & plain lyrics panel for [NowPlayingScreen] with MOOD v4.0 Multi-Line
@@ -77,6 +79,9 @@ internal fun NowPlayingLyricsPanel(
     onSeekToLine: (Long) -> Unit,
     onRetryLyrics: () -> Unit,
     onShareLyricLines: (List<String>) -> Unit,
+    lyricTimingOffsetMs: Int = 0,
+    onAdjustLyricOffset: (Int) -> Unit = {},
+    onResetLyricOffset: () -> Unit = {},
     modifier: Modifier = Modifier,
 ) {
     val shape = RoundedCornerShape(20.dp)
@@ -216,7 +221,17 @@ internal fun NowPlayingLyricsPanel(
                                     modifier = Modifier.weight(1f),
                                 )
                                 if (!selectionState.isActive) {
-                                    Spacer(modifier = Modifier.width(8.dp))
+                                    if (isSynced) {
+                                        Spacer(modifier = Modifier.width(6.dp))
+                                        LyricTimingOffsetStepper(
+                                            offsetMs = lyricTimingOffsetMs,
+                                            accentColor = accentColor,
+                                            onDecrement = { onAdjustLyricOffset(-UserSettings.LYRIC_OFFSET_STEP_MS) },
+                                            onIncrement = { onAdjustLyricOffset(UserSettings.LYRIC_OFFSET_STEP_MS) },
+                                            onReset = onResetLyricOffset,
+                                        )
+                                    }
+                                    Spacer(modifier = Modifier.width(6.dp))
                                     Surface(
                                         modifier = Modifier
                                             .clip(RoundedCornerShape(50))
@@ -241,7 +256,7 @@ internal fun NowPlayingLyricsPanel(
                                                 modifier = Modifier.size(14.dp),
                                             )
                                             Text(
-                                                text = "Bagikan Lirik",
+                                                text = "Bagikan",
                                                 style = MaterialTheme.typography.labelSmall,
                                                 fontWeight = FontWeight.Bold,
                                                 color = MoodColors.TextPrimary,
@@ -463,6 +478,67 @@ private fun LyricsStatusMessage(
                     Text(text = actionLabel, color = accentColor)
                 }
             }
+        }
+    }
+}
+
+@Composable
+private fun LyricTimingOffsetStepper(
+    offsetMs: Int,
+    accentColor: Color,
+    onDecrement: () -> Unit,
+    onIncrement: () -> Unit,
+    onReset: () -> Unit,
+) {
+    val canDecrement = offsetMs > UserSettings.MIN_LYRIC_OFFSET_MS
+    val canIncrement = offsetMs < UserSettings.MAX_LYRIC_OFFSET_MS
+    val seconds = offsetMs / 1000.0
+    val label = when {
+        offsetMs == 0 -> "0.0d"
+        offsetMs % 500 == 0 -> String.format(Locale.US, "%+.1fd", seconds)
+        else -> String.format(Locale.US, "%+.2fd", seconds)
+    }
+
+    Surface(
+        shape = RoundedCornerShape(50),
+        color = MoodColors.SurfaceVariant.copy(alpha = 0.85f),
+        border = BorderStroke(
+            width = 1.dp,
+            color = if (offsetMs != 0) accentColor.copy(alpha = 0.55f) else MoodColors.OutlineSubtle.copy(alpha = 0.5f),
+        ),
+    ) {
+        Row(
+            verticalAlignment = Alignment.CenterVertically,
+        ) {
+            Text(
+                text = "−",
+                style = MaterialTheme.typography.labelMedium,
+                fontWeight = FontWeight.Bold,
+                color = if (canDecrement) MoodColors.TextPrimary else MoodColors.TextSecondary.copy(alpha = 0.4f),
+                modifier = Modifier
+                    .clip(RoundedCornerShape(topStart = 50.dp, bottomStart = 50.dp))
+                    .clickable(enabled = canDecrement, onClick = onDecrement)
+                    .padding(horizontal = 8.dp, vertical = 4.dp),
+            )
+            Text(
+                text = label,
+                style = MaterialTheme.typography.labelSmall,
+                fontWeight = FontWeight.SemiBold,
+                color = if (offsetMs != 0) accentColor else MoodColors.TextSecondary,
+                modifier = Modifier
+                    .clickable(enabled = offsetMs != 0, onClick = onReset)
+                    .padding(horizontal = 4.dp, vertical = 4.dp),
+            )
+            Text(
+                text = "+",
+                style = MaterialTheme.typography.labelMedium,
+                fontWeight = FontWeight.Bold,
+                color = if (canIncrement) MoodColors.TextPrimary else MoodColors.TextSecondary.copy(alpha = 0.4f),
+                modifier = Modifier
+                    .clip(RoundedCornerShape(topEnd = 50.dp, bottomEnd = 50.dp))
+                    .clickable(enabled = canIncrement, onClick = onIncrement)
+                    .padding(horizontal = 8.dp, vertical = 4.dp),
+            )
         }
     }
 }

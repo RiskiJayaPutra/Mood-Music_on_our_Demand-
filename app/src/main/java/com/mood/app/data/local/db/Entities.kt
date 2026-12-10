@@ -63,6 +63,7 @@ data class UserDownloadEntity(
 @Entity(
     tableName = "track_affinities",
     primaryKeys = ["userId", "trackId"],
+    indices = [Index(name = "index_track_affinities_userId_lastPlayedAt", value = ["userId", "lastPlayedAt"])],
 )
 data class TrackAffinityEntity(
     val userId: String,
@@ -96,12 +97,26 @@ data class CachedLyricsEntity(
 @Entity(
     tableName = "recent_searches",
     primaryKeys = ["userId", "queryKey"],
+    indices = [Index(name = "index_recent_searches_userId_searchedAt", value = ["userId", "searchedAt"])],
 )
 data class RecentSearchEntity(
     val userId: String,
     val queryKey: String,
     val queryText: String,
     val searchedAt: Long,
+)
+
+@Entity(
+    tableName = "persisted_queue",
+    primaryKeys = ["userId", "position"],
+    indices = [Index(name = "index_persisted_queue_userId", value = ["userId"])],
+)
+data class PersistedQueueItemEntity(
+    val userId: String,
+    val position: Int,
+    val trackId: String,
+    val trackSnapshotJson: String,
+    val updatedAt: Long,
 )
 
 /**
@@ -125,6 +140,9 @@ data class TrackSnapshotDto(
     val isUploaderVerified: Boolean = false,
     val catalogSource: String? = null,
     val channelTrustTier: String? = null,
+    val loudnessDb: Float? = null,
+    val audioFormatLabel: String? = null,
+    val localFolderName: String? = null,
 )
 
 fun Track.toSnapshotDto(): TrackSnapshotDto = TrackSnapshotDto(
@@ -144,6 +162,9 @@ fun Track.toSnapshotDto(): TrackSnapshotDto = TrackSnapshotDto(
     isUploaderVerified = isUploaderVerified,
     catalogSource = catalogSource.name,
     channelTrustTier = channelTrustTier.name,
+    loudnessDb = loudnessDb,
+    audioFormatLabel = audioFormatLabel,
+    localFolderName = localFolderName,
 )
 
 fun TrackSnapshotDto.toDomain(): Track {
@@ -180,6 +201,9 @@ fun TrackSnapshotDto.toDomain(): Track {
         isUploaderVerified = isUploaderVerified,
         catalogSource = parsedSource,
         channelTrustTier = parsedTier,
+        loudnessDb = loudnessDb,
+        audioFormatLabel = audioFormatLabel,
+        localFolderName = localFolderName,
     )
 }
 

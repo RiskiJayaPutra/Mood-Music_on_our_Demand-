@@ -23,6 +23,8 @@ import androidx.navigation.compose.NavHost
 import androidx.navigation.compose.composable
 import androidx.navigation.toRoute
 import com.mood.app.domain.model.MoodCategory
+import com.mood.app.feature.album.AlbumDetailScreen
+import com.mood.app.feature.artist.ArtistDetailScreen
 import com.mood.app.feature.home.HomeScreen
 import com.mood.app.feature.insights.InsightsScreen
 import com.mood.app.feature.library.LibraryScreen
@@ -168,6 +170,47 @@ fun MoodNavHost(
             )
         }
 
+        composable<MoodRoute.ArtistDetail> {
+            // Arguments are read by ArtistDetailViewModel via SavedStateHandle.
+            it.toRoute<MoodRoute.ArtistDetail>()
+            ArtistDetailScreen(
+                contentPadding = innerPadding,
+                onBack = { navController.popBackStack() },
+                onAlbumClick = { albumId, albumTitle, artistName ->
+                    navController.navigate(
+                        MoodRoute.AlbumDetail(
+                            albumId = albumId,
+                            albumTitle = albumTitle,
+                            artistName = artistName,
+                        ),
+                    ) {
+                        launchSingleTop = true
+                    }
+                },
+                onShowMessage = showSnackbar,
+            )
+        }
+
+        composable<MoodRoute.AlbumDetail> {
+            // Arguments are read by AlbumDetailViewModel via SavedStateHandle.
+            it.toRoute<MoodRoute.AlbumDetail>()
+            AlbumDetailScreen(
+                contentPadding = innerPadding,
+                onBack = { navController.popBackStack() },
+                onArtistClick = { artistName, channelId ->
+                    navController.navigate(
+                        MoodRoute.ArtistDetail(
+                            artistName = artistName,
+                            channelId = channelId,
+                        ),
+                    ) {
+                        launchSingleTop = true
+                    }
+                },
+                onShowMessage = showSnackbar,
+            )
+        }
+
         composable<MoodRoute.NowPlaying>(
             enterTransition = {
                 slideInVertically(
@@ -192,6 +235,16 @@ fun MoodNavHost(
                     viewModel = hiltViewModel(),
                     contentPadding = innerPadding,
                     onBack = onBack,
+                    onOpenArtistDetail = { artistName, channelId ->
+                        navController.navigate(
+                            MoodRoute.ArtistDetail(
+                                artistName = artistName,
+                                channelId = channelId,
+                            ),
+                        ) {
+                            launchSingleTop = true
+                        }
+                    },
                 )
             }
         }

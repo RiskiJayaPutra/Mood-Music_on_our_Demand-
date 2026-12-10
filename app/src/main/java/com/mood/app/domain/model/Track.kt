@@ -59,6 +59,9 @@ data class Track(
     val isUploaderVerified: Boolean = false,
     val catalogSource: TrackCatalogSource = TrackCatalogSource.UNKNOWN,
     val channelTrustTier: ChannelTrustTier = ChannelTrustTier.UNKNOWN_LEGACY,
+    val loudnessDb: Float? = null,
+    val audioFormatLabel: String? = null,
+    val localFolderName: String? = null,
 ) {
     val isLocalDeviceTrack: Boolean
         get() = id.startsWith(LOCAL_TRACK_ID_PREFIX) ||

@@ -166,6 +166,10 @@ class FirestoreLibraryDataSource @Inject constructor(
                         earlySkipCount = (data[FIELD_EARLY_SKIP_COUNT] as? Number)?.toInt() ?: 0,
                         totalListenMs = (data[FIELD_TOTAL_LISTEN_MS] as? Number)?.toLong() ?: 0L,
                         lastPlayedAt = (data[FIELD_LAST_PLAYED_AT] as? Number)?.toLong() ?: 0L,
+                        morningListenMs = (data[FIELD_MORNING_LISTEN_MS] as? Number)?.toLong()?.coerceAtLeast(0L) ?: 0L,
+                        afternoonListenMs = (data[FIELD_AFTERNOON_LISTEN_MS] as? Number)?.toLong()?.coerceAtLeast(0L) ?: 0L,
+                        eveningListenMs = (data[FIELD_EVENING_LISTEN_MS] as? Number)?.toLong()?.coerceAtLeast(0L) ?: 0L,
+                        lateNightListenMs = (data[FIELD_LATE_NIGHT_LISTEN_MS] as? Number)?.toLong()?.coerceAtLeast(0L) ?: 0L,
                     )
                 }
                 trySend(items)
@@ -181,13 +185,31 @@ class FirestoreLibraryDataSource @Inject constructor(
             .collection(COLLECTION_AFFINITIES)
             .document(affinity.track.id)
 
-        val payload = affinity.track.toFirestoreMap() + mapOf(
-            FIELD_POSITIVE_PLAY_COUNT to affinity.positivePlayCount,
-            FIELD_EARLY_SKIP_COUNT to affinity.earlySkipCount,
-            FIELD_TOTAL_LISTEN_MS to affinity.totalListenMs,
-            FIELD_LAST_PLAYED_AT to affinity.lastPlayedAt,
-        )
-        withTimeoutOrNull(REMOTE_WRITE_ACK_TIMEOUT_MS) { docRef.set(payload).await() }
+        withTimeoutOrNull(REMOTE_WRITE_ACK_TIMEOUT_MS) {
+            docRef.set(affinity.toFirestorePayload()).await()
+        }
+    }
+
+    override suspend fun upsertAffinitiesBatch(
+        userId: String,
+        affinities: List<RemoteTrackAffinity>,
+    ) {
+        val cloudAffinities = affinities.filterNot { it.track.isLocalDeviceTrack }
+        if (cloudAffinities.isEmpty()) return
+        val collection = firestore
+            .collection(COLLECTION_USERS)
+            .document(userId)
+            .collection(COLLECTION_AFFINITIES)
+        cloudAffinities.chunked(MAX_WRITE_BATCH_OPS).forEach { chunk ->
+            val batch = firestore.batch()
+            chunk.forEach { affinity ->
+                batch.set(
+                    collection.document(affinity.track.id),
+                    affinity.toFirestorePayload(),
+                )
+            }
+            withTimeoutOrNull(REMOTE_WRITE_ACK_TIMEOUT_MS) { batch.commit().await() }
+        }
     }
 
     override suspend fun publishSharedPlaylist(
@@ -296,6 +318,7 @@ class FirestoreLibraryDataSource @Inject constructor(
 
     private companion object {
         const val REMOTE_WRITE_ACK_TIMEOUT_MS = 3_000L
+        const val MAX_WRITE_BATCH_OPS = 400
         const val COLLECTION_USERS = "users"
         const val COLLECTION_LIKED_TRACKS = "liked_tracks"
         const val COLLECTION_PLAYLISTS = "playlists"
@@ -315,6 +338,10 @@ class FirestoreLibraryDataSource @Inject constructor(
         const val FIELD_EARLY_SKIP_COUNT = "earlySkipCount"
         const val FIELD_TOTAL_LISTEN_MS = "totalListenMs"
         const val FIELD_LAST_PLAYED_AT = "lastPlayedAt"
+        const val FIELD_MORNING_LISTEN_MS = "morningListenMs"
+        const val FIELD_AFTERNOON_LISTEN_MS = "afternoonListenMs"
+        const val FIELD_EVENING_LISTEN_MS = "eveningListenMs"
+        const val FIELD_LATE_NIGHT_LISTEN_MS = "lateNightListenMs"
 
         const val FIELD_ID = "id"
         const val FIELD_TITLE = "title"
@@ -336,6 +363,18 @@ class FirestoreLibraryDataSource @Inject constructor(
         const val FIELD_TRACKS = "tracks"
         const val FIELD_TRACK_COUNT = "trackCount"
         const val FIELD_UPDATED_AT = "updatedAt"
+
+        fun RemoteTrackAffinity.toFirestorePayload(): Map<String, Any?> =
+            track.toFirestoreMap() + mapOf(
+                FIELD_POSITIVE_PLAY_COUNT to positivePlayCount,
+                FIELD_EARLY_SKIP_COUNT to earlySkipCount,
+                FIELD_TOTAL_LISTEN_MS to totalListenMs,
+                FIELD_LAST_PLAYED_AT to lastPlayedAt,
+                FIELD_MORNING_LISTEN_MS to morningListenMs.coerceAtLeast(0L),
+                FIELD_AFTERNOON_LISTEN_MS to afternoonListenMs.coerceAtLeast(0L),
+                FIELD_EVENING_LISTEN_MS to eveningListenMs.coerceAtLeast(0L),
+                FIELD_LATE_NIGHT_LISTEN_MS to lateNightListenMs.coerceAtLeast(0L),
+            )
 
         fun Track.toFirestoreMap(): Map<String, Any?> = mapOf(
             FIELD_ID to id,
