@@ -1,8 +1,8 @@
 package com.mood.app.ui.components
 
-import androidx.compose.animation.core.animateFloat
+import androidx.compose.animation.core.Animatable
+import androidx.compose.animation.core.LinearEasing
 import androidx.compose.animation.core.infiniteRepeatable
-import androidx.compose.animation.core.rememberInfiniteTransition
 import androidx.compose.animation.core.tween
 import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.Arrangement
@@ -27,48 +27,93 @@ import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
-import androidx.compose.runtime.getValue
-import androidx.compose.runtime.mutableStateOf
-import androidx.compose.runtime.remember
-import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
-import androidx.compose.ui.composed
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.graphics.Brush
+import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.drawscope.ContentDrawScope
 import androidx.compose.ui.graphics.vector.ImageVector
-import androidx.compose.ui.layout.onGloballyPositioned
+import androidx.compose.ui.node.CompositionLocalConsumerModifierNode
+import androidx.compose.ui.node.DrawModifierNode
+import androidx.compose.ui.node.ModifierNodeElement
+import androidx.compose.ui.node.currentValueOf
+import androidx.compose.ui.node.invalidateDraw
+import androidx.compose.ui.platform.InspectorInfo
 import androidx.compose.ui.text.style.TextAlign
-import androidx.compose.ui.unit.IntSize
 import androidx.compose.ui.unit.dp
 import com.mood.app.domain.model.AppError
+import com.mood.app.ui.motion.LocalReducedMotion
 import com.mood.app.ui.theme.LocalMoodSemanticColors
+import kotlinx.coroutines.Job
+import kotlinx.coroutines.launch
 
-/** Self-measuring shimmer sweep modifier; place after `.clip(...)` and `.background(...)`. */
-fun Modifier.shimmer(): Modifier = composed {
-    val semanticColors = LocalMoodSemanticColors.current
-    var size by remember { mutableStateOf(IntSize.Zero) }
-    val transition = rememberInfiniteTransition(label = "MoodShimmer")
-    val widthPx = size.width.toFloat().coerceAtLeast(1f)
-    val startOffsetX by transition.animateFloat(
-        initialValue = -2f * widthPx,
-        targetValue = 2f * widthPx,
-        animationSpec = infiniteRepeatable(animation = tween(durationMillis = 1100)),
-        label = "ShimmerOffset",
-    )
-    background(
-        brush = Brush.linearGradient(
+/**
+ * Zero-recomposition draw-phase shimmer modifier ([ModifierNodeElement] + [DrawModifierNode]).
+ * Place after `.clip(...)` and `.background(...)`.
+ */
+fun Modifier.shimmer(): Modifier = this then ShimmerElement
+
+private data object ShimmerElement : ModifierNodeElement<ShimmerNode>() {
+    override fun create(): ShimmerNode = ShimmerNode()
+    override fun update(node: ShimmerNode) = Unit
+    override fun InspectorInfo.inspectableProperties() {
+        name = "shimmer"
+    }
+}
+
+private class ShimmerNode :
+    Modifier.Node(),
+    DrawModifierNode,
+    CompositionLocalConsumerModifierNode {
+
+    private val progress = Animatable(0f)
+    private var animJob: Job? = null
+
+    override fun onAttach() {
+        val reducedMotion = currentValueOf(LocalReducedMotion)
+        if (reducedMotion) return
+        animJob?.cancel()
+        animJob = coroutineScope.launch {
+            progress.snapTo(0f)
+            progress.animateTo(
+                targetValue = 1f,
+                animationSpec = infiniteRepeatable(
+                    animation = tween(durationMillis = 1150, easing = LinearEasing),
+                ),
+            ) {
+                invalidateDraw()
+            }
+        }
+    }
+
+    override fun onDetach() {
+        animJob?.cancel()
+        animJob = null
+    }
+
+    override fun ContentDrawScope.draw() {
+        drawContent()
+        val width = size.width
+        if (width <= 0f) return
+        val semanticColors = currentValueOf(LocalMoodSemanticColors)
+        val reducedMotion = currentValueOf(LocalReducedMotion)
+        if (reducedMotion) {
+            drawRect(color = semanticColors.shimmerBase)
+            return
+        }
+        val startX = (-1.5f + progress.value * 3.0f) * width
+        val brush = Brush.linearGradient(
             colors = listOf(
-                semanticColors.shimmerBase,
-                semanticColors.shimmerHighlight,
-                semanticColors.shimmerBase,
+                Color.Transparent,
+                semanticColors.shimmerHighlight.copy(alpha = 0.55f),
+                Color.Transparent,
             ),
-            start = Offset(startOffsetX, 0f),
-            end = Offset(startOffsetX + widthPx, size.height.toFloat()),
-        ),
-    ).onGloballyPositioned { coordinates ->
-        size = coordinates.size
+            start = Offset(startX, 0f),
+            end = Offset(startX + width * 0.9f, size.height),
+        )
+        drawRect(brush = brush)
     }
 }
 

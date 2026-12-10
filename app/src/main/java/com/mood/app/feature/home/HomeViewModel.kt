@@ -8,8 +8,6 @@ import com.mood.app.domain.model.Playlist
 import com.mood.app.domain.model.Track
 import com.mood.app.domain.model.TrackAffinity
 import com.mood.app.domain.policy.TrackVisibilityPolicy
-import com.mood.app.domain.recommendation.MoodMixSpec
-import com.mood.app.domain.recommendation.MoodMixerEngine
 import com.mood.app.domain.recommendation.SpotifyStyleTrackRecommender
 import com.mood.app.domain.recommendation.TimeOfDayRecommender
 import com.mood.app.domain.repository.AuthRepository
@@ -35,9 +33,11 @@ import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.flow.combine
+import kotlinx.coroutines.flow.distinctUntilChanged
 import kotlinx.coroutines.flow.flatMapLatest
 import kotlinx.coroutines.flow.flowOf
 import kotlinx.coroutines.flow.launchIn
+import kotlinx.coroutines.flow.map
 import kotlinx.coroutines.flow.onEach
 import kotlinx.coroutines.flow.receiveAsFlow
 import kotlinx.coroutines.flow.update
@@ -45,6 +45,12 @@ import kotlinx.coroutines.launch
 
 data class HomeUiState(
     val selectedMood: MoodCategory = MoodCategory.CHILL,
+    val userFirstName: String? = null,
+    val activeTrackId: String? = null,
+    val activeTrackArtworkUrl: String? = null,
+    val activeTrackTitle: String = "",
+    val isPlaying: Boolean = false,
+    val quickResumeTracks: List<Track> = emptyList(),
     val tracks: List<Track> = emptyList(),
     val timeOfDayTitle: String = "",
     val timeOfDaySubtitle: String = "",
@@ -57,8 +63,6 @@ data class HomeUiState(
     val likedTrackIds: Set<String> = emptySet(),
     val downloadStates: Map<String, DownloadState> = emptyMap(),
     val userPlaylists: List<Playlist> = emptyList(),
-    val moodMixSpec: MoodMixSpec = MoodMixSpec(),
-    val isMixingMood: Boolean = false,
     val isLoading: Boolean = false,
     val isLoadingMore: Boolean = false,
     val hasMore: Boolean = true,
@@ -100,12 +104,12 @@ class HomeViewModel @Inject constructor(
     private var loadMoreJob: Job? = null
     private var personalRecJob: Job? = null
     private var radioJob: Job? = null
-    private var moodMixJob: Job? = null
     private val inFlightLikeTrackIds = mutableSetOf<String>()
     private val inFlightDownloadTrackIds = mutableSetOf<String>()
 
     private var latestPersonalInputs: UserHomeData? = null
     private var rawMoodTracks: List<Track> = emptyList()
+    private var lastActivePlaybackTrack: Track? = null
     private var lastPersonalUserId: String? = null
     private var lastPersonalSeedSignature: List<String> = emptyList()
     private var lastPersonalFetchAtMs: Long = 0L
@@ -113,7 +117,40 @@ class HomeViewModel @Inject constructor(
     init {
         observeUserScopedState()
         observeDownloadStates()
+        observePlaybackSummary()
         loadMoodContent(mood = _uiState.value.selectedMood, refreshPlaylists = true)
+    }
+
+    private data class PlaybackSummary(
+        val track: Track?,
+        val isPlaying: Boolean,
+    )
+
+    private fun observePlaybackSummary() {
+        val stateFlow = runCatching { playerRepository.playbackState }.getOrNull() ?: return
+        stateFlow
+            .map { PlaybackSummary(track = it.currentTrack, isPlaying = it.isPlaying) }
+            .distinctUntilChanged { old, new ->
+                old.track?.id == new.track?.id && old.isPlaying == new.isPlaying
+            }
+            .onEach { summary ->
+                lastActivePlaybackTrack = summary.track
+                _uiState.update { state ->
+                    state.copy(
+                        activeTrackId = summary.track?.id,
+                        activeTrackArtworkUrl = summary.track?.artworkUrl,
+                        activeTrackTitle = summary.track?.title.orEmpty(),
+                        isPlaying = summary.isPlaying,
+                        quickResumeTracks = buildQuickResumeTracks(
+                            currentTrack = summary.track,
+                            personalData = latestPersonalInputs,
+                            timeOfDayTracks = state.timeOfDayTracks,
+                            fallbackMoodTracks = state.tracks,
+                        ),
+                    )
+                }
+            }
+            .launchIn(viewModelScope)
     }
 
     private fun observeDownloadStates() {
@@ -190,7 +227,13 @@ class HomeViewModel @Inject constructor(
                         likedTracks = data.likedTracks,
                         fallbackTracks = projectedMoodTracks,
                     )
+                    val firstName = authRepository.currentUser.value?.displayName
+                        ?.trim()
+                        ?.split(Regex("\\s+"))
+                        ?.firstOrNull()
+                        ?.takeIf { it.isNotBlank() }
                     state.copy(
+                        userFirstName = firstName,
                         tracks = projectedMoodTracks,
                         likedTrackIds = data.likedIds,
                         userPlaylists = data.userPlaylists,
@@ -198,6 +241,12 @@ class HomeViewModel @Inject constructor(
                         timeOfDaySubtitle = timeMix.bucket.subtitle,
                         timeOfDayTracks = timeMix.tracks,
                         frequentlyPlayedTracks = frequent,
+                        quickResumeTracks = buildQuickResumeTracks(
+                            currentTrack = lastActivePlaybackTrack,
+                            personalData = data,
+                            timeOfDayTracks = timeMix.tracks,
+                            fallbackMoodTracks = projectedMoodTracks,
+                        ),
                         recommendedTracks = projectedRecommended,
                         recommendedSubtitle = if (userChanged || data.uid == null) null else state.recommendedSubtitle,
                         isLoadingRecommendations = if (data.uid == null) false else state.isLoadingRecommendations,
@@ -387,6 +436,12 @@ class HomeViewModel @Inject constructor(
                                 timeOfDayTitle = timeMix.bucket.title,
                                 timeOfDaySubtitle = timeMix.bucket.subtitle,
                                 timeOfDayTracks = timeMix.tracks,
+                                quickResumeTracks = buildQuickResumeTracks(
+                                    currentTrack = lastActivePlaybackTrack,
+                                    personalData = personalData,
+                                    timeOfDayTracks = timeMix.tracks,
+                                    fallbackMoodTracks = visibleTracks,
+                                ),
                                 isLoading = false,
                                 hasMore = paged.hasNextPage,
                                 errorMessage = null,
@@ -448,6 +503,10 @@ class HomeViewModel @Inject constructor(
                 },
             )
         }
+    }
+
+    fun playQuickResumeTrack(track: Track) {
+        playFromList(track = track, list = _uiState.value.quickResumeTracks)
     }
 
     fun playTrack(track: Track) {
@@ -552,67 +611,32 @@ class HomeViewModel @Inject constructor(
         }
     }
 
-    fun updateMoodMixPrimary(mood: MoodCategory) {
-        _uiState.update { it.copy(moodMixSpec = it.moodMixSpec.copy(primaryMood = mood)) }
-    }
-
-    fun updateMoodMixSecondary(mood: MoodCategory) {
-        _uiState.update { it.copy(moodMixSpec = it.moodMixSpec.copy(secondaryMood = mood)) }
-    }
-
-    fun updateMoodMixEnergy(energy: Float) {
-        _uiState.update {
-            it.copy(moodMixSpec = it.moodMixSpec.copy(energyLevel = energy.coerceIn(0f, 1f)))
+    private fun buildQuickResumeTracks(
+        currentTrack: Track?,
+        personalData: UserHomeData?,
+        timeOfDayTracks: List<Track>,
+        fallbackMoodTracks: List<Track>,
+    ): List<Track> {
+        val likedIds = personalData?.likedIds ?: _uiState.value.likedTrackIds
+        val pool = LinkedHashMap<String, Track>(8)
+        if (currentTrack != null) {
+            pool[currentTrack.id] = currentTrack
         }
-    }
-
-    fun playCustomMoodMix() {
-        if (_uiState.value.isMixingMood || moodMixJob?.isActive == true) return
-        val spec = _uiState.value.moodMixSpec
-        moodMixJob?.cancel()
-        moodMixJob = viewModelScope.launch {
-            _uiState.update { it.copy(isMixingMood = true) }
-            try {
-                val (primaryResult, secondaryResult) = coroutineScope {
-                    val primaryDeferred = async {
-                        getTracksByMoodUseCase(spec.primaryMood, page = 0, pageSize = PAGE_SIZE)
-                    }
-                    val secondaryDeferred = async {
-                        if (spec.secondaryMood == spec.primaryMood) {
-                            Result.success(emptyList())
-                        } else {
-                            getTracksByMoodUseCase(spec.secondaryMood, page = 0, pageSize = PAGE_SIZE)
-                        }
-                    }
-                    primaryDeferred.await() to secondaryDeferred.await()
-                }
-                val primaryTracks = primaryResult.getOrDefault(emptyList())
-                val secondaryTracks = secondaryResult.getOrDefault(emptyList())
-                val affinities = latestPersonalInputs?.affinities.orEmpty()
-                val mixed = MoodMixerEngine.blendTracks(
-                    primaryCandidates = primaryTracks,
-                    secondaryCandidates = secondaryTracks,
-                    spec = spec,
-                    affinities = affinities,
-                    limit = PAGE_SIZE,
-                )
-                if (mixed.isEmpty()) {
-                    _events.trySend("Gagal meracik mix untuk ${spec.displayTitle()}")
-                } else {
-                    playerRepository.playQueue(tracks = mixed, startIndex = 0)
-                    val partialNotice = when {
-                        spec.secondaryMood != spec.primaryMood && primaryResult.isFailure && secondaryTracks.isNotEmpty() ->
-                            "Mood ${spec.primaryMood.label} gagal dimuat — memutar dari ${spec.secondaryMood.label} (${mixed.size} lagu)"
-                        spec.secondaryMood != spec.primaryMood && secondaryResult.isFailure && primaryTracks.isNotEmpty() ->
-                            "Mood ${spec.secondaryMood.label} gagal dimuat — memutar dari ${spec.primaryMood.label} (${mixed.size} lagu)"
-                        else -> "Memutar ${spec.displayTitle()} (${mixed.size} lagu)"
-                    }
-                    _events.trySend(partialNotice)
-                }
-            } finally {
-                _uiState.update { it.copy(isMixingMood = false) }
-            }
+        personalData?.historyTracks.orEmpty()
+            .filter { TrackVisibilityPolicy.isVisibleOnDiscovery(it, likedIds) }
+            .forEach { pool.putIfAbsent(it.id, it) }
+        personalData?.affinities.orEmpty()
+            .sortedByDescending { it.positivePlayCount }
+            .map { it.track }
+            .filter { TrackVisibilityPolicy.isVisibleOnDiscovery(it, likedIds) }
+            .forEach { pool.putIfAbsent(it.id, it) }
+        if (pool.size < QUICK_RESUME_LIMIT) {
+            timeOfDayTracks.forEach { pool.putIfAbsent(it.id, it) }
         }
+        if (pool.size < QUICK_RESUME_LIMIT) {
+            fallbackMoodTracks.forEach { pool.putIfAbsent(it.id, it) }
+        }
+        return pool.values.take(QUICK_RESUME_LIMIT)
     }
 
     fun startTrackRadio(track: Track) {
@@ -642,6 +666,7 @@ class HomeViewModel @Inject constructor(
     private companion object {
         const val PAGE_SIZE = 20
         const val PLAYLIST_PAGE_SIZE = 12
+        const val QUICK_RESUME_LIMIT = 4
         const val PERSONAL_CANDIDATES_PER_SEED = 14
         const val PERSONAL_REC_LIMIT = 10
         const val PERSONAL_REC_CACHE_TTL_MS = 2L * 60L * 60L * 1000L

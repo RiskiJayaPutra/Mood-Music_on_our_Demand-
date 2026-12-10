@@ -1,8 +1,27 @@
 package com.mood.app.feature.search
 
+import androidx.activity.compose.BackHandler
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
+import androidx.compose.animation.AnimatedContent
+import androidx.compose.animation.AnimatedVisibility
+import androidx.compose.animation.AnimatedVisibilityScope
+import androidx.compose.animation.ExperimentalSharedTransitionApi
+import androidx.compose.animation.SharedTransitionLayout
+import androidx.compose.animation.SharedTransitionScope
+import androidx.compose.animation.core.tween
+import androidx.compose.animation.fadeIn
+import androidx.compose.animation.fadeOut
+import androidx.compose.animation.scaleIn
+import androidx.compose.animation.scaleOut
+import androidx.compose.animation.togetherWith
+import androidx.compose.foundation.BorderStroke
+import androidx.compose.foundation.Image
+import androidx.compose.foundation.LocalIndication
+import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
+import androidx.compose.foundation.horizontalScroll
+import androidx.compose.foundation.interaction.MutableInteractionSource
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -17,55 +36,78 @@ import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.lazy.LazyColumn
-import androidx.compose.foundation.lazy.LazyRow
+import androidx.compose.foundation.lazy.LazyListState
 import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.lazy.rememberLazyListState
+import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.foundation.text.BasicTextField
 import androidx.compose.foundation.text.KeyboardActions
 import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.automirrored.rounded.ArrowBack
 import androidx.compose.material.icons.automirrored.rounded.QueueMusic
+import androidx.compose.material.icons.rounded.AutoAwesome
+import androidx.compose.material.icons.rounded.Bolt
 import androidx.compose.material.icons.rounded.Close
+import androidx.compose.material.icons.rounded.Favorite
 import androidx.compose.material.icons.rounded.FolderOpen
+import androidx.compose.material.icons.rounded.Headphones
 import androidx.compose.material.icons.rounded.History
+import androidx.compose.material.icons.rounded.Nightlight
+import androidx.compose.material.icons.rounded.NorthWest
 import androidx.compose.material.icons.rounded.Person
 import androidx.compose.material.icons.rounded.Search
 import androidx.compose.material.icons.rounded.SearchOff
+import androidx.compose.material.icons.rounded.WbSunny
 import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.FilterChip
 import androidx.compose.material3.FilterChipDefaults
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
-import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.derivedStateOf
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
+import androidx.compose.runtime.snapshotFlow
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.focus.FocusRequester
+import androidx.compose.ui.focus.focusRequester
+import androidx.compose.ui.graphics.Brush
+import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.SolidColor
+import androidx.compose.ui.graphics.graphicsLayer
+import androidx.compose.ui.graphics.lerp
+import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalFocusManager
+import androidx.compose.ui.platform.LocalSoftwareKeyboardController
 import androidx.compose.ui.text.input.ImeAction
 import androidx.compose.ui.text.style.TextOverflow
+import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 import androidx.hilt.navigation.compose.hiltViewModel
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
-import coil3.compose.SubcomposeAsyncImage
+import coil3.compose.AsyncImage
 import coil3.request.ImageRequest
 import coil3.request.crossfade
 import com.mood.app.data.local.media.LocalAudioPermissionHelper
 import com.mood.app.domain.model.ArtistSummary
 import com.mood.app.domain.model.DownloadState
+import com.mood.app.domain.model.MoodCategory
 import com.mood.app.domain.model.Playlist
 import com.mood.app.domain.model.PlaylistSource
 import com.mood.app.domain.model.SearchFilterType
@@ -78,19 +120,70 @@ import com.mood.app.ui.components.MoodErrorState
 import com.mood.app.ui.components.TrackArtwork
 import com.mood.app.ui.components.TrackListSkeleton
 import com.mood.app.ui.components.TrackRow
+import com.mood.app.ui.motion.MoodMotion
+import com.mood.app.ui.motion.pressScale
+import com.mood.app.ui.motion.rememberDeterministicArtworkPainter
+import com.mood.app.ui.theme.MoodColors
+import com.mood.app.ui.theme.accentColor
+import kotlinx.coroutines.flow.first
 
-/** Search screen featuring debounced search, category filters (Songs/Playlists/Artists), and recent history. */
+private const val SEARCH_BAR_SHARED_KEY = "mood_search_bar"
+
+/**
+ * Two-state animated Search screen (MOOD v4.0.0):
+ * - **Browse Mode**: Sleek 48dp single-line trigger pill (never wraps to 2 lines), 2-column
+ *   Mood Browse Grid, and Official-First recommended tracks.
+ * - **Active Search Mode**: Smooth `SharedTransitionLayout` (`sharedBounds`) morph into a dedicated
+ *   search page with `BasicTextField`, 10-item Search History (tap / fill / delete / clear),
+ *   Quick Recommendations, and live 4-tier Official-First + Artist-Intent results.
+ */
+@OptIn(ExperimentalSharedTransitionApi::class)
 @Composable
 fun SearchScreen(
     onShowMessage: (String) -> Unit,
     onPlaylistClick: (String, PlaylistSource) -> Unit = { _, _ -> },
+    onSearchActiveChanged: (Boolean) -> Unit = {},
     contentPadding: PaddingValues = PaddingValues(),
     viewModel: SearchViewModel = hiltViewModel(),
 ) {
     val uiState by viewModel.uiState.collectAsStateWithLifecycle()
     val listState = rememberLazyListState()
     val focusManager = LocalFocusManager.current
+    val keyboardController = LocalSoftwareKeyboardController.current
     var playlistTargetTrack by remember { mutableStateOf<Track?>(null) }
+    var isSearchActive by rememberSaveable {
+        mutableStateOf(
+            uiState.query.isNotBlank() || uiState.selectedMood != null || uiState.hasSearched,
+        )
+    }
+
+    // Automatically enter active search if an external artist search arrived (NowPlaying / Insights)
+    LaunchedEffect(uiState.query, uiState.selectedMood, uiState.hasSearched) {
+        if (uiState.query.isNotBlank() || uiState.selectedMood != null || uiState.hasSearched) {
+            isSearchActive = true
+        }
+    }
+
+    LaunchedEffect(isSearchActive) {
+        onSearchActiveChanged(isSearchActive)
+    }
+
+    DisposableEffect(Unit) {
+        onDispose {
+            onSearchActiveChanged(false)
+        }
+    }
+
+    val exitActiveSearch: () -> Unit = {
+        focusManager.clearFocus()
+        keyboardController?.hide()
+        viewModel.clearSearchSession()
+        isSearchActive = false
+    }
+
+    BackHandler(enabled = isSearchActive) {
+        exitActiveSearch()
+    }
 
     val audioPermissionLauncher = rememberLauncherForActivityResult(
         contract = ActivityResultContracts.RequestPermission(),
@@ -124,70 +217,481 @@ fun SearchScreen(
         }
     }
 
+    SharedTransitionLayout(
+        modifier = Modifier
+            .fillMaxSize()
+            .background(MoodColors.Background),
+    ) {
+        AnimatedContent(
+            targetState = isSearchActive,
+            transitionSpec = {
+                fadeIn(animationSpec = tween(220)) togetherWith fadeOut(animationSpec = tween(160))
+            },
+            label = "SearchModeTransition",
+        ) { active ->
+            if (!active) {
+                SearchBrowseModeContent(
+                    uiState = uiState,
+                    contentPadding = contentPadding,
+                    sharedTransitionScope = this@SharedTransitionLayout,
+                    animatedVisibilityScope = this@AnimatedContent,
+                    onOpenSearch = { isSearchActive = true },
+                    onSelectMoodTile = { mood ->
+                        isSearchActive = true
+                        viewModel.onMoodFilterToggle(mood)
+                    },
+                    onPlayTrack = viewModel::playRecommendedTrack,
+                    onToggleLike = viewModel::toggleLike,
+                    onDownloadClick = viewModel::downloadOrRemove,
+                    onPlayNextClick = viewModel::playNext,
+                    onAddToQueueClick = viewModel::addToQueue,
+                    onAddToPlaylistClick = { track -> playlistTargetTrack = track },
+                )
+            } else {
+                SearchActiveModeContent(
+                    uiState = uiState,
+                    listState = listState,
+                    contentPadding = contentPadding,
+                    sharedTransitionScope = this@SharedTransitionLayout,
+                    animatedVisibilityScope = this@AnimatedContent,
+                    onBack = exitActiveSearch,
+                    onQueryChange = viewModel::onQueryChange,
+                    onSubmitQuery = {
+                        focusManager.clearFocus()
+                        keyboardController?.hide()
+                        viewModel.submitQuery()
+                    },
+                    onFilterSelected = viewModel::onFilterSelected,
+                    onMoodFilterToggle = viewModel::onMoodFilterToggle,
+                    onSelectRecentQuery = { query ->
+                        focusManager.clearFocus()
+                        keyboardController?.hide()
+                        viewModel.selectRecentSearch(query)
+                    },
+                    onFillRecentQuery = viewModel::fillQuery,
+                    onDeleteRecentQuery = viewModel::deleteRecentSearch,
+                    onClearAllRecent = viewModel::clearRecentSearches,
+                    onRetry = viewModel::retry,
+                    onRequestLocalPermission = {
+                        audioPermissionLauncher.launch(LocalAudioPermissionHelper.requiredPermission())
+                    },
+                    onPlayTrack = viewModel::playTrack,
+                    onPlayLocalTrack = viewModel::playLocalTrack,
+                    onPlayRecommendedTrack = viewModel::playRecommendedTrack,
+                    onToggleLike = viewModel::toggleLike,
+                    onDownloadClick = viewModel::downloadOrRemove,
+                    onPlayNextClick = viewModel::playNext,
+                    onAddToQueueClick = viewModel::addToQueue,
+                    onAddToPlaylistClick = { track -> playlistTargetTrack = track },
+                    onPlaylistClick = { playlist ->
+                        viewModel.recordCurrentQueryIfPresent()
+                        onPlaylistClick(playlist.id, playlist.source)
+                    },
+                    onArtistClick = { artist ->
+                        focusManager.clearFocus()
+                        keyboardController?.hide()
+                        viewModel.selectArtistResult(artist)
+                    },
+                )
+            }
+        }
+    }
+
+    playlistTargetTrack?.let { target ->
+        AddToPlaylistSheet(
+            track = target,
+            playlists = uiState.userPlaylists,
+            onSelectPlaylist = { playlist -> viewModel.addToPlaylist(playlist.id, target) },
+            onDismiss = { playlistTargetTrack = null },
+        )
+    }
+}
+
+@OptIn(ExperimentalSharedTransitionApi::class)
+@Composable
+private fun SearchBrowseModeContent(
+    uiState: SearchUiState,
+    contentPadding: PaddingValues,
+    sharedTransitionScope: SharedTransitionScope,
+    animatedVisibilityScope: AnimatedVisibilityScope,
+    onOpenSearch: () -> Unit,
+    onSelectMoodTile: (MoodCategory) -> Unit,
+    onPlayTrack: (Track) -> Unit,
+    onToggleLike: (Track) -> Unit,
+    onDownloadClick: (Track) -> Unit,
+    onPlayNextClick: (Track) -> Unit,
+    onAddToQueueClick: (Track) -> Unit,
+    onAddToPlaylistClick: (Track) -> Unit,
+) {
+    val pillShape = RoundedCornerShape(24.dp)
+    val pillInteraction = remember { MutableInteractionSource() }
+
+    LazyColumn(
+        modifier = Modifier.fillMaxSize(),
+        contentPadding = PaddingValues(
+            top = contentPadding.calculateTopPadding(),
+            bottom = contentPadding.calculateBottomPadding() + 24.dp,
+        ),
+    ) {
+        item(key = "browse-header", contentType = "browse-header") {
+            Column(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .padding(horizontal = 16.dp),
+            ) {
+                Text(
+                    text = "Cari",
+                    style = MaterialTheme.typography.headlineMedium,
+                    color = MaterialTheme.colorScheme.onBackground,
+                    modifier = Modifier.padding(top = 16.dp, bottom = 12.dp),
+                )
+
+                with(sharedTransitionScope) {
+                    Surface(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .height(48.dp)
+                            .sharedBounds(
+                                sharedContentState = rememberSharedContentState(key = SEARCH_BAR_SHARED_KEY),
+                                animatedVisibilityScope = animatedVisibilityScope,
+                                boundsTransform = MoodMotion.SpatialBoundsTransform,
+                                resizeMode = SharedTransitionScope.ResizeMode.RemeasureToBounds,
+                            )
+                            .pressScale(interactionSource = pillInteraction, pressedScale = 0.98f)
+                            .clip(pillShape)
+                            .clickable(
+                                interactionSource = pillInteraction,
+                                indication = LocalIndication.current,
+                                onClick = onOpenSearch,
+                            ),
+                        shape = pillShape,
+                        color = MoodColors.ElevatedSurface,
+                        border = BorderStroke(1.dp, MoodColors.OutlineSubtle),
+                    ) {
+                        Row(
+                            modifier = Modifier
+                                .fillMaxSize()
+                                .padding(horizontal = 16.dp),
+                            verticalAlignment = Alignment.CenterVertically,
+                        ) {
+                            Icon(
+                                imageVector = Icons.Rounded.Search,
+                                contentDescription = null,
+                                tint = MaterialTheme.colorScheme.onSurfaceVariant,
+                                modifier = Modifier.size(20.dp),
+                            )
+                            Spacer(modifier = Modifier.width(12.dp))
+                            Text(
+                                text = "Cari lagu atau artis...",
+                                style = MaterialTheme.typography.bodyMedium,
+                                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                maxLines = 1,
+                                softWrap = false,
+                                overflow = TextOverflow.Ellipsis,
+                            )
+                        }
+                    }
+                }
+            }
+        }
+
+        item(key = "browse-mood-grid", contentType = "mood-grid") {
+            Column(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .padding(horizontal = 16.dp, vertical = 18.dp),
+                verticalArrangement = Arrangement.spacedBy(10.dp),
+            ) {
+                Text(
+                    text = "Jelajahi Suasana",
+                    style = MaterialTheme.typography.titleMedium,
+                    color = MaterialTheme.colorScheme.onBackground,
+                )
+                MoodCategory.entries.chunked(2).forEach { pair ->
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        horizontalArrangement = Arrangement.spacedBy(10.dp),
+                    ) {
+                        pair.forEach { mood ->
+                            MoodBrowseTile(
+                                mood = mood,
+                                onClick = { onSelectMoodTile(mood) },
+                                modifier = Modifier.weight(1f),
+                            )
+                        }
+                        if (pair.size == 1) {
+                            Spacer(modifier = Modifier.weight(1f))
+                        }
+                    }
+                }
+            }
+        }
+
+        if (uiState.isLoadingRecommendations || uiState.recommendedTracks.isNotEmpty()) {
+            item(key = "browse-rec-header", contentType = "section-header") {
+                Column(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .padding(start = 16.dp, end = 16.dp, top = 4.dp, bottom = 6.dp),
+                ) {
+                    Text(
+                        text = "Rekomendasi Resmi Untukmu",
+                        style = MaterialTheme.typography.titleMedium,
+                        color = MaterialTheme.colorScheme.onBackground,
+                    )
+                    Text(
+                        text = "Lagu pilihan dari channel resmi sesuai seleramu",
+                        style = MaterialTheme.typography.bodySmall,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    )
+                }
+            }
+
+            if (uiState.isLoadingRecommendations && uiState.recommendedTracks.isEmpty()) {
+                item(key = "browse-rec-skeleton", contentType = "skeleton") {
+                    TrackListSkeleton(itemCount = 5)
+                }
+            } else {
+                items(
+                    items = uiState.recommendedTracks,
+                    key = { track -> "browse-rec-${track.id}" },
+                    contentType = { "track-row" },
+                ) { track ->
+                    TrackRow(
+                        track = track,
+                        isLiked = track.id in uiState.likedTrackIds,
+                        downloadState = uiState.downloadStates[track.id] ?: DownloadState.NotDownloaded,
+                        onClick = { onPlayTrack(track) },
+                        onToggleLike = { onToggleLike(track) },
+                        onDownloadClick = { onDownloadClick(track) },
+                        onPlayNextClick = { onPlayNextClick(track) },
+                        onAddToQueueClick = { onAddToQueueClick(track) },
+                        onAddToPlaylistClick = { onAddToPlaylistClick(track) },
+                        modifier = Modifier.animateItem(),
+                    )
+                }
+            }
+        }
+    }
+}
+
+@Composable
+private fun MoodBrowseTile(
+    mood: MoodCategory,
+    onClick: () -> Unit,
+    modifier: Modifier = Modifier,
+) {
+    val shape = RoundedCornerShape(14.dp)
+    val interactionSource = remember { MutableInteractionSource() }
+    val accent = mood.accentColor()
+    val startColor = lerp(MoodColors.ElevatedSurface, accent, 0.34f)
+    val endColor = lerp(MoodColors.SurfaceVariant, accent, 0.14f)
+    val icon = moodTileIcon(mood)
+
+    Box(
+        modifier = modifier
+            .height(72.dp)
+            .pressScale(interactionSource = interactionSource, pressedScale = 0.96f)
+            .clip(shape)
+            .background(Brush.linearGradient(colors = listOf(startColor, endColor)))
+            .clickable(
+                interactionSource = interactionSource,
+                indication = LocalIndication.current,
+                onClick = onClick,
+            ),
+    ) {
+        Icon(
+            imageVector = icon,
+            contentDescription = null,
+            tint = accent.copy(alpha = 0.28f),
+            modifier = Modifier
+                .align(Alignment.BottomEnd)
+                .size(44.dp)
+                .graphicsLayer {
+                    rotationZ = 18f
+                    translationX = 6.dp.toPx()
+                    translationY = 6.dp.toPx()
+                },
+        )
+        Text(
+            text = mood.label,
+            style = MaterialTheme.typography.titleSmall,
+            color = MoodColors.TextPrimary,
+            maxLines = 1,
+            overflow = TextOverflow.Ellipsis,
+            modifier = Modifier
+                .align(Alignment.CenterStart)
+                .padding(start = 14.dp, end = 44.dp),
+        )
+    }
+}
+
+private fun moodTileIcon(mood: MoodCategory): ImageVector = when (mood) {
+    MoodCategory.CHILL -> Icons.Rounded.Headphones
+    MoodCategory.FOCUS -> Icons.Rounded.AutoAwesome
+    MoodCategory.HAPPY -> Icons.Rounded.WbSunny
+    MoodCategory.SAD -> Icons.Rounded.Nightlight
+    MoodCategory.ENERGETIC -> Icons.Rounded.Bolt
+    MoodCategory.ROMANTIC -> Icons.Rounded.Favorite
+}
+
+@OptIn(ExperimentalSharedTransitionApi::class)
+@Composable
+private fun SearchActiveModeContent(
+    uiState: SearchUiState,
+    listState: LazyListState,
+    contentPadding: PaddingValues,
+    sharedTransitionScope: SharedTransitionScope,
+    animatedVisibilityScope: AnimatedVisibilityScope,
+    onBack: () -> Unit,
+    onQueryChange: (String) -> Unit,
+    onSubmitQuery: () -> Unit,
+    onFilterSelected: (SearchFilterType) -> Unit,
+    onMoodFilterToggle: (MoodCategory?) -> Unit,
+    onSelectRecentQuery: (String) -> Unit,
+    onFillRecentQuery: (String) -> Unit,
+    onDeleteRecentQuery: (String) -> Unit,
+    onClearAllRecent: () -> Unit,
+    onRetry: () -> Unit,
+    onRequestLocalPermission: () -> Unit,
+    onPlayTrack: (Track) -> Unit,
+    onPlayLocalTrack: (Track) -> Unit,
+    onPlayRecommendedTrack: (Track) -> Unit,
+    onToggleLike: (Track) -> Unit,
+    onDownloadClick: (Track) -> Unit,
+    onPlayNextClick: (Track) -> Unit,
+    onAddToQueueClick: (Track) -> Unit,
+    onAddToPlaylistClick: (Track) -> Unit,
+    onPlaylistClick: (Playlist) -> Unit,
+    onArtistClick: (ArtistSummary) -> Unit,
+) {
+    val focusRequester = remember { FocusRequester() }
+    val keyboardController = LocalSoftwareKeyboardController.current
+    val pillShape = RoundedCornerShape(24.dp)
+
+    // Focus keyboard AFTER sharedBounds transition finishes so IME never causes morph jank.
+    LaunchedEffect(Unit) {
+        if (uiState.query.isBlank() && uiState.selectedMood == null && !uiState.hasSearched) {
+            snapshotFlow { sharedTransitionScope.isTransitionActive }.first { !it }
+            runCatching {
+                focusRequester.requestFocus()
+                keyboardController?.show()
+            }
+        }
+    }
+
     Column(
         modifier = Modifier
             .fillMaxSize()
             .padding(top = contentPadding.calculateTopPadding()),
     ) {
-        Text(
-            text = "Cari",
-            style = MaterialTheme.typography.headlineMedium,
-            color = MaterialTheme.colorScheme.onBackground,
-            modifier = Modifier.padding(start = 16.dp, end = 16.dp, top = 16.dp, bottom = 12.dp),
-        )
-
-        OutlinedTextField(
-            value = uiState.query,
-            onValueChange = viewModel::onQueryChange,
-            placeholder = { Text("Cari lagu, artis, playlist, atau suasana") },
-            leadingIcon = {
-                Icon(
-                    imageVector = Icons.Rounded.Search,
-                    contentDescription = null,
-                )
-            },
-            trailingIcon = {
-                if (uiState.query.isNotEmpty()) {
-                    IconButton(onClick = { viewModel.onQueryChange("") }) {
+        // Sleek 48dp single-line active search bar (BasicTextField, zero 2-line wrap!)
+        with(sharedTransitionScope) {
+            Surface(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .padding(horizontal = 16.dp, vertical = 10.dp)
+                    .height(48.dp)
+                    .sharedBounds(
+                        sharedContentState = rememberSharedContentState(key = SEARCH_BAR_SHARED_KEY),
+                        animatedVisibilityScope = animatedVisibilityScope,
+                        boundsTransform = MoodMotion.SpatialBoundsTransform,
+                        resizeMode = SharedTransitionScope.ResizeMode.RemeasureToBounds,
+                    ),
+                shape = pillShape,
+                color = MoodColors.ElevatedSurface,
+                border = BorderStroke(1.dp, MaterialTheme.colorScheme.primary.copy(alpha = 0.55f)),
+            ) {
+                Row(
+                    modifier = Modifier.fillMaxSize(),
+                    verticalAlignment = Alignment.CenterVertically,
+                ) {
+                    IconButton(
+                        onClick = onBack,
+                        modifier = Modifier.size(48.dp),
+                    ) {
                         Icon(
-                            imageVector = Icons.Rounded.Close,
-                            contentDescription = "Hapus kata pencarian",
+                            imageVector = Icons.AutoMirrored.Rounded.ArrowBack,
+                            contentDescription = "Kembali dari pencarian",
+                            tint = MaterialTheme.colorScheme.onSurface,
                         )
                     }
-                }
-            },
-            singleLine = true,
-            shape = RoundedCornerShape(28.dp),
-            keyboardOptions = KeyboardOptions(imeAction = ImeAction.Search),
-            keyboardActions = KeyboardActions(
-                onSearch = {
-                    focusManager.clearFocus()
-                    viewModel.submitQuery()
-                },
-            ),
-            modifier = Modifier
-                .fillMaxWidth()
-                .padding(horizontal = 16.dp),
-        )
 
-        Spacer(modifier = Modifier.height(10.dp))
+                    Box(
+                        modifier = Modifier
+                            .weight(1f)
+                            .padding(end = 4.dp),
+                        contentAlignment = Alignment.CenterStart,
+                    ) {
+                        BasicTextField(
+                            value = uiState.query,
+                            onValueChange = onQueryChange,
+                            singleLine = true,
+                            maxLines = 1,
+                            textStyle = MaterialTheme.typography.bodyMedium.copy(
+                                color = MoodColors.TextPrimary,
+                            ),
+                            cursorBrush = SolidColor(MaterialTheme.colorScheme.primary),
+                            keyboardOptions = KeyboardOptions(imeAction = ImeAction.Search),
+                            keyboardActions = KeyboardActions(onSearch = { onSubmitQuery() }),
+                            decorationBox = { innerTextField ->
+                                if (uiState.query.isEmpty()) {
+                                    Text(
+                                        text = "Cari lagu atau artis...",
+                                        style = MaterialTheme.typography.bodyMedium,
+                                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                        maxLines = 1,
+                                        softWrap = false,
+                                        overflow = TextOverflow.Ellipsis,
+                                    )
+                                }
+                                innerTextField()
+                            },
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .focusRequester(focusRequester),
+                        )
+                    }
+
+                    AnimatedVisibility(
+                        visible = uiState.query.isNotEmpty(),
+                        enter = scaleIn(tween(150)) + fadeIn(tween(150)),
+                        exit = scaleOut(tween(120)) + fadeOut(tween(120)),
+                    ) {
+                        IconButton(
+                            onClick = { onQueryChange("") },
+                            modifier = Modifier.size(48.dp),
+                        ) {
+                            Icon(
+                                imageVector = Icons.Rounded.Close,
+                                contentDescription = "Hapus kata pencarian",
+                                tint = MaterialTheme.colorScheme.onSurfaceVariant,
+                            )
+                        }
+                    }
+                }
+            }
+        }
 
         SearchCategoryFilterRow(
             selectedFilter = uiState.selectedFilter,
-            onFilterSelected = viewModel::onFilterSelected,
+            onFilterSelected = onFilterSelected,
         )
 
-        if (uiState.selectedFilter != SearchFilterType.ARTISTS && uiState.selectedFilter != SearchFilterType.LOCAL) {
-            Spacer(modifier = Modifier.height(4.dp))
+        AnimatedVisibility(
+            visible = uiState.selectedFilter != SearchFilterType.ARTISTS &&
+                uiState.selectedFilter != SearchFilterType.LOCAL,
+        ) {
             MoodChipRow(
                 selectedMood = uiState.selectedMood,
                 includeAllOption = true,
-                onClearMood = { viewModel.onMoodFilterToggle(null) },
-                onMoodSelected = { mood -> viewModel.onMoodFilterToggle(mood) },
+                onClearMood = { onMoodFilterToggle(null) },
+                onMoodSelected = { mood -> onMoodFilterToggle(mood) },
+                modifier = Modifier.padding(top = 6.dp),
             )
         }
 
-        Spacer(modifier = Modifier.height(8.dp))
+        Spacer(modifier = Modifier.height(6.dp))
 
         Box(
             modifier = Modifier
@@ -202,9 +706,7 @@ fun SearchScreen(
                         subtitle = "Izinkan MOOD membaca file MP3, FLAC, dan M4A di perangkat untuk pencarian lokal.",
                         icon = Icons.Rounded.FolderOpen,
                         actionLabel = "Izinkan Akses Audio",
-                        onAction = {
-                            audioPermissionLauncher.launch(LocalAudioPermissionHelper.requiredPermission())
-                        },
+                        onAction = onRequestLocalPermission,
                     )
                 }
                 uiState.isLoading && !uiState.hasAnyResultsForActiveFilter -> {
@@ -213,29 +715,27 @@ fun SearchScreen(
                 uiState.errorMessage != null && !uiState.hasAnyResultsForActiveFilter -> {
                     MoodErrorState(
                         message = uiState.errorMessage.orEmpty(),
-                        onRetry = viewModel::retry,
+                        onRetry = onRetry,
                     )
                 }
                 !uiState.hasSearched && uiState.query.isBlank() && uiState.selectedMood == null -> {
-                    SearchDiscoverAndRecentSection(
+                    SearchHistoryAndQuickRecSection(
                         recentSearches = uiState.recentSearches,
                         recommendedTracks = uiState.recommendedTracks,
                         isLoadingRecommendations = uiState.isLoadingRecommendations,
                         likedTrackIds = uiState.likedTrackIds,
                         downloadStates = uiState.downloadStates,
                         contentBottomPadding = contentPadding.calculateBottomPadding() + 24.dp,
-                        onSelectQuery = { query ->
-                            focusManager.clearFocus()
-                            viewModel.selectRecentSearch(query)
-                        },
-                        onDeleteQuery = viewModel::deleteRecentSearch,
-                        onClearAll = viewModel::clearRecentSearches,
-                        onPlayTrack = viewModel::playRecommendedTrack,
-                        onToggleLike = viewModel::toggleLike,
-                        onDownloadClick = viewModel::downloadOrRemove,
-                        onPlayNextClick = viewModel::playNext,
-                        onAddToQueueClick = viewModel::addToQueue,
-                        onAddToPlaylistClick = { track -> playlistTargetTrack = track },
+                        onSelectQuery = onSelectRecentQuery,
+                        onFillQuery = onFillRecentQuery,
+                        onDeleteQuery = onDeleteRecentQuery,
+                        onClearAll = onClearAllRecent,
+                        onPlayTrack = onPlayRecommendedTrack,
+                        onToggleLike = onToggleLike,
+                        onDownloadClick = onDownloadClick,
+                        onPlayNextClick = onPlayNextClick,
+                        onAddToQueueClick = onAddToQueueClick,
+                        onAddToPlaylistClick = onAddToPlaylistClick,
                     )
                 }
                 uiState.hasSearched && !uiState.hasAnyResultsForActiveFilter -> {
@@ -245,7 +745,7 @@ fun SearchScreen(
                         icon = Icons.Rounded.SearchOff,
                         actionLabel = if (uiState.selectedMood != null) "Hapus filter suasana" else null,
                         onAction = if (uiState.selectedMood != null) {
-                            { viewModel.onMoodFilterToggle(null) }
+                            { onMoodFilterToggle(null) }
                         } else {
                             null
                         },
@@ -262,18 +762,20 @@ fun SearchScreen(
                                 items(
                                     items = uiState.results,
                                     key = { track -> track.id },
+                                    contentType = { "song" },
                                 ) { track ->
                                     TrackRow(
                                         track = track,
                                         isLiked = track.id in uiState.likedTrackIds,
                                         downloadState = uiState.downloadStates[track.id]
                                             ?: DownloadState.NotDownloaded,
-                                        onClick = { viewModel.playTrack(track) },
-                                        onToggleLike = { viewModel.toggleLike(track) },
-                                        onDownloadClick = { viewModel.downloadOrRemove(track) },
-                                        onPlayNextClick = { viewModel.playNext(track) },
-                                        onAddToQueueClick = { viewModel.addToQueue(track) },
-                                        onAddToPlaylistClick = { playlistTargetTrack = track },
+                                        onClick = { onPlayTrack(track) },
+                                        onToggleLike = { onToggleLike(track) },
+                                        onDownloadClick = { onDownloadClick(track) },
+                                        onPlayNextClick = { onPlayNextClick(track) },
+                                        onAddToQueueClick = { onAddToQueueClick(track) },
+                                        onAddToPlaylistClick = { onAddToPlaylistClick(track) },
+                                        modifier = Modifier.animateItem(),
                                     )
                                 }
                             }
@@ -281,13 +783,12 @@ fun SearchScreen(
                                 items(
                                     items = uiState.playlistResults,
                                     key = { playlist -> playlist.id },
+                                    contentType = { "playlist" },
                                 ) { playlist ->
                                     SearchPlaylistRow(
                                         playlist = playlist,
-                                        onClick = {
-                                            viewModel.recordCurrentQueryIfPresent()
-                                            onPlaylistClick(playlist.id, playlist.source)
-                                        },
+                                        onClick = { onPlaylistClick(playlist) },
+                                        modifier = Modifier.animateItem(),
                                     )
                                 }
                             }
@@ -295,13 +796,12 @@ fun SearchScreen(
                                 items(
                                     items = uiState.artistResults,
                                     key = { artist -> artist.id },
+                                    contentType = { "artist" },
                                 ) { artist ->
                                     SearchArtistRow(
                                         artist = artist,
-                                        onClick = {
-                                            focusManager.clearFocus()
-                                            viewModel.selectArtistResult(artist)
-                                        },
+                                        onClick = { onArtistClick(artist) },
+                                        modifier = Modifier.animateItem(),
                                     )
                                 }
                             }
@@ -309,24 +809,26 @@ fun SearchScreen(
                                 items(
                                     items = uiState.localResults,
                                     key = { track -> track.id },
+                                    contentType = { "local" },
                                 ) { track ->
                                     TrackRow(
                                         track = track,
                                         isLiked = track.id in uiState.likedTrackIds,
                                         downloadState = DownloadState.NotDownloaded,
-                                        onClick = { viewModel.playLocalTrack(track) },
-                                        onToggleLike = { viewModel.toggleLike(track) },
+                                        onClick = { onPlayLocalTrack(track) },
+                                        onToggleLike = { onToggleLike(track) },
                                         onDownloadClick = {},
-                                        onPlayNextClick = { viewModel.playNext(track) },
-                                        onAddToQueueClick = { viewModel.addToQueue(track) },
-                                        onAddToPlaylistClick = { playlistTargetTrack = track },
+                                        onPlayNextClick = { onPlayNextClick(track) },
+                                        onAddToQueueClick = { onAddToQueueClick(track) },
+                                        onAddToPlaylistClick = { onAddToPlaylistClick(track) },
+                                        modifier = Modifier.animateItem(),
                                     )
                                 }
                             }
                         }
 
                         if (uiState.isLoadingMore) {
-                            item(key = "search-loading-more") {
+                            item(key = "search-loading-more", contentType = "loading-more") {
                                 Box(
                                     modifier = Modifier
                                         .fillMaxWidth()
@@ -342,15 +844,6 @@ fun SearchScreen(
             }
         }
     }
-
-    playlistTargetTrack?.let { target ->
-        AddToPlaylistSheet(
-            track = target,
-            playlists = uiState.userPlaylists,
-            onSelectPlaylist = { playlist -> viewModel.addToPlaylist(playlist.id, target) },
-            onDismiss = { playlistTargetTrack = null },
-        )
-    }
 }
 
 @Composable
@@ -358,15 +851,14 @@ private fun SearchCategoryFilterRow(
     selectedFilter: SearchFilterType,
     onFilterSelected: (SearchFilterType) -> Unit,
 ) {
-    LazyRow(
-        modifier = Modifier.fillMaxWidth(),
-        contentPadding = PaddingValues(horizontal = 16.dp),
+    Row(
+        modifier = Modifier
+            .fillMaxWidth()
+            .horizontalScroll(rememberScrollState())
+            .padding(horizontal = 16.dp),
         horizontalArrangement = Arrangement.spacedBy(8.dp),
     ) {
-        items(
-            items = SearchFilterType.entries,
-            key = { it.name },
-        ) { filter ->
+        SearchFilterType.entries.forEach { filter ->
             FilterChip(
                 selected = filter == selectedFilter,
                 onClick = { onFilterSelected(filter) },
@@ -381,14 +873,15 @@ private fun SearchCategoryFilterRow(
 }
 
 @Composable
-private fun SearchDiscoverAndRecentSection(
+private fun SearchHistoryAndQuickRecSection(
     recentSearches: List<String>,
     recommendedTracks: List<Track>,
     isLoadingRecommendations: Boolean,
     likedTrackIds: Set<String>,
     downloadStates: Map<String, DownloadState>,
-    contentBottomPadding: androidx.compose.ui.unit.Dp,
+    contentBottomPadding: Dp,
     onSelectQuery: (String) -> Unit,
+    onFillQuery: (String) -> Unit,
     onDeleteQuery: (String) -> Unit,
     onClearAll: () -> Unit,
     onPlayTrack: (Track) -> Unit,
@@ -403,7 +896,7 @@ private fun SearchDiscoverAndRecentSection(
     if (recentSearches.isEmpty() && recommendedTracks.isEmpty() && !isLoadingRecommendations) {
         MoodEmptyState(
             title = "Temukan lagu favorit berikutnya",
-            subtitle = "Cari berdasarkan judul lagu, playlist, artis, atau pilih suasana.",
+            subtitle = "Ketik judul lagu, artis, atau cover spesifik yang kamu cari.",
             icon = Icons.Rounded.Search,
         )
         return
@@ -414,16 +907,16 @@ private fun SearchDiscoverAndRecentSection(
         contentPadding = PaddingValues(bottom = contentBottomPadding),
     ) {
         if (recentSearches.isNotEmpty()) {
-            item(key = "recent-header") {
+            item(key = "recent-header", contentType = "recent-header") {
                 Row(
                     modifier = Modifier
                         .fillMaxWidth()
-                        .padding(horizontal = 16.dp, vertical = 6.dp),
+                        .padding(start = 16.dp, end = 8.dp, top = 4.dp, bottom = 2.dp),
                     verticalAlignment = Alignment.CenterVertically,
                     horizontalArrangement = Arrangement.SpaceBetween,
                 ) {
                     Text(
-                        text = "Pencarian Terakhir",
+                        text = "Riwayat Pencarian",
                         style = MaterialTheme.typography.titleMedium,
                         color = MaterialTheme.colorScheme.onBackground,
                     )
@@ -434,14 +927,16 @@ private fun SearchDiscoverAndRecentSection(
             }
 
             items(
-                items = recentSearches.take(5),
+                items = recentSearches.take(10),
                 key = { "recent-${it.lowercase()}" },
+                contentType = { "recent-row" },
             ) { query ->
                 Row(
                     modifier = Modifier
                         .fillMaxWidth()
+                        .animateItem()
                         .clickable { onSelectQuery(query) }
-                        .padding(start = 16.dp, end = 8.dp, top = 6.dp, bottom = 6.dp),
+                        .padding(start = 16.dp, end = 4.dp, top = 2.dp, bottom = 2.dp),
                     verticalAlignment = Alignment.CenterVertically,
                 ) {
                     Icon(
@@ -459,11 +954,26 @@ private fun SearchDiscoverAndRecentSection(
                         overflow = TextOverflow.Ellipsis,
                         modifier = Modifier.weight(1f),
                     )
-                    IconButton(onClick = { onDeleteQuery(query) }) {
+                    IconButton(
+                        onClick = { onFillQuery(query) },
+                        modifier = Modifier.size(48.dp),
+                    ) {
+                        Icon(
+                            imageVector = Icons.Rounded.NorthWest,
+                            contentDescription = "Isi ulang $query ke kolom cari",
+                            tint = MaterialTheme.colorScheme.onSurfaceVariant,
+                            modifier = Modifier.size(18.dp),
+                        )
+                    }
+                    IconButton(
+                        onClick = { onDeleteQuery(query) },
+                        modifier = Modifier.size(48.dp),
+                    ) {
                         Icon(
                             imageVector = Icons.Rounded.Close,
                             contentDescription = "Hapus $query dari riwayat pencarian",
                             tint = MaterialTheme.colorScheme.onSurfaceVariant,
+                            modifier = Modifier.size(18.dp),
                         )
                     }
                 }
@@ -471,19 +981,19 @@ private fun SearchDiscoverAndRecentSection(
         }
 
         if (isLoadingRecommendations || recommendedTracks.isNotEmpty()) {
-            item(key = "search-rec-header") {
+            item(key = "search-rec-header", contentType = "section-header") {
                 Column(
                     modifier = Modifier
                         .fillMaxWidth()
-                        .padding(start = 16.dp, end = 16.dp, top = 12.dp, bottom = 6.dp),
+                        .padding(start = 16.dp, end = 16.dp, top = 14.dp, bottom = 6.dp),
                 ) {
                     Text(
-                        text = "Rekomendasi Untukmu",
+                        text = "Rekomendasi Cepat",
                         style = MaterialTheme.typography.titleMedium,
                         color = MaterialTheme.colorScheme.onBackground,
                     )
                     Text(
-                        text = "Pilihan lagu populer dan sesuai seleramu",
+                        text = "Pilihan lagu resmi populer dan sesuai seleramu",
                         style = MaterialTheme.typography.bodySmall,
                         color = MaterialTheme.colorScheme.onSurfaceVariant,
                     )
@@ -491,13 +1001,14 @@ private fun SearchDiscoverAndRecentSection(
             }
 
             if (isLoadingRecommendations && recommendedTracks.isEmpty()) {
-                item(key = "search-rec-skeleton") {
+                item(key = "search-rec-skeleton", contentType = "skeleton") {
                     TrackListSkeleton(itemCount = 5)
                 }
             } else {
                 items(
                     items = recommendedTracks,
                     key = { track -> "search-rec-${track.id}" },
+                    contentType = { "track-row" },
                 ) { track ->
                     TrackRow(
                         track = track,
@@ -509,6 +1020,7 @@ private fun SearchDiscoverAndRecentSection(
                         onPlayNextClick = { onPlayNextClick(track) },
                         onAddToQueueClick = { onAddToQueueClick(track) },
                         onAddToPlaylistClick = { onAddToPlaylistClick(track) },
+                        modifier = Modifier.animateItem(),
                     )
                 }
             }
@@ -534,9 +1046,10 @@ private fun SearchDiscoverAndRecentSection(
 private fun SearchPlaylistRow(
     playlist: Playlist,
     onClick: () -> Unit,
+    modifier: Modifier = Modifier,
 ) {
     Row(
-        modifier = Modifier
+        modifier = modifier
             .fillMaxWidth()
             .clickable(onClick = onClick)
             .padding(horizontal = 16.dp, vertical = 10.dp),
@@ -583,10 +1096,12 @@ private fun SearchPlaylistRow(
 private fun SearchArtistRow(
     artist: ArtistSummary,
     onClick: () -> Unit,
+    modifier: Modifier = Modifier,
 ) {
     val context = LocalContext.current
+    val fallbackPainter = rememberDeterministicArtworkPainter(artist.name)
     Row(
-        modifier = Modifier
+        modifier = modifier
             .fillMaxWidth()
             .clickable(onClick = onClick)
             .padding(horizontal = 16.dp, vertical = 10.dp),
@@ -606,12 +1121,15 @@ private fun SearchArtistRow(
                     )
                 }
             } else {
-                SubcomposeAsyncImage(
+                AsyncImage(
                     model = ImageRequest.Builder(context)
                         .data(artist.artworkUrl)
                         .crossfade(true)
                         .build(),
                     contentDescription = "${artist.name} avatar",
+                    placeholder = fallbackPainter,
+                    error = fallbackPainter,
+                    fallback = fallbackPainter,
                     contentScale = ContentScale.Crop,
                     modifier = Modifier
                         .fillMaxSize()

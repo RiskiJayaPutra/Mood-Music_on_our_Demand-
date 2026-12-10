@@ -40,6 +40,7 @@ fun MoodNavHost(
     innerPadding: PaddingValues,
     snackbarHostState: SnackbarHostState,
     onMoodChanged: (MoodCategory) -> Unit,
+    onSearchActiveChanged: (Boolean) -> Unit = {},
     onOpenNowPlaying: () -> Unit = { navController.navigate(MoodRoute.NowPlaying) },
     nowPlayingContent: (@Composable (contentPadding: PaddingValues, onBack: () -> Unit) -> Unit)? = null,
 ) {
@@ -89,6 +90,7 @@ fun MoodNavHost(
         composable<MoodRoute.Search> {
             SearchScreen(
                 contentPadding = innerPadding,
+                onSearchActiveChanged = onSearchActiveChanged,
                 onPlaylistClick = { playlistId, source ->
                     navController.navigate(
                         MoodRoute.PlaylistDetail(

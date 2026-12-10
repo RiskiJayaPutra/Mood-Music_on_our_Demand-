@@ -671,6 +671,39 @@ class SearchViewModel @Inject constructor(
         }
     }
 
+    fun fillQuery(query: String) {
+        onQueryChange(query)
+    }
+
+    fun clearSearchSession() {
+        loadMoreJob?.cancel()
+        loadMoreJob = null
+        currentPage = 0
+        rawSearchResults = emptyList()
+        _searchRequest.value = SearchRequest(
+            query = "",
+            mood = null,
+            filter = SearchFilterType.SONGS,
+            immediate = true,
+            initiated = true,
+        )
+        _uiState.update {
+            it.copy(
+                query = "",
+                selectedMood = null,
+                selectedFilter = SearchFilterType.SONGS,
+                results = emptyList(),
+                playlistResults = emptyList(),
+                artistResults = emptyList(),
+                isLoading = false,
+                isLoadingMore = false,
+                hasMore = false,
+                hasSearched = false,
+                errorMessage = null,
+            )
+        }
+    }
+
     fun retry() {
         loadMoreJob?.cancel()
         loadMoreJob = null

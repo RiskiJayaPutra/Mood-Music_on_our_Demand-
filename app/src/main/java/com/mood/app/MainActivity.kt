@@ -9,16 +9,14 @@ import androidx.activity.compose.setContent
 import androidx.activity.enableEdgeToEdge
 import androidx.activity.viewModels
 import androidx.compose.animation.AnimatedVisibility
-import androidx.compose.animation.fadeIn
-import androidx.compose.animation.fadeOut
-import androidx.compose.animation.slideInVertically
-import androidx.compose.animation.slideOutVertically
 import androidx.compose.material3.SnackbarHostState
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.key
+import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.setValue
 import androidx.hilt.navigation.compose.hiltViewModel
 import androidx.lifecycle.ViewModel
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
@@ -41,6 +39,7 @@ import com.mood.app.feature.player.NowPlayingScreen
 import com.mood.app.feature.player.PlayerViewModel
 import com.mood.app.feature.widget.MoodWidgetUpdater
 import com.mood.app.media.download.DownloadCommandDispatcher
+import com.mood.app.ui.motion.MoodMotion
 import com.mood.app.ui.navigation.MainScaffold
 import com.mood.app.ui.navigation.MoodNavHost
 import com.mood.app.ui.navigation.MoodRoute
@@ -262,6 +261,13 @@ private fun AuthGate(
             val backStackEntry by navController.currentBackStackEntryAsState()
             val currentDestination = backStackEntry?.destination
             val isNowPlaying = currentDestination?.hasRoute(MoodRoute.NowPlaying::class) == true
+            val isOnSearchTab = currentDestination?.hasRoute(MoodRoute.Search::class) == true
+            var isSearchOverlayActive by remember { mutableStateOf(false) }
+            LaunchedEffect(isOnSearchTab) {
+                if (!isOnSearchTab) {
+                    isSearchOverlayActive = false
+                }
+            }
             val playerViewModel: PlayerViewModel = hiltViewModel()
             val playerUiState by playerViewModel.uiState.collectAsStateWithLifecycle()
 
@@ -309,12 +315,12 @@ private fun AuthGate(
                 currentDestination = currentDestination,
                 onNavigateToTab = { route -> navController.navigateToBottomTab(route) },
                 snackbarHostState = snackbarHostState,
-                showBottomBar = !isNowPlaying,
+                showBottomBar = !isNowPlaying && !isSearchOverlayActive,
                 miniPlayerContent = {
                     AnimatedVisibility(
-                        visible = playerUiState.isMiniPlayerVisible && !isNowPlaying,
-                        enter = slideInVertically(initialOffsetY = { it }) + fadeIn(),
-                        exit = slideOutVertically(targetOffsetY = { it }) + fadeOut(),
+                        visible = playerUiState.isMiniPlayerVisible && !isNowPlaying && !isSearchOverlayActive,
+                        enter = MoodMotion.BarEnter,
+                        exit = MoodMotion.BarExit,
                     ) {
                         MiniPlayerBar(
                             uiState = playerUiState,
@@ -336,6 +342,7 @@ private fun AuthGate(
                     innerPadding = innerPadding,
                     snackbarHostState = snackbarHostState,
                     onMoodChanged = onMoodChanged,
+                    onSearchActiveChanged = { active -> isSearchOverlayActive = active },
                     onOpenNowPlaying = {
                         navController.navigate(MoodRoute.NowPlaying) {
                             launchSingleTop = true

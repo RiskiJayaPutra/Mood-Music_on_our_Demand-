@@ -1,5 +1,6 @@
 package com.mood.app.ui.navigation
 
+import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.WindowInsets
@@ -28,6 +29,7 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.navigation.NavDestination
 import androidx.navigation.NavDestination.Companion.hasRoute
+import com.mood.app.ui.motion.MoodMotion
 
 enum class BottomNavTab(
     val route: MoodRoute,
@@ -73,7 +75,11 @@ fun MainScaffold(
         contentWindowInsets = WindowInsets.systemBars.union(WindowInsets.displayCutout),
         snackbarHost = { SnackbarHost(hostState = snackbarHostState) },
         bottomBar = {
-            if (showBottomBar) {
+            AnimatedVisibility(
+                visible = showBottomBar,
+                enter = MoodMotion.BarEnter,
+                exit = MoodMotion.BarExit,
+            ) {
                 Column(modifier = Modifier.fillMaxWidth()) {
                     miniPlayerContent()
                     NavigationBar(

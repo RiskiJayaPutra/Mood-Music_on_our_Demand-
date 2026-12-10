@@ -1,28 +1,59 @@
 package com.mood.app.ui.theme
 
+import android.provider.Settings
 import androidx.compose.animation.animateColorAsState
 import androidx.compose.animation.core.tween
+import androidx.compose.material.ripple.RippleAlpha
+import androidx.compose.material3.ExperimentalMaterial3Api
+import androidx.compose.material3.LocalRippleConfiguration
 import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.RippleConfiguration
 import androidx.compose.material3.darkColorScheme
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.CompositionLocalProvider
+import androidx.compose.runtime.remember
 import androidx.compose.runtime.staticCompositionLocalOf
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.lerp
+import androidx.compose.ui.platform.LocalContext
+import com.mood.app.ui.motion.LocalReducedMotion
 
 val LocalMoodSemanticColors = staticCompositionLocalOf { MoodSemanticColors() }
 
+@OptIn(ExperimentalMaterial3Api::class)
+private val SoftMoodRippleConfiguration = RippleConfiguration(
+    rippleAlpha = RippleAlpha(
+        draggedAlpha = 0.08f,
+        focusedAlpha = 0.08f,
+        hoveredAlpha = 0.04f,
+        pressedAlpha = 0.05f,
+    ),
+)
+
 /**
- * Dark-first Material 3 theme for MOOD supporting smooth mood-adaptive accent colors.
+ * Dark-first Material 3 theme for MOOD supporting smooth mood-adaptive accent colors,
+ * softened dark-surface touch ripples, and system reduced-motion preferences.
  */
+@OptIn(ExperimentalMaterial3Api::class)
 @Composable
 fun MoodTheme(
     activeMoodAccent: Color = MoodColors.DefaultAccent,
     content: @Composable () -> Unit,
 ) {
+    val context = LocalContext.current
+    val reducedMotion = remember(context) {
+        runCatching {
+            Settings.Global.getFloat(
+                context.contentResolver,
+                Settings.Global.ANIMATOR_DURATION_SCALE,
+                1f,
+            ) == 0f
+        }.getOrDefault(false)
+    }
+
     val animatedAccent = animateColorAsState(
         targetValue = activeMoodAccent,
-        animationSpec = tween(durationMillis = 350),
+        animationSpec = tween(durationMillis = if (reducedMotion) 0 else 350),
         label = "MoodAccentColor",
     ).value
 
@@ -46,7 +77,11 @@ fun MoodTheme(
         onError = MoodColors.OnError,
     )
 
-    CompositionLocalProvider(LocalMoodSemanticColors provides MoodSemanticColors()) {
+    CompositionLocalProvider(
+        LocalMoodSemanticColors provides MoodSemanticColors(),
+        LocalRippleConfiguration provides SoftMoodRippleConfiguration,
+        LocalReducedMotion provides reducedMotion,
+    ) {
         MaterialTheme(
             colorScheme = colorScheme,
             typography = MoodTypography,
