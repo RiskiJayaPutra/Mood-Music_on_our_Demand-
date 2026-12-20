@@ -54,6 +54,7 @@ import androidx.compose.material.icons.rounded.Favorite
 import androidx.compose.material.icons.rounded.FolderOpen
 import androidx.compose.material.icons.rounded.Headphones
 import androidx.compose.material.icons.rounded.History
+import androidx.compose.material.icons.rounded.Lyrics
 import androidx.compose.material.icons.rounded.Nightlight
 import androidx.compose.material.icons.rounded.NorthWest
 import androidx.compose.material.icons.rounded.Person
@@ -97,6 +98,7 @@ import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalFocusManager
 import androidx.compose.ui.platform.LocalSoftwareKeyboardController
+import androidx.compose.ui.text.font.FontStyle
 import androidx.compose.ui.text.input.ImeAction
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.Dp
@@ -109,6 +111,7 @@ import coil3.request.crossfade
 import com.mood.app.data.local.media.LocalAudioPermissionHelper
 import com.mood.app.domain.model.ArtistSummary
 import com.mood.app.domain.model.DownloadState
+import com.mood.app.domain.model.LyricSearchMatch
 import com.mood.app.domain.model.MoodCategory
 import com.mood.app.domain.model.Playlist
 import com.mood.app.domain.model.PlaylistSource
@@ -201,6 +204,7 @@ fun SearchScreen(
 
     val activeResultCount = when (uiState.selectedFilter) {
         SearchFilterType.SONGS -> uiState.results.size
+        SearchFilterType.LYRICS -> uiState.lyricResults.size
         SearchFilterType.PLAYLISTS -> uiState.playlistResults.size
         SearchFilterType.ARTISTS -> uiState.artistResults.size
         SearchFilterType.LOCAL -> uiState.localResults.size
@@ -283,6 +287,7 @@ fun SearchScreen(
                         audioPermissionLauncher.launch(LocalAudioPermissionHelper.requiredPermission())
                     },
                     onPlayTrack = viewModel::playTrack,
+                    onPlayLyricResult = viewModel::playLyricResult,
                     onPlayLocalTrack = viewModel::playLocalTrack,
                     onPlayRecommendedTrack = viewModel::playRecommendedTrack,
                     onToggleLike = viewModel::toggleLike,
@@ -389,7 +394,7 @@ private fun SearchBrowseModeContent(
                             )
                             Spacer(modifier = Modifier.width(12.dp))
                             Text(
-                                text = "Cari lagu atau artis...",
+                                text = "Cari lagu, artis, atau lirik...",
                                 style = MaterialTheme.typography.bodyMedium,
                                 color = MaterialTheme.colorScheme.onSurfaceVariant,
                                 maxLines = 1,
@@ -563,6 +568,7 @@ private fun SearchActiveModeContent(
     onRetry: () -> Unit,
     onRequestLocalPermission: () -> Unit,
     onPlayTrack: (Track) -> Unit,
+    onPlayLyricResult: (LyricSearchMatch) -> Unit,
     onPlayLocalTrack: (Track) -> Unit,
     onPlayRecommendedTrack: (Track) -> Unit,
     onToggleLike: (Track) -> Unit,
@@ -645,7 +651,11 @@ private fun SearchActiveModeContent(
                             decorationBox = { innerTextField ->
                                 if (uiState.query.isEmpty()) {
                                     Text(
-                                        text = "Cari lagu atau artis...",
+                                        text = if (uiState.selectedFilter == SearchFilterType.LYRICS) {
+                                            "Ketik penggalan lirik lagu..."
+                                        } else {
+                                            "Cari lagu, artis, atau lirik..."
+                                        },
                                         style = MaterialTheme.typography.bodyMedium,
                                         color = MaterialTheme.colorScheme.onSurfaceVariant,
                                         maxLines = 1,
@@ -687,7 +697,8 @@ private fun SearchActiveModeContent(
         )
 
         AnimatedVisibility(
-            visible = uiState.selectedFilter != SearchFilterType.ARTISTS &&
+            visible = uiState.selectedFilter != SearchFilterType.LYRICS &&
+                uiState.selectedFilter != SearchFilterType.ARTISTS &&
                 uiState.selectedFilter != SearchFilterType.LOCAL,
         ) {
             MoodChipRow(
@@ -725,6 +736,7 @@ private fun SearchActiveModeContent(
                     }
                 }
                 uiState.selectedFilter != SearchFilterType.LOCAL &&
+                    uiState.selectedFilter != SearchFilterType.LYRICS &&
                     uiState.query.isNotBlank() &&
                     uiState.searchSuggestions.isNotEmpty() &&
                     (uiState.isLoading || !uiState.hasSearched) -> {
@@ -757,6 +769,19 @@ private fun SearchActiveModeContent(
                         )
                     }
                 }
+                uiState.selectedFilter == SearchFilterType.LYRICS && uiState.query.isBlank() -> {
+                    Box(
+                        modifier = Modifier
+                            .fillMaxSize()
+                            .padding(bottom = activeBottomPadding),
+                    ) {
+                        MoodEmptyState(
+                            title = "Cari Lagu dari Lirik",
+                            subtitle = "Ketik penggalan lirik yang kamu ingat (contoh: \"kukira kita akan bersama\") untuk menemukan lagu resminya.",
+                            icon = Icons.Rounded.Lyrics,
+                        )
+                    }
+                }
                 !uiState.hasSearched && uiState.query.isBlank() && uiState.selectedMood == null -> {
                     SearchHistoryAndQuickRecSection(
                         recentSearches = uiState.recentSearches,
@@ -778,6 +803,8 @@ private fun SearchActiveModeContent(
                     )
                 }
                 uiState.hasSearched && !uiState.hasAnyResultsForActiveFilter -> {
+                    val canClearMood = uiState.selectedMood != null &&
+                        uiState.selectedFilter != SearchFilterType.LYRICS
                     Box(
                         modifier = Modifier
                             .fillMaxSize()
@@ -785,10 +812,14 @@ private fun SearchActiveModeContent(
                     ) {
                         MoodEmptyState(
                             title = "Tidak ada ${uiState.selectedFilter.label.lowercase()} yang cocok",
-                            subtitle = "Coba kata kunci lain atau ubah filter pencarian.",
+                            subtitle = if (uiState.selectedFilter == SearchFilterType.LYRICS) {
+                                "Coba ketik penggalan lirik yang sedikit lebih panjang atau berbeda."
+                            } else {
+                                "Coba kata kunci lain atau ubah filter pencarian."
+                            },
                             icon = Icons.Rounded.SearchOff,
-                            actionLabel = if (uiState.selectedMood != null) "Hapus filter suasana" else null,
-                            onAction = if (uiState.selectedMood != null) {
+                            actionLabel = if (canClearMood) "Hapus filter suasana" else null,
+                            onAction = if (canClearMood) {
                                 { onMoodFilterToggle(null) }
                             } else {
                                 null
@@ -803,6 +834,7 @@ private fun SearchActiveModeContent(
                         contentPadding = PaddingValues(bottom = activeBottomPadding + 24.dp),
                     ) {
                         if (uiState.selectedFilter != SearchFilterType.LOCAL &&
+                            uiState.selectedFilter != SearchFilterType.LYRICS &&
                             uiState.query.isNotBlank() &&
                             uiState.searchSuggestions.isNotEmpty()
                         ) {
@@ -821,19 +853,58 @@ private fun SearchActiveModeContent(
                                     key = { track -> track.id },
                                     contentType = { "song" },
                                 ) { track ->
-                                    TrackRow(
-                                        track = track,
-                                        isLiked = track.id in uiState.likedTrackIds,
-                                        downloadState = uiState.downloadStates[track.id]
-                                            ?: DownloadState.NotDownloaded,
-                                        onClick = { onPlayTrack(track) },
-                                        onToggleLike = { onToggleLike(track) },
-                                        onDownloadClick = { onDownloadClick(track) },
-                                        onPlayNextClick = { onPlayNextClick(track) },
-                                        onAddToQueueClick = { onAddToQueueClick(track) },
-                                        onAddToPlaylistClick = { onAddToPlaylistClick(track) },
-                                        modifier = Modifier.animateItem(),
-                                    )
+                                    val matchedSnippet = uiState.lyricSnippetsByTrackId[track.id]
+                                    Column(modifier = Modifier.animateItem()) {
+                                        TrackRow(
+                                            track = track,
+                                            isLiked = track.id in uiState.likedTrackIds,
+                                            downloadState = uiState.downloadStates[track.id]
+                                                ?: DownloadState.NotDownloaded,
+                                            onClick = { onPlayTrack(track) },
+                                            onToggleLike = { onToggleLike(track) },
+                                            onDownloadClick = { onDownloadClick(track) },
+                                            onPlayNextClick = { onPlayNextClick(track) },
+                                            onAddToQueueClick = { onAddToQueueClick(track) },
+                                            onAddToPlaylistClick = { onAddToPlaylistClick(track) },
+                                        )
+                                        if (!matchedSnippet.isNullOrBlank()) {
+                                            LyricSnippetQuotePill(
+                                                snippet = matchedSnippet,
+                                                onClick = { onPlayTrack(track) },
+                                            )
+                                        }
+                                    }
+                                }
+                            }
+                            SearchFilterType.LYRICS -> {
+                                items(
+                                    items = uiState.lyricResults,
+                                    key = { match -> "lyric-${match.track.id}" },
+                                    contentType = { "lyric-song" },
+                                ) { match ->
+                                    val track = match.track
+                                    val matchedSnippet = match.matchedSnippet
+                                        ?: uiState.lyricSnippetsByTrackId[track.id]
+                                    Column(modifier = Modifier.animateItem()) {
+                                        TrackRow(
+                                            track = track,
+                                            isLiked = track.id in uiState.likedTrackIds,
+                                            downloadState = uiState.downloadStates[track.id]
+                                                ?: DownloadState.NotDownloaded,
+                                            onClick = { onPlayLyricResult(match) },
+                                            onToggleLike = { onToggleLike(track) },
+                                            onDownloadClick = { onDownloadClick(track) },
+                                            onPlayNextClick = { onPlayNextClick(track) },
+                                            onAddToQueueClick = { onAddToQueueClick(track) },
+                                            onAddToPlaylistClick = { onAddToPlaylistClick(track) },
+                                        )
+                                        if (!matchedSnippet.isNullOrBlank()) {
+                                            LyricSnippetQuotePill(
+                                                snippet = matchedSnippet,
+                                                onClick = { onPlayLyricResult(match) },
+                                            )
+                                        }
+                                    }
                                 }
                             }
                             SearchFilterType.PLAYLISTS -> {
@@ -1324,6 +1395,49 @@ private fun SearchArtistRow(
                     overflow = TextOverflow.Ellipsis,
                 )
             }
+        }
+    }
+}
+
+@Composable
+private fun LyricSnippetQuotePill(
+    snippet: String,
+    onClick: () -> Unit,
+    modifier: Modifier = Modifier,
+) {
+    val cleanSnippet = remember(snippet) {
+        snippet.replace("\n", " / ").trim()
+    }
+    Surface(
+        onClick = onClick,
+        modifier = modifier
+            .fillMaxWidth()
+            .padding(start = 80.dp, end = 16.dp, bottom = 8.dp),
+        shape = RoundedCornerShape(10.dp),
+        color = MaterialTheme.colorScheme.primaryContainer.copy(alpha = 0.24f),
+        border = BorderStroke(
+            width = 1.dp,
+            color = MaterialTheme.colorScheme.primary.copy(alpha = 0.30f),
+        ),
+    ) {
+        Row(
+            modifier = Modifier.padding(horizontal = 10.dp, vertical = 6.dp),
+            verticalAlignment = Alignment.CenterVertically,
+        ) {
+            Icon(
+                imageVector = Icons.Rounded.Lyrics,
+                contentDescription = null,
+                tint = MaterialTheme.colorScheme.primary,
+                modifier = Modifier.size(14.dp),
+            )
+            Spacer(modifier = Modifier.width(6.dp))
+            Text(
+                text = "\u201C$cleanSnippet\u201D",
+                style = MaterialTheme.typography.bodySmall.copy(fontStyle = FontStyle.Italic),
+                color = MaterialTheme.colorScheme.onSurface.copy(alpha = 0.90f),
+                maxLines = 2,
+                overflow = TextOverflow.Ellipsis,
+            )
         }
     }
 }

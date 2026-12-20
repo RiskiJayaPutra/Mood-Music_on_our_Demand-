@@ -113,7 +113,7 @@ class V34UiAndGestureTest {
 
     @Test
     fun filterAndLibraryTabLabels_areConsistentIndonesian() {
-        assertEquals(listOf("Lagu", "Playlist", "Artis", "Perangkat"), SearchFilterType.entries.map { it.label })
+        assertEquals(listOf("Lagu", "Lirik", "Playlist", "Artis", "Perangkat"), SearchFilterType.entries.map { it.label })
         assertEquals(listOf("Disukai", "Playlist", "Offline", "Perangkat"), LibraryTab.entries.map { it.label })
     }
 

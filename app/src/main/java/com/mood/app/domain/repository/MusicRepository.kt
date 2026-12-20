@@ -68,6 +68,11 @@ interface MusicRepository {
         PagedResult(items = items, hasNextPage = items.size >= pageSize)
     }
 
+    suspend fun searchTracksByLyrics(
+        lyricSnippet: String,
+        limit: Int = 20,
+    ): Result<List<Track>> = Result.success(emptyList())
+
     suspend fun searchPlaylists(
         query: String,
         mood: MoodCategory? = null,

@@ -1,0 +1,235 @@
+package com.mood.app.domain.lyrics
+
+import java.util.Locale
+
+/**
+ * Pure Kotlin helper for lyric-to-song search: SQLite LIKE wildcard escaping, lyric query
+ * cleaning/detection, and multi-tier snippet extraction across plain lyrics and synced LRC.
+ */
+object LyricSnippetMatcher {
+
+    private const val MAX_SNIPPET_LENGTH = 120
+    private const val MIN_NORMALIZED_QUERY_LENGTH = 3
+    private const val MIN_COMPACT_QUERY_LENGTH = 4
+    private const val MIN_OVERLAP_TOKENS = 2
+    private const val MIN_OVERLAP_RATIO = 0.65
+    private const val MIN_IMPLICIT_LYRIC_WORDS = 4
+    private const val MIN_EXPLICIT_LYRIC_OTHER_WORDS = 2
+
+    private val QUOTE_CHARS = setOf('"', '\'', '“', '”', '‘', '’', '`')
+    private val WHITESPACE_REGEX = Regex("\\s+")
+    private val NON_ALNUM_REGEX = Regex("[^\\p{L}\\p{N}]+")
+    private val EXPLICIT_LYRIC_KEYWORD_REGEX = Regex("\\b(lirik|lyrics?)\\b", RegexOption.IGNORE_CASE)
+    private val LEADING_LYRIC_NOISE_REGEX = Regex(
+        "^(?:lirik\\s+lagu|lagu\\s+lirik|song\\s+lyrics?|lyrics?|lirik)(?:\\s*[:\\-–—]|\\s+|$)",
+        RegexOption.IGNORE_CASE,
+    )
+    private val TRAILING_LYRIC_NOISE_REGEX = Regex(
+        "(?:\\s*[\\(\\[](?:lirik(?:\\s+lagu)?|lyrics?|song\\s+lyrics?)[\\)\\]]|(?:\\s*[:\\-–—|]|\\s+)(?:lirik\\s+lagu|lagu\\s+lirik|song\\s+lyrics?|lyrics?|lirik))$",
+        RegexOption.IGNORE_CASE,
+    )
+    private val SECTION_HEADER_REGEX = Regex(
+        "^\\s*\\[(?:verse|chorus|pre-?chorus|post-?chorus|bridge|intro|outro|hook|refrain|reff|interlude|instrumental)[^\\]]*\\]\\s*$",
+        RegexOption.IGNORE_CASE,
+    )
+
+    /**
+     * Escapes `\`, `%`, and `_` (in that exact order) for SQLite `LIKE ... ESCAPE '\'`.
+     */
+    fun escapeSqlLike(raw: String): String = raw
+        .replace("\\", "\\\\")
+        .replace("%", "\\%")
+        .replace("_", "\\_")
+
+    /**
+     * Strips leading/trailing `"lirik"`, `"lyrics"`, `"lirik lagu"`, surrounding quotes,
+     * and collapses internal whitespace.
+     */
+    fun cleanLyricQuery(raw: String): String {
+        var current = raw.replace(WHITESPACE_REGEX, " ").trim()
+        if (current.isEmpty()) return ""
+
+        repeat(4) {
+            val before = current
+            current = trimOuterQuotes(current)
+            current = current.replace(LEADING_LYRIC_NOISE_REGEX, "").trim()
+            current = current.replace(TRAILING_LYRIC_NOISE_REGEX, "").trim()
+            current = trimOuterQuotes(current)
+            current = current.replace(WHITESPACE_REGEX, " ").trim()
+            if (current == before || current.isEmpty()) return@repeat
+        }
+        return current
+    }
+
+    /**
+     * Returns `true` when [rawQuery] is likely a lyric phrase rather than a track/artist title:
+     * - Explicitly mentions `"lirik"` or `"lyrics"` alongside at least 2 other words, OR
+     * - Cleaned query has `>= 4` whitespace-separated words and does NOT contain `" - "`.
+     */
+    fun isLikelyLyricQuery(rawQuery: String): Boolean {
+        val trimmed = rawQuery.replace(WHITESPACE_REGEX, " ").trim()
+        if (trimmed.isEmpty()) return false
+
+        val cleaned = cleanLyricQuery(trimmed)
+        if (cleaned.isEmpty()) return false
+
+        val cleanedWords = cleaned.split(" ").filter { it.isNotBlank() }
+        if (EXPLICIT_LYRIC_KEYWORD_REGEX.containsMatchIn(trimmed)) {
+            return cleanedWords.size >= MIN_EXPLICIT_LYRIC_OTHER_WORDS
+        }
+
+        if (trimmed.contains(" - ")) return false
+        return cleanedWords.size >= MIN_IMPLICIT_LYRIC_WORDS
+    }
+
+    /**
+     * Finds the cleanest 1–2 line lyric excerpt matching [query] from [plainLyrics] or [syncedLrc].
+     *
+     * Matching tiers (preferring single lines over 2-line pairs within each tier):
+     * 1. Exact normalized substring match (case-insensitive, punctuation-stripped).
+     * 2. Space-stripped compact substring match (`"dijalan"` vs `"di jalan"`).
+     * 3. High token overlap (`>= 65%` of query tokens present in a 1–2 line window, min 2 tokens).
+     *
+     * Returns the matched original lyric text cleanly truncated to `<= 120` chars, or `null`.
+     */
+    fun findMatchingSnippet(
+        query: String,
+        plainLyrics: String?,
+        syncedLrc: String?,
+    ): String? {
+        val cleanedQuery = cleanLyricQuery(query)
+        val normalizedQuery = normalizeText(cleanedQuery)
+        if (normalizedQuery.length < MIN_NORMALIZED_QUERY_LENGTH) return null
+
+        val compactQuery = normalizedQuery.replace(" ", "")
+        val queryTokens = normalizedQuery.split(" ").filter { it.isNotBlank() }.distinct()
+
+        val sourceText = when {
+            !plainLyrics.isNullOrBlank() -> plainLyrics
+            !syncedLrc.isNullOrBlank() -> LrcParser.stripLrcTimestamps(syncedLrc)
+            else -> return null
+        }
+
+        val lines = sourceText.lineSequence()
+            .map { it.replace(WHITESPACE_REGEX, " ").trim() }
+            .filter { it.isNotBlank() && !SECTION_HEADER_REGEX.matches(it) }
+            .toList()
+        if (lines.isEmpty()) return null
+
+        val normalizedLines = lines.map(::normalizeText)
+        val compactLines = normalizedLines.map { it.replace(" ", "") }
+
+        // Tier 1: Exact normalized substring (single line first, then adjacent 2-line pair)
+        for (i in lines.indices) {
+            if (normalizedLines[i].contains(normalizedQuery)) {
+                return trimSnippetCleanly(lines[i])
+            }
+        }
+        for (i in 0 until lines.lastIndex) {
+            val pairNorm = "${normalizedLines[i]} ${normalizedLines[i + 1]}"
+            if (pairNorm.contains(normalizedQuery)) {
+                return trimSnippetCleanly("${lines[i]}\n${lines[i + 1]}")
+            }
+        }
+
+        // Tier 2: Space-stripped compact substring ("dijalan" vs "di jalan")
+        if (compactQuery.length >= MIN_COMPACT_QUERY_LENGTH) {
+            for (i in lines.indices) {
+                if (compactLines[i].contains(compactQuery)) {
+                    return trimSnippetCleanly(lines[i])
+                }
+            }
+            for (i in 0 until lines.lastIndex) {
+                val pairCompact = compactLines[i] + compactLines[i + 1]
+                if (pairCompact.contains(compactQuery)) {
+                    return trimSnippetCleanly("${lines[i]}\n${lines[i + 1]}")
+                }
+            }
+        }
+
+        // Tier 3: High token overlap (>= 65% of query tokens, min 2 matching tokens)
+        if (queryTokens.size >= MIN_OVERLAP_TOKENS) {
+            var bestText: String? = null
+            var bestRatio = 0.0
+            var bestMatches = 0
+            var bestIsSingleLine = false
+
+            fun evaluateWindow(text: String, normWindow: String, compactWindow: String, isSingleLine: Boolean) {
+                val windowTokens = normWindow.split(" ").filter { it.isNotBlank() }.toSet()
+                if (windowTokens.isEmpty()) return
+                val matched = queryTokens.count { token ->
+                    token in windowTokens || (token.length >= 5 && compactWindow.contains(token))
+                }
+                if (matched < MIN_OVERLAP_TOKENS) return
+                val ratio = matched.toDouble() / queryTokens.size.toDouble()
+                if (ratio < MIN_OVERLAP_RATIO) return
+
+                val isBetter = when {
+                    bestText == null -> true
+                    ratio > bestRatio -> true
+                    ratio == bestRatio && matched > bestMatches -> true
+                    ratio == bestRatio && matched == bestMatches && isSingleLine && !bestIsSingleLine -> true
+                    else -> false
+                }
+                if (isBetter) {
+                    bestText = text
+                    bestRatio = ratio
+                    bestMatches = matched
+                    bestIsSingleLine = isSingleLine
+                }
+            }
+
+            for (i in lines.indices) {
+                evaluateWindow(
+                    text = lines[i],
+                    normWindow = normalizedLines[i],
+                    compactWindow = compactLines[i],
+                    isSingleLine = true,
+                )
+            }
+            for (i in 0 until lines.lastIndex) {
+                evaluateWindow(
+                    text = "${lines[i]}\n${lines[i + 1]}",
+                    normWindow = "${normalizedLines[i]} ${normalizedLines[i + 1]}",
+                    compactWindow = compactLines[i] + compactLines[i + 1],
+                    isSingleLine = false,
+                )
+            }
+
+            bestText?.let { return trimSnippetCleanly(it) }
+        }
+
+        return null
+    }
+
+    private fun trimOuterQuotes(text: String): String {
+        var start = 0
+        var end = text.length
+        while (start < end && (text[start].isWhitespace() || text[start] in QUOTE_CHARS)) {
+            start++
+        }
+        while (end > start && (text[end - 1].isWhitespace() || text[end - 1] in QUOTE_CHARS)) {
+            end--
+        }
+        return text.substring(start, end)
+    }
+
+    private fun normalizeText(raw: String): String = raw
+        .lowercase(Locale.ROOT)
+        .replace(NON_ALNUM_REGEX, " ")
+        .replace(WHITESPACE_REGEX, " ")
+        .trim()
+
+    private fun trimSnippetCleanly(text: String): String {
+        val trimmed = text.trim()
+        if (trimmed.length <= MAX_SNIPPET_LENGTH) return trimmed
+        val cut = trimmed.substring(0, MAX_SNIPPET_LENGTH - 1)
+        val lastBreak = cut.lastIndexOfAny(charArrayOf(' ', '\n'))
+        val candidate = if (lastBreak >= MAX_SNIPPET_LENGTH * 2 / 3) {
+            cut.substring(0, lastBreak)
+        } else {
+            cut
+        }
+        return candidate.trimEnd(' ', '\n', ',', ';', ':', '-', '–', '—') + "…"
+    }
+}

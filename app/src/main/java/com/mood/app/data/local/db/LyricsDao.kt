@@ -13,6 +13,20 @@ interface LyricsDao {
     @Query("SELECT * FROM cached_lyrics WHERE trackId = :trackId LIMIT 1")
     suspend fun getLyrics(trackId: String): CachedLyricsEntity?
 
+    @Query(
+        """
+        SELECT * FROM cached_lyrics
+        WHERE LOWER(COALESCE(plainLyrics, '')) LIKE '%' || :escapedLowerQuery || '%' ESCAPE '\'
+           OR LOWER(COALESCE(syncedLrc, '')) LIKE '%' || :escapedLowerQuery || '%' ESCAPE '\'
+        ORDER BY fetchedAt DESC
+        LIMIT :limit
+        """,
+    )
+    suspend fun searchByLyricSnippet(
+        escapedLowerQuery: String,
+        limit: Int = 10,
+    ): List<CachedLyricsEntity>
+
     @Upsert
     suspend fun upsertLyrics(entity: CachedLyricsEntity)
 

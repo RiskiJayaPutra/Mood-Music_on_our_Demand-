@@ -11,7 +11,7 @@
 [![Jetpack Compose](https://img.shields.io/badge/Compose%20BOM-2026.03.01-111111?style=flat-square)](gradle/libs.versions.toml)
 [![Media3](https://img.shields.io/badge/Media3-1.10.1-111111?style=flat-square)](gradle/libs.versions.toml)
 [![Android API](https://img.shields.io/badge/API-26%2B%20(Target%2035)-111111?style=flat-square)](app/build.gradle.kts)
-[![Test Suite](https://img.shields.io/badge/Tests-306%20Passing-111111?style=flat-square)](app/src/test)
+[![Test Suite](https://img.shields.io/badge/Tests-321%20Passing-111111?style=flat-square)](app/src/test)
 
 [Download APK](#download) | [Overview](#overview) | [Key Capabilities](#key-capabilities) | [Architecture](#architecture) | [Tech Stack](#tech-stack) | [Repository Layout](#repository-layout) | [Security Model](#security-model) | [Local Setup](#local-setup) | [Build & Verification](#build-and-verification) | [Release History](#release-history)
 
@@ -23,9 +23,9 @@
 
 | Release | Version Code | Minimum Android | Size | Release Package |
 | :---: | :---: | :---: | :---: | :--- |
-| **`v4.2.0`** | `14` | Android 8.0 (API 26) | `6.18 MB` | [Download via GitHub Releases](https://github.com/RiskiJayaPutra/Mood-Music_on_our_Demand-/releases/latest) |
+| **`v4.2.0`** | `14` | Android 8.0 (API 26) | `6.19 MB` | [Download via GitHub Releases](https://github.com/RiskiJayaPutra/Mood-Music_on_our_Demand-/releases/latest) |
 
-- **SHA-256 (`MOOD-v4.2.0.apk`)**: `B1D1B741EED1873CB5996864B93A17D9BC30535885B5E0B1E26F7597C16AD9CF`
+- **SHA-256 (`MOOD-v4.2.0.apk`)**: `224EEF1BD2F9D37B0F930E15E65D6CA560837EBEB481508A0F5E50A12518CA40`
 - **Installation**: Download `MOOD-v4.2.0.apk` from the latest GitHub Release on your Android device, allow installation from unknown sources if prompted, and install directly over any previous MOOD version. Release binaries are distributed via GitHub Releases rather than committed into the Git source tree.
 
 ---
@@ -226,7 +226,7 @@ For full backend API contracts, PostgreSQL schema details, and deployment instru
 Run the following commands from the repository root (PowerShell on Windows):
 
 ```powershell
-# Run all 297 Android unit & Robolectric tests (49 suites)
+# Run all 312 Android unit & Robolectric tests (51 suites)
 .\gradlew.bat :app:testDebugUnitTest
 
 # Run all 9 Ktor Cloud Backend HTTP integration tests
@@ -257,7 +257,7 @@ adb shell am start -n com.mood.app/.MainActivity
 
 | Version | Highlights |
 | :---: | :--- |
-| **`v4.2.0`** | Adaptive Taste Graph recommendation engine with multi-seed (`A+B+C->D`) taste blending, `viewCount` popularity floor, adaptive user language learning with South Asian/Middle Eastern anti-drift hard-gate, and 2–3 spaced popular songs per artist; YouTube Music `RDAMVM` Radio provenance integration; compact/fuzzy same-song deduplication across channels and variants; 4-layer Data Saver featuring `AUTO` cellular bitrate default, tiered `226px`/`544px`/`1080px` artwork loading, skip-safe ExoPlayer `LoadControl`, and configurable Smart Audio Cache (`300 MB` / `500 MB` / `1 GB`). |
+| **`v4.2.0`** | Adaptive Taste Graph recommendation engine with multi-seed (`A+B+C->D`) taste blending, `viewCount` popularity floor, adaptive user language learning with South Asian/Middle Eastern anti-drift hard-gate, and 2–3 spaced popular songs per artist; YouTube Music `RDAMVM` Radio provenance integration; compact/fuzzy same-song deduplication across channels and variants; 4-layer Data Saver featuring `AUTO` cellular bitrate default, tiered `226px`/`544px`/`1080px` artwork loading, skip-safe ExoPlayer `LoadControl`, and configurable Smart Audio Cache (`300 MB` / `500 MB` / `1 GB`); 3-stage Search by Lyrics (`Lirik` filter + smart lyric detection on `Lagu` with local Room cache, Official-First YouTube lookup, and parallel LRCLIB quote verification); and clean `onTaskRemoved` playback/notification termination when swiped away from Android Recents while keeping normal background playback intact. |
 | **`v4.1.0`** | Parallel provenance-preserving Next-Track engine with 20-minute LRU cache, strict language isolation (Indonesian, English, Japanese, Korean, Mandarin), tiered fast-skip penalties, 500-row skip/cooldown affinity recall, 3-track sliding-window Smart Shuffle anti-clustering, and dynamic MOOD Radio; 150ms Live Autocomplete search with 5-minute LRU cache, Indonesian colloquial/typo normalization (`hati2`, `yg`, `gak`, Levenshtein-1), version-aware dedup (`live`/`acoustic`), and multi-word local audio search; LRCLIB title/artist/duration validation, Indonesian/K-Pop label upload parsing, `[offset:]` & Enhanced LRC support, and 24-hour negative caching; proactive Next-Track Stream Pre-Resolution (20s lookahead), adaptive chunked range downloads (`512 KiB` -> `1.5 MiB`) with mid-transfer 403/timeout recovery, `onPlayerError` auto-recovery, offline playlist sync protection, and non-dismissible Force Update Gate (`release-manifest.json` + Firestore `app_config/release`). |
 | **`v4.0.0`** | Official-First & Non-Official Liked-Only discovery engine with cross-channel core-title deduplication and 4-tier query-intent search; 60fps `MoodMotion` home overhaul (Mood Mixer removed from Home) and `SharedTransitionLayout` single-line search with history; 1 to 5-line Lyric Picker (synced & plain) and Ultra-HD Share Studio (`9:16`, `4:5`, `1:1`, 5 editorial presets, direct IG Story, `Pictures/MOOD` export); active `EXTRA_LOUDNESS_DB` normalization, Opus/AUTO quality, crossfade with shuffle + same-album gapless exclusion, 24/32-bit PCM DSP; Room `v7` cold-restart `persisted_queue`, Global Offline Mode, Coil 3 `SingletonImageLoader`, Artist/Album detail screens, responsive Glance widget with artwork, local folder exclude + `.lrc`, lyric timing offset, Smart Auto-Playlists, Dark/AMOLED/Light themes, adaptive `NavigationRail`, monochrome HD branding, and Cloud Backend v4.0 stack (`backend/`). |
 | **`v3.5.0`** | Context-first smart recommendation engine, artist/track cooldowns, exploration budget, and linearized Smart Shuffle. |

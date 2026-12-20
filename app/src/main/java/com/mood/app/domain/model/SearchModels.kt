@@ -5,10 +5,20 @@ package com.mood.app.domain.model
  */
 enum class SearchFilterType(val label: String) {
     SONGS("Lagu"),
+    LYRICS("Lirik"),
     PLAYLISTS("Playlist"),
     ARTISTS("Artis"),
     LOCAL("Perangkat"),
 }
+
+/**
+ * Lyric-based track search match with optional confirmed lyric quote snippet.
+ */
+data class LyricSearchMatch(
+    val track: Track,
+    val matchedSnippet: String? = null,
+    val isConfirmedByLyrics: Boolean = false,
+)
 
 /**
  * Lightweight artist search match mapped from YouTube Music artist results.

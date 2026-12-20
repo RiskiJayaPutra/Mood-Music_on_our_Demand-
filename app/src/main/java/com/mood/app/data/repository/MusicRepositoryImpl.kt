@@ -92,6 +92,16 @@ class MusicRepositoryImpl @Inject constructor(
         )
     }
 
+    override suspend fun searchTracksByLyrics(
+        lyricSnippet: String,
+        limit: Int,
+    ): Result<List<Track>> = safeCall {
+        youTubeMusicClient.searchTracksByLyrics(
+            lyricSnippet = lyricSnippet,
+            limit = limit.coerceAtLeast(1),
+        )
+    }
+
     override fun hasMoreSearchTracks(query: String, mood: MoodCategory?, page: Int): Boolean? =
         youTubeMusicClient.hasMoreSearchTracks(query, mood, page.coerceAtLeast(0))
 

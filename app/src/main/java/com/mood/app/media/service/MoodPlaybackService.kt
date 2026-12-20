@@ -9,6 +9,7 @@ import android.media.AudioAttributes as PlatformAudioAttributes
 import android.media.AudioFocusRequest
 import android.media.AudioManager
 import androidx.annotation.OptIn
+import androidx.core.app.ServiceCompat
 import androidx.core.content.ContextCompat
 import androidx.media3.common.AudioAttributes
 import androidx.media3.common.C
@@ -197,9 +198,9 @@ class MoodPlaybackService : MediaLibraryService() {
     }
 
     private fun abandonServiceAudioFocus() {
+        resumeOnFocusGain = false
         if (!hasAudioFocus) return
         hasAudioFocus = false
-        resumeOnFocusGain = false
         audioCoordinator.resetDuckGain()
         runCatching { audioManager.abandonAudioFocusRequest(audioFocusRequest) }
     }
@@ -547,14 +548,25 @@ class MoodPlaybackService : MediaLibraryService() {
         mediaLibrarySession
 
     override fun onTaskRemoved(rootIntent: Intent?) {
-        val activePlayer = mediaLibrarySession?.player
-        if (activePlayer == null ||
-            !activePlayer.playWhenReady ||
-            activePlayer.mediaItemCount == 0 ||
-            activePlayer.playbackState == Player.STATE_ENDED
-        ) {
-            stopSelf()
-        }
+        performTaskRemovedShutdown(
+            activePlayer = activeSlot?.takeIf { !it.released }?.player,
+            sessionPlayer = mediaLibrarySession?.player,
+            stopCrossfadeAndReleaseSpare = {
+                stopCrossfadeWatcher()
+                cancelCrossfadeAndResetSpare()
+                releaseSpareSlot()
+            },
+            abandonAudioFocus = ::abandonServiceAudioFocus,
+            stopForegroundAndRemoveNotification = {
+                runCatching {
+                    ServiceCompat.stopForeground(this, ServiceCompat.STOP_FOREGROUND_REMOVE)
+                }
+            },
+            stopService = {
+                runCatching { pauseAllPlayersAndStopSelf() }
+                    .onFailure { stopSelf() }
+            },
+        )
     }
 
     override fun onDestroy() {
@@ -1050,5 +1062,33 @@ class MoodPlaybackService : MediaLibraryService() {
         private const val STREAM_BUFFER_FOR_PLAYBACK_MS = 1_500
         private const val STREAM_BUFFER_FOR_PLAYBACK_AFTER_REBUFFER_MS = 3_000
         const val EXTRA_LOUDNESS_DB = "com.mood.app.EXTRA_LOUDNESS_DB"
+
+        internal fun performTaskRemovedShutdown(
+            activePlayer: Player?,
+            sessionPlayer: Player? = null,
+            stopCrossfadeAndReleaseSpare: () -> Unit,
+            abandonAudioFocus: () -> Unit,
+            stopForegroundAndRemoveNotification: () -> Unit,
+            stopService: () -> Unit,
+        ) {
+            runCatching { stopCrossfadeAndReleaseSpare() }
+
+            val playersToStop = buildList<Player> {
+                activePlayer?.let(::add)
+                if (sessionPlayer != null && sessionPlayer !== activePlayer) {
+                    add(sessionPlayer)
+                }
+            }
+            playersToStop.forEach { player ->
+                runCatching { player.playWhenReady = false }
+                runCatching { player.pause() }
+                runCatching { player.stop() }
+                runCatching { player.clearMediaItems() }
+            }
+
+            runCatching { abandonAudioFocus() }
+            runCatching { stopForegroundAndRemoveNotification() }
+            runCatching { stopService() }
+        }
     }
 }
