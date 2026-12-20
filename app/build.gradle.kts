@@ -59,8 +59,8 @@ android {
         applicationId = "com.mood.app"
         minSdk = 26
         targetSdk = 35
-        versionCode = 14
-        versionName = "4.2.0"
+        versionCode = 15
+        versionName = "4.2.1"
 
         testInstrumentationRunner = "androidx.test.runner.AndroidJUnitRunner"
         buildConfigField("String", "UPDATE_MANIFEST_URL", "\"$updateManifestUrl\"")

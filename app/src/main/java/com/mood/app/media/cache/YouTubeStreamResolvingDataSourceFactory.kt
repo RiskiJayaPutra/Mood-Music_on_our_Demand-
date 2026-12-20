@@ -9,6 +9,8 @@ import androidx.media3.datasource.HttpDataSource
 import androidx.media3.datasource.TransferListener
 import com.mood.app.data.remote.youtube.YouTubeAudioStreamResolver
 import com.mood.app.data.remote.youtube.YouTubeMapper
+import com.mood.app.domain.diagnostics.AppDiagnosticLogger
+import com.mood.app.domain.diagnostics.DiagnosticSeverity
 import java.io.IOException
 import java.net.SocketTimeoutException
 import javax.inject.Inject
@@ -24,7 +26,13 @@ import javax.inject.Singleton
 @Singleton
 class YouTubeStreamResolvingDataSourceFactory @Inject constructor(
     private val streamResolver: YouTubeAudioStreamResolver,
+    private val diagnosticLogger: AppDiagnosticLogger? = null,
 ) {
+    constructor(streamResolver: YouTubeAudioStreamResolver) : this(
+        streamResolver = streamResolver,
+        diagnosticLogger = null,
+    )
+
     fun wrap(
         delegate: DataSource.Factory,
         onStreamCacheEvict: ((cacheKey: String) -> Unit)? = null,
@@ -43,6 +51,7 @@ class YouTubeStreamResolvingDataSourceFactory @Inject constructor(
                 upstream = chunkedUpstream,
                 streamResolver = streamResolver,
                 onStreamCacheEvict = onStreamCacheEvict,
+                diagnosticLogger = diagnosticLogger,
             ).also { resolvingRef = it }
         }
 }
@@ -52,6 +61,7 @@ internal class YouTubeResolvingDataSource(
     private val upstream: DataSource,
     private val streamResolver: YouTubeAudioStreamResolver,
     private val onStreamCacheEvict: ((cacheKey: String) -> Unit)? = null,
+    private val diagnosticLogger: AppDiagnosticLogger? = null,
 ) : DataSource {
 
     @Volatile
@@ -83,6 +93,12 @@ internal class YouTubeResolvingDataSource(
                 val opened = upstream.open(candidateSpec)
                 if (index > 0) {
                     evictCacheKeyIfPresent(dataSpec)
+                    recordStreamEvent(
+                        severity = DiagnosticSeverity.WARN,
+                        rawUri = rawUri,
+                        candidateUrl = candidateUrl,
+                        detail = "failover_succeeded attempt=${index + 1}",
+                    )
                 }
                 return opened
             } catch (error: IOException) {
@@ -90,6 +106,12 @@ internal class YouTubeResolvingDataSource(
                     throw error
                 }
                 runCatching { upstream.close() }
+                recordStreamEvent(
+                    severity = DiagnosticSeverity.WARN,
+                    rawUri = rawUri,
+                    candidateUrl = candidateUrl,
+                    detail = "retryable_open_error code=${httpCodeOrType(error)} attempt=${index + 1}",
+                )
                 if (canSwitchAlternateStream) {
                     streamResolver.markStreamUrlFailed(rawUri, candidateUrl)
                 }
@@ -170,6 +192,29 @@ internal class YouTubeResolvingDataSource(
         onStreamCacheEvict?.invoke(key)
     }
 
+    private fun recordStreamEvent(
+        severity: DiagnosticSeverity,
+        rawUri: String,
+        candidateUrl: String,
+        detail: String,
+    ) {
+        val logger = diagnosticLogger ?: return
+        val videoId = YouTubeMapper.extractYouTubeVideoId(rawUri) ?: "unknown"
+        val itag = ITAG_PARAM_REGEX.find(candidateUrl)?.groupValues?.getOrNull(1) ?: "?"
+        logger.record(
+            severity = severity,
+            tag = "StreamResolver",
+            message = "video=$videoId itag=$itag $detail",
+        )
+    }
+
+    private fun httpCodeOrType(error: Throwable): String =
+        if (error is HttpDataSource.InvalidResponseCodeException) {
+            "HTTP_${error.responseCode}"
+        } else {
+            error.javaClass.simpleName
+        }
+
     private fun isRetryableOpenError(error: Throwable): Boolean {
         if (error is HttpDataSource.InvalidResponseCodeException) {
             return error.responseCode == HTTP_FORBIDDEN ||
@@ -213,5 +258,6 @@ internal class YouTubeResolvingDataSource(
         const val MAX_CAUSE_DEPTH = 8
         const val MAX_CANDIDATES_FIRST_ROUND = 4
         const val MAX_CANDIDATES_SECOND_ROUND = 2
+        val ITAG_PARAM_REGEX = Regex("[?&]itag=(\\d+)")
     }
 }

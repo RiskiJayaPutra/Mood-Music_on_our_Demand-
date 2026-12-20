@@ -209,5 +209,22 @@ class MoodApplication : Application(), SingletonImageLoader.Factory {
             }
             crashFile.writeBytes(bounded)
         }
+
+        internal fun readLastCrashLog(filesDir: File): String? {
+            val crashFile = File(filesDir, LAST_CRASH_LOG_FILE)
+            if (!crashFile.exists() || !crashFile.isFile) return null
+            return runCatching {
+                crashFile.readText(Charsets.UTF_8).trim().takeIf { it.isNotEmpty() }
+            }.getOrNull()
+        }
+
+        internal fun clearLastCrashLog(filesDir: File) {
+            runCatching {
+                val crashFile = File(filesDir, LAST_CRASH_LOG_FILE)
+                if (crashFile.exists()) {
+                    crashFile.delete()
+                }
+            }
+        }
     }
 }

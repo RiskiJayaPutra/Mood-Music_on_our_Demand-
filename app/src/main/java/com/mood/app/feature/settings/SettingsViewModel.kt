@@ -1,9 +1,12 @@
 package com.mood.app.feature.settings
 
+import android.content.Context
 import android.os.Build
 import androidx.lifecycle.ViewModel
 import androidx.lifecycle.viewModelScope
 import com.mood.app.BuildConfig
+import com.mood.app.MoodApplication
+import dagger.hilt.android.qualifiers.ApplicationContext
 import com.mood.app.domain.backup.BackupPreview
 import com.mood.app.domain.diagnostics.AppDiagnosticLogger
 import com.mood.app.domain.diagnostics.DiagnosticEntry
@@ -77,10 +80,34 @@ class SettingsViewModel private constructor(
     private val signOutUseCase: SignOutUseCase?,
     private val playerRepository: PlayerRepository?,
     private val downloadRepository: DownloadRepository?,
+    private val lastCrashLogProvider: () -> String?,
     @Suppress("UNUSED_PARAMETER") internalMarker: Unit,
 ) : ViewModel() {
 
     @Inject
+    constructor(
+        @ApplicationContext context: Context,
+        settingsRepository: SettingsRepository,
+        authRepository: AuthRepository,
+        appUpdateChecker: AppUpdateChecker,
+        diagnosticLogger: AppDiagnosticLogger,
+        libraryBackupUseCase: LibraryBackupUseCase,
+        signOutUseCase: SignOutUseCase,
+        playerRepository: PlayerRepository,
+        downloadRepository: DownloadRepository,
+    ) : this(
+        settingsRepository = settingsRepository,
+        authRepository = authRepository,
+        appUpdateChecker = appUpdateChecker,
+        diagnosticLogger = diagnosticLogger,
+        libraryBackupUseCase = libraryBackupUseCase,
+        signOutUseCase = signOutUseCase,
+        playerRepository = playerRepository,
+        downloadRepository = downloadRepository,
+        lastCrashLogProvider = { MoodApplication.readLastCrashLog(context.filesDir) },
+        internalMarker = Unit,
+    )
+
     constructor(
         settingsRepository: SettingsRepository,
         authRepository: AuthRepository,
@@ -99,6 +126,7 @@ class SettingsViewModel private constructor(
         signOutUseCase = signOutUseCase,
         playerRepository = playerRepository,
         downloadRepository = downloadRepository,
+        lastCrashLogProvider = { null },
         internalMarker = Unit,
     )
 
@@ -116,6 +144,7 @@ class SettingsViewModel private constructor(
         signOutUseCase = null,
         playerRepository = null,
         downloadRepository = null,
+        lastCrashLogProvider = { null },
         internalMarker = Unit,
     )
 
@@ -137,6 +166,7 @@ class SettingsViewModel private constructor(
         signOutUseCase = null,
         playerRepository = null,
         downloadRepository = null,
+        lastCrashLogProvider = { null },
         internalMarker = Unit,
     )
 
@@ -509,13 +539,17 @@ class SettingsViewModel private constructor(
 
     fun buildDiagnosticReport(): String {
         val deviceSummary = "${Build.MANUFACTURER} ${Build.MODEL} (Android ${Build.VERSION.RELEASE}, API ${Build.VERSION.SDK_INT})"
+        val state = _uiState.value
         return DiagnosticReportFormatter.formatReport(
             appVersionName = BuildConfig.VERSION_NAME,
             appVersionCode = BuildConfig.VERSION_CODE,
             buildType = BuildConfig.BUILD_TYPE,
             deviceSummary = deviceSummary,
-            settings = _uiState.value.settings,
+            settings = state.settings,
             entries = diagnosticLogger.entriesSnapshot(),
+            streamCacheUsedBytes = state.storageUsage.streamCacheBytes,
+            offlineDownloadsUsedBytes = state.storageUsage.offlineDownloadsBytes,
+            lastCrashLog = runCatching { lastCrashLogProvider() }.getOrNull(),
         )
     }
 

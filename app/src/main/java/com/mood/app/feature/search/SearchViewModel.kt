@@ -285,18 +285,39 @@ class SearchViewModel @Inject constructor(
         recommendationsJob?.cancel()
         recommendationsJob = viewModelScope.launch {
             _uiState.update { it.copy(isLoadingRecommendations = true) }
+            val likedIds = _uiState.value.likedTrackIds
             val personalTracks = if (userId != null) {
-                val seedTrack = runCatching {
-                    libraryRepository.observeTrackAffinities(userId)
-                        .firstOrNull()
-                        ?.maxByOrNull { it.positivePlayCount }
-                        ?.track
-                        ?: libraryRepository.observeLikedTracks(userId).firstOrNull()?.firstOrNull()
-                        ?: libraryRepository.observeHistory(userId).firstOrNull()?.firstOrNull()
-                }.getOrNull()
-                if (seedTrack != null && !seedTrack.isLocalDeviceTrack) {
-                    runCatching { repo.getRelatedTracks(seedTrack, limit = 16).getOrDefault(emptyList()) }
-                        .getOrDefault(emptyList())
+                val seedTracks = runCatching {
+                    val affinities = libraryRepository.observeTrackAffinities(userId).firstOrNull().orEmpty()
+                        .sortedByDescending { it.positivePlayCount }
+                        .map { it.track }
+                    val liked = libraryRepository.observeLikedTracks(userId).firstOrNull().orEmpty()
+                    val history = libraryRepository.observeHistory(userId).firstOrNull().orEmpty()
+                    val selected = ArrayList<Track>(MAX_RECOMMENDATION_SEEDS)
+                    val seenArtists = HashSet<String>()
+                    for (candidate in affinities + liked + history) {
+                        if (candidate.isLocalDeviceTrack) continue
+                        val artistKey = candidate.artistName.trim().lowercase(Locale.ROOT)
+                        if (selected.isEmpty() || artistKey !in seenArtists) {
+                            selected.add(candidate)
+                            if (artistKey.isNotBlank()) seenArtists.add(artistKey)
+                            if (selected.size >= MAX_RECOMMENDATION_SEEDS) break
+                        }
+                    }
+                    selected
+                }.getOrDefault(emptyList())
+
+                if (seedTracks.isNotEmpty()) {
+                    coroutineScope {
+                        seedTracks.mapIndexed { index, seed ->
+                            val fetchLimit = if (index == 0) 20 else 12
+                            async {
+                                runCatching {
+                                    repo.getRelatedTracks(seed, limit = fetchLimit).getOrDefault(emptyList())
+                                }.getOrDefault(emptyList())
+                            }
+                        }.flatMap { it.await() }
+                    }
                 } else {
                     emptyList()
                 }
@@ -304,26 +325,65 @@ class SearchViewModel @Inject constructor(
                 emptyList()
             }
 
-            val trendingTracks = if (personalTracks.size < 10) {
+            // Always evaluate post-filter visible count before deciding whether to backfill,
+            // because raw YouTube related feeds contain many non-official uploads that
+            // TrackVisibilityPolicy filters out on discovery surfaces.
+            val personalQuality = personalTracks
+                .filter { YouTubeMapper.isQualityMusicTrack(it) }
+                .distinctBy { it.id }
+            val visiblePersonal = TrackVisibilityPolicy.filterAndRankForDiscovery(
+                tracks = personalQuality,
+                likedTrackIds = likedIds,
+            )
+
+            val trendingTracks = if (visiblePersonal.size < TARGET_RECOMMENDATIONS) {
                 runCatching { repo.getTrendingTracks(page = 0, pageSize = PAGE_SIZE).getOrDefault(emptyList()) }
                     .getOrDefault(emptyList())
             } else {
                 emptyList()
             }
 
-            val rawCombined = (personalTracks + trendingTracks)
+            var rawCombined = (personalQuality + trendingTracks)
                 .filter { YouTubeMapper.isQualityMusicTrack(it) }
                 .distinctBy { it.id }
-            rawRecommendedTracks = rawCombined
-            val likedIds = _uiState.value.likedTrackIds
-            val visibleCombined = TrackVisibilityPolicy.filterAndRankForDiscovery(
+            var visibleCombined = TrackVisibilityPolicy.filterAndRankForDiscovery(
                 tracks = rawCombined,
                 likedTrackIds = likedIds,
-            ).take(PAGE_SIZE)
+            )
+
+            if (visibleCombined.size < MIN_RECOMMENDATIONS) {
+                val moodBackfill = runCatching {
+                    repo.getTracksByMood(
+                        mood = MoodCategory.CHILL,
+                        page = 0,
+                        pageSize = PAGE_SIZE,
+                    ).getOrDefault(emptyList())
+                }.getOrDefault(emptyList())
+                if (moodBackfill.isNotEmpty()) {
+                    rawCombined = (rawCombined + moodBackfill)
+                        .filter { YouTubeMapper.isQualityMusicTrack(it) }
+                        .distinctBy { it.id }
+                    visibleCombined = TrackVisibilityPolicy.filterAndRankForDiscovery(
+                        tracks = rawCombined,
+                        likedTrackIds = likedIds,
+                    )
+                }
+            }
+
+            rawRecommendedTracks = rawCombined
+            val latestLikedIds = _uiState.value.likedTrackIds
+            val finalVisible = if (latestLikedIds == likedIds) {
+                visibleCombined
+            } else {
+                TrackVisibilityPolicy.filterAndRankForDiscovery(
+                    tracks = rawCombined,
+                    likedTrackIds = latestLikedIds,
+                )
+            }.take(PAGE_SIZE)
 
             _uiState.update {
                 it.copy(
-                    recommendedTracks = visibleCombined,
+                    recommendedTracks = finalVisible,
                     isLoadingRecommendations = false,
                 )
             }
@@ -1343,6 +1403,9 @@ class SearchViewModel @Inject constructor(
         const val PAGE_SIZE = 20
         const val AUTO_LYRIC_SEARCH_LIMIT = 8
         const val MAX_UNCONFIRMED_AUTO_LYRIC_PROMOTIONS = 3
+        const val MAX_RECOMMENDATION_SEEDS = 2
+        const val TARGET_RECOMMENDATIONS = 12
+        const val MIN_RECOMMENDATIONS = 8
 
         val NO_OP_LOCAL_AUDIO_REPOSITORY = object : LocalAudioRepository {
             override val localTracks: StateFlow<List<Track>> = MutableStateFlow(emptyList())

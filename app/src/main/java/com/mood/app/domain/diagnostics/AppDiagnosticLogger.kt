@@ -61,6 +61,7 @@ object DiagnosticRedactor {
  */
 object DiagnosticReportFormatter {
     private val ISO_FORMATTER = DateTimeFormatter.ISO_INSTANT
+    private const val MAX_CRASH_EXCERPT_CHARS = 2_400
 
     fun formatReport(
         appVersionName: String,
@@ -69,6 +70,9 @@ object DiagnosticReportFormatter {
         deviceSummary: String,
         settings: UserSettings,
         entries: List<DiagnosticEntry>,
+        streamCacheUsedBytes: Long? = null,
+        offlineDownloadsUsedBytes: Long? = null,
+        lastCrashLog: String? = null,
     ): String = buildString {
         appendLine("MOOD Diagnostic Report")
         appendLine("App: v$appVersionName ($appVersionCode) [$buildType]")
@@ -76,8 +80,13 @@ object DiagnosticReportFormatter {
         appendLine(
             "Settings: quality=${settings.audioQuality.name}, autoplay=${settings.autoplayEnabled}, " +
                 "wifiOnly=${settings.downloadOverWifiOnly}, normalize=${settings.loudnessNormalizationEnabled}, " +
-                "crossfadeSec=${settings.crossfadeDurationSec}",
+                "crossfadeSec=${settings.crossfadeDurationSec}, streamCacheMaxMb=${settings.streamCacheMaxMb}",
         )
+        if (streamCacheUsedBytes != null || offlineDownloadsUsedBytes != null) {
+            val cacheMb = formatMb(streamCacheUsedBytes ?: 0L)
+            val offlineMb = formatMb(offlineDownloadsUsedBytes ?: 0L)
+            appendLine("Storage: streamCache=${cacheMb}MB/${settings.streamCacheMaxMb}MB, offline=${offlineMb}MB")
+        }
         appendLine("Events (${entries.size}):")
         if (entries.isEmpty()) {
             appendLine("- (none recorded)")
@@ -88,5 +97,15 @@ object DiagnosticReportFormatter {
                 appendLine("- [$ts] [${entry.severity.name}] ${entry.tag}: $msg")
             }
         }
+        val cleanCrash = lastCrashLog?.let(DiagnosticRedactor::redact)?.takeIf { it.isNotBlank() }
+        if (cleanCrash != null) {
+            appendLine("Last Uncaught Crash:")
+            appendLine(cleanCrash.take(MAX_CRASH_EXCERPT_CHARS))
+        }
     }.trimEnd()
+
+    private fun formatMb(bytes: Long): String {
+        val safeBytes = bytes.coerceAtLeast(0L)
+        return String.format(java.util.Locale.US, "%.1f", safeBytes / (1024.0 * 1024.0))
+    }
 }

@@ -1,10 +1,10 @@
 {
-  "versionCode": 14,
-  "versionName": "4.2.0",
+  "versionCode": 15,
+  "versionName": "4.2.1",
   "minRequiredVersionCode": 13,
   "mandatory": false,
-  "title": "Pembaruan MOOD v4.2.0",
-  "message": "Nikmati mesin rekomendasi Adaptive Taste Graph (anti-drift bahasa & filter popularitas), YouTube Music Radio AutoMix, serta penghematan kuota hingga 70% dengan Smart Audio Cache hingga 1 GB.",
-  "releaseNotes": "- Mesin rekomendasi Adaptive Taste Graph: multi-seed taste blending (A+B+C->D), filter popularitas (viewCount), pembelajaran bahasa adaptif dengan hard-gate anti-drift, serta 2-3 lagu populer per artis berjarak rapi\n- Integrasi YouTube Music Radio AutoMix (RDAMVM) untuk transisi lagu otomatis yang lebih relevan\n- Deduplikasi lagu cerdas (compact & fuzzy) mencegah lagu sama terputar ulang lintas kanal/versi\n- Hemat kuota 4 lapis hingga 70%: default kualitas seluler AUTO, artwork adaptif (226px/544px/1080px), ExoPlayer LoadControl aman skip, dan Smart Audio Cache hingga 1 GB (300 MB / 500 MB / 1 GB)",
+  "title": "Pembaruan MOOD v4.2.1",
+  "message": "Pencarian lagu lewat penggalan lirik, perbaikan tuntas Source error (HTTP 403 failover & isolasi cache kualitas), penghentian pemutaran bersih saat ditutup dari Riwayat Aplikasi, rekomendasi halaman Cari yang penuh, serta diagnostik crash & penyimpanan.",
+  "releaseNotes": "- Fitur Cari Lagu Lewat Lirik: tab Lirik khusus dan auto-deteksi di tab Lagu dengan kutipan lirik cocok serta prioritas kanal Official\n- Perbaikan Source error di seluler & Wi-Fi: prioritas itag 250 (70 kbps Opus) bebas HTTP 403, failover otomatis lintas itag, isolasi cache per kualitas, dan penghapusan cache korup saat pemulihan\n- Penutupan bersih dari Riwayat Aplikasi (Recents): lagu & notifikasi langsung berhenti saat di-swipe tutup, sambil tetap berjalan di background saat menekan Home atau mengunci layar\n- Perbaikan rekomendasi halaman Cari agar selalu penuh (10-20 lagu Official sesuai selera, tidak lagi berhenti di 2 lagu)\n- Peningkatan Log Diagnostik dengan metrik penggunaan cache/offline dan log crash terakhir yang aman (tanpa PII/token)",
   "downloadUrl": "https://github.com/RiskiJayaPutra/Mood-Music_on_our_Demand-/releases/latest"
 }
