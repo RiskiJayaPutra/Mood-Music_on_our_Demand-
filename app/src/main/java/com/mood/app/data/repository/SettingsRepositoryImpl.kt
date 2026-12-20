@@ -134,6 +134,16 @@ class SettingsRepositoryImpl @Inject constructor(
         settingsDataSource.setLyricTimingOffsetMs(offsetMs)
     }
 
+    override suspend fun setStreamCacheMaxMb(maxMb: Int) {
+        val sanitizedMb = UserSettings.sanitizeStreamCacheMaxMb(maxMb)
+        settingsDataSource.setStreamCacheMaxMb(sanitizedMb)
+        withContext(Dispatchers.IO) {
+            runCatching {
+                mediaCacheProvider.updateStreamCacheMaxBytes(sanitizedMb * 1024L * 1024L)
+            }
+        }
+    }
+
     override suspend fun getStorageUsage(): StorageUsageSummary = withContext(Dispatchers.IO) {
         StorageUsageSummary(
             streamCacheBytes = mediaCacheProvider.streamCacheSizeBytes(),

@@ -1,10 +1,10 @@
 {
-  "versionCode": 13,
-  "versionName": "4.1.0",
+  "versionCode": 14,
+  "versionName": "4.2.0",
   "minRequiredVersionCode": 13,
-  "mandatory": true,
-  "title": "Pembaruan Wajib MOOD v4.1.0",
-  "message": "Versi MOOD yang kamu gunakan sudah usang. Perbarui ke v4.1.0 untuk mendapatkan mesin rekomendasi baru, pencarian live autocomplete, lirik lebih akurat, download super cepat, dan pemutaran tanpa jeda.",
-  "releaseNotes": "- Algoritma Next-Track & Smart Shuffle v4.1 (anti-drift bahasa, paralel & cache)\n- Pencarian lebih pintar: Live Autocomplete, bahasa gaul/typo Indonesia, filter Official-First ketat\n- Lirik lebih akurat untuk lagu Indonesia/K-Pop & animasi halus\n- Pre-resolution lagu berikutnya (pindah lagu & crossfade tanpa jeda) + download chunked super cepat\n- Tampilan NowPlaying & Koleksi lebih bersih dan kontras tinggi",
+  "mandatory": false,
+  "title": "Pembaruan MOOD v4.2.0",
+  "message": "Nikmati mesin rekomendasi Adaptive Taste Graph (anti-drift bahasa & filter popularitas), YouTube Music Radio AutoMix, serta penghematan kuota hingga 70% dengan Smart Audio Cache hingga 1 GB.",
+  "releaseNotes": "- Mesin rekomendasi Adaptive Taste Graph: multi-seed taste blending (A+B+C->D), filter popularitas (viewCount), pembelajaran bahasa adaptif dengan hard-gate anti-drift, serta 2-3 lagu populer per artis berjarak rapi\n- Integrasi YouTube Music Radio AutoMix (RDAMVM) untuk transisi lagu otomatis yang lebih relevan\n- Deduplikasi lagu cerdas (compact & fuzzy) mencegah lagu sama terputar ulang lintas kanal/versi\n- Hemat kuota 4 lapis hingga 70%: default kualitas seluler AUTO, artwork adaptif (226px/544px/1080px), ExoPlayer LoadControl aman skip, dan Smart Audio Cache hingga 1 GB (300 MB / 500 MB / 1 GB)",
   "downloadUrl": "https://github.com/RiskiJayaPutra/Mood-Music_on_our_Demand-/releases/latest"
 }

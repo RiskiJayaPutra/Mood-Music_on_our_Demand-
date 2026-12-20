@@ -2,6 +2,7 @@ package com.mood.app.domain.policy
 
 import com.mood.app.domain.model.Track
 import java.util.Locale
+import kotlin.math.abs
 
 /**
  * Extracts canonical core song titles so the same song uploaded by different channels,
@@ -56,6 +57,9 @@ object CoreSongTitleDeduplicator {
     )
     private val TOPIC_OR_VEVO_SUFFIX = Regex("(\\s*-\\s*topic$|vevo$)", RegexOption.IGNORE_CASE)
     private val NON_ALNUM_REGEX = Regex("[^\\p{L}\\p{N}]+")
+    private val DASH_SEPARATOR_REGEX = Regex("\\s+[-–—]\\s+|\\s*[–—]\\s*")
+    private const val FUZZY_JACCARD_THRESHOLD = 0.80
+    private const val FUZZY_LEVENSHTEIN_MIN_COMPACT_LENGTH = 9
 
     /**
      * Returns the normalized core song title stripped of artist prefixes/suffixes, bracketed tags,
@@ -143,24 +147,35 @@ object CoreSongTitleDeduplicator {
         extractCoreSongTitle(track.title, track.artistName)
 
     /**
+     * Strips all whitespace and punctuation so spacing/hyphenation variants like
+     * `"Hati-Hati di Jalan"` and `"HATI HATI DIJALAN"` collapse to `"hatihatidijalan"`.
+     */
+    fun compactCoreKey(text: String): String = text
+        .lowercase(Locale.ROOT)
+        .replace(NON_ALNUM_REGEX, "")
+
+    /**
      * Returns `true` when [candidate] represents the same core song as any title in [excludedCoreTitles]
-     * (used to prevent playing `"Takut"` -> `"Takut"` from a different channel in Autoplay/Radio).
+     * (used to prevent playing `"Takut"` -> `"Takut"` or `"Hati-Hati di Jalan"` -> `"HATI HATI DIJALAN"`
+     * / `"Hati-Hati di Jalan - Tulus (Live)"` from a different channel in Autoplay/Radio).
      */
     fun matchesAnyCoreTitle(candidate: Track, excludedCoreTitles: Set<String>): Boolean {
         if (excludedCoreTitles.isEmpty()) return false
-        val candCore = extractCoreSongTitle(candidate)
-        if (candCore.length < 2) return false
-        if (candCore in excludedCoreTitles) return true
 
-        // Also check raw normalized title segments in case uploader was a fan channel formatted as
-        // "Song - Artist" instead of "Artist - Song" (e.g., "Takut - Idgitaf").
-        val altParts = candidate.title
-            .replace(TRAILING_PIPE_OR_SLASH_REGEX, "")
-            .replace(BRACKET_CONTENT_REGEX, " ")
-            .split(Regex("\\s+[-–—]\\s+"))
-            .map { stripEdgeNoise(tokenize(it)) }
-            .filter { it.length >= 3 }
-        return altParts.any { it in excludedCoreTitles }
+        val excludedEntries = excludedCoreTitles.mapNotNull { raw ->
+            val tokens = tokenize(raw)
+            val normalized = tokens.joinToString(" ")
+            val compact = compactCoreKey(normalized)
+            if (compact.length < 2) null else CoreTitleSignature(normalized, compact, tokens)
+        }
+        if (excludedEntries.isEmpty()) return false
+
+        val candidateForms = buildCandidateTitleSignatures(candidate)
+        if (candidateForms.isEmpty()) return false
+
+        return candidateForms.any { candSig ->
+            excludedEntries.any { exSig -> isSameCoreTitle(candSig, exSig) }
+        }
     }
 
     /**
@@ -254,5 +269,132 @@ object CoreSongTitleDeduplicator {
         while (list.size > 1 && list.last() in VERSION_NOISE_WORDS) list.removeAt(list.lastIndex)
         while (list.size > 1 && list.first() in VERSION_NOISE_WORDS) list.removeAt(0)
         return list.joinToString(" ")
+    }
+
+    private data class CoreTitleSignature(
+        val normalized: String,
+        val compact: String,
+        val tokens: List<String>,
+    ) {
+        val tokenSet: Set<String> = tokens.toSet()
+        val digits: String = compact.filter { it.isDigit() }
+    }
+
+    private fun buildCandidateTitleSignatures(candidate: Track): List<CoreTitleSignature> {
+        val signatures = LinkedHashMap<String, CoreTitleSignature>()
+        fun addForm(rawNormalized: String) {
+            val tokens = tokenize(rawNormalized)
+            if (tokens.isEmpty()) return
+            val normalized = tokens.joinToString(" ")
+            val compact = compactCoreKey(normalized)
+            if (compact.length >= 2) {
+                signatures.putIfAbsent(compact, CoreTitleSignature(normalized, compact, tokens))
+            }
+        }
+
+        addForm(extractCoreSongTitle(candidate))
+
+        val cleanedTitle = candidate.title
+            .replace(TRAILING_PIPE_OR_SLASH_REGEX, "")
+            .replace(BRACKET_CONTENT_REGEX, " ")
+            .replace(FEAT_TAIL_REGEX, "")
+            .trim()
+        val dashParts = cleanedTitle
+            .split(DASH_SEPARATOR_REGEX)
+            .map { it.replace(FEAT_TAIL_REGEX, "").trim() }
+            .filter { it.isNotBlank() }
+
+        if (dashParts.size >= 2) {
+            val cleanArtist = normalizeArtist(candidate.artistName)
+            val cleanArtistCompact = compactCoreKey(cleanArtist)
+            val meaningfulParts = dashParts
+                .map { stripEdgeNoise(tokenize(it)) }
+                .filter { part ->
+                    val partTokens = tokenize(part)
+                    partTokens.isNotEmpty() && !partTokens.all { it in VERSION_NOISE_WORDS }
+                }
+
+            val nonArtistParts = if (cleanArtistCompact.length >= 2) {
+                meaningfulParts.filterNot { part -> compactCoreKey(part) == cleanArtistCompact }
+            } else {
+                meaningfulParts
+            }
+            val partsToInspect = nonArtistParts.ifEmpty { meaningfulParts }
+            partsToInspect.forEach { part ->
+                if (compactCoreKey(part).length >= 3) {
+                    addForm(part)
+                }
+            }
+        }
+
+        return signatures.values.toList()
+    }
+
+    private fun isSameCoreTitle(
+        candidate: CoreTitleSignature,
+        excluded: CoreTitleSignature,
+    ): Boolean {
+        if (candidate.normalized == excluded.normalized || candidate.compact == excluded.compact) {
+            return true
+        }
+        // Distinct numeric suffixes/parts (e.g. "Song 1" vs "Song 2") or distinct 1-char labels
+        // (e.g. "Track A" vs "Track B", "Part I" vs "Part II") are different tracks, not typos.
+        if (candidate.digits.isNotEmpty() && excluded.digits.isNotEmpty() &&
+            candidate.digits != excluded.digits
+        ) {
+            return false
+        }
+        if (candidate.tokens.size >= 2 && excluded.tokens.size >= 2 &&
+            candidate.tokens.last().length == 1 && excluded.tokens.last().length == 1 &&
+            candidate.tokens.last() != excluded.tokens.last()
+        ) {
+            return false
+        }
+        if (candidate.tokenSet.size >= 2 && excluded.tokenSet.size >= 2 &&
+            tokenJaccard(candidate.tokenSet, excluded.tokenSet) >= FUZZY_JACCARD_THRESHOLD
+        ) {
+            return true
+        }
+        if (candidate.compact.length >= FUZZY_LEVENSHTEIN_MIN_COMPACT_LENGTH &&
+            excluded.compact.length >= FUZZY_LEVENSHTEIN_MIN_COMPACT_LENGTH &&
+            isWithinEditDistanceOne(candidate.compact, excluded.compact)
+        ) {
+            return true
+        }
+        return false
+    }
+
+    private fun tokenJaccard(aTokens: Set<String>, bTokens: Set<String>): Double {
+        if (aTokens.isEmpty() || bTokens.isEmpty()) return 0.0
+        val intersection = aTokens.count { it in bTokens }
+        val union = aTokens.size + bTokens.size - intersection
+        return if (union == 0) 0.0 else intersection.toDouble() / union.toDouble()
+    }
+
+    private fun isWithinEditDistanceOne(a: String, b: String): Boolean {
+        if (a == b) return true
+        if (abs(a.length - b.length) > 1) return false
+        var i = 0
+        var j = 0
+        var edits = 0
+        while (i < a.length && j < b.length) {
+            if (a[i] == b[j]) {
+                i++
+                j++
+            } else {
+                edits++
+                if (edits > 1) return false
+                when {
+                    a.length > b.length -> i++
+                    b.length > a.length -> j++
+                    else -> {
+                        i++
+                        j++
+                    }
+                }
+            }
+        }
+        if (i < a.length || j < b.length) edits++
+        return edits <= 1
     }
 }

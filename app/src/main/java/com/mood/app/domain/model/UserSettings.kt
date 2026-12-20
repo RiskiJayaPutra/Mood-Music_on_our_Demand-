@@ -135,7 +135,7 @@ data class EqualizerSettings(
  */
 data class UserSettings(
     val autoplayEnabled: Boolean = true,
-    val audioQuality: AudioQualityPreference = AudioQualityPreference.HIGH,
+    val audioQuality: AudioQualityPreference = AudioQualityPreference.AUTO,
     val downloadOverWifiOnly: Boolean = false,
     val loudnessNormalizationEnabled: Boolean = true,
     val crossfadeDurationSec: Int = 0,
@@ -147,8 +147,11 @@ data class UserSettings(
     val themeMode: AppThemeMode = AppThemeMode.DARK,
     val excludedLocalFolders: Set<String> = emptySet(),
     val lyricTimingOffsetMs: Int = 0,
+    val streamCacheMaxMb: Int = DEFAULT_STREAM_CACHE_MAX_MB,
 ) {
     companion object {
+        const val DEFAULT_STREAM_CACHE_MAX_MB = 1024
+        val STREAM_CACHE_OPTIONS_MB = listOf(300, 500, 1024)
         val CROSSFADE_OPTIONS_SEC = listOf(0, 3, 5, 8, 12)
         val SPEED_PRESETS = listOf(0.8f, 0.9f, 1.0f, 1.15f, 1.25f, 1.5f)
         const val MIN_SPEED = 0.75f
@@ -158,6 +161,9 @@ data class UserSettings(
         const val MIN_LYRIC_OFFSET_MS = -2_000
         const val MAX_LYRIC_OFFSET_MS = 2_000
         const val LYRIC_OFFSET_STEP_MS = 250
+
+        fun sanitizeStreamCacheMaxMb(mb: Int): Int =
+            if (mb in STREAM_CACHE_OPTIONS_MB) mb else DEFAULT_STREAM_CACHE_MAX_MB
 
         fun sanitizeSpeed(raw: Float): Float {
             if (!raw.isFinite()) return 1.0f

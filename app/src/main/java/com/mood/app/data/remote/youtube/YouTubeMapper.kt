@@ -28,6 +28,7 @@ import org.schabi.newpipe.extractor.stream.StreamType
 object YouTubeMapper {
 
     private val VIDEO_ID_REGEX = Regex("^[A-Za-z0-9_-]{6,}$")
+    const val RADIO_PLAYLIST_PREFIX = "RDAMVM"
     private const val MIN_QUALITY_TRACK_SEC = 60
     private const val MAX_QUALITY_TRACK_SEC = 600
     private val AMBIENT_OR_COMPILATION_REGEX = Regex(
@@ -64,6 +65,9 @@ object YouTubeMapper {
 
     fun canonicalPlaylistUrl(playlistId: String): String =
         "https://www.youtube.com/playlist?list=$playlistId"
+
+    fun canonicalRadioPlaylistUrl(videoId: String): String =
+        canonicalPlaylistUrl("$RADIO_PLAYLIST_PREFIX${videoId.trim()}")
 
     fun extractYouTubeVideoId(url: String): String? {
         val uri = runCatching { URI(url.trim()) }.getOrNull() ?: return null
@@ -186,6 +190,7 @@ object YouTubeMapper {
             .ifBlank { rawUploader.ifBlank { "Unknown Artist" } }
         val uploaderUrl = runCatching { item.uploaderUrl }.getOrNull()
         val isVerified = runCatching { item.isUploaderVerified }.getOrDefault(false)
+        val viewCount = runCatching { item.viewCount }.getOrDefault(0L).coerceAtLeast(0L)
         val trustTier = OfficialChannelClassifier.classify(
             title = rawTitle,
             uploaderName = rawUploader,
@@ -212,6 +217,7 @@ object YouTubeMapper {
             isUploaderVerified = isVerified,
             catalogSource = catalogSource,
             channelTrustTier = trustTier,
+            viewCount = viewCount,
         )
     }
 
@@ -247,6 +253,7 @@ object YouTubeMapper {
         val description = runCatching { info.description?.content }.getOrNull()
         val category = runCatching { info.category }.getOrNull()
         val subCount = runCatching { info.uploaderSubscriberCount }.getOrDefault(-1L)
+        val viewCount = runCatching { info.viewCount }.getOrDefault(0L).coerceAtLeast(0L)
         val trustTier = OfficialChannelClassifier.classify(
             title = rawTitle,
             uploaderName = rawUploader,
@@ -276,6 +283,7 @@ object YouTubeMapper {
             isUploaderVerified = isVerified,
             catalogSource = TrackCatalogSource.YOUTUBE_STREAM_INFO,
             channelTrustTier = trustTier,
+            viewCount = viewCount,
         )
     }
 

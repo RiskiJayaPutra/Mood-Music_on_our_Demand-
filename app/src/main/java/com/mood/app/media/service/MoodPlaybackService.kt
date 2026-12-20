@@ -16,6 +16,7 @@ import androidx.media3.common.MediaItem
 import androidx.media3.common.PlaybackParameters
 import androidx.media3.common.Player
 import androidx.media3.common.util.UnstableApi
+import androidx.media3.exoplayer.DefaultLoadControl
 import androidx.media3.exoplayer.DefaultRenderersFactory
 import androidx.media3.exoplayer.ExoPlayer
 import androidx.media3.exoplayer.audio.AudioSink
@@ -776,11 +777,20 @@ class MoodPlaybackService : MediaLibraryService() {
         }
         val mediaSourceFactory = DefaultMediaSourceFactory(this)
             .setDataSourceFactory(mediaCacheProvider.playbackDataSourceFactory)
+        val loadControl = DefaultLoadControl.Builder()
+            .setBufferDurationsMs(
+                STREAM_MIN_BUFFER_MS,
+                STREAM_MAX_BUFFER_MS,
+                STREAM_BUFFER_FOR_PLAYBACK_MS,
+                STREAM_BUFFER_FOR_PLAYBACK_AFTER_REBUFFER_MS,
+            )
+            .build()
 
         // Audio focus and ACTION_AUDIO_BECOMING_NOISY are owned once at the service level
         // so dual-player crossfade never self-evicts focus or loses noisy-pause protection.
         val exoPlayer = ExoPlayer.Builder(this, renderersFactory)
             .setMediaSourceFactory(mediaSourceFactory)
+            .setLoadControl(loadControl)
             .setAudioAttributes(musicAudioAttributes, /* handleAudioFocus = */ false)
             .setHandleAudioBecomingNoisy(false)
             .build()
@@ -1035,6 +1045,10 @@ class MoodPlaybackService : MediaLibraryService() {
         private const val MAX_AUTO_SEARCH_RESULTS = 20
         private const val MAX_CACHED_SEARCH_QUERIES = 16
         private const val MAX_RESUMPTION_QUEUE_SIZE = 25
+        private const val STREAM_MIN_BUFFER_MS = 12_000
+        private const val STREAM_MAX_BUFFER_MS = 25_000
+        private const val STREAM_BUFFER_FOR_PLAYBACK_MS = 1_500
+        private const val STREAM_BUFFER_FOR_PLAYBACK_AFTER_REBUFFER_MS = 3_000
         const val EXTRA_LOUDNESS_DB = "com.mood.app.EXTRA_LOUDNESS_DB"
     }
 }

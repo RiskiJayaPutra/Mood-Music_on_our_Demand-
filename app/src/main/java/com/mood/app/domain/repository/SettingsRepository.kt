@@ -49,6 +49,8 @@ interface SettingsRepository {
 
     suspend fun setLyricTimingOffsetMs(offsetMs: Int) {}
 
+    suspend fun setStreamCacheMaxMb(maxMb: Int) = Unit
+
     suspend fun getStorageUsage(): StorageUsageSummary
 
     suspend fun clearStreamCache(): StorageUsageSummary

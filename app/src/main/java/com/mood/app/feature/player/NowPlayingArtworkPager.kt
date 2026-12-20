@@ -1,5 +1,7 @@
 package com.mood.app.feature.player
 
+import android.content.Context
+import android.net.ConnectivityManager
 import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.animation.core.tween
 import androidx.compose.animation.fadeIn
@@ -249,13 +251,21 @@ private fun ArtworkCard(
 ) {
     val context = LocalContext.current
     val shape = RoundedCornerShape(20.dp)
-    val candidates = remember(track.id, track.artworkUrl) {
-        ArtworkUrlUpgrader.candidateUrlsForHighRes(
+    val isMetered = remember(context, track.id) {
+        runCatching {
+            val cm = context.getSystemService(Context.CONNECTIVITY_SERVICE) as? ConnectivityManager
+            cm?.isActiveNetworkMetered == true
+        }.getOrDefault(false)
+    }
+    val decodePx = if (isMetered) 600 else 1080
+    val candidates = remember(track.id, track.artworkUrl, isMetered) {
+        ArtworkUrlUpgrader.candidateUrlsForNowPlaying(
             artworkUrl = track.artworkUrl,
             trackId = track.id,
+            isMeteredNetwork = isMetered,
         )
     }
-    var candidateIndex by remember(track.id, track.artworkUrl) { mutableIntStateOf(0) }
+    var candidateIndex by remember(track.id, track.artworkUrl, isMetered) { mutableIntStateOf(0) }
     val currentUrl = candidates.getOrNull(candidateIndex)
 
     Surface(
@@ -270,8 +280,8 @@ private fun ArtworkCard(
                 model = ImageRequest.Builder(context)
                     .data(currentUrl)
                     .diskCacheKey(currentUrl)
-                    .memoryCacheKey(currentUrl)
-                    .size(1080, 1080)
+                    .memoryCacheKey("$currentUrl#$decodePx")
+                    .size(decodePx, decodePx)
                     .precision(Precision.INEXACT)
                     .crossfade(true)
                     .build(),

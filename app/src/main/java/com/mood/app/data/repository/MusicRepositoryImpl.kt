@@ -11,6 +11,7 @@ import com.mood.app.domain.model.Playlist
 import com.mood.app.domain.model.Track
 import com.mood.app.domain.repository.MusicRepository
 import com.mood.app.domain.repository.PaginationTokenProvider
+import com.mood.app.domain.repository.RelatedTrackBundle
 import java.io.IOException
 import javax.inject.Inject
 import javax.inject.Singleton
@@ -181,6 +182,18 @@ class MusicRepositoryImpl @Inject constructor(
     override suspend fun getRelatedTracks(track: Track, limit: Int): Result<List<Track>> = safeCall {
         youTubeMusicClient.getRelatedTracks(
             track = track,
+            limit = limit.coerceAtLeast(1),
+        )
+    }
+
+    override suspend fun getRelatedTrackBundle(
+        track: Track,
+        tasteSeedTracks: List<Track>,
+        limit: Int,
+    ): Result<RelatedTrackBundle> = safeCall {
+        youTubeMusicClient.getRelatedTrackBundle(
+            track = track,
+            tasteSeedTracks = tasteSeedTracks,
             limit = limit.coerceAtLeast(1),
         )
     }

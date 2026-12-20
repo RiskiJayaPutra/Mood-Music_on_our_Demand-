@@ -37,7 +37,7 @@ class UserSettingsDataSource(
         .map { prefs ->
             val rawQuality = prefs[AUDIO_QUALITY_KEY]
             val quality = AudioQualityPreference.entries.firstOrNull { it.name == rawQuality }
-                ?: AudioQualityPreference.HIGH
+                ?: AudioQualityPreference.AUTO
             val rawCrossfadeSec = prefs[CROSSFADE_DURATION_SEC_KEY] ?: 0
             val crossfadeSec = if (rawCrossfadeSec in UserSettings.CROSSFADE_OPTIONS_SEC) {
                 rawCrossfadeSec
@@ -69,6 +69,9 @@ class UserSettingsDataSource(
                 themeMode = themeMode,
                 excludedLocalFolders = prefs[EXCLUDED_LOCAL_FOLDERS_KEY] ?: emptySet(),
                 lyricTimingOffsetMs = UserSettings.sanitizeLyricOffsetMs(prefs[LYRIC_OFFSET_MS_KEY] ?: 0),
+                streamCacheMaxMb = UserSettings.sanitizeStreamCacheMaxMb(
+                    prefs[STREAM_CACHE_MAX_MB_KEY] ?: UserSettings.DEFAULT_STREAM_CACHE_MAX_MB,
+                ),
             )
         }
 
@@ -216,6 +219,13 @@ class UserSettingsDataSource(
         }
     }
 
+    suspend fun setStreamCacheMaxMb(maxMb: Int) {
+        val sanitized = UserSettings.sanitizeStreamCacheMaxMb(maxMb)
+        dataStore.edit { prefs ->
+            prefs[STREAM_CACHE_MAX_MB_KEY] = sanitized
+        }
+    }
+
     private companion object {
         val AUTOPLAY_KEY = booleanPreferencesKey("settings_autoplay_enabled")
         val AUDIO_QUALITY_KEY = stringPreferencesKey("settings_audio_quality")
@@ -233,6 +243,7 @@ class UserSettingsDataSource(
         val THEME_MODE_KEY = stringPreferencesKey("settings_theme_mode")
         val EXCLUDED_LOCAL_FOLDERS_KEY = stringSetPreferencesKey("settings_excluded_local_folders")
         val LYRIC_OFFSET_MS_KEY = intPreferencesKey("settings_lyric_timing_offset_ms")
+        val STREAM_CACHE_MAX_MB_KEY = intPreferencesKey("stream_cache_max_mb")
 
         fun parseBandGains(raw: String?): List<Float> {
             val parsed = raw.orEmpty()

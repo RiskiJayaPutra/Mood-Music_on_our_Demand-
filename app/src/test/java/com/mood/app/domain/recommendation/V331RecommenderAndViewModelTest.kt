@@ -90,8 +90,20 @@ class V331RecommenderAndViewModelTest {
 
         val recommender = SpotifyStyleTrackRecommender()
         val seed = track("seed", "群青", "ヨアソビ")
+        // Multilingual user history establishes learned affinity across JP/KR/CN/AR so v4.2's
+        // adaptive language gate evaluates non-Latin normalization without cross-language blocking.
+        val multilingualHistory = listOf(
+            track("h_jp", "アイドル", "ヨアソビ"),
+            track("h_kr", "슈퍼 샤이", "뉴진스"),
+            track("h_cn", "晴天", "周杰伦"),
+            track("h_ar", "نور العين", "عمرو دياب"),
+        )
         val recommended = recommender.recommendNext(
-            context = RecommendationContext(seedTrack = seed, limit = 10),
+            context = RecommendationContext(
+                seedTrack = seed,
+                historyTracks = multilingualHistory,
+                limit = 10,
+            ),
             candidates = nonLatinTracks,
         )
         assertEquals(4, recommended.size)

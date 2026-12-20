@@ -503,7 +503,7 @@ fun TrackArtwork(
     val shape = RoundedCornerShape(cornerDp.dp)
     val fallbackPainter = rememberDeterministicArtworkPainter(fallbackTitle.orEmpty())
     val candidates = remember(artworkUrl) {
-        ArtworkUrlUpgrader.candidateUrlsForHighRes(artworkUrl = artworkUrl)
+        ArtworkUrlUpgrader.candidateUrlsForListThumbnail(artworkUrl = artworkUrl)
     }
     var candidateIndex by remember(artworkUrl) { mutableIntStateOf(0) }
     val resolvedUrl = candidates.getOrNull(candidateIndex)
@@ -521,7 +521,8 @@ fun TrackArtwork(
             model = ImageRequest.Builder(context)
                 .data(resolvedUrl)
                 .diskCacheKey(resolvedUrl)
-                .memoryCacheKey(resolvedUrl)
+                .memoryCacheKey("$resolvedUrl#256")
+                .size(256, 256)
                 .crossfade(true)
                 .build(),
             contentDescription = contentDescription,

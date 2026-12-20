@@ -7,6 +7,16 @@ import com.mood.app.domain.model.MoodCategory
 import com.mood.app.domain.model.PagedResult
 import com.mood.app.domain.model.Playlist
 import com.mood.app.domain.model.Track
+import com.mood.app.domain.recommendation.CandidateProvenance
+
+/**
+ * Related candidate tracks together with their retrieval provenance and 0-based source ranks.
+ */
+data class RelatedTrackBundle(
+    val tracks: List<Track>,
+    val provenance: Map<String, CandidateProvenance> = emptyMap(),
+    val sourceRank: Map<String, Int> = emptyMap(),
+)
 
 /**
  * Optional capability implemented by real cursor/token-backed repositories to expose whether
@@ -99,6 +109,14 @@ interface MusicRepository {
 
     suspend fun getRelatedTracks(track: Track, limit: Int = 20): Result<List<Track>> =
         Result.success(emptyList())
+
+    suspend fun getRelatedTrackBundle(
+        track: Track,
+        tasteSeedTracks: List<Track> = emptyList(),
+        limit: Int = 24,
+    ): Result<RelatedTrackBundle> = getRelatedTracks(track, limit).map { list ->
+        RelatedTrackBundle(tracks = list)
+    }
 
     suspend fun getTrackById(trackId: String): Result<Track?> = Result.success(null)
 

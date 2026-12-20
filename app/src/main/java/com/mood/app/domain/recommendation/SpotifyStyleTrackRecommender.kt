@@ -17,6 +17,7 @@ import kotlin.random.Random
  * is weighted above secondary search fill regardless of merged list order.
  */
 enum class CandidateProvenance(val coOccurrenceWeight: Double) {
+    RADIO_MIX(2.6),
     DIRECT_RELATED(2.4),
     HOP2_RELATED(1.7),
     CONTEXTUAL_SEARCH(1.0),
@@ -290,6 +291,16 @@ class SpotifyStyleTrackRecommender @Inject constructor() {
         val allSeeds = listOf(context.seedTrack) + context.additionalSeeds
         val seedContexts = allSeeds.map { TrackContextExtractor.extract(it) }
         val primarySeedContext = seedContexts.first()
+        val additionalSeedContexts = seedContexts.drop(1)
+        val additionalSeedArtists = context.additionalSeeds
+            .map { normalizeArtist(it.artistName) }
+            .filter { it.isNotEmpty() }
+            .toSet()
+        val userLanguageProfile = TrackContextExtractor.buildUserLanguageProfile(
+            likedTracks = context.likedTracks,
+            persistedAffinities = context.persistedAffinities,
+            historyTracks = context.historyTracks,
+        )
 
         val contextSignalSkippedIds = mutableSetOf<String>()
         val contextSignalSkipPenalties = mutableMapOf<String, Double>()
@@ -375,6 +386,7 @@ class SpotifyStyleTrackRecommender @Inject constructor() {
 
         val seedArtist = normalizeArtist(context.seedTrack.artistName)
         val recentArtistTail = (context.queueTracks.takeLast(4) + stateSnapshot.recentTracks.takeLast(4))
+            .filterNot { it.id == context.seedTrack.id }
             .map { normalizeArtist(it.artistName) }
             .filter { it.isNotEmpty() }
             .groupingBy { it }
@@ -411,15 +423,15 @@ class SpotifyStyleTrackRecommender @Inject constructor() {
                     return@forEach
                 }
 
-                // Hard gate 2: Anti-same-song across different channels (e.g. "Takut" -> never "Takut" again)
-                if (CoreSongTitleDeduplicator.matchesAnyCoreTitle(candidate, excludedCoreTitles)) {
+                // Hard gate 2: Anti-same-song across different channels & within the same batch
+                // (catches spacing/hyphenation, reversed "Song - Artist" on 3rd-party channels,
+                // Jaccard >= 0.80, and Levenshtein <= 1 variants).
+                if (CoreSongTitleDeduplicator.matchesAnyCoreTitle(candidate, seenCoreTitles)) {
                     return@forEach
                 }
                 val coreTitle = CoreSongTitleDeduplicator.extractCoreSongTitle(candidate)
-                if (coreTitle.length >= 2 && !seenCoreTitles.add(coreTitle)) return@forEach
-
                 val sig = normalizeSongSignature(candidate)
-                if (sig.isNotEmpty() && !seenSignatures.add(sig)) return@forEach
+                if (sig.isNotEmpty() && sig in seenSignatures) return@forEach
 
                 val duration = candidate.durationSec
                 if (duration in 1 until MIN_TRACK_DURATION_SEC) return@forEach
@@ -443,21 +455,83 @@ class SpotifyStyleTrackRecommender @Inject constructor() {
                     else -> 0.0
                 }
 
-                // 2. Context-First continuity: Mood/Vibe, Release Era, Language, Style (-4.7 .. +5.45)
+                // 2. Context-First continuity: Mood/Vibe, Release Era, Adaptive Language Gate, Style
                 val vibeScore = seedContexts.maxOf { seedCtx ->
                     TrackContextExtractor.vibeAffinityScore(seedCtx, candContext)
                 }
                 val eraScore = seedContexts.maxOf { seedCtx ->
                     TrackContextExtractor.eraAffinityScore(seedCtx.era, candContext.era)
                 }
-                val languageScore = TrackContextExtractor.languageAffinityScore(
-                    seed = primarySeedContext.language,
-                    candidate = candContext.language,
+                val sameVibeOrArtist = vibeScore >= 0.65 ||
+                    (artistKey.isNotEmpty() && (artistKey == seedArtist || artistKey in likedArtistCounts))
+                val languageDecision = TrackContextExtractor.evaluateLanguageCompatibility(
+                    seedLanguage = primarySeedContext.language,
+                    candidateLanguage = candContext.language,
+                    userProfile = userLanguageProfile,
+                    candidateViewCount = candidate.viewCount,
+                    sameVibeOrArtist = sameVibeOrArtist,
                 )
+                if (languageDecision == LanguageGateDecision.HARD_BLOCK && candidate.id !in likedIds) {
+                    return@forEach
+                }
+                if (languageDecision == LanguageGateDecision.SOFT_PENALTY_UNKNOWN &&
+                    candidate.id !in likedIds &&
+                    candidate.viewCount in 1L until UNKNOWN_LANGUAGE_MIN_VIEWS &&
+                    provenance != CandidateProvenance.RADIO_MIX &&
+                    provenance != CandidateProvenance.DIRECT_RELATED
+                ) {
+                    return@forEach
+                }
+                val languageScore = when (languageDecision) {
+                    LanguageGateDecision.ALLOW_MATCH -> 1.35
+                    LanguageGateDecision.ALLOW_LEARNED_CROSSOVER -> if (vibeScore >= 0.65) 0.65 else 0.25
+                    LanguageGateDecision.ALLOW_TRENDING_CROSSOVER -> -0.20
+                    LanguageGateDecision.SOFT_PENALTY_UNKNOWN -> -1.6
+                    LanguageGateDecision.HARD_BLOCK -> -2.8
+                }
                 val styleScore = TrackContextExtractor.styleAffinityScore(
                     seed = primarySeedContext.styleFlag,
                     candidate = candContext.styleFlag,
                 )
+
+                // 2b. Popularity / Credibility Floor (prevents obscure unknown uploads from leaking)
+                val isFamiliarArtistOrLiked = candidate.id in likedIds ||
+                    (artistKey.isNotEmpty() && (artistKey == seedArtist || artistKey in likedArtistCounts))
+                val isObscureUnfamiliar = candidate.viewCount in 1L until OBSCURE_VIEW_THRESHOLD &&
+                    !isFamiliarArtistOrLiked
+                if (isObscureUnfamiliar &&
+                    (provenance == CandidateProvenance.CONTEXTUAL_SEARCH ||
+                        provenance == CandidateProvenance.CATALOG)
+                ) {
+                    return@forEach
+                }
+                val popularityScore = when {
+                    candidate.viewCount <= 0L -> 0.0
+                    isObscureUnfamiliar -> -3.5
+                    candidate.viewCount < LOW_CREDIBILITY_VIEW_THRESHOLD ->
+                        if (isFamiliarArtistOrLiked) 0.0 else -1.0
+                    candidate.viewCount < POPULAR_HIT_VIEW_THRESHOLD -> 0.45
+                    candidate.viewCount < MAINSTREAM_HIT_VIEW_THRESHOLD -> 1.10
+                    else -> 1.45
+                }
+
+                // 2c. Multi-Seed Taste Blend (A + B + C -> D): reward candidates bridging active seed + taste seeds
+                val matchesPrimarySeedContext =
+                    (languageDecision == LanguageGateDecision.ALLOW_MATCH ||
+                        languageDecision == LanguageGateDecision.ALLOW_LEARNED_CROSSOVER) &&
+                    (primarySeedContext.primaryVibe == null ||
+                        TrackContextExtractor.vibeAffinityScore(primarySeedContext, candContext) >= 0.0)
+                val matchesAdditionalTasteSeed = additionalSeedContexts.isNotEmpty() && (
+                    additionalSeedContexts.any { extraCtx ->
+                        TrackContextExtractor.vibeAffinityScore(extraCtx, candContext) >= 0.65 ||
+                            extraCtx.tokens.intersect(candContext.tokens).isNotEmpty()
+                    } || (artistKey.isNotEmpty() && artistKey in additionalSeedArtists)
+                )
+                val tasteIntersectionBonus = if (matchesPrimarySeedContext && matchesAdditionalTasteSeed) {
+                    TASTE_INTERSECTION_BONUS
+                } else {
+                    0.0
+                }
 
                 val bestSeedTokenOverlap = if (candContext.tokens.isNotEmpty()) {
                     seedContexts.maxOfOrNull { seedCtx ->
@@ -503,7 +577,13 @@ class SpotifyStyleTrackRecommender @Inject constructor() {
                 }
                 val isNeverPlayed = playCount == 0 && candidate.id !in historyTrackIds
                 val isContextCompatible = vibeScore >= 0.0 && eraScore >= 0.0 && styleScore >= 0.0
-                val freshDiscoveryBonus = if (isNeverPlayed && isContextCompatible) {
+                val meetsFreshViewFloor = candidate.viewCount == 0L ||
+                    candidate.viewCount >= FRESH_DISCOVERY_MIN_VIEWS
+                val freshDiscoveryBonus = if (isNeverPlayed &&
+                    isContextCompatible &&
+                    meetsFreshViewFloor &&
+                    languageDecision != LanguageGateDecision.SOFT_PENALTY_UNKNOWN
+                ) {
                     if (exploreRound) 1.65 else 1.25
                 } else {
                     0.0
@@ -542,8 +622,13 @@ class SpotifyStyleTrackRecommender @Inject constructor() {
                     0.0
                 }
 
-                // 6. Anti-fatigue & Artist Freshness
-                val sameAsSeedPenalty = if (artistKey.isNotEmpty() && artistKey == seedArtist) 1.55 else 0.0
+                // 6. Anti-fatigue & Artist Freshness (allow popular hits by the same artist, spaced by 1+ other artist)
+                val sameAsSeedPenalty = when {
+                    artistKey.isEmpty() || artistKey != seedArtist -> 0.0
+                    candidate.viewCount >= POPULAR_SAME_ARTIST_MIN_VIEWS ||
+                        (candidate.viewCount == 0L && candidate.isOfficialMusic) -> 0.15
+                    else -> 0.55
+                }
                 val recentRepeatPenalty = ((recentArtistTail[artistKey] ?: 0) * 0.95).coerceAtMost(2.4)
                 val isFreshArtist = artistKey.isNotEmpty() &&
                     artistKey != seedArtist &&
@@ -562,6 +647,8 @@ class SpotifyStyleTrackRecommender @Inject constructor() {
                     eraScore +
                     languageScore +
                     styleScore +
+                    popularityScore +
+                    tasteIntersectionBonus +
                     seedTokenOverlap +
                     durationCohesion +
                     sessionTokenBonus +
@@ -576,6 +663,8 @@ class SpotifyStyleTrackRecommender @Inject constructor() {
                     sameAsSeedPenalty -
                     recentRepeatPenalty
 
+                if (coreTitle.length >= 2) seenCoreTitles.add(coreTitle)
+                if (sig.isNotEmpty()) seenSignatures.add(sig)
                 scored += candidate to totalScore
             }
             return scored
@@ -758,19 +847,73 @@ class SpotifyStyleTrackRecommender @Inject constructor() {
     ): List<Track> {
         if (sorted.size <= 1) return sorted.take(limit)
 
-        val remaining = sorted.toMutableList()
+        // 1. Cap each artist up front to MAX_PER_ARTIST_IN_BATCH (3) highest-scoring tracks
+        //    so pigeonhole interleaving operates on the exact eligible batch.
+        val cappedCounts = mutableMapOf<String, Int>()
+        val remaining = mutableListOf<Track>()
+        for (track in sorted) {
+            val artist = normalizeArtist(track.artistName)
+            if (artist.isEmpty()) {
+                remaining += track
+            } else {
+                val count = cappedCounts[artist] ?: 0
+                if (count < MAX_PER_ARTIST_IN_BATCH) {
+                    cappedCounts[artist] = count + 1
+                    remaining += track
+                }
+            }
+        }
+        if (remaining.size <= 1) return remaining.take(limit)
+
+        // 2. Pigeonhole-aware interleaving: keep highest-scoring order, prefer a different artist
+        //    than the immediately preceding track (minGap = 1), and pull forward any multi-track
+        //    artist whose remaining count reaches half the remaining slots so it never bunches at the end.
         val selected = mutableListOf<Track>()
+        val remainingByArtist = mutableMapOf<String, Int>()
+        remaining.forEach { track ->
+            val artist = normalizeArtist(track.artistName)
+            if (artist.isNotEmpty()) {
+                remainingByArtist[artist] = (remainingByArtist[artist] ?: 0) + 1
+            }
+        }
         var lastArtist = seedArtist
 
         while (selected.size < limit && remaining.isNotEmpty()) {
-            val nextIdx = remaining.indexOfFirst { track ->
-                val artist = normalizeArtist(track.artistName)
-                artist.isEmpty() || artist != lastArtist
+            val slotsLeft = minOf(limit - selected.size, remaining.size)
+            val criticalThreshold = (slotsLeft + 1) / 2
+
+            // If an eligible artist (artist != lastArtist) has >= ceil(slotsLeft / 2) tracks left
+            // in the eligible pool, place its highest-scoring track now to prevent tail clustering.
+            val urgentIdx = if (slotsLeft >= 3) {
+                remaining.indexOfFirst { track ->
+                    val artist = normalizeArtist(track.artistName)
+                    artist.isNotEmpty() &&
+                        artist != lastArtist &&
+                        (remainingByArtist[artist] ?: 0) >= criticalThreshold
+                }
+            } else {
+                -1
             }
-            val chosenIdx = if (nextIdx >= 0) nextIdx else 0
+
+            val chosenIdx = when {
+                urgentIdx >= 0 -> urgentIdx
+                else -> {
+                    val spacedIdx = remaining.indexOfFirst { track ->
+                        val artist = normalizeArtist(track.artistName)
+                        artist.isEmpty() || artist != lastArtist
+                    }
+                    if (spacedIdx >= 0) spacedIdx else 0
+                }
+            }
+
             val chosen = remaining.removeAt(chosenIdx)
             selected += chosen
-            lastArtist = normalizeArtist(chosen.artistName)
+            val chosenArtist = normalizeArtist(chosen.artistName)
+            if (chosenArtist.isNotEmpty()) {
+                val nextCount = ((remainingByArtist[chosenArtist] ?: 1) - 1).coerceAtLeast(0)
+                if (nextCount == 0) remainingByArtist.remove(chosenArtist) else remainingByArtist[chosenArtist] = nextCount
+            }
+            lastArtist = chosenArtist
         }
         return selected
     }
@@ -819,6 +962,15 @@ class SpotifyStyleTrackRecommender @Inject constructor() {
         const val DEFAULT_LIVE_TEMPERATURE = RecommendationContext.DEFAULT_LIVE_TEMPERATURE
         const val COOLDOWN_HARD_MS = 6L * 60L * 60L * 1000L // 6 hours
         const val COOLDOWN_SOFT_MS = 24L * 60L * 60L * 1000L // 24 hours
+        const val MAX_PER_ARTIST_IN_BATCH = 3
+        private const val UNKNOWN_LANGUAGE_MIN_VIEWS = 500_000L
+        private const val OBSCURE_VIEW_THRESHOLD = 50_000L
+        private const val LOW_CREDIBILITY_VIEW_THRESHOLD = 300_000L
+        private const val FRESH_DISCOVERY_MIN_VIEWS = 200_000L
+        private const val POPULAR_SAME_ARTIST_MIN_VIEWS = 1_000_000L
+        private const val POPULAR_HIT_VIEW_THRESHOLD = 5_000_000L
+        private const val MAINSTREAM_HIT_VIEW_THRESHOLD = 30_000_000L
+        private const val TASTE_INTERSECTION_BONUS = 1.15
         private const val FAST_SKIP_PENALTY = 3.5
         private const val MILD_EARLY_SKIP_PENALTY = 1.8
         private const val LATE_EARLY_SKIP_PENALTY = 0.8

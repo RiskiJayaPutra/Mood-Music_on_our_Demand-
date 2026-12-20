@@ -228,6 +228,17 @@ class SettingsViewModel private constructor(
         }
     }
 
+    fun setStreamCacheMaxMb(maxMb: Int) {
+        val sanitizedMb = UserSettings.sanitizeStreamCacheMaxMb(maxMb)
+        viewModelScope.launch {
+            settingsRepository.setStreamCacheMaxMb(sanitizedMb)
+            val summary = settingsRepository.getStorageUsage()
+            _uiState.update { it.copy(storageUsage = summary) }
+            val label = formatCacheCapLabel(sanitizedMb)
+            _events.trySend("Batas cache streaming diatur ke $label")
+        }
+    }
+
     fun setEqualizerEnabled(enabled: Boolean) {
         viewModelScope.launch {
             settingsRepository.setEqualizerEnabled(enabled)

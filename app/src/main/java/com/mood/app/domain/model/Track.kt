@@ -62,6 +62,7 @@ data class Track(
     val loudnessDb: Float? = null,
     val audioFormatLabel: String? = null,
     val localFolderName: String? = null,
+    val viewCount: Long = 0L,
 ) {
     val isLocalDeviceTrack: Boolean
         get() = id.startsWith(LOCAL_TRACK_ID_PREFIX) ||

@@ -17,6 +17,9 @@ object ArtworkUrlUpgrader {
     private const val HIGH_RES_GOOGLE_SUFFIX = "=w1080-h1080-l90-rj"
     private const val MEDIUM_RES_GOOGLE_SUFFIX = "=w544-h544-l90-rj"
     private const val FALLBACK_GOOGLE_SUFFIX = "=s800"
+    private const val LIST_THUMBNAIL_GOOGLE_SUFFIX = "=w226-h226-l80-rj"
+    private const val CELLULAR_NOW_PLAYING_GOOGLE_SUFFIX = "=w544-h544-l85-rj"
+    private const val CELLULAR_FALLBACK_GOOGLE_SUFFIX = "=w300-h300-l80-rj"
     private const val BLACK_BAR_LUMINANCE_THRESHOLD = 14.0
 
     /**
@@ -24,6 +27,77 @@ object ArtworkUrlUpgrader {
      * `1080×1080` YouTube Music CDN artwork URLs (`=w1080-h1080-l90-rj`).
      */
     fun upgradeGoogleArtUrl(url: String): String = rewriteGoogleArtUrl(url, HIGH_RES_GOOGLE_SUFFIX)
+
+    /**
+     * Rewrites artwork URLs to bandwidth-efficient thumbnail dimensions for compact list/card rows:
+     * Google Art hosts -> `=w226-h226-l80-rj`, `ytimg.com` `maxresdefault`/`sddefault` -> `mqdefault.jpg`.
+     */
+    fun thumbnailUrlForList(artworkUrl: String?): String {
+        val trimmed = artworkUrl?.trim().orEmpty()
+        if (trimmed.isEmpty()) return ""
+        if (isGoogleArtHost(trimmed)) {
+            return rewriteGoogleArtUrl(trimmed, LIST_THUMBNAIL_GOOGLE_SUFFIX)
+        }
+        val ytIdFromUrl = YTIMG_VIDEO_ID_REGEX.find(trimmed)?.groupValues?.getOrNull(1)
+        if (!ytIdFromUrl.isNullOrBlank() &&
+            (trimmed.contains("maxresdefault", ignoreCase = true) || trimmed.contains("sddefault", ignoreCase = true))
+        ) {
+            return "https://i.ytimg.com/vi/$ytIdFromUrl/mqdefault.jpg"
+        }
+        return trimmed
+    }
+
+    /**
+     * Returns an ordered, deduplicated list of lightweight thumbnail candidate URLs for track rows and cards.
+     */
+    fun candidateUrlsForListThumbnail(artworkUrl: String?): List<String> {
+        val raw = artworkUrl?.trim().orEmpty()
+        if (raw.isEmpty()) return emptyList()
+        val ordered = LinkedHashSet<String>()
+        val thumb = thumbnailUrlForList(raw)
+        if (thumb.isNotBlank()) ordered += thumb
+        ordered += raw
+        return ordered.toList()
+    }
+
+    /**
+     * Returns network-aware candidate URLs for the Now Playing cover:
+     * - Unmetered (Wi-Fi): full HD cascade via [candidateUrlsForHighRes]
+     * - Metered (Cellular): crisp `544×544` Google Art or `sddefault`/`hqdefault` YouTube covers (skipping `maxresdefault.jpg`)
+     */
+    fun candidateUrlsForNowPlaying(
+        artworkUrl: String?,
+        trackId: String? = null,
+        isMeteredNetwork: Boolean = false,
+    ): List<String> {
+        if (!isMeteredNetwork) {
+            return candidateUrlsForHighRes(artworkUrl = artworkUrl, trackId = trackId)
+        }
+        val ordered = LinkedHashSet<String>()
+        val raw = artworkUrl?.trim().orEmpty()
+
+        if (raw.isNotEmpty()) {
+            if (isGoogleArtHost(raw)) {
+                ordered += rewriteGoogleArtUrl(raw, CELLULAR_NOW_PLAYING_GOOGLE_SUFFIX)
+                ordered += rewriteGoogleArtUrl(raw, CELLULAR_FALLBACK_GOOGLE_SUFFIX)
+            }
+            val ytIdFromUrl = YTIMG_VIDEO_ID_REGEX.find(raw)?.groupValues?.getOrNull(1)
+            if (!ytIdFromUrl.isNullOrBlank()) {
+                ordered += "https://i.ytimg.com/vi/$ytIdFromUrl/sddefault.jpg"
+                ordered += "https://i.ytimg.com/vi/$ytIdFromUrl/hqdefault.jpg"
+            }
+            ordered += raw
+        }
+
+        val cleanTrackId = trackId?.trim()
+            ?.takeIf { it.length >= 6 && !it.startsWith("local:") && it.matches(Regex("^[A-Za-z0-9_-]+$")) }
+        if (cleanTrackId != null && ordered.none { it.contains("sddefault") || it.contains("hqdefault") }) {
+            ordered += "https://i.ytimg.com/vi/$cleanTrackId/sddefault.jpg"
+            ordered += "https://i.ytimg.com/vi/$cleanTrackId/hqdefault.jpg"
+        }
+
+        return ordered.toList()
+    }
 
     /**
      * Returns an ordered cascade of high-res candidate URLs (best quality first) for Coil decoding.

@@ -1,6 +1,7 @@
 package com.mood.app.domain.recommendation
 
 import com.mood.app.domain.model.Track
+import com.mood.app.domain.model.TrackAffinity
 import java.util.Locale
 import kotlin.math.abs
 
@@ -39,11 +40,30 @@ enum class LanguageCluster(
     val queryHint: String,
 ) {
     INDONESIAN("Indonesia", "indonesia"),
-    ENGLISH_WESTERN("Barat", "pop"),
+    ENGLISH_WESTERN("Barat", "english pop"),
     JAPANESE("Jepang", "jpop japanese music"),
     KOREAN("Korea", "kpop korean music"),
     MANDARIN("Mandarin", "mandopop cpop"),
+    SOUTH_ASIAN("India / Asia Selatan", "bollywood hindi punjabi"),
+    MIDDLE_EASTERN("Timur Tengah", "arabic music"),
     UNKNOWN("", ""),
+}
+
+data class UserLanguageProfile(
+    val languageWeights: Map<LanguageCluster, Double> = emptyMap(),
+    val totalSamples: Int = 0,
+) {
+    fun shareOf(language: LanguageCluster): Double = languageWeights[language] ?: 0.0
+    fun hasLearnedAffinity(language: LanguageCluster): Boolean =
+        shareOf(language) >= 0.08
+}
+
+enum class LanguageGateDecision {
+    ALLOW_MATCH,
+    ALLOW_LEARNED_CROSSOVER,
+    ALLOW_TRENDING_CROSSOVER,
+    SOFT_PENALTY_UNKNOWN,
+    HARD_BLOCK,
 }
 
 enum class TrackStyleFlag {
@@ -82,6 +102,10 @@ object TrackContextExtractor {
     private val HIRAGANA_KATAKANA_REGEX = Regex("[\\u3040-\\u30FF]")
     private val HANGUL_REGEX = Regex("[\\uAC00-\\uD7AF\\u1100-\\u11FF\\u3130-\\u318F]")
     private val CJK_HAN_REGEX = Regex("[\\p{IsHan}]")
+    private val SOUTH_ASIAN_SCRIPT_REGEX = Regex(
+        "[\\u0900-\\u097F\\u0980-\\u09FF\\u0A00-\\u0A7F\\u0A80-\\u0AFF\\u0B80-\\u0BFF\\u0C00-\\u0C7F\\u0C80-\\u0CFF\\u0D00-\\u0D7F]",
+    )
+    private val ARABIC_SCRIPT_REGEX = Regex("[\\u0600-\\u06FF]")
 
     private val STOP_WORDS = setOf(
         "official", "video", "audio", "lyrics", "lyric", "lirik", "music", "hd", "hq",
@@ -165,6 +189,30 @@ object TrackContextExtractor {
 
     private val MANDARIN_PHRASE_MARKERS = setOf(
         "jay chou", "jj lin", "g e m",
+    )
+
+    private val SOUTH_ASIAN_STRONG_TOKEN_MARKERS = setOf(
+        "saregama", "yrf", "bollywood", "punjabi", "hindi", "tamil", "telugu",
+        "pritam", "badshah", "anirudh", "arijit", "shreya", "dhillon", "diljit",
+        "kakkar", "nautiyal", "rahman",
+        "tumse", "pyaar", "pyar", "ishq", "mohabbat", "tumhi", "baatein", "yaadein",
+        "khuda", "saathiya", "kesariya", "vaaste", "jhoome", "chaleya", "satranga",
+        "raataan", "lambiyan", "kabira", "channa", "mereya", "humdard", "zaroori",
+        "shayad", "bekhayali", "heeriye",
+    )
+
+    private val SOUTH_ASIAN_LYRIC_TOKEN_MARKERS = setOf(
+        "tere", "dil", "mera", "tera",
+    )
+
+    private val SOUTH_ASIAN_PHRASE_MARKERS = setOf(
+        "t series", "zee music", "sony music india", "tips official",
+        "arijit singh", "shreya ghoshal", "atif aslam", "ap dhillon",
+        "diljit dosanjh", "sidhu moose wala", "honey singh", "neha kakkar",
+        "jubin nautiyal", "vishal mishra", "a r rahman", "ar rahman",
+        "darshan raval", "armaan malik", "sunidhi chauhan", "sonu nigam",
+        "udit narayan", "alka yagnik", "b praak",
+        "tu hai", "apna bana", "pehle bhi", "ve kamleya",
     )
 
     private val INDONESIAN_MARKERS = setOf(
@@ -254,7 +302,7 @@ object TrackContextExtractor {
         addScore(VibeTag.INDIE_NOSTALGIA, INDIE_KEYWORDS)
 
         val primaryVibe = vibeScores.maxByOrNull { it.value }?.key
-        val language = detectLanguage(rawText, lower, track.artistName, tokens)
+        val language = detectLanguage(rawText, track.channelName, track.artistName, tokens)
         val styleFlag = detectStyleFlag(lower, tokens)
 
         return TrackContext(
@@ -331,6 +379,100 @@ object TrackContextExtractor {
     fun computeLanguageAffinity(seed: LanguageCluster, candidate: LanguageCluster): Double =
         languageAffinityScore(seed, candidate)
 
+    /**
+     * Builds an adaptive per-user language preference distribution from liked tracks (`2.0`),
+     * persisted positive plays (`positivePlayCount.coerceAtMost(5) * 1.2`), and recent history (`0.8`),
+     * ignoring [LanguageCluster.UNKNOWN] when normalizing shares across known languages.
+     */
+    fun buildUserLanguageProfile(
+        likedTracks: List<Track>,
+        persistedAffinities: List<TrackAffinity>,
+        historyTracks: List<Track>,
+    ): UserLanguageProfile {
+        val rawWeights = mutableMapOf<LanguageCluster, Double>()
+        var totalSamples = 0
+
+        likedTracks.forEach { track ->
+            val lang = extract(track).language
+            if (lang != LanguageCluster.UNKNOWN) {
+                rawWeights[lang] = (rawWeights[lang] ?: 0.0) + 2.0
+                totalSamples += 1
+            }
+        }
+
+        persistedAffinities.forEach { affinity ->
+            val positivePlays = affinity.positivePlayCount.coerceAtMost(5)
+            if (positivePlays > 0 && affinity.earlySkipCount <= affinity.positivePlayCount * 2) {
+                val lang = extract(affinity.track).language
+                if (lang != LanguageCluster.UNKNOWN) {
+                    rawWeights[lang] = (rawWeights[lang] ?: 0.0) + (positivePlays * 1.2)
+                    totalSamples += 1
+                }
+            }
+        }
+
+        historyTracks.forEach { track ->
+            val lang = extract(track).language
+            if (lang != LanguageCluster.UNKNOWN) {
+                rawWeights[lang] = (rawWeights[lang] ?: 0.0) + 0.8
+                totalSamples += 1
+            }
+        }
+
+        val totalWeight = rawWeights.values.sum()
+        if (totalWeight <= 0.0) {
+            return UserLanguageProfile(languageWeights = emptyMap(), totalSamples = 0)
+        }
+        return UserLanguageProfile(
+            languageWeights = rawWeights.mapValues { (_, weight) -> weight / totalWeight },
+            totalSamples = totalSamples,
+        )
+    }
+
+    /**
+     * Evaluates adaptive language compatibility between the active seed track and a candidate,
+     * hard-blocking unrequested regional drift (such as Bollywood/South Asian or Arabic tracks
+     * for users without learned affinity) while permitting learned or viral same-vibe crossovers.
+     */
+    fun evaluateLanguageCompatibility(
+        seedLanguage: LanguageCluster,
+        candidateLanguage: LanguageCluster,
+        userProfile: UserLanguageProfile,
+        candidateViewCount: Long,
+        sameVibeOrArtist: Boolean,
+    ): LanguageGateDecision {
+        if (candidateLanguage == seedLanguage && candidateLanguage != LanguageCluster.UNKNOWN) {
+            return LanguageGateDecision.ALLOW_MATCH
+        }
+        if (candidateLanguage == LanguageCluster.UNKNOWN) {
+            return if (seedLanguage == LanguageCluster.UNKNOWN) {
+                LanguageGateDecision.ALLOW_MATCH
+            } else {
+                LanguageGateDecision.SOFT_PENALTY_UNKNOWN
+            }
+        }
+        if (candidateLanguage == LanguageCluster.SOUTH_ASIAN ||
+            candidateLanguage == LanguageCluster.MIDDLE_EASTERN
+        ) {
+            return if (userProfile.hasLearnedAffinity(candidateLanguage)) {
+                LanguageGateDecision.ALLOW_LEARNED_CROSSOVER
+            } else {
+                LanguageGateDecision.HARD_BLOCK
+            }
+        }
+        if (userProfile.hasLearnedAffinity(candidateLanguage)) {
+            return LanguageGateDecision.ALLOW_LEARNED_CROSSOVER
+        }
+        if (sameVibeOrArtist && candidateViewCount >= TRENDING_CROSSOVER_MIN_VIEWS) {
+            return LanguageGateDecision.ALLOW_TRENDING_CROSSOVER
+        }
+        return if (seedLanguage != LanguageCluster.UNKNOWN) {
+            LanguageGateDecision.HARD_BLOCK
+        } else {
+            LanguageGateDecision.ALLOW_MATCH
+        }
+    }
+
     fun styleAffinityScore(seed: TrackStyleFlag, candidate: TrackStyleFlag): Double = when {
         seed == candidate -> 0.45
         (seed == TrackStyleFlag.STUDIO || seed == TrackStyleFlag.ACOUSTIC) &&
@@ -348,28 +490,40 @@ object TrackContextExtractor {
         seed: Track,
         context: TrackContext = extract(seed),
     ): String {
-        val parts = mutableListOf<String>()
         val language = context.language
+        if (language == LanguageCluster.UNKNOWN) {
+            val anchor = seed.artistName.trim().ifBlank { seed.title.trim() }
+            return if (anchor.isNotBlank()) {
+                "$anchor similar songs"
+            } else {
+                "indie acoustic songs"
+            }
+        }
+
+        val parts = mutableListOf<String>()
         val primaryLead = if (context.primaryVibe != null) {
             localizedVibeQueryHint(context.primaryVibe, language)
         } else {
             when (language) {
                 LanguageCluster.INDONESIAN -> "lagu pop"
+                LanguageCluster.ENGLISH_WESTERN -> "english pop"
                 LanguageCluster.JAPANESE -> "jpop songs"
                 LanguageCluster.KOREAN -> "kpop songs"
                 LanguageCluster.MANDARIN -> "mandopop songs"
-                LanguageCluster.ENGLISH_WESTERN, LanguageCluster.UNKNOWN -> "popular songs"
+                LanguageCluster.SOUTH_ASIAN -> "bollywood hindi songs"
+                LanguageCluster.MIDDLE_EASTERN -> "arabic music"
+                LanguageCluster.UNKNOWN -> "${seed.artistName.trim()} similar songs".trim()
             }
         }
         parts += primaryLead
 
-        if (language != LanguageCluster.UNKNOWN && !isLanguageHintAlreadyPresent(primaryLead, language)) {
+        if (!isLanguageHintAlreadyPresent(primaryLead, language)) {
             parts += language.queryHint
         }
 
         if (context.era != EraBucket.UNKNOWN) {
             parts += localizedEraQueryHint(context.era, language)
-        } else {
+        } else if (!parts.any { it.contains("hits", ignoreCase = true) }) {
             parts += "hits"
         }
 
@@ -381,7 +535,7 @@ object TrackContextExtractor {
         }
 
         val query = parts.joinToString(" ").trim()
-        return query.ifBlank { "${seed.artistName} similar songs" }
+        return query.ifBlank { "${seed.artistName} similar songs".trim() }
     }
 
     private fun localizedVibeQueryHint(vibe: VibeTag, language: LanguageCluster): String = when (language) {
@@ -417,13 +571,29 @@ object TrackContextExtractor {
             VibeTag.ENERGETIC_DANCE -> "mandopop dance pop"
             VibeTag.INDIE_NOSTALGIA -> "classic mandopop indie"
         }
+        LanguageCluster.SOUTH_ASIAN -> when (vibe) {
+            VibeTag.SAD_GALAU -> "sad bollywood hindi songs"
+            VibeTag.CHILL_ACOUSTIC -> "chill bollywood acoustic hindi"
+            VibeTag.ROMANTIC -> "romantic bollywood hindi love songs"
+            VibeTag.UPBEAT_HAPPY -> "upbeat bollywood punjabi hits"
+            VibeTag.ENERGETIC_DANCE -> "bollywood punjabi party dance"
+            VibeTag.INDIE_NOSTALGIA -> "indian indie hindi nostalgia"
+        }
+        LanguageCluster.MIDDLE_EASTERN -> when (vibe) {
+            VibeTag.SAD_GALAU -> "sad arabic ballad music"
+            VibeTag.CHILL_ACOUSTIC -> "chill arabic acoustic music"
+            VibeTag.ROMANTIC -> "romantic arabic love songs"
+            VibeTag.UPBEAT_HAPPY -> "upbeat arabic pop hits"
+            VibeTag.ENERGETIC_DANCE -> "arabic dance pop music"
+            VibeTag.INDIE_NOSTALGIA -> "arabic indie classic music"
+        }
         LanguageCluster.ENGLISH_WESTERN, LanguageCluster.UNKNOWN -> when (vibe) {
-            VibeTag.SAD_GALAU -> "sad emotional pop"
-            VibeTag.CHILL_ACOUSTIC -> "chill acoustic indie"
-            VibeTag.ROMANTIC -> "romantic love songs"
-            VibeTag.UPBEAT_HAPPY -> "upbeat pop hits"
-            VibeTag.ENERGETIC_DANCE -> "energetic dance pop"
-            VibeTag.INDIE_NOSTALGIA -> "indie pop nostalgia"
+            VibeTag.SAD_GALAU -> "sad emotional english pop"
+            VibeTag.CHILL_ACOUSTIC -> "chill acoustic english indie"
+            VibeTag.ROMANTIC -> "romantic english love songs"
+            VibeTag.UPBEAT_HAPPY -> "upbeat english pop hits"
+            VibeTag.ENERGETIC_DANCE -> "energetic western dance pop"
+            VibeTag.INDIE_NOSTALGIA -> "english indie pop nostalgia"
         }
     }
 
@@ -436,10 +606,12 @@ object TrackContextExtractor {
         val lowerLead = lead.lowercase(Locale.ROOT)
         return when (language) {
             LanguageCluster.INDONESIAN -> lowerLead.contains("indonesia")
-            LanguageCluster.ENGLISH_WESTERN -> lowerLead.contains("pop") || lowerLead.contains("indie") || lowerLead.contains("love songs")
+            LanguageCluster.ENGLISH_WESTERN -> lowerLead.contains("english") || lowerLead.contains("western")
             LanguageCluster.JAPANESE -> lowerLead.contains("jpop") || lowerLead.contains("japanese")
             LanguageCluster.KOREAN -> lowerLead.contains("kpop") || lowerLead.contains("korean")
             LanguageCluster.MANDARIN -> lowerLead.contains("mandopop") || lowerLead.contains("cpop")
+            LanguageCluster.SOUTH_ASIAN -> lowerLead.contains("bollywood") || lowerLead.contains("hindi") || lowerLead.contains("punjabi")
+            LanguageCluster.MIDDLE_EASTERN -> lowerLead.contains("arabic")
             LanguageCluster.UNKNOWN -> true
         }
     }
@@ -466,15 +638,20 @@ object TrackContextExtractor {
 
     private fun detectLanguage(
         rawText: String,
-        lowerText: String,
+        channelName: String,
         artistName: String,
         tokens: Set<String>,
     ): LanguageCluster {
-        // 1. Definitive scripts first: Hiragana/Katakana -> Japanese, Hangul -> Korean.
-        if (HIRAGANA_KATAKANA_REGEX.containsMatchIn(rawText)) return LanguageCluster.JAPANESE
-        if (HANGUL_REGEX.containsMatchIn(rawText)) return LanguageCluster.KOREAN
+        val combinedRaw = if (channelName.isBlank()) rawText else "$rawText $channelName"
+        val combinedLower = combinedRaw.lowercase(Locale.ROOT)
 
-        val normalizedPadded = " ${lowerText.replace(NON_ALNUM_REGEX, " ").replace(WHITESPACE_REGEX, " ").trim()} "
+        // 1. Definitive scripts first: Hiragana/Katakana -> JP, Hangul -> KR, Indic -> South Asian, Arabic -> Middle Eastern.
+        if (HIRAGANA_KATAKANA_REGEX.containsMatchIn(combinedRaw)) return LanguageCluster.JAPANESE
+        if (HANGUL_REGEX.containsMatchIn(combinedRaw)) return LanguageCluster.KOREAN
+        if (SOUTH_ASIAN_SCRIPT_REGEX.containsMatchIn(combinedRaw)) return LanguageCluster.SOUTH_ASIAN
+        if (ARABIC_SCRIPT_REGEX.containsMatchIn(combinedRaw)) return LanguageCluster.MIDDLE_EASTERN
+
+        val normalizedPadded = " ${combinedLower.replace(NON_ALNUM_REGEX, " ").replace(WHITESPACE_REGEX, " ").trim()} "
         val artistLower = artistName.lowercase(Locale.ROOT)
         val artistTokens = artistLower
             .split(NON_ALNUM_REGEX)
@@ -482,22 +659,42 @@ object TrackContextExtractor {
             .map { it.trim() }
             .filter { it.length >= 2 }
             .toSet()
+        val combinedTokens = if (channelName.isBlank()) {
+            tokens
+        } else {
+            tokens + channelName.lowercase(Locale.ROOT)
+                .split(NON_ALNUM_REGEX)
+                .asSequence()
+                .map { it.trim() }
+                .filter { it.length >= 2 && it !in STOP_WORDS }
+                .toSet()
+        }
 
-        // 2. Romanized East Asian markers (evaluated before Han-only fallback and English words so
-        //    e.g. "白日 - Hakujitsu" by "King Gnu", "Idol" by "YOASOBI", "Super Shy" by "NewJeans"
-        //    classify accurately into JAPANESE / KOREAN / MANDARIN).
-        val jpHits = tokens.count { it in JAPANESE_TOKEN_MARKERS } +
+        // 2. Romanized East Asian & South Asian markers (evaluated before Han-only fallback and
+        //    English/Indonesian words so Bollywood / J-Pop / K-Pop / Mandopop tracks with English
+        //    subtitles stay accurately classified).
+        val jpHits = combinedTokens.count { it in JAPANESE_TOKEN_MARKERS } +
             artistTokens.count { it in JAPANESE_ARTIST_ONLY_MARKERS } +
             JAPANESE_PHRASE_MARKERS.count { normalizedPadded.contains(" $it ") } * 2
-        val krHits = tokens.count { it in KOREAN_TOKEN_MARKERS } +
+        val krHits = combinedTokens.count { it in KOREAN_TOKEN_MARKERS } +
             artistTokens.count { it in KOREAN_ARTIST_ONLY_MARKERS } +
             KOREAN_PHRASE_MARKERS.count { normalizedPadded.contains(" $it ") } * 2
-        val zhHits = tokens.count { it in MANDARIN_TOKEN_MARKERS } +
+        val zhHits = combinedTokens.count { it in MANDARIN_TOKEN_MARKERS } +
             MANDARIN_PHRASE_MARKERS.count { normalizedPadded.contains(" $it ") } * 2 +
-            if (lowerText.contains("g.e.m")) 2 else 0
+            if (combinedLower.contains("g.e.m")) 2 else 0
 
-        if (jpHits > 0 || krHits > 0 || zhHits > 0) {
+        val saPhraseHits = SOUTH_ASIAN_PHRASE_MARKERS.count { normalizedPadded.contains(" $it ") } * 2
+        val saStrongHits = combinedTokens.count { it in SOUTH_ASIAN_STRONG_TOKEN_MARKERS } + saPhraseHits
+        val saLyricHits = combinedTokens.count { it in SOUTH_ASIAN_LYRIC_TOKEN_MARKERS }
+        val saBaseHits = saStrongHits + saLyricHits
+        // "king" only counts as South Asian when paired with Hindi/South Asian tokens (never "King Gnu").
+        val saKingBoost = if (saBaseHits > 0 && "king" in artistTokens && jpHits == 0) 1 else 0
+        val saHits = saBaseHits + saKingBoost
+
+        if (jpHits > 0 || krHits > 0 || zhHits > 0 || saHits > 0) {
             return when {
+                saHits > 0 && saHits >= jpHits && saHits >= krHits && saHits >= zhHits ->
+                    LanguageCluster.SOUTH_ASIAN
                 krHits >= jpHits && krHits >= zhHits && krHits > 0 -> LanguageCluster.KOREAN
                 jpHits >= zhHits && jpHits > 0 -> LanguageCluster.JAPANESE
                 else -> LanguageCluster.MANDARIN
@@ -505,7 +702,7 @@ object TrackContextExtractor {
         }
 
         // 3. CJK Han without Hiragana/Katakana/Hangul and without JP/KR markers -> Mandarin.
-        if (CJK_HAN_REGEX.containsMatchIn(rawText)) return LanguageCluster.MANDARIN
+        if (CJK_HAN_REGEX.containsMatchIn(combinedRaw)) return LanguageCluster.MANDARIN
 
         // 4. Indonesian vs English/Western markers (artist phrases weighted strongly).
         val idPhraseHits = INDONESIAN_PHRASE_MARKERS.count { normalizedPadded.contains(" $it ") } * 3 +
@@ -523,6 +720,7 @@ object TrackContextExtractor {
 
     private const val MIN_RELEASE_YEAR = 1950
     private const val MAX_RELEASE_YEAR = 2030
+    private const val TRENDING_CROSSOVER_MIN_VIEWS = 10_000_000L
 
     private fun detectStyleFlag(lowerText: String, tokens: Set<String>): TrackStyleFlag = when {
         lowerText.contains("sped up") || lowerText.contains("slowed") || tokens.any { it in SPED_UP_MARKERS } ->

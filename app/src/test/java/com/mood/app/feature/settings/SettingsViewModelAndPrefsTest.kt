@@ -77,10 +77,11 @@ class SettingsViewModelAndPrefsTest {
     fun userSettingsDataSource_persistsAutoplayQualityWifiLoudnessAndCrossfade() = runTest {
         val initial = dataSource.settings.first()
         assertTrue(initial.autoplayEnabled)
-        assertEquals(AudioQualityPreference.HIGH, initial.audioQuality)
+        assertEquals(AudioQualityPreference.AUTO, initial.audioQuality)
         assertFalse(initial.downloadOverWifiOnly)
         assertTrue(initial.loudnessNormalizationEnabled)
         assertEquals(0, initial.crossfadeDurationSec)
+        assertEquals(UserSettings.DEFAULT_STREAM_CACHE_MAX_MB, initial.streamCacheMaxMb)
 
         dataSource.setAutoplayEnabled(false)
         dataSource.setAudioQuality(AudioQualityPreference.DATA_SAVER)
@@ -202,11 +203,61 @@ class SettingsViewModelAndPrefsTest {
     }
 
     @Test
+    fun setStreamCacheMaxMb_persistsSanitizesAndRefreshesStorageUsage() = runTest {
+        assertEquals(1024, dataSource.settings.first().streamCacheMaxMb)
+
+        dataSource.setStreamCacheMaxMb(300)
+        assertEquals(300, dataSource.settings.first().streamCacheMaxMb)
+
+        dataSource.setStreamCacheMaxMb(500)
+        assertEquals(500, dataSource.settings.first().streamCacheMaxMb)
+
+        dataSource.setStreamCacheMaxMb(9999)
+        assertEquals(1024, dataSource.settings.first().streamCacheMaxMb)
+
+        val settingsFlow = MutableStateFlow(UserSettings())
+        val settingsRepository = mockk<SettingsRepository>(relaxed = true)
+        var currentCacheBytes = 800L * 1024L * 1024L
+        every { settingsRepository.settings } returns settingsFlow
+        coEvery { settingsRepository.getStorageUsage() } answers {
+            StorageUsageSummary(
+                streamCacheBytes = currentCacheBytes,
+                offlineDownloadsBytes = 0L,
+            )
+        }
+        coEvery { settingsRepository.setStreamCacheMaxMb(any()) } coAnswers {
+            val requested = UserSettings.sanitizeStreamCacheMaxMb(firstArg())
+            settingsFlow.value = settingsFlow.value.copy(streamCacheMaxMb = requested)
+            currentCacheBytes = minOf(currentCacheBytes, requested * 1024L * 1024L)
+        }
+
+        val authRepository = mockk<AuthRepository>(relaxed = true)
+        every { authRepository.currentUser } returns MutableStateFlow(null)
+
+        val viewModel = SettingsViewModel(
+            settingsRepository = settingsRepository,
+            authRepository = authRepository,
+        )
+        advanceUntilIdle()
+        assertEquals(800L * 1024L * 1024L, viewModel.uiState.value.storageUsage.streamCacheBytes)
+
+        viewModel.setStreamCacheMaxMb(300)
+        advanceUntilIdle()
+
+        assertEquals(300, viewModel.uiState.value.settings.streamCacheMaxMb)
+        assertEquals(300L * 1024L * 1024L, viewModel.uiState.value.storageUsage.streamCacheBytes)
+        coVerify(exactly = 1) { settingsRepository.setStreamCacheMaxMb(300) }
+    }
+
+    @Test
     fun formatByteSize_formatsBytesKbMbAndGbCleanly() {
         assertEquals("0 B", formatByteSize(0L))
         assertEquals("512 B", formatByteSize(512L))
         assertEquals("1.5 KB", formatByteSize(1_536L))
         assertEquals("2.0 MB", formatByteSize(2_097_152L))
         assertEquals("1.00 GB", formatByteSize(1_073_741_824L))
+        assertEquals("300 MB", formatCacheCapLabel(300))
+        assertEquals("500 MB", formatCacheCapLabel(500))
+        assertEquals("1 GB", formatCacheCapLabel(1024))
     }
 }

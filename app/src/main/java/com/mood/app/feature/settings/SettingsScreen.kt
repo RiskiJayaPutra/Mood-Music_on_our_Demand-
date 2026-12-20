@@ -508,47 +508,72 @@ fun SettingsScreen(
 
                     SettingsDivider()
 
-                    Row(
+                    Column(
                         modifier = Modifier
                             .fillMaxWidth()
                             .padding(horizontal = 16.dp, vertical = 14.dp),
-                        verticalAlignment = Alignment.CenterVertically,
-                        horizontalArrangement = Arrangement.SpaceBetween,
                     ) {
-                        Column(modifier = Modifier.weight(1f)) {
-                            Text(
-                                text = "Cache Streaming",
-                                style = MaterialTheme.typography.bodyLarge,
-                                color = MaterialTheme.colorScheme.onSurface,
-                            )
-                            Text(
-                                text = "Segmen audio sementara (${formatByteSize(uiState.storageUsage.streamCacheBytes)})",
-                                style = MaterialTheme.typography.bodySmall,
-                                color = MaterialTheme.colorScheme.onSurfaceVariant,
-                            )
-                        }
-                        Spacer(modifier = Modifier.width(12.dp))
-                        Button(
-                            onClick = { showClearCacheDialog = true },
-                            enabled = !uiState.isClearingCache && uiState.storageUsage.streamCacheBytes > 0L,
-                            colors = ButtonDefaults.buttonColors(
-                                containerColor = MaterialTheme.colorScheme.surfaceVariant,
-                                contentColor = MaterialTheme.colorScheme.onSurface,
-                            ),
+                        Row(
+                            modifier = Modifier.fillMaxWidth(),
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.SpaceBetween,
                         ) {
-                            if (uiState.isClearingCache) {
-                                CircularProgressIndicator(
-                                    modifier = Modifier.size(16.dp),
-                                    strokeWidth = 2.dp,
+                            Column(modifier = Modifier.weight(1f)) {
+                                Text(
+                                    text = "Cache Streaming",
+                                    style = MaterialTheme.typography.bodyLarge,
+                                    color = MaterialTheme.colorScheme.onSurface,
                                 )
-                            } else {
-                                Icon(
-                                    imageVector = Icons.Rounded.DeleteSweep,
-                                    contentDescription = null,
-                                    modifier = Modifier.size(18.dp),
+                                Text(
+                                    text = "${formatByteSize(uiState.storageUsage.streamCacheBytes)} / ${formatCacheCapLabel(uiState.settings.streamCacheMaxMb)} terpakai · Lagu diputar ulang 0 MB kuota",
+                                    style = MaterialTheme.typography.bodySmall,
+                                    color = MaterialTheme.colorScheme.onSurfaceVariant,
                                 )
-                                Spacer(modifier = Modifier.width(6.dp))
-                                Text("Bersihkan")
+                            }
+                            Spacer(modifier = Modifier.width(12.dp))
+                            Button(
+                                onClick = { showClearCacheDialog = true },
+                                enabled = !uiState.isClearingCache && uiState.storageUsage.streamCacheBytes > 0L,
+                                colors = ButtonDefaults.buttonColors(
+                                    containerColor = MaterialTheme.colorScheme.surfaceVariant,
+                                    contentColor = MaterialTheme.colorScheme.onSurface,
+                                ),
+                            ) {
+                                if (uiState.isClearingCache) {
+                                    CircularProgressIndicator(
+                                        modifier = Modifier.size(16.dp),
+                                        strokeWidth = 2.dp,
+                                    )
+                                } else {
+                                    Icon(
+                                        imageVector = Icons.Rounded.DeleteSweep,
+                                        contentDescription = null,
+                                        modifier = Modifier.size(18.dp),
+                                    )
+                                    Spacer(modifier = Modifier.width(6.dp))
+                                    Text("Bersihkan")
+                                }
+                            }
+                        }
+                        Spacer(modifier = Modifier.height(10.dp))
+                        LazyRow(
+                            modifier = Modifier.fillMaxWidth(),
+                            horizontalArrangement = Arrangement.spacedBy(8.dp),
+                        ) {
+                            items(
+                                items = UserSettings.STREAM_CACHE_OPTIONS_MB,
+                                key = { it },
+                            ) { capMb ->
+                                val selected = capMb == uiState.settings.streamCacheMaxMb
+                                FilterChip(
+                                    selected = selected,
+                                    onClick = { viewModel.setStreamCacheMaxMb(capMb) },
+                                    label = { Text(formatCacheCapLabel(capMb)) },
+                                    colors = FilterChipDefaults.filterChipColors(
+                                        selectedContainerColor = MaterialTheme.colorScheme.primaryContainer,
+                                        selectedLabelColor = MaterialTheme.colorScheme.onPrimaryContainer,
+                                    ),
+                                )
                             }
                         }
                     }
@@ -1015,6 +1040,9 @@ internal fun readBoundedUtf8(input: InputStream, maxBytes: Int): String {
     }
     return output.toString(Charsets.UTF_8.name())
 }
+
+internal fun formatCacheCapLabel(maxMb: Int): String =
+    if (maxMb >= 1024 && maxMb % 1024 == 0) "${maxMb / 1024} GB" else "$maxMb MB"
 
 internal fun formatByteSize(bytes: Long): String {
     val safe = bytes.coerceAtLeast(0L)

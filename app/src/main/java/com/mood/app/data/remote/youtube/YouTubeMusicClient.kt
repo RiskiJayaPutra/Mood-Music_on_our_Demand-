@@ -10,7 +10,10 @@ import com.mood.app.domain.model.Track
 import com.mood.app.domain.model.TrackCatalogSource
 import com.mood.app.domain.policy.CoreSongTitleDeduplicator
 import com.mood.app.domain.policy.TrackVisibilityPolicy
+import com.mood.app.domain.recommendation.CandidateProvenance
+import com.mood.app.domain.recommendation.TrackContext
 import com.mood.app.domain.recommendation.TrackContextExtractor
+import com.mood.app.domain.repository.RelatedTrackBundle
 import java.util.LinkedHashMap
 import java.util.Locale
 import javax.inject.Inject
@@ -67,6 +70,11 @@ interface YouTubeMusicClient {
     suspend fun getCuratedPlaylists(page: Int, pageSize: Int): List<Playlist>
     suspend fun getCuratedPlaylistDetail(playlistId: String): Playlist
     suspend fun getRelatedTracks(track: Track, limit: Int = 20): List<Track> = emptyList()
+    suspend fun getRelatedTrackBundle(
+        track: Track,
+        tasteSeedTracks: List<Track> = emptyList(),
+        limit: Int = 24,
+    ): RelatedTrackBundle = RelatedTrackBundle(tracks = getRelatedTracks(track, limit))
     suspend fun getTrackById(trackId: String): Track? = null
     suspend fun getArtistDetail(artistName: String, channelId: String? = null): ArtistDetail? = null
     suspend fun getAlbumDetail(albumId: String, albumTitle: String, artistName: String): AlbumDetail? = null
@@ -113,8 +121,8 @@ class NewPipeYouTubeMusicClient @Inject constructor(
         override fun removeEldestEntry(eldest: MutableMap.MutableEntry<SearchCacheKey, TimedCacheEntry<Any>>?): Boolean =
             size > MAX_SEARCH_CACHE_ENTRIES
     }
-    private val relatedTracksCache = object : LinkedHashMap<String, TimedCacheEntry<List<Track>>>(16, 0.75f, true) {
-        override fun removeEldestEntry(eldest: MutableMap.MutableEntry<String, TimedCacheEntry<List<Track>>>?): Boolean =
+    private val relatedTracksCache = object : LinkedHashMap<String, TimedCacheEntry<RelatedTrackBundle>>(16, 0.75f, true) {
+        override fun removeEldestEntry(eldest: MutableMap.MutableEntry<String, TimedCacheEntry<RelatedTrackBundle>>?): Boolean =
             size > MAX_RELATED_CACHE_ENTRIES
     }
 
@@ -147,7 +155,7 @@ class NewPipeYouTubeMusicClient @Inject constructor(
         page0SearchCache[key] = TimedCacheEntry(value = value, cachedAtMs = System.currentTimeMillis())
     }
 
-    private fun getCachedRelated(key: String): List<Track>? = synchronized(cacheLock) {
+    private fun getCachedRelated(key: String): RelatedTrackBundle? = synchronized(cacheLock) {
         val entry = relatedTracksCache[key] ?: return@synchronized null
         val ageMs = System.currentTimeMillis() - entry.cachedAtMs
         if (ageMs in 0L..RELATED_CACHE_TTL_MS) {
@@ -158,8 +166,18 @@ class NewPipeYouTubeMusicClient @Inject constructor(
         }
     }
 
-    private fun putCachedRelated(key: String, tracks: List<Track>) = synchronized(cacheLock) {
-        relatedTracksCache[key] = TimedCacheEntry(value = tracks, cachedAtMs = System.currentTimeMillis())
+    private fun putCachedRelated(key: String, bundle: RelatedTrackBundle) = synchronized(cacheLock) {
+        relatedTracksCache[key] = TimedCacheEntry(value = bundle, cachedAtMs = System.currentTimeMillis())
+    }
+
+    private fun sliceRelatedBundle(bundle: RelatedTrackBundle, limit: Int): RelatedTrackBundle {
+        val tracks = bundle.tracks.take(limit)
+        val allowedIds = tracks.mapTo(HashSet(tracks.size)) { it.id }
+        return RelatedTrackBundle(
+            tracks = tracks,
+            provenance = bundle.provenance.filterKeys { it in allowedIds },
+            sourceRank = bundle.sourceRank.filterKeys { it in allowedIds },
+        )
     }
 
     override suspend fun getTracksByMood(
@@ -608,98 +626,142 @@ class NewPipeYouTubeMusicClient @Inject constructor(
     override suspend fun getRelatedTracks(
         track: Track,
         limit: Int,
-    ): List<Track> = withContext(Dispatchers.IO) {
+    ): List<Track> = getRelatedTrackBundle(
+        track = track,
+        tasteSeedTracks = emptyList(),
+        limit = limit,
+    ).tracks
+
+    override suspend fun getRelatedTrackBundle(
+        track: Track,
+        tasteSeedTracks: List<Track>,
+        limit: Int,
+    ): RelatedTrackBundle = withContext(Dispatchers.IO) {
         val safeLimit = limit.coerceAtLeast(1)
         initializer.ensureInitialized()
 
         val seedContext = TrackContextExtractor.extract(track)
-        val relatedCacheKey = "${track.id}|$seedContext"
+        val tasteKey = tasteSeedTracks.take(2).joinToString(",") { it.id }
+        val relatedCacheKey = "${track.id}|$seedContext|$tasteKey"
         getCachedRelated(relatedCacheKey)?.let { cached ->
-            if (cached.isNotEmpty()) {
-                return@withContext cached.take(safeLimit)
+            if (cached.tracks.isNotEmpty()) {
+                return@withContext sliceRelatedBundle(cached, safeLimit)
             }
         }
 
-        // Run Source 1 (Direct YouTube StreamInfo relatedItems) and Source 2 (Contextual official
-        // MUSIC_SONGS discovery query) in parallel with a soft 2.5s timeout on secondary enrichment.
-        val (relatedFromStream, contextualResults) = coroutineScope {
-            val directDeferred = async {
-                if (track.isLocalDeviceTrack) {
-                    // Never probe YouTube with a local device track ID (e.g. `local:42`).
-                    emptyList()
-                } else {
-                    val cachedRelated = audioStreamResolver.getCachedRelatedTracks(track.id).orEmpty()
-                    if (cachedRelated.isNotEmpty()) {
-                        cachedRelated
-                    } else {
-                        val watchUrl = YouTubeMapper.extractYouTubeVideoId(track.streamUrl)
-                            ?.let(YouTubeMapper::canonicalWatchUrl)
-                            ?: YouTubeMapper.canonicalWatchUrl(track.id)
-                        runCatching {
-                            val info = StreamInfo.getInfo(ServiceList.YouTube, watchUrl)
-                            info.relatedItems
-                                .filterIsInstance<StreamInfoItem>()
-                                .mapNotNull { YouTubeMapper.toTrack(it, catalogSource = TrackCatalogSource.YOUTUBE_RELATED) }
-                        }.onFailure { throwable ->
-                            if (throwable is CancellationException) throw throwable
-                        }.getOrDefault(emptyList())
-                    }
-                }
-            }
+        val combined = LinkedHashMap<String, Track>()
+        val provenance = LinkedHashMap<String, CandidateProvenance>()
+        val sourceRank = LinkedHashMap<String, Int>()
 
-            val contextualDeferred = async {
-                withTimeoutOrNull(SECONDARY_ENRICHMENT_TIMEOUT_MS) {
-                    val contextualQuery = TrackContextExtractor.buildContextualDiscoveryQuery(track, seedContext)
+        fun recordCandidates(items: List<Track>, source: CandidateProvenance) {
+            var rank = 0
+            for (candidate in items) {
+                if (candidate.id == track.id || !YouTubeMapper.isQualityMusicTrack(candidate)) continue
+                if (combined.putIfAbsent(candidate.id, candidate) == null) {
+                    provenance[candidate.id] = source
+                    sourceRank[candidate.id] = rank
+                }
+                rank++
+            }
+        }
+
+        // Source 1 (Primary): YouTube Music Song Radio (RDAMVM{videoId}) — lean AutoMix playlist
+        // preserving honest channel trust classification via YOUTUBE_PLAYLIST.
+        val radioTracks = if (track.isLocalDeviceTrack) {
+            emptyList()
+        } else {
+            val videoId = YouTubeMapper.extractYouTubeVideoId(track.streamUrl) ?: track.id
+            if (videoId.isBlank()) {
+                emptyList()
+            } else {
+                withTimeoutOrNull(RADIO_MIX_TIMEOUT_MS) {
                     runCatching {
-                        executeTrackSearchPaged(
-                            query = contextualQuery,
-                            filter = YoutubeSearchQueryHandlerFactory.MUSIC_SONGS,
-                            page = 0,
-                            pageSize = (safeLimit / 2).coerceAtLeast(12),
-                            filterQualityMusic = true,
-                        ).items
+                        val radioUrl = YouTubeMapper.canonicalRadioPlaylistUrl(videoId)
+                        PlaylistInfo.getInfo(ServiceList.YouTube, radioUrl)
+                            .relatedItems
+                            .filterIsInstance<StreamInfoItem>()
+                            .mapNotNull { item ->
+                                YouTubeMapper.toTrack(
+                                    item = item,
+                                    catalogSource = TrackCatalogSource.YOUTUBE_PLAYLIST,
+                                )
+                            }
                     }.onFailure { throwable ->
                         if (throwable is CancellationException) throw throwable
                     }.getOrDefault(emptyList())
                 }.orEmpty()
             }
-
-            directDeferred.await() to contextualDeferred.await()
         }
+        recordCandidates(radioTracks, CandidateProvenance.RADIO_MIX)
+        val validRadioCount = combined.size
 
-        // Preserve strict source provenance order:
-        // 1) DIRECT_RELATED (original YouTube song-to-song co-occurrence ranking)
-        // 2) CONTEXTUAL_SEARCH
-        // 3) HOP2_RELATED
-        val combined = LinkedHashMap<String, Track>()
-        val seedArtistLower = track.artistName.lowercase().trim()
-        relatedFromStream.forEach { candidate ->
-            if (candidate.id != track.id && YouTubeMapper.isQualityMusicTrack(candidate)) {
-                combined.putIfAbsent(candidate.id, candidate)
+        // Source 2: Zero-cost cached StreamInfo relatedItems. Only fetch the watch page HTML
+        // if RDAMVM produced fewer than 8 quality tracks AND cache is empty.
+        val relatedFromStream = if (track.isLocalDeviceTrack) {
+            emptyList()
+        } else {
+            val cachedRelated = audioStreamResolver.getCachedRelatedTracks(track.id).orEmpty()
+            if (cachedRelated.isNotEmpty()) {
+                cachedRelated
+            } else if (validRadioCount < MIN_RADIO_TRACKS_TO_SKIP_WATCH_FETCH) {
+                val watchUrl = YouTubeMapper.extractYouTubeVideoId(track.streamUrl)
+                    ?.let(YouTubeMapper::canonicalWatchUrl)
+                    ?: YouTubeMapper.canonicalWatchUrl(track.id)
+                runCatching {
+                    val info = StreamInfo.getInfo(ServiceList.YouTube, watchUrl)
+                    info.relatedItems
+                        .filterIsInstance<StreamInfoItem>()
+                        .mapNotNull { YouTubeMapper.toTrack(it, catalogSource = TrackCatalogSource.YOUTUBE_RELATED) }
+                }.onFailure { throwable ->
+                    if (throwable is CancellationException) throw throwable
+                }.getOrDefault(emptyList())
+            } else {
+                emptyList()
             }
         }
+        recordCandidates(relatedFromStream, CandidateProvenance.DIRECT_RELATED)
 
-        contextualResults.forEach { candidate ->
-            if (candidate.id != track.id && YouTubeMapper.isQualityMusicTrack(candidate)) {
-                combined.putIfAbsent(candidate.id, candidate)
-            }
+        // Source 3: Taste Bridge (A+B+C -> D) or contextual official MUSIC_SONGS query — ONLY
+        // when Radio + Direct Related have not filled the requested candidate pool.
+        if (combined.size < safeLimit) {
+            val enrichmentQuery = buildTasteBridgeEnrichmentQuery(
+                seedTrack = track,
+                seedContext = seedContext,
+                tasteSeedTracks = tasteSeedTracks,
+            )
+            val contextualResults = withTimeoutOrNull(SECONDARY_ENRICHMENT_TIMEOUT_MS) {
+                runCatching {
+                    executeTrackSearchPaged(
+                        query = enrichmentQuery,
+                        filter = YoutubeSearchQueryHandlerFactory.MUSIC_SONGS,
+                        page = 0,
+                        pageSize = (safeLimit - combined.size).coerceAtLeast(10),
+                        filterQualityMusic = true,
+                    ).items
+                }.onFailure { throwable ->
+                    if (throwable is CancellationException) throw throwable
+                }.getOrDefault(emptyList())
+            }.orEmpty()
+            recordCandidates(contextualResults, CandidateProvenance.CONTEXTUAL_SEARCH)
         }
 
-        // Source 3: 2-Hop Graph Expansion from a distinct-artist official top related candidate so
-        // long sessions keep branching organically across official releases.
-        val hopSeed = relatedFromStream.firstOrNull { candidate ->
+        // Source 4: 2-Hop Graph Expansion — strictly gated to < 10 official tracks to eliminate
+        // wasteful background watch-page HTML fetches during normal sessions.
+        val seedArtistLower = track.artistName.lowercase(Locale.ROOT).trim()
+        val hopPool = relatedFromStream.ifEmpty { radioTracks }
+        val hopSeed = hopPool.firstOrNull { candidate ->
             candidate.id != track.id &&
                 !candidate.isLocalDeviceTrack &&
                 candidate.isOfficialMusic &&
-                candidate.artistName.lowercase().trim() != seedArtistLower &&
+                candidate.artistName.lowercase(Locale.ROOT).trim() != seedArtistLower &&
                 YouTubeMapper.isQualityMusicTrack(candidate)
-        } ?: relatedFromStream.firstOrNull { candidate ->
+        } ?: hopPool.firstOrNull { candidate ->
             candidate.id != track.id &&
                 !candidate.isLocalDeviceTrack &&
-                candidate.artistName.lowercase().trim() != seedArtistLower &&
+                candidate.artistName.lowercase(Locale.ROOT).trim() != seedArtistLower &&
                 YouTubeMapper.isQualityMusicTrack(candidate)
         }
-        if (hopSeed != null && combined.values.count { it.isOfficialMusic } < safeLimit) {
+        if (hopSeed != null && combined.values.count { it.isOfficialMusic } < MIN_OFFICIAL_TRACKS_BEFORE_HOP2) {
             val hopCandidates = audioStreamResolver.getCachedRelatedTracks(hopSeed.id)
                 ?: withTimeoutOrNull(SECONDARY_ENRICHMENT_TIMEOUT_MS) {
                     runCatching {
@@ -714,19 +776,18 @@ class NewPipeYouTubeMusicClient @Inject constructor(
                         if (throwable is CancellationException) throw throwable
                     }.getOrDefault(emptyList())
                 }.orEmpty()
-
-            hopCandidates.take(10).forEach { candidate ->
-                if (candidate.id != track.id && YouTubeMapper.isQualityMusicTrack(candidate)) {
-                    combined.putIfAbsent(candidate.id, candidate)
-                }
-            }
+            recordCandidates(hopCandidates.take(10), CandidateProvenance.HOP2_RELATED)
         }
 
-        val ordered = combined.values.toList()
-        if (ordered.isNotEmpty()) {
-            putCachedRelated(relatedCacheKey, ordered)
+        val fullBundle = RelatedTrackBundle(
+            tracks = combined.values.toList(),
+            provenance = provenance.toMap(),
+            sourceRank = sourceRank.toMap(),
+        )
+        if (fullBundle.tracks.isNotEmpty()) {
+            putCachedRelated(relatedCacheKey, fullBundle)
         }
-        ordered.take(safeLimit)
+        sliceRelatedBundle(fullBundle, safeLimit)
     }
 
     override suspend fun getTrackById(trackId: String): Track? = withContext(Dispatchers.IO) {
@@ -1144,26 +1205,82 @@ class NewPipeYouTubeMusicClient @Inject constructor(
         MoodCategory.ROMANTIC -> "lagu romantis cinta pop akustik terbaik"
     }
 
-    private companion object {
-        const val TRENDING_MUSIC_QUERY = "lagu hits pop indonesia barat terpopuler 2025 2026"
-        const val CURATED_PLAYLIST_QUERY = "playlist lagu pop hits indonesia akustik santai"
-        const val MIN_FULL_INTENT_SONGS_BEFORE_VIDEO_BLEND = 3
-        const val MAX_PAGINATION_CACHE_ENTRIES = 64
-        const val MAX_SEARCH_CACHE_ENTRIES = 64
-        const val MAX_RELATED_CACHE_ENTRIES = 64
-        const val MAX_SUGGESTIONS = 8
-        const val SEARCH_CACHE_TTL_MS = 5L * 60L * 1000L
-        const val RELATED_CACHE_TTL_MS = 20L * 60L * 1000L
-        const val SECONDARY_ENRICHMENT_TIMEOUT_MS = 2_500L
-        const val CACHE_FILTER_TRACKS = "TRACKS"
-        const val CACHE_FILTER_PLAYLISTS = "PLAYLISTS"
-        const val CACHE_FILTER_ARTISTS = "ARTISTS"
-        val TOPIC_SUFFIX_REGEX = Regex("\\s*-\\s*topic$", RegexOption.IGNORE_CASE)
-        val YEAR_REGEX = Regex("\\b(19\\d{2}|20\\d{2})\\b")
-        val PARALLEL_VIDEO_INTENT_REGEX = Regex(
+    internal companion object {
+        private const val TRENDING_MUSIC_QUERY = "lagu hits pop indonesia barat terpopuler 2025 2026"
+        private const val CURATED_PLAYLIST_QUERY = "playlist lagu pop hits indonesia akustik santai"
+        private const val MIN_FULL_INTENT_SONGS_BEFORE_VIDEO_BLEND = 3
+        private const val MAX_PAGINATION_CACHE_ENTRIES = 64
+        private const val MAX_SEARCH_CACHE_ENTRIES = 64
+        private const val MAX_RELATED_CACHE_ENTRIES = 64
+        private const val MAX_SUGGESTIONS = 8
+        private const val SEARCH_CACHE_TTL_MS = 5L * 60L * 1000L
+        private const val RELATED_CACHE_TTL_MS = 20L * 60L * 1000L
+        private const val RADIO_MIX_TIMEOUT_MS = 3_000L
+        private const val SECONDARY_ENRICHMENT_TIMEOUT_MS = 2_500L
+        private const val MIN_RADIO_TRACKS_TO_SKIP_WATCH_FETCH = 8
+        private const val MIN_OFFICIAL_TRACKS_BEFORE_HOP2 = 10
+        private const val CACHE_FILTER_TRACKS = "TRACKS"
+        private const val CACHE_FILTER_PLAYLISTS = "PLAYLISTS"
+        private const val CACHE_FILTER_ARTISTS = "ARTISTS"
+        private val TOPIC_SUFFIX_REGEX = Regex("\\s*-\\s*topic$", RegexOption.IGNORE_CASE)
+        private val YEAR_REGEX = Regex("\\b(19\\d{2}|20\\d{2})\\b")
+        private val PARALLEL_VIDEO_INTENT_REGEX = Regex(
             pattern = "\\b(cover|indie|daerah|koplo|fancam|karaoke|mashup|live|akustik|acoustic|" +
                 "remix|sped\\s*up|slowed|nightcore|unplugged|session|concert|konser)\\b",
             option = RegexOption.IGNORE_CASE,
         )
+
+        private fun cleanArtistForQuery(rawArtist: String): String {
+            val cleaned = rawArtist.replace(TOPIC_SUFFIX_REGEX, "").trim()
+            if (cleaned.isBlank()) return ""
+            val lower = cleaned.lowercase(Locale.ROOT)
+            if (lower == "unknown artist" || lower == "various artists" || lower == "unknown") {
+                return ""
+            }
+            return cleaned
+        }
+
+        internal fun buildTasteBridgeEnrichmentQuery(
+            seedTrack: Track,
+            seedContext: TrackContext,
+            tasteSeedTracks: List<Track>,
+        ): String {
+            val cleanSeedArtist = cleanArtistForQuery(seedTrack.artistName)
+            val compatibleTasteArtist = tasteSeedTracks.asSequence()
+                .filter { it.id != seedTrack.id }
+                .mapNotNull { tasteSeed ->
+                    val artist = cleanArtistForQuery(tasteSeed.artistName)
+                    if (artist.isBlank() || artist.equals(cleanSeedArtist, ignoreCase = true)) {
+                        return@mapNotNull null
+                    }
+                    val tasteContext = TrackContextExtractor.extract(tasteSeed)
+                    val languageCompatible = TrackContextExtractor.languageAffinityScore(
+                        seedContext.language,
+                        tasteContext.language,
+                    ) >= 0.0
+                    val vibeCompatible =
+                        seedContext.primaryVibe == null ||
+                            tasteContext.primaryVibe == null ||
+                            TrackContextExtractor.vibeAffinityScore(seedContext, tasteContext) >= 0.0
+                    if (languageCompatible && vibeCompatible) artist else null
+                }
+                .firstOrNull()
+
+            if (!compatibleTasteArtist.isNullOrBlank() && cleanSeedArtist.isNotBlank()) {
+                return "$compatibleTasteArtist $cleanSeedArtist"
+            }
+
+            val contextualQuery = TrackContextExtractor.buildContextualDiscoveryQuery(seedTrack, seedContext).trim()
+            val isBareGenericQuery = contextualQuery.equals("popular songs hits", ignoreCase = true) ||
+                contextualQuery.equals("popular songs pop hits", ignoreCase = true)
+            if (!isBareGenericQuery && contextualQuery.isNotBlank()) {
+                return contextualQuery
+            }
+            return when {
+                cleanSeedArtist.isNotBlank() -> "$cleanSeedArtist similar songs"
+                seedTrack.title.isNotBlank() -> "${seedTrack.title.trim()} similar songs"
+                else -> "indie pop acoustic hits"
+            }
+        }
     }
 }
