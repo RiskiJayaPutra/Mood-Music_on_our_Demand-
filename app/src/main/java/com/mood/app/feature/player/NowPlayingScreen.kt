@@ -349,7 +349,7 @@ fun NowPlayingScreen(
                                         currentIndex = uiState.currentIndex,
                                         fallbackTrack = track,
                                         repeatMode = uiState.repeatMode,
-                                        positionMs = uiState.displayPositionMs,
+                                        positionMsProvider = { viewModel.uiState.value.displayPositionMs },
                                         durationMs = uiState.durationMs,
                                         accentColor = paletteColors.accent,
                                         onSwipeNext = viewModel::skipNext,
@@ -543,7 +543,7 @@ fun NowPlayingScreen(
                                         currentIndex = uiState.currentIndex,
                                         fallbackTrack = track,
                                         repeatMode = uiState.repeatMode,
-                                        positionMs = uiState.displayPositionMs,
+                                        positionMsProvider = { viewModel.uiState.value.displayPositionMs },
                                         durationMs = uiState.durationMs,
                                         accentColor = paletteColors.accent,
                                         onSwipeNext = viewModel::skipNext,
@@ -768,6 +768,9 @@ fun NowPlayingScreen(
                 ).coerceAtLeast(0)
             }
         }
+        val sharePositionSnapshotMs = remember(showShareSheet, track.id) {
+            uiState.displayPositionMs
+        }
         ShareStudioSheet(
             content = ShareStudioContent.TrackOrLyric(
                 track = track,
@@ -775,7 +778,7 @@ fun NowPlayingScreen(
                 selectableLyrics = selectableLyrics,
                 initialSelectedLines = selectedLyricLines,
                 activeSelectableIndex = activeSelectableIndex,
-                positionMs = uiState.displayPositionMs,
+                positionMs = sharePositionSnapshotMs,
                 durationMs = uiState.durationMs,
                 isPlaying = uiState.isPlaying,
                 onShareTextLink = { shareTrackLink(context, track) },

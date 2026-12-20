@@ -6,7 +6,7 @@
 
 **Native Android music streaming, local audio playback, real-time DSP, and hybrid cloud recommendation platform built with Kotlin, Jetpack Compose, AndroidX Media3, and Ktor.**
 
-[![Version](https://img.shields.io/badge/version-4.3.0-111111?style=flat-square)](app/build.gradle.kts)
+[![Version](https://img.shields.io/badge/version-4.4.0-111111?style=flat-square)](app/build.gradle.kts)
 [![Kotlin](https://img.shields.io/badge/Kotlin-2.3.20-111111?style=flat-square)](gradle/libs.versions.toml)
 [![Jetpack Compose](https://img.shields.io/badge/Compose%20BOM-2026.03.01-111111?style=flat-square)](gradle/libs.versions.toml)
 [![Media3](https://img.shields.io/badge/Media3-1.10.1-111111?style=flat-square)](gradle/libs.versions.toml)
@@ -23,10 +23,10 @@
 
 | Release | Version Code | Minimum Android | Size | Release Package |
 | :---: | :---: | :---: | :---: | :--- |
-| **`v4.3.0`** | `16` | Android 8.0 (API 26) | `6.19 MB` | [Download via GitHub Releases](https://github.com/RiskiJayaPutra/Mood-Music_on_our_Demand-/releases/latest) |
+| **`v4.4.0`** | `17` | Android 8.0 (API 26) | `6.19 MB` | [Download via GitHub Releases](https://github.com/RiskiJayaPutra/Mood-Music_on_our_Demand-/releases/latest) |
 
-- **SHA-256 (`MOOD-v4.3.0.apk`)**: `F8F0AE1F46A0D4FA1C953017C5DFB14BEC3126160DBBB46EE731028FCF02A94E`
-- **Installation**: Download `MOOD-v4.3.0.apk` from the latest GitHub Release on your Android device, allow installation from unknown sources if prompted, and install directly over any previous MOOD version. Release binaries are distributed via GitHub Releases rather than committed into the Git source tree.
+- **SHA-256 (`MOOD-v4.4.0.apk`)**: `8C73437692DABCDC1176FC6F2D22335607517B5C4624A7EBC5D6EE8D70C1B0C3`
+- **Installation**: Download `MOOD-v4.4.0.apk` from the latest GitHub Release on your Android device, allow installation from unknown sources if prompted, and install directly over any previous MOOD version. Release binaries are distributed via GitHub Releases rather than committed into the Git source tree.
 
 ---
 
@@ -257,6 +257,7 @@ adb shell am start -n com.mood.app/.MainActivity
 
 | Version | Highlights |
 | :---: | :--- |
+| **`v4.4.0`** | Phase 3 Structural Refactoring & Performance: Split 3 largest core files with zero behavior change (`PlayerControllerManager` -> `QueueMutationCoordinator` + `AutoplayRadioCoordinator` + `NextTrackPreResolver`; `ShareCardRenderer` `2,391 -> 696` LOC -> `ArtworkPaletteSampler` + `LyricCardPainter` + `VinylCardPainter` + `StatsCardPainter` + `ShareCardSharer`; `YouTubeMusicClient` `1,539 -> 284` LOC -> `YouTubeSearchService` + `YouTubeRadioService` + `YouTubeCatalogService`); embedded ART Baseline Profile (`androidx.profileinstaller` + `baseline-prof.txt` -> `assets/dexopt/baseline.prof`); eliminated 500ms tick recompositions on `NowPlayingArtworkPager` and `ShareStudioSheet`; cut Insights Share Studio bitmap RAM by ~90% (`320px` thumbnail decoding + disposal cleanup); and added `app/src/androidTest` device smoke test suite (`MoodDeviceSmokeTest`). |
 | **`v4.3.0`** | Phase 2 Algorithm & Performance Upgrade: Home recommendations upgraded to YouTube Radio AutoMix (`RDAMVM`) multi-seed provenance with automatic Official trending backfill; Next-Track provenance-aware `viewCount=0` scoring, Session Neighbor Language Inference for Indonesian/multilingual tracks, skip-adaptive exploration cadence (`1/3` -> `1/5`), and Smart Shuffle vibe continuity; Search popularity tie-breaker for identical Official titles, clickable typo-correction banner (*Mungkin maksud Anda*), Indonesian lyric contraction expansion, and background lyric pre-caching on positive listens (`>30s`); plus `PlaybackErrorFormatter` extraction and explicit Compose `contentType` slot reuse across all Library lists. |
 | **`v4.2.1`** | Search by Lyrics (`Lirik` tab + automatic lyric detection on `Lagu` with local Room index, Official-First YouTube lookup, and parallel LRCLIB quote verification); Source error elimination via `itag 250` (70 kbps Opus) cellular priority, ranked multi-itag HTTP 403/503 failover, quality-scoped `streamCache` isolation (`HIGH` vs `DATA_SAVER`), and recovery cache eviction; clean `onTaskRemoved` playback and notification teardown on Android Recents swipe-dismiss; multi-seed post-filter backfill fixing sparse Search recommendations; enhanced redacted Crash & Storage Diagnostic Reports; and GitHub Actions CI (`android-ci.yml` + `release-apk.yml`). |
 | **`v4.2.0`** | Adaptive Taste Graph recommendation engine with multi-seed (`A+B+C->D`) taste blending, `viewCount` popularity floor, adaptive user language learning with South Asian/Middle Eastern anti-drift hard-gate, and 2–3 spaced popular songs per artist; YouTube Music `RDAMVM` Radio provenance integration; compact/fuzzy same-song deduplication across channels and variants; 4-layer Data Saver featuring `AUTO` cellular bitrate default, tiered `226px`/`544px`/`1080px` artwork loading, skip-safe ExoPlayer `LoadControl`, and configurable Smart Audio Cache (`300 MB` / `500 MB` / `1 GB`). |

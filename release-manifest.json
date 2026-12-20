@@ -1,10 +1,10 @@
 {
-  "versionCode": 16,
-  "versionName": "4.3.0",
+  "versionCode": 17,
+  "versionName": "4.4.0",
   "minRequiredVersionCode": 13,
   "mandatory": false,
-  "title": "Pembaruan MOOD v4.3.0",
-  "message": "Upgrade algoritma Fase 2: Rekomendasi Beranda bertenaga YouTube Radio AutoMix (RDAMVM) + backfill Official, Session Neighbor Language Inference, Smart Shuffle se-vibe, Adaptive Exploration, Search popularity tie-breaker & koreksi typo, serta background pre-cache lirik.",
-  "releaseNotes": "- Beranda Mungkin Kamu Suka kini memakai YouTube Radio AutoMix (RDAMVM) dengan provenance lintas seed dan backfill lagu Official otomatis\n- Next-Track lebih cerdas: penanganan viewCount=0 berbasis provenance, Session Neighbor Language Inference untuk lagu Indonesia/multibahasa, serta Adaptive Exploration yang responsif terhadap skip\n- Smart Shuffle kini menjaga kesinambungan suasana (vibe continuity) antar lagu bersebelahan\n- Pencarian makin akurat: popularity tie-breaker untuk judul identik, banner koreksi typo Mungkin maksud Anda, normalisasi singkatan Indonesia pada cari lirik, dan background pre-cache lirik saat lagu diputar >30 detik\n- Performa UI lebih halus dengan contentType di seluruh daftar Koleksi dan pemisahan modul PlaybackErrorFormatter",
+  "title": "Pembaruan MOOD v4.4.0",
+  "message": "Fase 3 Refactoring Struktural & Performa: ART Baseline Profile untuk cold-start dan scroll lebih cepat, eliminasi recomposition 500ms di NowPlaying, penghematan memori bitmap Share Studio hingga 90%, pemecahan 3 modul inti, dan suite smoke instrumentation test.",
+  "releaseNotes": "- ART Baseline Profile (androidx.profileinstaller + baseline-prof.txt) untuk mempercepat cold-start dan mengurangi jank scroll awal di Beranda, Cari, dan NowPlaying\n- Optimasi performa NowPlaying: isolasi pembacaan posisi lagu via lambda provider sehingga artwork pager tidak lagi recompose tiap 500ms\n- Penghematan memori Share Studio Insights hingga 90% (downsampling thumbnail 320px + pembersihan referensi bitmap saat sheet ditutup)\n- Refactoring modular tanpa perubahan perilaku pada 3 file inti terbesar (PlayerControllerManager, ShareCardRenderer, YouTubeMusicClient)\n- Penambahan suite instrumentation smoke test (app/src/androidTest) untuk verifikasi perangkat nyata",
   "downloadUrl": "https://github.com/RiskiJayaPutra/Mood-Music_on_our_Demand-/releases/latest"
 }

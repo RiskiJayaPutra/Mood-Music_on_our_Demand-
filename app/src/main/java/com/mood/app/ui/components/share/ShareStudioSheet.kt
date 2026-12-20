@@ -229,6 +229,13 @@ fun ShareStudioSheet(
     var assets by remember(assetKey) { mutableStateOf(LoadedStudioAssets()) }
     var previewBitmap by remember { mutableStateOf<Bitmap?>(null) }
 
+    androidx.compose.runtime.DisposableEffect(Unit) {
+        onDispose {
+            previewBitmap = null
+            assets = LoadedStudioAssets()
+        }
+    }
+
     // Load high-resolution artwork(s) & tight-cropped MOOD logo asynchronously
     LaunchedEffect(assetKey) {
         val loaded = withContext(Dispatchers.IO) {
@@ -249,10 +256,16 @@ fun ShareStudioSheet(
                     )
                 }
                 is ShareStudioContent.Insights -> coroutineScope {
+                    // Insights Bento tiles draw 88px avatars & 96px track covers; 320px keeps >3x
+                    // supersampling sharpness while cutting bitmap memory from ~34MB down to ~2.4MB.
                     val artistJobs = content.insights.topArtists.take(3).map { artist ->
                         async {
                             val bmp = artist.artworkUrl?.let {
-                                ShareCardSharer.loadHighResArtworkBitmap(context = context, artworkUrl = it)
+                                ShareCardSharer.loadHighResArtworkBitmap(
+                                    context = context,
+                                    artworkUrl = it,
+                                    targetEdgePx = 320,
+                                )
                             }
                             artist.artistName to bmp
                         }
@@ -265,6 +278,7 @@ fun ShareStudioSheet(
                                 trackId = affinity.track.id,
                                 isLocalDeviceTrack = affinity.track.isLocalDeviceTrack,
                                 streamUrl = affinity.track.streamUrl,
+                                targetEdgePx = 320,
                             )
                             affinity.track.id to bmp
                         }

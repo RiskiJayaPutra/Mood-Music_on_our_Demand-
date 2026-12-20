@@ -224,32 +224,42 @@ class PlayerControllerManager internal constructor(
         },
     )
 
+    private val nextTrackPreResolver = NextTrackPreResolver(
+        scope = scope,
+        audioStreamResolver = audioStreamResolver,
+        lyricsRepository = lyricsRepository,
+    )
+
+    private val autoplayCoordinator = AutoplayRadioCoordinator(
+        libraryDao = libraryDao,
+        json = json,
+        scope = scope,
+        musicRepository = musicRepository,
+        recommender = recommender,
+        settingsRepository = settingsRepository,
+    )
+
     private var sessionEpoch: Long = 0L
     private var trackedTrack: Track? = null
     private var trackedAccumulatedPlayMs: Long = 0L
     private var trackedFeedbackSubmitted: Boolean = false
     private var lastCommandWasManualNext: Boolean = false
-    private var inFlightRecommendationKey: RecommendationRequestKey? = null
-    private var inFlightRecommendationJob: Deferred<List<Track>>? = null
     private val autoAppendedTrackIds = mutableSetOf<String>()
     private var activeShuffleMode: ShuffleMode = ShuffleMode.OFF
     private var sessionAnchorTrack: Track? = null
     private var unshuffledQueueSnapshot: List<Track>? = null
     private val smartInjectedTrackIds = mutableSetOf<String>()
     private var lastRecoveredErrorTrackId: String? = null
-    private var lastPreresolvedKey: String? = null
-    private var preresolveNextTrackJob: Job? = null
-    @Volatile
-    private var cachedLikedTracks: List<Track> = emptyList()
-    @Volatile
-    private var cachedHistoryTracks: List<Track> = emptyList()
-    @Volatile
-    private var cachedPersistedAffinities: List<TrackAffinity> = emptyList()
 
-    private data class RecommendationRequestKey(
-        val sessionEpoch: Long,
-        val seedTrackId: String,
-    )
+    private inline fun withQueueRebuildGuard(block: () -> Unit) {
+        val wasRebuilding = isQueueRebuilding
+        isQueueRebuilding = true
+        try {
+            block()
+        } finally {
+            isQueueRebuilding = wasRebuilding
+        }
+    }
 
     private val playerListener = object : Player.Listener {
         override fun onIsPlayingChanged(isPlaying: Boolean) {
@@ -328,9 +338,7 @@ class PlayerControllerManager internal constructor(
 
             if (nextTrack?.id != previousTrack?.id || trackedTrack == null) {
                 lastRecoveredErrorTrackId = null
-                lastPreresolvedKey = null
-                preresolveNextTrackJob?.cancel()
-                preresolveNextTrackJob = null
+                nextTrackPreResolver.cancelPreresolve()
                 startTrackingTrack(nextTrack)
             } else {
                 lastCommandWasManualNext = false
@@ -444,12 +452,8 @@ class PlayerControllerManager internal constructor(
                     )
                 }
                 sessionEpoch += 1L
-                inFlightRecommendationJob?.cancel()
-                inFlightRecommendationKey = null
-                inFlightRecommendationJob = null
-                preresolveNextTrackJob?.cancel()
-                preresolveNextTrackJob = null
-                lastPreresolvedKey = null
+                autoplayCoordinator.cancelInFlight()
+                nextTrackPreResolver.cancelPreresolve()
                 lastRecoveredErrorTrackId = null
                 autoAppendedTrackIds.clear()
                 smartInjectedTrackIds.clear()
@@ -465,8 +469,8 @@ class PlayerControllerManager internal constructor(
                     unshuffledQueueSnapshot = playableTracks
                     val uid = activeUserId ?: authRepository.currentUser.value?.uid
                     val affinities = withTimeoutOrNull(SETTINGS_READ_TIMEOUT_MS) {
-                        withContext(Dispatchers.IO) { loadPersistedAffinityMap(uid) }
-                    } ?: cachedPersistedAffinities.associateBy { it.track.id }
+                        withContext(Dispatchers.IO) { autoplayCoordinator.loadPersistedAffinityMap(uid) }
+                    } ?: autoplayCoordinator.cachedPersistedAffinities.associateBy { it.track.id }
                     val prefix = playableTracks.take(safeIndex + 1)
                     val balancedTail = SmartShuffleEngine.buildBalancedOrder(
                         upcoming = playableTracks.drop(safeIndex + 1),
@@ -609,21 +613,16 @@ class PlayerControllerManager internal constructor(
                     return@withLock
                 }
                 val (player, _) = ensureConnectedAndPrepared(autoPlay = false) ?: return@withLock
-                val currentIndex = player.currentMediaItemIndex
-                    .takeIf { it in activeQueue.indices }
-                    ?: _playbackState.value.currentIndex.coerceIn(0, activeQueue.lastIndex)
-                val insertIndex = (currentIndex + 1).coerceAtMost(activeQueue.size)
-                autoAppendedTrackIds -= track.id
-                smartInjectedTrackIds -= track.id
-                val updatedQueue = activeQueue.toMutableList().apply { add(insertIndex, track) }
+                val updatedQueue = QueueMutationCoordinator.insertPlayNext(
+                    player = player,
+                    activeQueue = activeQueue,
+                    currentIndexFallback = _playbackState.value.currentIndex,
+                    track = track,
+                    autoAppendedTrackIds = autoAppendedTrackIds,
+                    smartInjectedTrackIds = smartInjectedTrackIds,
+                    withRebuildGuard = ::withQueueRebuildGuard,
+                )
                 activeQueue = updatedQueue
-                val wasRebuilding = isQueueRebuilding
-                isQueueRebuilding = true
-                try {
-                    player.addMediaItem(insertIndex, track.toMediaItem())
-                } finally {
-                    isQueueRebuilding = wasRebuilding
-                }
                 _playbackState.value = _playbackState.value.copy(
                     queue = updatedQueue,
                     smartInjectedTrackIds = smartInjectedTrackIds.toSet(),
@@ -645,17 +644,15 @@ class PlayerControllerManager internal constructor(
                     return@withLock
                 }
                 val (player, _) = ensureConnectedAndPrepared(autoPlay = false) ?: return@withLock
-                autoAppendedTrackIds -= track.id
-                smartInjectedTrackIds -= track.id
-                val updatedQueue = activeQueue + track
+                val updatedQueue = QueueMutationCoordinator.appendTrack(
+                    player = player,
+                    activeQueue = activeQueue,
+                    track = track,
+                    autoAppendedTrackIds = autoAppendedTrackIds,
+                    smartInjectedTrackIds = smartInjectedTrackIds,
+                    withRebuildGuard = ::withQueueRebuildGuard,
+                )
                 activeQueue = updatedQueue
-                val wasRebuilding = isQueueRebuilding
-                isQueueRebuilding = true
-                try {
-                    player.addMediaItem(track.toMediaItem())
-                } finally {
-                    isQueueRebuilding = wasRebuilding
-                }
                 _playbackState.value = _playbackState.value.copy(
                     queue = updatedQueue,
                     smartInjectedTrackIds = smartInjectedTrackIds.toSet(),
@@ -675,34 +672,21 @@ class PlayerControllerManager internal constructor(
                     return@withLock
                 }
                 val (player, _) = ensureConnectedAndPrepared(autoPlay = false) ?: return@withLock
-                val wasRebuilding = isQueueRebuilding
-                isQueueRebuilding = true
-                try {
-                    player.moveMediaItem(fromIndex, toIndex)
-                } finally {
-                    isQueueRebuilding = wasRebuilding
-                }
-
-                val updatedQueue = activeQueue.toMutableList().apply {
-                    val moved = removeAt(fromIndex)
-                    autoAppendedTrackIds -= moved.id
-                    smartInjectedTrackIds -= moved.id
-                    add(toIndex, moved)
-                }
-                activeQueue = updatedQueue
-
-                val oldIndex = _playbackState.value.currentIndex
-                val newIndex = when {
-                    oldIndex == fromIndex -> toIndex
-                    fromIndex < oldIndex && toIndex >= oldIndex -> oldIndex - 1
-                    fromIndex > oldIndex && toIndex <= oldIndex -> oldIndex + 1
-                    else -> oldIndex
-                }.coerceIn(0, updatedQueue.lastIndex)
-
+                val outcome = QueueMutationCoordinator.moveItem(
+                    player = player,
+                    activeQueue = activeQueue,
+                    fromIndex = fromIndex,
+                    toIndex = toIndex,
+                    oldCurrentIndex = _playbackState.value.currentIndex,
+                    autoAppendedTrackIds = autoAppendedTrackIds,
+                    smartInjectedTrackIds = smartInjectedTrackIds,
+                    withRebuildGuard = ::withQueueRebuildGuard,
+                )
+                activeQueue = outcome.updatedQueue
                 _playbackState.value = _playbackState.value.copy(
-                    queue = updatedQueue,
-                    currentIndex = newIndex,
-                    currentTrack = updatedQueue.getOrNull(newIndex),
+                    queue = outcome.updatedQueue,
+                    currentIndex = outcome.newCurrentIndex,
+                    currentTrack = outcome.updatedQueue.getOrNull(outcome.newCurrentIndex),
                     smartInjectedTrackIds = smartInjectedTrackIds.toSet(),
                 )
                 saveCurrentSnapshotAsync(persistQueue = true)
@@ -727,13 +711,9 @@ class PlayerControllerManager internal constructor(
                     trackedTrack = null
                     trackedAccumulatedPlayMs = 0L
                     trackedFeedbackSubmitted = false
-                    val wasRebuilding = isQueueRebuilding
-                    isQueueRebuilding = true
-                    try {
+                    withQueueRebuildGuard {
                         player.stop()
                         player.clearMediaItems()
-                    } finally {
-                        isQueueRebuilding = wasRebuilding
                     }
                     val clearedState = PlaybackState(
                         shuffleEnabled = activeShuffleMode != ShuffleMode.OFF,
@@ -748,49 +728,32 @@ class PlayerControllerManager internal constructor(
                     return@withLock
                 }
 
-                val wasRebuilding = isQueueRebuilding
-                isQueueRebuilding = true
-                try {
-                    player.removeMediaItem(index)
-                } finally {
-                    isQueueRebuilding = wasRebuilding
-                }
-
-                val updatedQueue = activeQueue.toMutableList().apply { removeAt(index) }
-                activeQueue = updatedQueue
-
-                val oldIndex = _playbackState.value.currentIndex
-                val removedCurrent = index == oldIndex
-                val fallbackIndex = when {
-                    index < oldIndex -> oldIndex - 1
-                    removedCurrent -> oldIndex.coerceAtMost(updatedQueue.lastIndex)
-                    else -> oldIndex
-                }.coerceIn(0, updatedQueue.lastIndex)
-                val newIndex = if (player.mediaItemCount == updatedQueue.size &&
-                    player.currentMediaItemIndex in updatedQueue.indices
-                ) {
-                    player.currentMediaItemIndex
-                } else {
-                    fallbackIndex
-                }
-                val nextTrack = updatedQueue[newIndex]
-                if (removedCurrent) {
+                val outcome = QueueMutationCoordinator.removeItem(
+                    player = player,
+                    activeQueue = activeQueue,
+                    index = index,
+                    oldCurrentIndex = _playbackState.value.currentIndex,
+                    withRebuildGuard = ::withQueueRebuildGuard,
+                )
+                activeQueue = outcome.updatedQueue
+                val nextTrack = outcome.updatedQueue[outcome.newCurrentIndex]
+                if (outcome.removedCurrent) {
                     startTrackingTrack(nextTrack)
                 }
                 val endedAfterRemove = player.playbackState == Player.STATE_ENDED
                 _playbackState.value = _playbackState.value.copy(
-                    queue = updatedQueue,
-                    currentIndex = newIndex,
+                    queue = outcome.updatedQueue,
+                    currentIndex = outcome.newCurrentIndex,
                     currentTrack = nextTrack,
                     isPlaying = if (endedAfterRemove) false else player.isPlaying,
-                    durationMs = if (removedCurrent) {
+                    durationMs = if (outcome.removedCurrent) {
                         nextTrack.durationSec.coerceAtLeast(0) * 1000L
                     } else {
                         _playbackState.value.durationMs
                     },
-                    positionMs = if (removedCurrent) 0L else _playbackState.value.positionMs,
+                    positionMs = if (outcome.removedCurrent) 0L else _playbackState.value.positionMs,
                 )
-                if (removedCurrent) {
+                if (outcome.removedCurrent) {
                     recordHistoryAsync(nextTrack)
                     saveCurrentSnapshotAsync(
                         overridePositionMs = 0L,
@@ -811,9 +774,7 @@ class PlayerControllerManager internal constructor(
                 stopPositionTicker()
                 sleepTimerController.cancelSleepTimer(resetGain = true)
                 sessionEpoch += 1L
-                inFlightRecommendationJob?.cancel()
-                inFlightRecommendationKey = null
-                inFlightRecommendationJob = null
+                autoplayCoordinator.cancelInFlight()
                 autoAppendedTrackIds.clear()
                 smartInjectedTrackIds.clear()
                 sessionAnchorTrack = null
@@ -925,7 +886,7 @@ class PlayerControllerManager internal constructor(
                         if (currentIndex in activeQueue.indices && activeQueue.size > currentIndex + 2) {
                             val uid = activeUserId ?: authRepository.currentUser.value?.uid
                             val affinities = withTimeoutOrNull(SETTINGS_READ_TIMEOUT_MS) {
-                                withContext(Dispatchers.IO) { loadPersistedAffinityMap(uid) }
+                                withContext(Dispatchers.IO) { autoplayCoordinator.loadPersistedAffinityMap(uid) }
                             }.orEmpty()
                             val prefix = activeQueue.take(currentIndex + 1)
                             val balancedTail = SmartShuffleEngine.buildBalancedOrder(
@@ -1011,9 +972,7 @@ class PlayerControllerManager internal constructor(
                     ?: _playbackState.value.currentIndex.coerceIn(0, activeQueue.lastIndex)
                 val currentTrack = activeQueue.getOrNull(currentIndex) ?: return@withLock
 
-                inFlightRecommendationJob?.cancel()
-                inFlightRecommendationKey = null
-                inFlightRecommendationJob = null
+                autoplayCoordinator.cancelInFlight()
 
                 val prefix = activeQueue.take(currentIndex + 1)
                 val tail = activeQueue.drop(currentIndex + 1)
@@ -1140,9 +1099,7 @@ class PlayerControllerManager internal constructor(
                 stopPositionTicker()
                 sleepTimerController.cancelSleepTimer(resetGain = true)
                 sessionEpoch += 1L
-                inFlightRecommendationJob?.cancel()
-                inFlightRecommendationKey = null
-                inFlightRecommendationJob = null
+                autoplayCoordinator.cancelInFlight()
                 autoAppendedTrackIds.clear()
                 smartInjectedTrackIds.clear()
                 unshuffledQueueSnapshot = null
@@ -1249,21 +1206,15 @@ class PlayerControllerManager internal constructor(
                 trackedAccumulatedPlayMs = 0L
                 trackedFeedbackSubmitted = false
                 lastCommandWasManualNext = false
-                inFlightRecommendationJob?.cancel()
-                inFlightRecommendationKey = null
-                inFlightRecommendationJob = null
-                preresolveNextTrackJob?.cancel()
-                preresolveNextTrackJob = null
-                lastPreresolvedKey = null
+                autoplayCoordinator.cancelInFlight()
+                nextTrackPreResolver.clearSession()
                 lastRecoveredErrorTrackId = null
                 autoAppendedTrackIds.clear()
                 smartInjectedTrackIds.clear()
                 activeShuffleMode = ShuffleMode.OFF
                 sessionAnchorTrack = null
                 unshuffledQueueSnapshot = null
-                cachedLikedTracks = emptyList()
-                cachedHistoryTracks = emptyList()
-                cachedPersistedAffinities = emptyList()
+                autoplayCoordinator.clearSessionCaches()
                 recommender.resetSession()
 
                 activeUserId = null
@@ -1611,31 +1562,10 @@ class PlayerControllerManager internal constructor(
             isEarlySkip = outcome.isEarlySkip,
         )
         if (outcome.isPositivePlay) {
-            preCacheLyricsInBackgroundAsync(track)
-        }
-    }
-
-    private val preCachedLyricTrackIds = java.util.Collections.synchronizedSet(LinkedHashSet<String>())
-
-    private fun preCacheLyricsInBackgroundAsync(track: Track) {
-        val repo = lyricsRepository ?: return
-        if (track.isLocalDeviceTrack || isOfflineModeCurrentlyEnabled()) return
-        synchronized(preCachedLyricTrackIds) {
-            if (!preCachedLyricTrackIds.add(track.id)) return
-            if (preCachedLyricTrackIds.size > MAX_PRECACHED_LYRICS_SESSION) {
-                val iter = preCachedLyricTrackIds.iterator()
-                if (iter.hasNext()) {
-                    iter.next()
-                    iter.remove()
-                }
-            }
-        }
-        scope.launch(Dispatchers.IO) {
-            runCatching {
-                withTimeoutOrNull(LYRIC_PRECACHE_TIMEOUT_MS) {
-                    repo.observeLyrics(track).firstOrNull { it !is LyricsState.Loading }
-                }
-            }
+            nextTrackPreResolver.preCacheLyricsInBackground(
+                track = track,
+                isOfflineMode = isOfflineModeCurrentlyEnabled(),
+            )
         }
     }
 
@@ -1759,53 +1689,16 @@ class PlayerControllerManager internal constructor(
                 wasManualSkip = true,
             )
         }
-        if (musicRepository == null) return
         val currentIndex = _playbackState.value.currentIndex
-        if (currentIndex !in activeQueue.indices) return
-        val tail = activeQueue.drop(currentIndex + 1)
-        val autoIndices = tail.indices.filter { idx -> tail[idx].id in autoAppendedTrackIds }
-        if (autoIndices.size <= 1) return
-        val autoSubset = autoIndices.map { tail[it] }
-
         val uid = activeUserId ?: authRepository.currentUser.value?.uid
-        val affinitiesForRerank = cachedPersistedAffinities.ifEmpty {
-            withTimeoutOrNull(SETTINGS_READ_TIMEOUT_MS) {
-                withContext(Dispatchers.IO) { loadRecommendationAffinities(uid) }
-            }.orEmpty()
-        }
-        val historyForRerank = cachedHistoryTracks.ifEmpty {
-            withTimeoutOrNull(SETTINGS_READ_TIMEOUT_MS) {
-                withContext(Dispatchers.IO) { loadRecentHistoryTracks(uid) }
-            }.orEmpty()
-        }
-        val fixedTailTracks = tail.filter { it.id !in autoAppendedTrackIds }
-
-        val additionalSeeds = listOfNotNull(sessionAnchorTrack).filter { it.id != currentTrack.id }
-        val rerankedAuto = recommender.recommendNext(
-            context = RecommendationContext(
-                seedTrack = currentTrack,
-                additionalSeeds = additionalSeeds,
-                queueTracks = activeQueue.take(currentIndex + 1) + fixedTailTracks,
-                likedTracks = cachedLikedTracks,
-                historyTracks = historyForRerank,
-                persistedAffinities = affinitiesForRerank,
-                limit = autoSubset.size,
-                nowMs = System.currentTimeMillis(),
-                diversityTemperature = RecommendationContext.DEFAULT_LIVE_TEMPERATURE,
-                diversitySeed = System.nanoTime(),
-            ),
-            candidates = autoSubset,
-        )
-        if (rerankedAuto.isEmpty()) return
-        val rerankedIds = rerankedAuto.map { it.id }.toSet()
-        val completedRerankedAuto = rerankedAuto + autoSubset.filter { it.id !in rerankedIds }
-        if (completedRerankedAuto.map { it.id } == autoSubset.map { it.id }) return
-
-        val updatedTail = tail.toMutableList()
-        autoIndices.forEachIndexed { pos, tailIndex ->
-            updatedTail[tailIndex] = completedRerankedAuto[pos]
-        }
-        val updatedQueue = activeQueue.take(currentIndex + 1) + updatedTail
+        val updatedQueue = autoplayCoordinator.rerankAutoAppendedTail(
+            currentTrack = currentTrack,
+            sessionAnchorTrack = sessionAnchorTrack,
+            activeQueue = activeQueue,
+            currentIndex = currentIndex,
+            autoAppendedTrackIds = autoAppendedTrackIds,
+            userId = uid,
+        ) ?: return
         replaceQueueTailLocked(player, currentIndex, updatedQueue)
         _playbackState.value = _playbackState.value.copy(queue = updatedQueue)
     }
@@ -1880,204 +1773,36 @@ class PlayerControllerManager internal constructor(
         queueSnapshot: List<Track>,
         userId: String?,
         forceRefresh: Boolean = false,
-    ): Deferred<List<Track>> {
-        val requestKey = RecommendationRequestKey(
-            sessionEpoch = expectedEpoch,
-            seedTrackId = seedTrack.id,
-        )
-        val existing = inFlightRecommendationJob
-        if (!forceRefresh && inFlightRecommendationKey == requestKey && existing != null && !existing.isCancelled) {
-            return existing
-        }
-        val repo = musicRepository
-        val anchorSnapshot = sessionAnchorTrack
-        val job = scope.async(Dispatchers.IO) {
-            if (repo == null) return@async emptyList()
-            val liveSettings = settingsRepository?.settings?.first()
-            if (liveSettings?.autoplayEnabled == false || liveSettings?.offlineModeEnabled == true) {
-                return@async emptyList()
-            }
-            try {
-                val likedTracks = if (!userId.isNullOrBlank()) {
-                    runCatching {
-                        libraryDao.observeLikedTracks(userId).first()
-                            .mapNotNull { entity -> runCatching { entity.trackSnapshotJson.toTrack(json) }.getOrNull() }
-                    }.getOrDefault(emptyList())
-                } else {
-                    emptyList()
-                }
-                cachedLikedTracks = likedTracks
-                val historyTracks = loadRecentHistoryTracks(userId)
-                cachedHistoryTracks = historyTracks
-                val persistedAffinities = loadRecommendationAffinities(userId)
-                cachedPersistedAffinities = persistedAffinities
-
-                val tasteSeeds = selectCompatibleTasteSeeds(
-                    seedTrack = seedTrack,
-                    likedTracks = likedTracks,
-                    persistedAffinities = persistedAffinities,
-                )
-                val bundle = fetchRelatedTrackBundle(
-                    repo = repo,
-                    seedTrack = seedTrack,
-                    tasteSeeds = tasteSeeds,
-                    limit = CANDIDATE_FETCH_LIMIT,
-                )
-                if (bundle.tracks.isEmpty()) return@async emptyList()
-
-                val additionalSeeds = (listOfNotNull(anchorSnapshot) + tasteSeeds)
-                    .distinctBy { it.id }
-                    .filter { it.id != seedTrack.id }
-                    .take(MAX_ADDITIONAL_SEEDS)
-
-                recommender.recommendNext(
-                    context = RecommendationContext(
-                        seedTrack = seedTrack,
-                        additionalSeeds = additionalSeeds,
-                        queueTracks = queueSnapshot,
-                        likedTracks = likedTracks,
-                        historyTracks = historyTracks,
-                        persistedAffinities = persistedAffinities,
-                        limit = RecommendationContext.DEFAULT_RECOMMEND_LIMIT,
-                        nowMs = System.currentTimeMillis(),
-                        diversityTemperature = RecommendationContext.DEFAULT_LIVE_TEMPERATURE,
-                        diversitySeed = System.nanoTime(),
-                        candidateProvenance = bundle.provenance,
-                        candidateSourceRank = bundle.sourceRank,
-                    ),
-                    candidates = bundle.tracks,
-                    candidateProvenance = bundle.provenance,
-                    candidateSourceRank = bundle.sourceRank,
-                )
-            } catch (ce: CancellationException) {
-                throw ce
-            } catch (_: Throwable) {
-                emptyList()
-            }
-        }
-        inFlightRecommendationKey = requestKey
-        inFlightRecommendationJob = job
-        return job
-    }
+    ): Deferred<List<Track>> = autoplayCoordinator.getOrCreateRecommendationDeferred(
+        expectedEpoch = expectedEpoch,
+        seedTrack = seedTrack,
+        anchorSnapshot = sessionAnchorTrack,
+        queueSnapshot = queueSnapshot,
+        userId = userId,
+        forceRefresh = forceRefresh,
+    )
 
     internal fun selectCompatibleTasteSeeds(
         seedTrack: Track,
         likedTracks: List<Track>,
         persistedAffinities: List<TrackAffinity>,
         maxSeeds: Int = MAX_TASTE_SEEDS,
-    ): List<Track> {
-        if (maxSeeds <= 0) return emptyList()
-        val seedLanguage = TrackContextExtractor.extract(seedTrack).language
-        val seedArtist = CoreSongTitleDeduplicator.normalizeArtist(seedTrack.artistName)
-        val positiveAffinityTracks = persistedAffinities
-            .asSequence()
-            .filter { it.positivePlayCount > 0 && it.positivePlayCount >= it.earlySkipCount }
-            .sortedWith(
-                compareByDescending<TrackAffinity> { it.positivePlayCount - it.earlySkipCount }
-                    .thenByDescending { it.lastPlayedAt },
-            )
-            .map { it.track }
-            .toList()
-
-        val selected = ArrayList<Track>(maxSeeds)
-        val seenIds = HashSet<String>().apply { add(seedTrack.id) }
-        val seenArtists = HashSet<String>().apply {
-            if (seedArtist.isNotBlank()) add(seedArtist)
-        }
-
-        for (candidate in likedTracks + positiveAffinityTracks) {
-            if (selected.size >= maxSeeds) break
-            if (candidate.id in seenIds) continue
-            val candidateArtist = CoreSongTitleDeduplicator.normalizeArtist(candidate.artistName)
-            if (candidateArtist.isNotBlank() && candidateArtist in seenArtists) continue
-
-            val candidateLanguage = TrackContextExtractor.extract(candidate).language
-            if (TrackContextExtractor.languageAffinityScore(seedLanguage, candidateLanguage) < 0.0) {
-                continue
-            }
-
-            selected += candidate
-            seenIds += candidate.id
-            if (candidateArtist.isNotBlank()) seenArtists += candidateArtist
-        }
-        return selected
-    }
-
-    private suspend fun fetchRelatedTrackBundle(
-        repo: MusicRepository,
-        seedTrack: Track,
-        tasteSeeds: List<Track>,
-        limit: Int,
-    ): RelatedTrackBundle {
-        val primaryResult = try {
-            repo.getRelatedTrackBundle(
-                track = seedTrack,
-                tasteSeedTracks = tasteSeeds,
-                limit = limit,
-            )
-        } catch (ce: CancellationException) {
-            throw ce
-        } catch (_: Throwable) {
-            // Backward compatibility for strict mocks that only stub legacy getRelatedTracks().
-            runCatching {
-                repo.getRelatedTracks(seedTrack, limit = limit).map { tracks ->
-                    RelatedTrackBundle(tracks = tracks)
-                }
-            }.onFailure { if (it is CancellationException) throw it }
-                .getOrNull()
-        }
-        val primaryBundle = primaryResult?.getOrNull()
-        if (primaryBundle != null && primaryBundle.tracks.isNotEmpty()) {
-            return primaryBundle
-        }
-        val repoClassName = repo.javaClass.name
-        val isMockProxy = repoClassName.contains("Mock", ignoreCase = true) ||
-            repoClassName.contains("Subclass", ignoreCase = true)
-        if (primaryResult != null && primaryResult.isSuccess &&
-            primaryBundle?.tracks?.isEmpty() == true &&
-            primaryBundle.provenance.isEmpty() &&
-            isMockProxy
-        ) {
-            val fallbackTracks = runCatching {
-                repo.getRelatedTracks(seedTrack, limit = limit).getOrDefault(emptyList())
-            }.onFailure { if (it is CancellationException) throw it }
-                .getOrDefault(emptyList())
-            if (fallbackTracks.isNotEmpty()) {
-                return RelatedTrackBundle(tracks = fallbackTracks)
-            }
-        }
-        return primaryBundle ?: RelatedTrackBundle(tracks = emptyList())
-    }
+    ): List<Track> = autoplayCoordinator.selectCompatibleTasteSeeds(
+        seedTrack = seedTrack,
+        likedTracks = likedTracks,
+        persistedAffinities = persistedAffinities,
+        maxSeeds = maxSeeds,
+    )
 
     private fun appendRecommendedTracksLocked(
         player: Player,
         newTracks: List<Track>,
         autoAdvance: Boolean,
     ) {
-        val existingIds = activeQueue.mapTo(HashSet(activeQueue.size)) { it.id }
-        val existingCoreTitles = activeQueue
-            .mapNotNull { CoreSongTitleDeduplicator.extractCoreSongTitle(it).takeIf { t -> t.length >= 2 } }
-            .toMutableSet()
-        val existingCompactCoreTitles = existingCoreTitles
-            .mapNotNull { it.replace(" ", "").takeIf { compact -> compact.length >= 4 } }
-            .toMutableSet()
-
-        val dedupedNewTracks = buildList {
-            for (candidate in newTracks) {
-                if (!existingIds.add(candidate.id)) continue
-                if (CoreSongTitleDeduplicator.matchesAnyCoreTitle(candidate, existingCoreTitles)) continue
-                val compactCandidates = compactCoreTitleCandidates(candidate)
-                if (compactCandidates.any { it in existingCompactCoreTitles }) continue
-
-                CoreSongTitleDeduplicator.extractCoreSongTitle(candidate)
-                    .takeIf { it.length >= 2 }
-                    ?.let { core ->
-                        existingCoreTitles += core
-                        core.replace(" ", "").takeIf { it.length >= 4 }?.let { existingCompactCoreTitles += it }
-                    }
-                add(candidate)
-            }
-        }
+        val dedupedNewTracks = QueueMutationCoordinator.deduplicateTracksForAppend(
+            activeQueue = activeQueue,
+            newTracks = newTracks,
+        )
         if (dedupedNewTracks.isEmpty()) return
 
         val insertStartIndex = activeQueue.size
@@ -2085,15 +1810,10 @@ class PlayerControllerManager internal constructor(
         // without resetting session seed or interrupting the active playing item.
         dedupedNewTracks.forEach { autoAppendedTrackIds += it.id }
         activeQueue = activeQueue + dedupedNewTracks
-        inFlightRecommendationKey = null
-        inFlightRecommendationJob = null
+        autoplayCoordinator.clearInFlightReference()
 
-        val wasRebuilding = isQueueRebuilding
-        isQueueRebuilding = true
-        try {
+        withQueueRebuildGuard {
             player.addMediaItems(dedupedNewTracks.map { it.toMediaItem() })
-        } finally {
-            isQueueRebuilding = wasRebuilding
         }
 
         val currentState = _playbackState.value
@@ -2165,8 +1885,7 @@ class PlayerControllerManager internal constructor(
         smartInjectedTrackIds.clear()
         smartInjectedTrackIds += injectedIds
         autoAppendedTrackIds += injectedIds
-        inFlightRecommendationKey = null
-        inFlightRecommendationJob = null
+        autoplayCoordinator.clearInFlightReference()
 
         val updatedQueue = prefix + wovenTail
         replaceQueueTailLocked(player, currentIndex, updatedQueue)
@@ -2185,98 +1904,39 @@ class PlayerControllerManager internal constructor(
     ) {
         val oldSize = activeQueue.size
         activeQueue = updatedQueue
-        if (player == null || currentIndex !in updatedQueue.indices) return
-        val newTail = updatedQueue.drop(currentIndex + 1)
-        val wasRebuilding = isQueueRebuilding
-        isQueueRebuilding = true
-        try {
-            player.replaceMediaItems(
-                currentIndex + 1,
-                oldSize,
-                newTail.map { it.toMediaItem() },
-            )
-        } finally {
-            isQueueRebuilding = wasRebuilding
-        }
+        QueueMutationCoordinator.replaceQueueTail(
+            player = player,
+            oldQueueSize = oldSize,
+            currentIndex = currentIndex,
+            updatedQueue = updatedQueue,
+            withRebuildGuard = ::withQueueRebuildGuard,
+        )
     }
 
     private fun buildRecommendationSummary(anchor: Track?, mode: ShuffleMode): String? =
-        anchor?.let {
-            TrackContextExtractor.formatSummaryLabel(
-                TrackContextExtractor.extract(it),
-                isSmartShuffle = mode == ShuffleMode.SMART,
-            )
-        }
+        autoplayCoordinator.buildRecommendationSummary(anchor, mode)
 
     private fun resolveNextUpcomingTrackLocked(player: Player?): Track? {
-        val queue = activeQueue
-        if (queue.isEmpty()) return null
-        val currentIndex = player?.currentMediaItemIndex?.takeIf { it in queue.indices }
+        val currentIndex = player?.currentMediaItemIndex?.takeIf { it in activeQueue.indices }
             ?: _playbackState.value.currentIndex
-        if (currentIndex !in queue.indices) return null
-        return when {
-            currentIndex + 1 in queue.indices -> queue[currentIndex + 1]
-            _playbackState.value.repeatMode == RepeatMode.ALL && queue.size > 1 -> queue.first()
-            else -> null
-        }
+        return nextTrackPreResolver.resolveNextUpcomingTrack(
+            queue = activeQueue,
+            currentIndex = currentIndex,
+            repeatMode = _playbackState.value.repeatMode,
+        )
     }
 
     private fun maybePreresolveNextTrackLocked(
         currentTrackId: String?,
         nextTrack: Track?,
     ) {
-        val resolver = audioStreamResolver ?: return
-        if (isOfflineModeCurrentlyEnabled()) return
-        val target = nextTrack ?: return
-        if (target.isLocalDeviceTrack || isTrackPlayableOffline(target)) return
-        if (!YouTubeMapper.isYouTubeWatchUrl(target.streamUrl)) return
-
-        val preresolveKey = "${currentTrackId.orEmpty()}->${target.id}"
-        if (lastPreresolvedKey == preresolveKey) return
-        lastPreresolvedKey = preresolveKey
-
-        preresolveNextTrackJob?.cancel()
-        preresolveNextTrackJob = scope.launch(Dispatchers.IO) {
-            runCatching { resolver.resolveAudioUrl(target.streamUrl) }
-        }
+        nextTrackPreResolver.maybePreresolveNextTrack(
+            currentTrackId = currentTrackId,
+            nextTrack = nextTrack,
+            isOfflineMode = isOfflineModeCurrentlyEnabled(),
+            isPlayableOffline = ::isTrackPlayableOffline,
+        )
     }
-
-    private suspend fun loadRecentHistoryTracks(userId: String?): List<Track> {
-        if (userId.isNullOrBlank()) return emptyList()
-        return runCatching {
-            libraryDao.observeHistory(userId, limit = 40).first()
-                .mapNotNull { entity -> runCatching { entity.trackSnapshotJson.toTrack(json) }.getOrNull() }
-        }.getOrDefault(emptyList())
-    }
-
-    private suspend fun loadRecommendationAffinities(userId: String?): List<TrackAffinity> {
-        if (userId.isNullOrBlank()) return emptyList()
-        val loaded = runCatching {
-            libraryDao.observeRecommendationAffinities(userId, limit = RECOMMENDATION_AFFINITY_LIMIT).first()
-                .mapNotNull { entity ->
-                    runCatching { entity.trackSnapshotJson.toTrack(json) }.getOrNull()?.let { track ->
-                        TrackAffinity(
-                            track = track,
-                            positivePlayCount = entity.positivePlayCount,
-                            earlySkipCount = entity.earlySkipCount,
-                            totalListenMs = entity.totalListenMs,
-                            lastPlayedAt = entity.lastPlayedAt,
-                            morningListenMs = entity.morningListenMs,
-                            afternoonListenMs = entity.afternoonListenMs,
-                            eveningListenMs = entity.eveningListenMs,
-                            lateNightListenMs = entity.lateNightListenMs,
-                        )
-                    }
-                }
-        }.getOrDefault(emptyList())
-        if (loaded.isNotEmpty()) {
-            cachedPersistedAffinities = loaded
-        }
-        return loaded
-    }
-
-    private suspend fun loadPersistedAffinityMap(userId: String?): Map<String, TrackAffinity> =
-        loadRecommendationAffinities(userId).associateBy { it.track.id }
 
     private fun advanceToQueueIndexLocked(
         player: Player,
@@ -2309,18 +1969,6 @@ class PlayerControllerManager internal constructor(
         )
     }
 
-    private fun compactCoreTitleCandidates(track: Track): List<String> = buildList {
-        val primary = CoreSongTitleDeduplicator.extractCoreSongTitle(track).replace(" ", "")
-        if (primary.length >= 4) add(primary)
-        val segments = track.title.split(DASH_SEPARATOR_REGEX)
-        if (segments.size >= 2) {
-            for (segment in segments) {
-                val segCore = CoreSongTitleDeduplicator.extractCoreSongTitle(segment, "").replace(" ", "")
-                if (segCore.length >= 4) add(segCore)
-            }
-        }
-    }
-
     companion object {
         private const val POSITION_TICK_INTERVAL_MS = 500L
         private const val SNAPSHOT_SAVE_INTERVAL_MS = 5_000L
@@ -2331,13 +1979,7 @@ class PlayerControllerManager internal constructor(
         private const val MAX_REMOTE_CLOCK_SKEW_FUTURE_MS = 5L * 60L * 1000L
         private const val PREFETCH_REMAINING_THRESHOLD = 1
         private const val NEXT_TRACK_PRERESOLVE_WINDOW_MS = 15_000L
-        private const val RECOMMENDATION_AFFINITY_LIMIT = 500
-        private const val CANDIDATE_FETCH_LIMIT = 24
         private const val MAX_TASTE_SEEDS = 2
-        private const val MAX_ADDITIONAL_SEEDS = 3
-        private const val MAX_PRECACHED_LYRICS_SESSION = 64
-        private const val LYRIC_PRECACHE_TIMEOUT_MS = 6_000L
-        private val DASH_SEPARATOR_REGEX = Regex("\\s+[-–—]\\s+")
         private const val DEFAULT_PLAYBACK_ERROR = "Gagal memutar lagu. Coba putar ulang."
         private const val OFFLINE_MODE_TRACK_UNAVAILABLE_ERROR =
             "Offline mode is on — only downloaded or local tracks can be played"

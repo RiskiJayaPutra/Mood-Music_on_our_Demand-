@@ -1,0 +1,37 @@
+# MOOD ART Baseline Profile — Critical Cold Start, Compose Feeds & Media3 Playback Journeys
+# Compiled by AGP into assets/dexopt/baseline.prof and installed via androidx.profileinstaller.
+
+HSPLcom/mood/app/MoodApplication;->**(**)**
+HSPLcom/mood/app/MainActivity;->**(**)**
+HSPLcom/mood/app/MainViewModel;->**(**)**
+HSPLcom/mood/app/navigation/**;->**(**)**
+HSPLcom/mood/app/ui/theme/**;->**(**)**
+HSPLcom/mood/app/ui/components/TrackRowKt;->**(**)**
+HSPLcom/mood/app/ui/components/MiniPlayerBarKt;->**(**)**
+HSPLcom/mood/app/ui/components/MoodMotionKt;->**(**)**
+HSPLcom/mood/app/feature/home/HomeScreenKt;->**(**)**
+HSPLcom/mood/app/feature/home/HomeViewModel;->**(**)**
+HSPLcom/mood/app/feature/search/SearchScreenKt;->**(**)**
+HSPLcom/mood/app/feature/search/SearchViewModel;->**(**)**
+HSPLcom/mood/app/feature/library/LibraryScreenKt;->**(**)**
+HSPLcom/mood/app/feature/library/LibraryViewModel;->**(**)**
+HSPLcom/mood/app/feature/player/NowPlayingScreenKt;->**(**)**
+HSPLcom/mood/app/feature/player/NowPlayingArtworkPagerKt;->**(**)**
+HSPLcom/mood/app/feature/player/NowPlayingLyricsPanelKt;->**(**)**
+HSPLcom/mood/app/feature/player/PlayerViewModel;->**(**)**
+HSPLcom/mood/app/media/controller/PlayerControllerManager;->**(**)**
+HSPLcom/mood/app/media/controller/QueueMutationCoordinator;->**(**)**
+HSPLcom/mood/app/media/controller/AutoplayRadioCoordinator;->**(**)**
+HSPLcom/mood/app/media/controller/NextTrackPreResolver;->**(**)**
+HSPLcom/mood/app/media/service/MoodPlaybackService;->**(**)**
+HSPLcom/mood/app/media/cache/MediaCacheProvider;->**(**)**
+HSPLcom/mood/app/media/cache/YouTubeChunkedRangeDataSource;->**(**)**
+HSPLcom/mood/app/media/cache/YouTubeResolvingDataSource;->**(**)**
+HSPLcom/mood/app/data/remote/youtube/NewPipeYouTubeAudioStreamResolver;->**(**)**
+HSPLcom/mood/app/data/remote/youtube/NewPipeYouTubeMusicClient;->**(**)**
+HSPLcom/mood/app/data/remote/youtube/YouTubeSearchService;->**(**)**
+HSPLcom/mood/app/data/remote/youtube/YouTubeRadioService;->**(**)**
+HSPLcom/mood/app/data/remote/youtube/YouTubeCatalogService;->**(**)**
+HSPLcom/mood/app/domain/recommendation/SpotifyStyleTrackRecommender;->**(**)**
+HSPLcom/mood/app/domain/policy/TrackVisibilityPolicy;->**(**)**
+HSPLcom/mood/app/domain/policy/CoreSongTitleDeduplicator;->**(**)**

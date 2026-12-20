@@ -74,7 +74,7 @@ internal fun NowPlayingArtworkPager(
     currentIndex: Int,
     fallbackTrack: Track,
     repeatMode: RepeatMode,
-    positionMs: Long,
+    positionMsProvider: () -> Long,
     durationMs: Long,
     accentColor: Color,
     onSwipeNext: () -> Unit,
@@ -96,7 +96,7 @@ internal fun NowPlayingArtworkPager(
     val latestOnNext by rememberUpdatedState(onSwipeNext)
     val latestOnPrevious by rememberUpdatedState(onSwipePrevious)
     val latestOnJump by rememberUpdatedState(onJumpToQueueIndex)
-    val latestPositionMs by rememberUpdatedState(positionMs)
+    val latestPositionMsProvider by rememberUpdatedState(positionMsProvider)
     val latestDurationMs by rememberUpdatedState(durationMs)
     val latestOnSeekByDelta by rememberUpdatedState(onSeekByDelta)
 
@@ -189,7 +189,7 @@ internal fun NowPlayingArtworkPager(
                                 val decision = PlayerGesturePolicy.evaluateDoubleTapSeek(
                                     tapX = tapOffset.x,
                                     containerWidthPx = containerWidthPx,
-                                    currentPositionMs = latestPositionMs,
+                                    currentPositionMs = latestPositionMsProvider(),
                                     durationMs = latestDurationMs,
                                 ) ?: return@detectTapGestures
                                 haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
