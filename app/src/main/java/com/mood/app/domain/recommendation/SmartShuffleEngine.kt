@@ -23,6 +23,9 @@ object SmartShuffleEngine {
     private const val SOFT_ARTIST_COOLDOWN_WINDOW = 5
     private const val SOFT_COOLDOWN_PENALTY_4 = 1.25
     private const val SOFT_COOLDOWN_PENALTY_5 = 0.85
+    private const val VIBE_CONTINUITY_WEIGHT = 0.28
+    private const val MAX_VIBE_CONTINUITY_BONUS = 0.35
+    private const val MAX_VIBE_CONTINUITY_PENALTY = -0.30
     private val TOPIC_SUFFIX_REGEX = Regex("\\s*-\\s*topic$", RegexOption.IGNORE_CASE)
     private val NON_ALNUM_REGEX = Regex("[^\\p{L}\\p{N}]+")
 
@@ -44,6 +47,7 @@ object SmartShuffleEngine {
         affinities: Map<String, TrackAffinity> = emptyMap(),
         nowMs: Long = System.currentTimeMillis(),
         random: Random = Random.Default,
+        anchorTrack: Track? = null,
     ): List<Track> {
         if (upcoming.size <= 1) return upcoming
 
@@ -66,6 +70,7 @@ object SmartShuffleEngine {
                 track = track,
                 artistKey = normalizeArtist(track.artistName),
                 basePriority = priority,
+                context = TrackContextExtractor.extract(track),
             )
         }.sortedByDescending { it.basePriority }.toMutableList()
 
@@ -75,20 +80,27 @@ object SmartShuffleEngine {
         if (normalizedAnchor.isNotEmpty()) {
             recentArtists.addLast(normalizedAnchor)
         }
+        var lastContext: TrackContext? = anchorTrack?.let(TrackContextExtractor::extract)
 
         while (weightedPool.isNotEmpty()) {
             val hardWindow = recentArtists.takeLast(HARD_ARTIST_COOLDOWN_WINDOW)
             val softWindow = recentArtists.takeLast(SOFT_ARTIST_COOLDOWN_WINDOW)
 
             // 1. Strongly prefer any candidate outside the 3-track hard cooldown window,
-            //    applying a soft penalty for artists seen 4–5 tracks ago.
+            //    applying a soft penalty for artists seen 4–5 tracks ago and gentle vibe continuity.
             var bestIdx = -1
             var bestScore = Double.NEGATIVE_INFINITY
             for (idx in weightedPool.indices) {
                 val candidate = weightedPool[idx]
                 if (candidate.artistKey.isNotEmpty() && candidate.artistKey in hardWindow) continue
                 val softPenalty = softWindowPenalty(candidate.artistKey, softWindow)
-                val effectiveScore = candidate.basePriority - softPenalty
+                val vibeContinuity = if (lastContext != null) {
+                    (TrackContextExtractor.vibeAffinityScore(lastContext, candidate.context) * VIBE_CONTINUITY_WEIGHT)
+                        .coerceIn(MAX_VIBE_CONTINUITY_PENALTY, MAX_VIBE_CONTINUITY_BONUS)
+                } else {
+                    0.0
+                }
+                val effectiveScore = candidate.basePriority - softPenalty + vibeContinuity
                 if (effectiveScore > bestScore) {
                     bestScore = effectiveScore
                     bestIdx = idx
@@ -114,6 +126,7 @@ object SmartShuffleEngine {
 
             val chosen = weightedPool.removeAt(bestIdx)
             result += chosen.track
+            lastContext = chosen.context
             if (chosen.artistKey.isNotEmpty()) {
                 recentArtists.addLast(chosen.artistKey)
                 while (recentArtists.size > SOFT_ARTIST_COOLDOWN_WINDOW) {
@@ -250,6 +263,7 @@ object SmartShuffleEngine {
         val track: Track,
         val artistKey: String,
         val basePriority: Double,
+        val context: TrackContext,
     )
 
     private fun normalizeArtist(artist: String): String =

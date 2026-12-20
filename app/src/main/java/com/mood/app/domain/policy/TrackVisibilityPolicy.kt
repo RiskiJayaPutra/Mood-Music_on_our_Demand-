@@ -239,9 +239,17 @@ object TrackVisibilityPolicy {
                     .thenByDescending { it.value.isOfficialMusic }
                     .thenByDescending { it.value.channelTrustTier.priorityRank }
                     .thenByDescending { it.value.id in likedTrackIds }
+                    .thenByDescending { popularityTieBreakBucket(it.value.viewCount) }
                     .thenBy { it.index },
             )
             .map { it.value }
+    }
+
+    private fun popularityTieBreakBucket(viewCount: Long): Int = when {
+        viewCount >= 10_000_000L -> 3
+        viewCount >= 1_000_000L -> 2
+        viewCount >= 100_000L -> 1
+        else -> 0
     }
 
     /**

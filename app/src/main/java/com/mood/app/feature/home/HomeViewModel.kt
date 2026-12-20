@@ -8,6 +8,7 @@ import com.mood.app.domain.model.Playlist
 import com.mood.app.domain.model.Track
 import com.mood.app.domain.model.TrackAffinity
 import com.mood.app.domain.policy.TrackVisibilityPolicy
+import com.mood.app.domain.recommendation.CandidateProvenance
 import com.mood.app.domain.recommendation.SpotifyStyleTrackRecommender
 import com.mood.app.domain.recommendation.TimeOfDayRecommender
 import com.mood.app.domain.repository.AuthRepository
@@ -15,6 +16,7 @@ import com.mood.app.domain.repository.DownloadRepository
 import com.mood.app.domain.repository.LibraryRepository
 import com.mood.app.domain.repository.MusicRepository
 import com.mood.app.domain.repository.PlayerRepository
+import com.mood.app.domain.repository.RelatedTrackBundle
 import com.mood.app.domain.usecase.DownloadTrackUseCase
 import com.mood.app.domain.usecase.GetTracksByMoodUseCase
 import com.mood.app.domain.usecase.StartTrackRadioUseCase
@@ -301,18 +303,51 @@ class HomeViewModel @Inject constructor(
 
         personalRecJob = viewModelScope.launch {
             _uiState.update { it.copy(isLoadingRecommendations = true) }
-            val perSeedLists = coroutineScope {
+            val perSeedBundles = coroutineScope {
                 seeds.map { seed ->
+                    val otherSeeds = seeds.filterNot { it.id == seed.id }
                     async {
-                        musicRepository.getRelatedTracks(seed, limit = PERSONAL_CANDIDATES_PER_SEED)
-                            .getOrDefault(emptyList())
+                        val bundle = runCatching {
+                            musicRepository.getRelatedTrackBundle(
+                                track = seed,
+                                tasteSeedTracks = otherSeeds,
+                                limit = PERSONAL_CANDIDATES_PER_SEED,
+                            ).getOrNull()
+                        }.getOrNull()
+                        if (bundle != null && bundle.tracks.isNotEmpty()) {
+                            bundle
+                        } else {
+                            RelatedTrackBundle(
+                                tracks = runCatching {
+                                    musicRepository.getRelatedTracks(seed, limit = PERSONAL_CANDIDATES_PER_SEED)
+                                        .getOrDefault(emptyList())
+                                }.getOrDefault(emptyList()),
+                            )
+                        }
                     }
                 }.awaitAll()
             }
             if (authRepository.currentUser.value?.uid != uid) return@launch
 
-            val interleavedCandidates = interleaveLists(perSeedLists)
-            val recommended = recommender.recommendForHomeDiscovery(
+            val mergedProvenance = LinkedHashMap<String, CandidateProvenance>()
+            val mergedSourceRank = LinkedHashMap<String, Int>()
+            perSeedBundles.forEach { bundle ->
+                bundle.provenance.forEach { (trackId, prov) ->
+                    val existing = mergedProvenance[trackId]
+                    if (existing == null || prov.coOccurrenceWeight > existing.coOccurrenceWeight) {
+                        mergedProvenance[trackId] = prov
+                    }
+                }
+                bundle.sourceRank.forEach { (trackId, rank) ->
+                    val existing = mergedSourceRank[trackId]
+                    if (existing == null || rank < existing) {
+                        mergedSourceRank[trackId] = rank
+                    }
+                }
+            }
+
+            val interleavedCandidates = interleaveLists(perSeedBundles.map { it.tracks })
+            val primaryRecommended = recommender.recommendForHomeDiscovery(
                 seeds = seeds,
                 candidates = interleavedCandidates,
                 affinities = data.affinities,
@@ -320,7 +355,35 @@ class HomeViewModel @Inject constructor(
                 historyTracks = data.historyTracks,
                 frequentTracks = frequent.map { it.track },
                 limit = PERSONAL_REC_LIMIT,
+                candidateProvenance = mergedProvenance,
+                candidateSourceRank = mergedSourceRank,
             )
+
+            // Backfill with Official trending tracks when strict discovery filtering leaves < 6 items.
+            val recommended = if (primaryRecommended.size < PERSONAL_REC_MIN_RESULTS) {
+                val trendingBackfill = runCatching {
+                    musicRepository.getTrendingTracks(page = 0, pageSize = PAGE_SIZE)
+                        .getOrDefault(emptyList())
+                }.getOrDefault(emptyList())
+                if (trendingBackfill.isNotEmpty()) {
+                    val excludedIds = buildSet {
+                        seeds.forEach { add(it.id) }
+                        frequent.forEach { add(it.track.id) }
+                        primaryRecommended.forEach { add(it.id) }
+                    }
+                    val visibleBackfill = TrackVisibilityPolicy.filterAndRankForDiscovery(
+                        tracks = trendingBackfill.filterNot { it.id in excludedIds },
+                        likedTrackIds = data.likedIds,
+                    )
+                    (primaryRecommended + visibleBackfill)
+                        .distinctBy { it.id }
+                        .take(PERSONAL_REC_LIMIT)
+                } else {
+                    primaryRecommended
+                }
+            } else {
+                primaryRecommended
+            }
 
             if (recommended.isNotEmpty()) {
                 lastPersonalSeedSignature = seedSignature
@@ -669,6 +732,7 @@ class HomeViewModel @Inject constructor(
         const val QUICK_RESUME_LIMIT = 4
         const val PERSONAL_CANDIDATES_PER_SEED = 14
         const val PERSONAL_REC_LIMIT = 10
+        const val PERSONAL_REC_MIN_RESULTS = 6
         const val PERSONAL_REC_CACHE_TTL_MS = 2L * 60L * 60L * 1000L
     }
 }

@@ -805,6 +805,8 @@ private fun SearchActiveModeContent(
                 uiState.hasSearched && !uiState.hasAnyResultsForActiveFilter -> {
                     val canClearMood = uiState.selectedMood != null &&
                         uiState.selectedFilter != SearchFilterType.LYRICS
+                    val typoSuggestion = uiState.didYouMeanSuggestion
+                        ?.takeIf { uiState.selectedFilter == SearchFilterType.SONGS }
                     Box(
                         modifier = Modifier
                             .fillMaxSize()
@@ -812,17 +814,27 @@ private fun SearchActiveModeContent(
                     ) {
                         MoodEmptyState(
                             title = "Tidak ada ${uiState.selectedFilter.label.lowercase()} yang cocok",
-                            subtitle = if (uiState.selectedFilter == SearchFilterType.LYRICS) {
+                            subtitle = if (typoSuggestion != null) {
+                                "Mungkin maksud Anda \"$typoSuggestion\"?"
+                            } else if (uiState.selectedFilter == SearchFilterType.LYRICS) {
                                 "Coba ketik penggalan lirik yang sedikit lebih panjang atau berbeda."
                             } else {
                                 "Coba kata kunci lain atau ubah filter pencarian."
                             },
                             icon = Icons.Rounded.SearchOff,
-                            actionLabel = if (canClearMood) "Hapus filter suasana" else null,
-                            onAction = if (canClearMood) {
-                                { onMoodFilterToggle(null) }
-                            } else {
-                                null
+                            actionLabel = when {
+                                typoSuggestion != null -> "Cari \"$typoSuggestion\""
+                                canClearMood -> "Hapus filter suasana"
+                                else -> null
+                            },
+                            onAction = when {
+                                typoSuggestion != null -> {
+                                    { onSelectSuggestion(typoSuggestion) }
+                                }
+                                canClearMood -> {
+                                    { onMoodFilterToggle(null) }
+                                }
+                                else -> null
                             },
                         )
                     }
@@ -833,6 +845,15 @@ private fun SearchActiveModeContent(
                         modifier = Modifier.fillMaxSize(),
                         contentPadding = PaddingValues(bottom = activeBottomPadding + 24.dp),
                     ) {
+                        val didYouMean = uiState.didYouMeanSuggestion
+                        if (uiState.selectedFilter == SearchFilterType.SONGS && !didYouMean.isNullOrBlank()) {
+                            item(key = "did-you-mean-banner", contentType = "did-you-mean") {
+                                DidYouMeanBanner(
+                                    suggestion = didYouMean,
+                                    onClick = { onSelectSuggestion(didYouMean) },
+                                )
+                            }
+                        }
                         if (uiState.selectedFilter != SearchFilterType.LOCAL &&
                             uiState.selectedFilter != SearchFilterType.LYRICS &&
                             uiState.query.isNotBlank() &&
@@ -1395,6 +1416,52 @@ private fun SearchArtistRow(
                     overflow = TextOverflow.Ellipsis,
                 )
             }
+        }
+    }
+}
+
+@Composable
+private fun DidYouMeanBanner(
+    suggestion: String,
+    onClick: () -> Unit,
+    modifier: Modifier = Modifier,
+) {
+    Surface(
+        onClick = onClick,
+        modifier = modifier
+            .fillMaxWidth()
+            .padding(horizontal = 16.dp, vertical = 6.dp),
+        shape = RoundedCornerShape(12.dp),
+        color = MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.55f),
+        border = BorderStroke(
+            width = 1.dp,
+            color = MaterialTheme.colorScheme.primary.copy(alpha = 0.35f),
+        ),
+    ) {
+        Row(
+            modifier = Modifier.padding(horizontal = 12.dp, vertical = 10.dp),
+            verticalAlignment = Alignment.CenterVertically,
+        ) {
+            Icon(
+                imageVector = Icons.Rounded.Search,
+                contentDescription = null,
+                tint = MaterialTheme.colorScheme.primary,
+                modifier = Modifier.size(16.dp),
+            )
+            Spacer(modifier = Modifier.width(8.dp))
+            Text(
+                text = "Mungkin maksud Anda: ",
+                style = MaterialTheme.typography.bodySmall,
+                color = MaterialTheme.colorScheme.onSurfaceVariant,
+            )
+            Text(
+                text = suggestion,
+                style = MaterialTheme.typography.bodySmall.copy(fontStyle = FontStyle.Italic),
+                color = MaterialTheme.colorScheme.primary,
+                maxLines = 1,
+                overflow = TextOverflow.Ellipsis,
+                modifier = Modifier.weight(1f),
+            )
         }
     }
 }

@@ -71,6 +71,7 @@ data class SearchUiState(
     val isLoadingRecommendations: Boolean = false,
     val recentSearches: List<String> = emptyList(),
     val searchSuggestions: List<String> = emptyList(),
+    val didYouMeanSuggestion: String? = null,
     val likedTrackIds: Set<String> = emptySet(),
     val downloadStates: Map<String, DownloadState> = emptyMap(),
     val userPlaylists: List<Playlist> = emptyList(),
@@ -106,6 +107,7 @@ private sealed interface SearchDispatch {
         val query: String,
         val result: Result<PagedResult<Track>>,
         val autoLyricMatches: List<LyricSearchMatch> = emptyList(),
+        val typoCorrection: String? = null,
     ) : SearchDispatch
     data class LyricsLoaded(
         val query: String,
@@ -452,11 +454,17 @@ class SearchViewModel @Inject constructor(
                                         }
                                         tracksDeferred.await() to lyricsDeferred.await()
                                     }
+                                    val typoCorrection = resolveTypoCorrectionIfNeeded(
+                                        query = tuple.query,
+                                        tracksResult = tracksResult,
+                                        autoLyricMatches = autoLyricMatches,
+                                    )
                                     emit(
                                         SearchDispatch.TracksLoaded(
                                             query = tuple.query,
                                             result = tracksResult,
                                             autoLyricMatches = autoLyricMatches,
+                                            typoCorrection = typoCorrection,
                                         ),
                                     )
                                 } else {
@@ -466,7 +474,18 @@ class SearchViewModel @Inject constructor(
                                         page = 0,
                                         pageSize = PAGE_SIZE,
                                     )
-                                    emit(SearchDispatch.TracksLoaded(query = tuple.query, result = result))
+                                    val typoCorrection = resolveTypoCorrectionIfNeeded(
+                                        query = tuple.query,
+                                        tracksResult = result,
+                                        autoLyricMatches = emptyList(),
+                                    )
+                                    emit(
+                                        SearchDispatch.TracksLoaded(
+                                            query = tuple.query,
+                                            result = result,
+                                            typoCorrection = typoCorrection,
+                                        ),
+                                    )
                                 }
                             }
                             SearchFilterType.LYRICS -> {
@@ -546,6 +565,7 @@ class SearchViewModel @Inject constructor(
                                 lyricSnippetsByTrackId = emptyMap(),
                                 playlistResults = emptyList(),
                                 artistResults = emptyList(),
+                                didYouMeanSuggestion = null,
                                 isLoading = false,
                                 isLoadingMore = false,
                                 hasMore = false,
@@ -597,6 +617,7 @@ class SearchViewModel @Inject constructor(
                                     it.copy(
                                         results = finalRanked,
                                         lyricSnippetsByTrackId = lyricSnippets,
+                                        didYouMeanSuggestion = dispatch.typoCorrection,
                                         isLoading = false,
                                         hasMore = paged.hasNextPage,
                                         hasSearched = true,
@@ -1260,6 +1281,38 @@ class SearchViewModel @Inject constructor(
         viewModelScope.launch {
             playerRepository.playQueue(tracks = queue, startIndex = index)
         }
+    }
+
+    private suspend fun resolveTypoCorrectionIfNeeded(
+        query: String,
+        tracksResult: Result<PagedResult<Track>>,
+        autoLyricMatches: List<LyricSearchMatch>,
+    ): String? {
+        val trimmed = query.trim()
+        if (trimmed.length < 3) return null
+        if (autoLyricMatches.any { it.isConfirmedByLyrics }) return null
+        val items = tracksResult.getOrNull()?.items.orEmpty()
+        if (items.isNotEmpty() && TrackVisibilityPolicy.countFullIntentMatches(trimmed, items) > 0) {
+            return null
+        }
+        val normalizedQuery = TrackVisibilityPolicy.normalizeIndonesianQuery(trimmed)
+        val existingCandidate = _uiState.value.searchSuggestions.firstOrNull { suggestion ->
+            TrackVisibilityPolicy.normalizeIndonesianQuery(suggestion) != normalizedQuery
+        }
+        if (existingCandidate != null) return existingCandidate
+
+        val remoteSuggestions = try {
+            musicRepository?.getSearchSuggestions(trimmed).orEmpty()
+        } catch (ce: CancellationException) {
+            throw ce
+        } catch (_: Throwable) {
+            emptyList()
+        }
+        return remoteSuggestions.firstOrNull { suggestion ->
+            val cleaned = suggestion.trim()
+            cleaned.isNotBlank() &&
+                TrackVisibilityPolicy.normalizeIndonesianQuery(cleaned) != normalizedQuery
+        }?.trim()
     }
 
     private suspend fun buildKnownTracksById(): Map<String, Track> {

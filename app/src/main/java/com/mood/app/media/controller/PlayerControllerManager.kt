@@ -7,7 +7,6 @@ import androidx.core.content.ContextCompat
 import androidx.media3.common.PlaybackException
 import androidx.media3.common.Player
 import androidx.media3.common.util.UnstableApi
-import androidx.media3.datasource.HttpDataSource
 import androidx.media3.session.MediaController
 import androidx.media3.session.SessionToken
 import com.google.common.util.concurrent.ListenableFuture
@@ -21,6 +20,7 @@ import com.mood.app.data.remote.youtube.YouTubeMapper
 import com.mood.app.di.ApplicationScope
 import com.mood.app.domain.diagnostics.AppDiagnosticLogger
 import com.mood.app.domain.diagnostics.DiagnosticSeverity
+import com.mood.app.domain.model.LyricsState
 import com.mood.app.domain.model.PlaybackState
 import com.mood.app.domain.model.RemotePlaybackSession
 import com.mood.app.domain.model.RepeatMode
@@ -35,6 +35,7 @@ import com.mood.app.domain.recommendation.SpotifyStyleTrackRecommender
 import com.mood.app.domain.recommendation.TrackContextExtractor
 import com.mood.app.domain.repository.AuthRepository
 import com.mood.app.domain.repository.LibraryRepository
+import com.mood.app.domain.repository.LyricsRepository
 import com.mood.app.domain.repository.MusicRepository
 import com.mood.app.domain.repository.RelatedTrackBundle
 import com.mood.app.domain.repository.SettingsRepository
@@ -60,6 +61,7 @@ import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.flow.first
+import kotlinx.coroutines.flow.firstOrNull
 import kotlinx.coroutines.flow.launchIn
 import kotlinx.coroutines.flow.onEach
 import kotlinx.coroutines.isActive
@@ -93,6 +95,7 @@ class PlayerControllerManager internal constructor(
     private val downloadTracker: DownloadTracker? = null,
     private val audioStreamResolver: YouTubeAudioStreamResolver? = null,
     private val onEvictStreamCache: ((trackId: String) -> Unit)? = null,
+    private val lyricsRepository: LyricsRepository? = null,
     private val playerConnector: suspend () -> Player,
 ) {
 
@@ -112,6 +115,7 @@ class PlayerControllerManager internal constructor(
         downloadTracker: DownloadTracker,
         audioStreamResolver: YouTubeAudioStreamResolver,
         mediaCacheProvider: MediaCacheProvider,
+        lyricsRepository: LyricsRepository,
         json: Json,
         @ApplicationScope scope: CoroutineScope,
     ) : this(
@@ -131,6 +135,7 @@ class PlayerControllerManager internal constructor(
         downloadTracker = downloadTracker,
         audioStreamResolver = audioStreamResolver,
         onEvictStreamCache = { trackId -> mediaCacheProvider.evictStreamCacheForTrack(trackId) },
+        lyricsRepository = lyricsRepository,
         playerConnector = { error("Replaced in init") },
     ) {
         this.mediaControllerConnector = { connectMediaController(context, ::onControllerDisconnected) }
@@ -1605,6 +1610,33 @@ class PlayerControllerManager internal constructor(
             isPositivePlay = outcome.isPositivePlay,
             isEarlySkip = outcome.isEarlySkip,
         )
+        if (outcome.isPositivePlay) {
+            preCacheLyricsInBackgroundAsync(track)
+        }
+    }
+
+    private val preCachedLyricTrackIds = java.util.Collections.synchronizedSet(LinkedHashSet<String>())
+
+    private fun preCacheLyricsInBackgroundAsync(track: Track) {
+        val repo = lyricsRepository ?: return
+        if (track.isLocalDeviceTrack || isOfflineModeCurrentlyEnabled()) return
+        synchronized(preCachedLyricTrackIds) {
+            if (!preCachedLyricTrackIds.add(track.id)) return
+            if (preCachedLyricTrackIds.size > MAX_PRECACHED_LYRICS_SESSION) {
+                val iter = preCachedLyricTrackIds.iterator()
+                if (iter.hasNext()) {
+                    iter.next()
+                    iter.remove()
+                }
+            }
+        }
+        scope.launch(Dispatchers.IO) {
+            runCatching {
+                withTimeoutOrNull(LYRIC_PRECACHE_TIMEOUT_MS) {
+                    repo.observeLyrics(track).firstOrNull { it !is LyricsState.Loading }
+                }
+            }
+        }
     }
 
     private fun persistOutcomeAsync(
@@ -2303,63 +2335,20 @@ class PlayerControllerManager internal constructor(
         private const val CANDIDATE_FETCH_LIMIT = 24
         private const val MAX_TASTE_SEEDS = 2
         private const val MAX_ADDITIONAL_SEEDS = 3
+        private const val MAX_PRECACHED_LYRICS_SESSION = 64
+        private const val LYRIC_PRECACHE_TIMEOUT_MS = 6_000L
         private val DASH_SEPARATOR_REGEX = Regex("\\s+[-–—]\\s+")
         private const val DEFAULT_PLAYBACK_ERROR = "Gagal memutar lagu. Coba putar ulang."
         private const val OFFLINE_MODE_TRACK_UNAVAILABLE_ERROR =
             "Offline mode is on — only downloaded or local tracks can be played"
 
         @androidx.annotation.OptIn(UnstableApi::class)
-        internal fun describePlaybackErrorCause(error: PlaybackException): String {
-            var current: Throwable? = error.cause
-            var depth = 0
-            while (current != null && depth < 6) {
-                if (current is HttpDataSource.InvalidResponseCodeException) {
-                    return "HTTP ${current.responseCode}: ${current.responseMessage.orEmpty()}".trim()
-                }
-                if (current.cause == null) {
-                    return "${current.javaClass.simpleName}: ${current.message.orEmpty()}".trim()
-                }
-                current = current.cause
-                depth++
-            }
-            return error.localizedMessage ?: error.errorCodeName
-        }
+        internal fun describePlaybackErrorCause(error: PlaybackException): String =
+            PlaybackErrorFormatter.describeCause(error)
 
         @androidx.annotation.OptIn(UnstableApi::class)
-        internal fun formatUserFriendlyPlaybackError(error: PlaybackException): String {
-            var current: Throwable? = error.cause
-            var depth = 0
-            while (current != null && depth < 6) {
-                if (current is HttpDataSource.InvalidResponseCodeException) {
-                    return when (current.responseCode) {
-                        403, 410 -> "Sumber audio dibatasi sementara (HTTP ${current.responseCode}). Coba putar ulang atau pilih versi lain."
-                        404 -> "Audio lagu tidak tersedia di server."
-                        503, 502, 504 -> "Server audio sedang sibuk. Coba lagi sebentar."
-                        else -> "Gagal memuat audio (HTTP ${current.responseCode}). Coba putar ulang."
-                    }
-                }
-                current = current.cause
-                depth++
-            }
-            return when (error.errorCode) {
-                PlaybackException.ERROR_CODE_IO_NETWORK_CONNECTION_FAILED,
-                PlaybackException.ERROR_CODE_IO_NETWORK_CONNECTION_TIMEOUT,
-                -> "Koneksi internet terputus saat memuat lagu. Periksa jaringan lalu coba lagi."
-                PlaybackException.ERROR_CODE_IO_BAD_HTTP_STATUS ->
-                    "Sumber audio menolak permintaan. Coba putar ulang lagu ini."
-                PlaybackException.ERROR_CODE_PARSING_CONTAINER_MALFORMED,
-                PlaybackException.ERROR_CODE_PARSING_CONTAINER_UNSUPPORTED,
-                -> "Format audio tidak terbaca. Cache dibersihkan — coba putar ulang."
-                else -> {
-                    val raw = error.localizedMessage?.trim().orEmpty()
-                    if (raw.isBlank() || raw.equals("Source error", ignoreCase = true)) {
-                        "Gagal memuat sumber audio. Coba putar ulang atau ganti lagu."
-                    } else {
-                        raw
-                    }
-                }
-            }
-        }
+        internal fun formatUserFriendlyPlaybackError(error: PlaybackException): String =
+            PlaybackErrorFormatter.formatUserFriendlyMessage(error)
 
         private suspend fun connectMediaController(
             context: Context,

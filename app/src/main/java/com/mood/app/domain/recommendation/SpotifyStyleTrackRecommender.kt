@@ -94,6 +94,7 @@ class SpotifyStyleTrackRecommender @Inject constructor() {
     private val earlySkippedArtistPenalties = mutableMapOf<String, Double>()
     private val recentSkipPivotTokens = mutableSetOf<String>()
     private var consecutiveEarlySkips: Int = 0
+    private var consecutiveExploreSkips: Int = 0
     private var positivePlayCounter: Int = 0
 
     /**
@@ -138,6 +139,7 @@ class SpotifyStyleTrackRecommender @Inject constructor() {
             if (reachedPositiveThreshold) {
                 positivePlayCounter += 1
                 consecutiveEarlySkips = 0
+                consecutiveExploreSkips = 0
                 recentSkipPivotTokens.clear()
                 if (artistKey.isNotEmpty()) {
                     positiveArtistScores[artistKey] =
@@ -165,6 +167,9 @@ class SpotifyStyleTrackRecommender @Inject constructor() {
             } else if (isEarlySkip) {
                 earlySkippedTrackIds += track.id
                 consecutiveEarlySkips += 1
+                if (artistKey.isEmpty() || (positiveArtistScores[artistKey] ?: 0.0) <= 0.0) {
+                    consecutiveExploreSkips += 1
+                }
                 recentSkipPivotTokens += extractStyleTokens(track)
                 if (recentSkipPivotTokens.size > 24) {
                     val trimmed = recentSkipPivotTokens.toList().takeLast(16)
@@ -206,6 +211,7 @@ class SpotifyStyleTrackRecommender @Inject constructor() {
             earlySkippedArtistPenalties.clear()
             recentSkipPivotTokens.clear()
             consecutiveEarlySkips = 0
+            consecutiveExploreSkips = 0
             positivePlayCounter = 0
         }
     }
@@ -254,6 +260,7 @@ class SpotifyStyleTrackRecommender @Inject constructor() {
                 skippedArtistPenalties = earlySkippedArtistPenalties.toMap(),
                 skipPivotTokens = recentSkipPivotTokens.toSet(),
                 consecutiveSkips = consecutiveEarlySkips,
+                consecutiveExploreSkips = consecutiveExploreSkips,
                 playCount = positivePlayCounter,
             )
         }
@@ -394,8 +401,13 @@ class SpotifyStyleTrackRecommender @Inject constructor() {
 
         val allowLongMixes = allSeeds.any { it.durationSec > MAX_STANDARD_SONG_SEC }
         val isSkipPivotActive = stateSnapshot.consecutiveSkips >= SKIP_PIVOT_THRESHOLD
+        val effectiveExploreCadence = if (stateSnapshot.consecutiveExploreSkips >= SKIP_PIVOT_THRESHOLD) {
+            REDUCED_EXPLORE_CADENCE
+        } else {
+            EXPLORE_CADENCE
+        }
         val exploreRound = isSkipPivotActive ||
-            (stateSnapshot.playCount > 0 && stateSnapshot.playCount % EXPLORE_CADENCE == 0)
+            (stateSnapshot.playCount > 0 && stateSnapshot.playCount % effectiveExploreCadence == 0)
 
         fun scorePool(enforceHardCooldown: Boolean): List<Pair<Track, Double>> {
             val scored = mutableListOf<Pair<Track, Double>>()
@@ -464,12 +476,15 @@ class SpotifyStyleTrackRecommender @Inject constructor() {
                 }
                 val sameVibeOrArtist = vibeScore >= 0.65 ||
                     (artistKey.isNotEmpty() && (artistKey == seedArtist || artistKey in likedArtistCounts))
+                val isStrongCoOccurrenceNeighbor = candidate.isOfficialMusic &&
+                    (provenance == CandidateProvenance.RADIO_MIX || provenance == CandidateProvenance.DIRECT_RELATED)
                 val languageDecision = TrackContextExtractor.evaluateLanguageCompatibility(
                     seedLanguage = primarySeedContext.language,
                     candidateLanguage = candContext.language,
                     userProfile = userLanguageProfile,
                     candidateViewCount = candidate.viewCount,
                     sameVibeOrArtist = sameVibeOrArtist,
+                    isStrongCoOccurrenceNeighbor = isStrongCoOccurrenceNeighbor,
                 )
                 if (languageDecision == LanguageGateDecision.HARD_BLOCK && candidate.id !in likedIds) {
                     return@forEach
@@ -506,7 +521,13 @@ class SpotifyStyleTrackRecommender @Inject constructor() {
                     return@forEach
                 }
                 val popularityScore = when {
-                    candidate.viewCount <= 0L -> 0.0
+                    candidate.viewCount <= 0L -> when {
+                        isStrongCoOccurrenceNeighbor -> ZERO_VIEW_RADIO_OFFICIAL_BONUS
+                        !isFamiliarArtistOrLiked &&
+                            (provenance == CandidateProvenance.CONTEXTUAL_SEARCH ||
+                                provenance == CandidateProvenance.CATALOG) -> -ZERO_VIEW_UNVERIFIED_PENALTY
+                        else -> 0.0
+                    }
                     isObscureUnfamiliar -> -3.5
                     candidate.viewCount < LOW_CREDIBILITY_VIEW_THRESHOLD ->
                         if (isFamiliarArtistOrLiked) 0.0 else -1.0
@@ -763,6 +784,8 @@ class SpotifyStyleTrackRecommender @Inject constructor() {
         historyTracks: List<Track>,
         frequentTracks: List<Track> = emptyList(),
         limit: Int = HOME_DISCOVERY_LIMIT,
+        candidateProvenance: Map<String, CandidateProvenance> = emptyMap(),
+        candidateSourceRank: Map<String, Int> = emptyMap(),
     ): List<Track> {
         val primarySeed = seeds.firstOrNull() ?: return emptyList()
         return recommendNext(
@@ -778,6 +801,8 @@ class SpotifyStyleTrackRecommender @Inject constructor() {
                 diversityTemperature = 0.0,
             ),
             candidates = candidates,
+            candidateProvenance = candidateProvenance,
+            candidateSourceRank = candidateSourceRank,
         )
     }
 
@@ -952,6 +977,7 @@ class SpotifyStyleTrackRecommender @Inject constructor() {
         val skippedArtistPenalties: Map<String, Double>,
         val skipPivotTokens: Set<String>,
         val consecutiveSkips: Int,
+        val consecutiveExploreSkips: Int,
         val playCount: Int,
     )
 
@@ -984,6 +1010,9 @@ class SpotifyStyleTrackRecommender @Inject constructor() {
         private const val MAX_SESSION_MEMORY = 25
         private const val HISTORY_LOOKBACK_LIMIT = 40
         private const val EXPLORE_CADENCE = 3
+        private const val REDUCED_EXPLORE_CADENCE = 5
+        private const val ZERO_VIEW_RADIO_OFFICIAL_BONUS = 0.35
+        private const val ZERO_VIEW_UNVERIFIED_PENALTY = 0.45
         private const val SKIP_PIVOT_THRESHOLD = 2
         private const val FATIGUE_PLAY_THRESHOLD = 3
         private const val MAX_FATIGUE_PENALTY = 2.8

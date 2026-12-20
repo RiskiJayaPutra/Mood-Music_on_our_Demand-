@@ -6,12 +6,12 @@
 
 **Native Android music streaming, local audio playback, real-time DSP, and hybrid cloud recommendation platform built with Kotlin, Jetpack Compose, AndroidX Media3, and Ktor.**
 
-[![Version](https://img.shields.io/badge/version-4.2.1-111111?style=flat-square)](app/build.gradle.kts)
+[![Version](https://img.shields.io/badge/version-4.3.0-111111?style=flat-square)](app/build.gradle.kts)
 [![Kotlin](https://img.shields.io/badge/Kotlin-2.3.20-111111?style=flat-square)](gradle/libs.versions.toml)
 [![Jetpack Compose](https://img.shields.io/badge/Compose%20BOM-2026.03.01-111111?style=flat-square)](gradle/libs.versions.toml)
 [![Media3](https://img.shields.io/badge/Media3-1.10.1-111111?style=flat-square)](gradle/libs.versions.toml)
 [![Android API](https://img.shields.io/badge/API-26%2B%20(Target%2035)-111111?style=flat-square)](app/build.gradle.kts)
-[![Test Suite](https://img.shields.io/badge/Tests-330%20Passing-111111?style=flat-square)](app/src/test)
+[![Test Suite](https://img.shields.io/badge/Tests-337%20Passing-111111?style=flat-square)](app/src/test)
 
 [Download APK](#download) | [Overview](#overview) | [Key Capabilities](#key-capabilities) | [Architecture](#architecture) | [Tech Stack](#tech-stack) | [Repository Layout](#repository-layout) | [Security Model](#security-model) | [Local Setup](#local-setup) | [Build & Verification](#build-and-verification) | [Release History](#release-history)
 
@@ -23,10 +23,10 @@
 
 | Release | Version Code | Minimum Android | Size | Release Package |
 | :---: | :---: | :---: | :---: | :--- |
-| **`v4.2.1`** | `15` | Android 8.0 (API 26) | `6.19 MB` | [Download via GitHub Releases](https://github.com/RiskiJayaPutra/Mood-Music_on_our_Demand-/releases/latest) |
+| **`v4.3.0`** | `16` | Android 8.0 (API 26) | `6.19 MB` | [Download via GitHub Releases](https://github.com/RiskiJayaPutra/Mood-Music_on_our_Demand-/releases/latest) |
 
-- **SHA-256 (`MOOD-v4.2.1.apk`)**: `314B3EE3D71D4A29402637A9B87FFC69087D73C7870590F049BC669340277C09`
-- **Installation**: Download `MOOD-v4.2.1.apk` from the latest GitHub Release on your Android device, allow installation from unknown sources if prompted, and install directly over any previous MOOD version. Release binaries are distributed via GitHub Releases rather than committed into the Git source tree.
+- **SHA-256 (`MOOD-v4.3.0.apk`)**: `F8F0AE1F46A0D4FA1C953017C5DFB14BEC3126160DBBB46EE731028FCF02A94E`
+- **Installation**: Download `MOOD-v4.3.0.apk` from the latest GitHub Release on your Android device, allow installation from unknown sources if prompted, and install directly over any previous MOOD version. Release binaries are distributed via GitHub Releases rather than committed into the Git source tree.
 
 ---
 
@@ -226,7 +226,7 @@ For full backend API contracts, PostgreSQL schema details, and deployment instru
 Run the following commands from the repository root (PowerShell on Windows):
 
 ```powershell
-# Run all 321 Android unit & Robolectric tests (53 suites)
+# Run all 328 Android unit & Robolectric tests (54 suites)
 .\gradlew.bat :app:testDebugUnitTest
 
 # Run all 9 Ktor Cloud Backend HTTP integration tests
@@ -257,6 +257,7 @@ adb shell am start -n com.mood.app/.MainActivity
 
 | Version | Highlights |
 | :---: | :--- |
+| **`v4.3.0`** | Phase 2 Algorithm & Performance Upgrade: Home recommendations upgraded to YouTube Radio AutoMix (`RDAMVM`) multi-seed provenance with automatic Official trending backfill; Next-Track provenance-aware `viewCount=0` scoring, Session Neighbor Language Inference for Indonesian/multilingual tracks, skip-adaptive exploration cadence (`1/3` -> `1/5`), and Smart Shuffle vibe continuity; Search popularity tie-breaker for identical Official titles, clickable typo-correction banner (*Mungkin maksud Anda*), Indonesian lyric contraction expansion, and background lyric pre-caching on positive listens (`>30s`); plus `PlaybackErrorFormatter` extraction and explicit Compose `contentType` slot reuse across all Library lists. |
 | **`v4.2.1`** | Search by Lyrics (`Lirik` tab + automatic lyric detection on `Lagu` with local Room index, Official-First YouTube lookup, and parallel LRCLIB quote verification); Source error elimination via `itag 250` (70 kbps Opus) cellular priority, ranked multi-itag HTTP 403/503 failover, quality-scoped `streamCache` isolation (`HIGH` vs `DATA_SAVER`), and recovery cache eviction; clean `onTaskRemoved` playback and notification teardown on Android Recents swipe-dismiss; multi-seed post-filter backfill fixing sparse Search recommendations; enhanced redacted Crash & Storage Diagnostic Reports; and GitHub Actions CI (`android-ci.yml` + `release-apk.yml`). |
 | **`v4.2.0`** | Adaptive Taste Graph recommendation engine with multi-seed (`A+B+C->D`) taste blending, `viewCount` popularity floor, adaptive user language learning with South Asian/Middle Eastern anti-drift hard-gate, and 2–3 spaced popular songs per artist; YouTube Music `RDAMVM` Radio provenance integration; compact/fuzzy same-song deduplication across channels and variants; 4-layer Data Saver featuring `AUTO` cellular bitrate default, tiered `226px`/`544px`/`1080px` artwork loading, skip-safe ExoPlayer `LoadControl`, and configurable Smart Audio Cache (`300 MB` / `500 MB` / `1 GB`). |
 | **`v4.1.0`** | Parallel provenance-preserving Next-Track engine with 20-minute LRU cache, strict language isolation (Indonesian, English, Japanese, Korean, Mandarin), tiered fast-skip penalties, 500-row skip/cooldown affinity recall, 3-track sliding-window Smart Shuffle anti-clustering, and dynamic MOOD Radio; 150ms Live Autocomplete search with 5-minute LRU cache, Indonesian colloquial/typo normalization (`hati2`, `yg`, `gak`, Levenshtein-1), version-aware dedup (`live`/`acoustic`), and multi-word local audio search; LRCLIB title/artist/duration validation, Indonesian/K-Pop label upload parsing, `[offset:]` & Enhanced LRC support, and 24-hour negative caching; proactive Next-Track Stream Pre-Resolution (20s lookahead), adaptive chunked range downloads (`512 KiB` -> `1.5 MiB`) with mid-transfer 403/timeout recovery, `onPlayerError` auto-recovery, offline playlist sync protection, and non-dismissible Force Update Gate (`release-manifest.json` + Firestore `app_config/release`). |

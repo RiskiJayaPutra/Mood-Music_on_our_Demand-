@@ -252,6 +252,7 @@ fun LibraryScreen(
             items(
                 items = LibraryTab.entries,
                 key = { it.name },
+                contentType = { "library-tab" },
             ) { tab ->
                 val activeDownloadCount = uiState.activeDownloads.size
                 val labelText = when (tab) {
@@ -380,6 +381,7 @@ fun LibraryScreen(
                         itemsIndexed(
                             items = uiState.likedTracks,
                             key = { _, track -> track.id },
+                            contentType = { _, _ -> "liked-track" },
                         ) { index, track ->
                             val isSelected = selection.isActive && selection.isSelected(track.id)
                             LibraryItemCard(isSelected = isSelected) {
@@ -470,6 +472,7 @@ fun LibraryScreen(
                                     items(
                                         items = uiState.smartAutoPlaylists,
                                         key = { mix -> mix.id },
+                                        contentType = { "smart-mix" },
                                     ) { mix ->
                                         SmartAutoPlaylistCard(
                                             mix = mix,
@@ -497,6 +500,7 @@ fun LibraryScreen(
                             items(
                                 items = uiState.playlists,
                                 key = { playlist -> playlist.id },
+                                contentType = { "playlist-row" },
                             ) { playlist ->
                                 val isSelected = selection.isActive && selection.isSelected(playlist.id)
                                 LibraryItemCard(isSelected = isSelected) {
@@ -552,6 +556,7 @@ fun LibraryScreen(
                             items(
                                 items = uiState.activeDownloads,
                                 key = { item -> "active_dl_${item.track.id}" },
+                                contentType = { "active-download" },
                             ) { item ->
                                 ActiveDownloadQueueCard(
                                     item = item,
@@ -610,6 +615,7 @@ fun LibraryScreen(
                             itemsIndexed(
                                 items = uiState.downloadedTracks,
                                 key = { _, track -> track.id },
+                                contentType = { _, _ -> "downloaded-track" },
                             ) { index, track ->
                                 val isSelected = selection.isActive && selection.isSelected(track.id)
                                 LibraryItemCard(isSelected = isSelected) {
@@ -775,6 +781,7 @@ fun LibraryScreen(
                                 items(
                                     items = quickNoiseFolders,
                                     key = { folder -> "noise_$folder" },
+                                    contentType = { "noise-folder-chip" },
                                 ) { noiseFolder ->
                                     FilterChip(
                                         selected = false,
@@ -810,6 +817,7 @@ fun LibraryScreen(
                                 items(
                                     items = visibleFolders,
                                     key = { folder -> "folder_$folder" },
+                                    contentType = { "folder-chip" },
                                 ) { folder ->
                                     FilterChip(
                                         selected = uiState.selectedLocalFolder.equals(folder, ignoreCase = true),
@@ -841,6 +849,7 @@ fun LibraryScreen(
                                     itemsIndexed(
                                         items = visibleTracks,
                                         key = { _, track -> track.id },
+                                        contentType = { _, _ -> "local-track" },
                                     ) { index, track ->
                                         LibraryItemCard {
                                             Column(modifier = Modifier.fillMaxWidth()) {
@@ -1459,6 +1468,7 @@ private fun LocalFolderExcludeDialog(
                     items(
                         items = allFolders,
                         key = { it.lowercase() },
+                        contentType = { "folder-filter-row" },
                     ) { folder ->
                         val isExcluded = excludedFolders.any { it.equals(folder, ignoreCase = true) }
                         Row(

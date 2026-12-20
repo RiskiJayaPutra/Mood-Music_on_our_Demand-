@@ -231,7 +231,7 @@ object TrackContextExtractor {
     )
 
     private val INDONESIAN_ARTIST_ONLY_MARKERS = setOf(
-        "feast",
+        "feast", "fourtwnty", "gangga", "bernadya", "pamungkas", "hindia", "tulus",
     )
 
     private val INDONESIAN_PHRASE_MARKERS = setOf(
@@ -239,7 +239,9 @@ object TrackContextExtractor {
         "nadin amizah", "fabio asher", "tiara andini", "nadhif basalamah", "juicy luicy",
         "for revenge", "yura yunita", "kunto aji", "ardhito pramono", "rizky febian",
         "ziva magnolya", "keisya levronka", "anggi marito", "nyoman paul", "rony parulian",
-        "efek rumah kaca", "the lantis", "adrian khalif",
+        "efek rumah kaca", "the lantis", "adrian khalif", "sheila on 7", "payung teduh",
+        "banda neira", "salma salsabil", "raissa anggiani", "stephanie poetri", "rich brian",
+        "maliq d essentials", "d masiv", "peterpan", "kerispatih", "samsons", "andra and the backbone",
     )
 
     private val ENGLISH_MARKERS = setOf(
@@ -440,15 +442,16 @@ object TrackContextExtractor {
         userProfile: UserLanguageProfile,
         candidateViewCount: Long,
         sameVibeOrArtist: Boolean,
+        isStrongCoOccurrenceNeighbor: Boolean = false,
     ): LanguageGateDecision {
         if (candidateLanguage == seedLanguage && candidateLanguage != LanguageCluster.UNKNOWN) {
             return LanguageGateDecision.ALLOW_MATCH
         }
         if (candidateLanguage == LanguageCluster.UNKNOWN) {
-            return if (seedLanguage == LanguageCluster.UNKNOWN) {
-                LanguageGateDecision.ALLOW_MATCH
-            } else {
-                LanguageGateDecision.SOFT_PENALTY_UNKNOWN
+            return when {
+                seedLanguage == LanguageCluster.UNKNOWN -> LanguageGateDecision.ALLOW_MATCH
+                isStrongCoOccurrenceNeighbor -> LanguageGateDecision.ALLOW_LEARNED_CROSSOVER
+                else -> LanguageGateDecision.SOFT_PENALTY_UNKNOWN
             }
         }
         if (candidateLanguage == LanguageCluster.SOUTH_ASIAN ||

@@ -67,9 +67,11 @@ class SearchTracksByLyricsUseCase @Inject constructor(
             }
         }
 
-        // Stage 2: Remote lyric search
+        // Stage 2: Remote lyric search (expand Indonesian colloquialisms for higher YouTube recall)
+        val remoteQuery = LyricSnippetMatcher.expandIndonesianLyricSearchQuery(cleaned)
+            .ifBlank { cleaned }
         val remoteResult = musicRepository.searchTracksByLyrics(
-            lyricSnippet = cleaned,
+            lyricSnippet = remoteQuery,
             limit = safeLimit,
         )
         if (remoteResult.isFailure && stage1ConfirmedTracks.isEmpty()) {

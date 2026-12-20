@@ -1,10 +1,10 @@
 {
-  "versionCode": 15,
-  "versionName": "4.2.1",
+  "versionCode": 16,
+  "versionName": "4.3.0",
   "minRequiredVersionCode": 13,
   "mandatory": false,
-  "title": "Pembaruan MOOD v4.2.1",
-  "message": "Pencarian lagu lewat penggalan lirik, perbaikan tuntas Source error (HTTP 403 failover & isolasi cache kualitas), penghentian pemutaran bersih saat ditutup dari Riwayat Aplikasi, rekomendasi halaman Cari yang penuh, serta diagnostik crash & penyimpanan.",
-  "releaseNotes": "- Fitur Cari Lagu Lewat Lirik: tab Lirik khusus dan auto-deteksi di tab Lagu dengan kutipan lirik cocok serta prioritas kanal Official\n- Perbaikan Source error di seluler & Wi-Fi: prioritas itag 250 (70 kbps Opus) bebas HTTP 403, failover otomatis lintas itag, isolasi cache per kualitas, dan penghapusan cache korup saat pemulihan\n- Penutupan bersih dari Riwayat Aplikasi (Recents): lagu & notifikasi langsung berhenti saat di-swipe tutup, sambil tetap berjalan di background saat menekan Home atau mengunci layar\n- Perbaikan rekomendasi halaman Cari agar selalu penuh (10-20 lagu Official sesuai selera, tidak lagi berhenti di 2 lagu)\n- Peningkatan Log Diagnostik dengan metrik penggunaan cache/offline dan log crash terakhir yang aman (tanpa PII/token)",
+  "title": "Pembaruan MOOD v4.3.0",
+  "message": "Upgrade algoritma Fase 2: Rekomendasi Beranda bertenaga YouTube Radio AutoMix (RDAMVM) + backfill Official, Session Neighbor Language Inference, Smart Shuffle se-vibe, Adaptive Exploration, Search popularity tie-breaker & koreksi typo, serta background pre-cache lirik.",
+  "releaseNotes": "- Beranda Mungkin Kamu Suka kini memakai YouTube Radio AutoMix (RDAMVM) dengan provenance lintas seed dan backfill lagu Official otomatis\n- Next-Track lebih cerdas: penanganan viewCount=0 berbasis provenance, Session Neighbor Language Inference untuk lagu Indonesia/multibahasa, serta Adaptive Exploration yang responsif terhadap skip\n- Smart Shuffle kini menjaga kesinambungan suasana (vibe continuity) antar lagu bersebelahan\n- Pencarian makin akurat: popularity tie-breaker untuk judul identik, banner koreksi typo Mungkin maksud Anda, normalisasi singkatan Indonesia pada cari lirik, dan background pre-cache lirik saat lagu diputar >30 detik\n- Performa UI lebih halus dengan contentType di seluruh daftar Koleksi dan pemisahan modul PlaybackErrorFormatter",
   "downloadUrl": "https://github.com/RiskiJayaPutra/Mood-Music_on_our_Demand-/releases/latest"
 }

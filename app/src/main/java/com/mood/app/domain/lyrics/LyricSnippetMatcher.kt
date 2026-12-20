@@ -17,6 +17,20 @@ object LyricSnippetMatcher {
     private const val MIN_EXPLICIT_LYRIC_OTHER_WORDS = 2
 
     private val QUOTE_CHARS = setOf('"', '\'', '“', '”', '‘', '’', '`')
+    private val INDONESIAN_LYRIC_CONTRACTIONS = mapOf(
+        "yg" to "yang",
+        "gak" to "tidak",
+        "ga" to "tidak",
+        "nggak" to "tidak",
+        "ngga" to "tidak",
+        "dgn" to "dengan",
+        "utk" to "untuk",
+        "sm" to "sama",
+        "dijalan" to "di jalan",
+        "disini" to "di sini",
+        "disana" to "di sana",
+        "bgt" to "banget",
+    )
     private val WHITESPACE_REGEX = Regex("\\s+")
     private val NON_ALNUM_REGEX = Regex("[^\\p{L}\\p{N}]+")
     private val EXPLICIT_LYRIC_KEYWORD_REGEX = Regex("\\b(lirik|lyrics?)\\b", RegexOption.IGNORE_CASE)
@@ -59,6 +73,22 @@ object LyricSnippetMatcher {
             if (current == before || current.isEmpty()) return@repeat
         }
         return current
+    }
+
+    /**
+     * Expands common Indonesian colloquial abbreviations (`yg`, `gak`, `dgn`, `dijalan`) into
+     * standard wording to improve remote YouTube Music lyric-indexed query recall.
+     */
+    fun expandIndonesianLyricSearchQuery(cleaned: String): String {
+        if (cleaned.isBlank()) return ""
+        return cleaned.split(WHITESPACE_REGEX)
+            .filter { it.isNotBlank() }
+            .joinToString(" ") { token ->
+                val lower = token.lowercase(Locale.ROOT)
+                INDONESIAN_LYRIC_CONTRACTIONS[lower] ?: token
+            }
+            .replace(WHITESPACE_REGEX, " ")
+            .trim()
     }
 
     /**
