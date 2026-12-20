@@ -25,18 +25,24 @@ import javax.inject.Singleton
 class YouTubeStreamResolvingDataSourceFactory @Inject constructor(
     private val streamResolver: YouTubeAudioStreamResolver,
 ) {
-    fun wrap(delegate: DataSource.Factory): DataSource.Factory =
+    fun wrap(
+        delegate: DataSource.Factory,
+        onStreamCacheEvict: ((cacheKey: String) -> Unit)? = null,
+    ): DataSource.Factory =
         DataSource.Factory {
             var resolvingRef: YouTubeResolvingDataSource? = null
             val chunkedUpstream = YouTubeChunkedRangeDataSource(
                 upstream = delegate.createDataSource(),
                 chunkSizeBytes = YouTubeChunkedRangeDataSource.DEFAULT_CHUNK_SIZE_BYTES,
                 initialChunkSizeBytes = YouTubeChunkedRangeDataSource.DEFAULT_INITIAL_CHUNK_SIZE_BYTES,
-                onChunkRetryRefreshUri = { _, _ -> resolvingRef?.refreshActiveWatchUri() },
+                onChunkRetryRefreshUri = { failedUri, _ ->
+                    resolvingRef?.refreshActiveWatchUri(failedUri)
+                },
             )
             YouTubeResolvingDataSource(
                 upstream = chunkedUpstream,
                 streamResolver = streamResolver,
+                onStreamCacheEvict = onStreamCacheEvict,
             ).also { resolvingRef = it }
         }
 }
@@ -45,6 +51,7 @@ class YouTubeStreamResolvingDataSourceFactory @Inject constructor(
 internal class YouTubeResolvingDataSource(
     private val upstream: DataSource,
     private val streamResolver: YouTubeAudioStreamResolver,
+    private val onStreamCacheEvict: ((cacheKey: String) -> Unit)? = null,
 ) : DataSource {
 
     @Volatile
@@ -62,29 +69,105 @@ internal class YouTubeResolvingDataSource(
         }
 
         lastRawWatchUrl = rawUri
-        val firstResolvedSpec = buildResolvedSpec(dataSpec, rawUri)
-        return try {
-            upstream.open(firstResolvedSpec)
-        } catch (error: IOException) {
-            if (isRetryableOpenError(error)) {
+        val canSwitchAlternateStream = dataSpec.position == 0L
+        val firstRoundCandidates = resolveCandidateUrlsWithExtractionRetry(rawUri)
+            .take(if (canSwitchAlternateStream) MAX_CANDIDATES_FIRST_ROUND else 1)
+
+        var lastRetryableError: IOException? = null
+        val triedUrls = LinkedHashSet<String>()
+
+        for ((index, candidateUrl) in firstRoundCandidates.withIndex()) {
+            triedUrls.add(candidateUrl)
+            val candidateSpec = buildSpecForUrl(dataSpec, candidateUrl)
+            try {
+                val opened = upstream.open(candidateSpec)
+                if (index > 0) {
+                    evictCacheKeyIfPresent(dataSpec)
+                }
+                return opened
+            } catch (error: IOException) {
+                if (!isRetryableOpenError(error)) {
+                    throw error
+                }
                 runCatching { upstream.close() }
-                streamResolver.invalidate(rawUri)
-                val freshSpec = buildResolvedSpec(dataSpec, rawUri)
-                upstream.open(freshSpec)
-            } else {
-                throw error
+                if (canSwitchAlternateStream) {
+                    streamResolver.markStreamUrlFailed(rawUri, candidateUrl)
+                }
+                lastRetryableError = error
             }
         }
+
+        // All first-round candidates failed with a retryable error: invalidate, re-extract once,
+        // and try fresh stream URLs (avoiding already-failed URLs when alternatives exist).
+        evictCacheKeyIfPresent(dataSpec)
+        streamResolver.invalidate(rawUri)
+        val freshCandidates = resolveCandidateUrlsOrThrow(rawUri)
+        val prioritizedFresh = freshCandidates.filterNot { it in triedUrls }
+            .ifEmpty { freshCandidates }
+            .take(if (canSwitchAlternateStream) MAX_CANDIDATES_SECOND_ROUND else 1)
+
+        for (freshUrl in prioritizedFresh) {
+            val freshSpec = buildSpecForUrl(dataSpec, freshUrl)
+            try {
+                return upstream.open(freshSpec)
+            } catch (error: IOException) {
+                if (!isRetryableOpenError(error)) {
+                    throw error
+                }
+                runCatching { upstream.close() }
+                if (canSwitchAlternateStream) {
+                    streamResolver.markStreamUrlFailed(rawUri, freshUrl)
+                }
+                lastRetryableError = error
+            }
+        }
+
+        throw lastRetryableError ?: IOException("Unable to open resolved YouTube audio stream for $rawUri")
     }
 
-    internal fun refreshActiveWatchUri(): Uri? {
+    internal fun refreshActiveWatchUri(failedUri: Uri? = null): Uri? {
         val rawWatchUrl = lastRawWatchUrl ?: return null
         streamResolver.invalidate(rawWatchUrl)
         return try {
-            Uri.parse(streamResolver.resolveAudioUrlBlocking(rawWatchUrl))
+            val freshUrl = streamResolver.resolveAudioUrlBlocking(rawWatchUrl)
+            if (failedUri != null && freshUrl == failedUri.toString()) {
+                // If YouTube returned an identical URL, keep it only as last resort.
+                Uri.parse(freshUrl)
+            } else {
+                Uri.parse(freshUrl)
+            }
         } catch (_: Exception) {
             null
         }
+    }
+
+    private fun resolveCandidateUrlsWithExtractionRetry(rawUri: String): List<String> =
+        try {
+            resolveCandidateUrlsOrThrow(rawUri)
+        } catch (firstError: IOException) {
+            streamResolver.invalidate(rawUri)
+            resolveCandidateUrlsOrThrow(rawUri)
+        }
+
+    private fun resolveCandidateUrlsOrThrow(rawUri: String): List<String> {
+        val urls = try {
+            streamResolver.resolveAudioCandidateUrlsBlocking(rawUri)
+                .filter { it.isNotBlank() }
+                .distinct()
+        } catch (io: IOException) {
+            throw io
+        } catch (error: Exception) {
+            throw IOException("Failed to extract YouTube audio stream for $rawUri: ${error.message}", error)
+        }
+        if (urls.isEmpty()) {
+            throw IOException("No playable YouTube audio stream candidates for $rawUri")
+        }
+        return urls
+    }
+
+    private fun evictCacheKeyIfPresent(dataSpec: DataSpec) {
+        val key = dataSpec.key?.takeIf { it.isNotBlank() } ?: return
+        onStreamCacheEvict?.invoke(key)
     }
 
     private fun isRetryableOpenError(error: Throwable): Boolean {
@@ -105,12 +188,10 @@ internal class YouTubeResolvingDataSource(
         return false
     }
 
-    private fun buildResolvedSpec(original: DataSpec, rawUri: String): DataSpec {
-        val resolvedUrl = streamResolver.resolveAudioUrlBlocking(rawUri)
-        return original.buildUpon()
+    private fun buildSpecForUrl(original: DataSpec, resolvedUrl: String): DataSpec =
+        original.buildUpon()
             .setUri(Uri.parse(resolvedUrl))
             .build()
-    }
 
     override fun read(buffer: ByteArray, offset: Int, length: Int): Int =
         upstream.read(buffer, offset, length)
@@ -130,5 +211,7 @@ internal class YouTubeResolvingDataSource(
         const val HTTP_GONE = 410
         const val HTTP_SERVICE_UNAVAILABLE = 503
         const val MAX_CAUSE_DEPTH = 8
+        const val MAX_CANDIDATES_FIRST_ROUND = 4
+        const val MAX_CANDIDATES_SECOND_ROUND = 2
     }
 }

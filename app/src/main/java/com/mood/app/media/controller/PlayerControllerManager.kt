@@ -6,6 +6,8 @@ import android.os.Build
 import androidx.core.content.ContextCompat
 import androidx.media3.common.PlaybackException
 import androidx.media3.common.Player
+import androidx.media3.common.util.UnstableApi
+import androidx.media3.datasource.HttpDataSource
 import androidx.media3.session.MediaController
 import androidx.media3.session.SessionToken
 import com.google.common.util.concurrent.ListenableFuture
@@ -37,6 +39,7 @@ import com.mood.app.domain.repository.MusicRepository
 import com.mood.app.domain.repository.RelatedTrackBundle
 import com.mood.app.domain.repository.SettingsRepository
 import com.mood.app.media.audio.PlaybackAudioCoordinator
+import com.mood.app.media.cache.MediaCacheProvider
 import com.mood.app.media.download.DownloadTracker
 import com.mood.app.media.service.MoodPlaybackService
 import dagger.hilt.android.qualifiers.ApplicationContext
@@ -89,6 +92,7 @@ class PlayerControllerManager internal constructor(
     private val diagnosticLogger: AppDiagnosticLogger? = null,
     private val downloadTracker: DownloadTracker? = null,
     private val audioStreamResolver: YouTubeAudioStreamResolver? = null,
+    private val onEvictStreamCache: ((trackId: String) -> Unit)? = null,
     private val playerConnector: suspend () -> Player,
 ) {
 
@@ -107,6 +111,7 @@ class PlayerControllerManager internal constructor(
         diagnosticLogger: AppDiagnosticLogger,
         downloadTracker: DownloadTracker,
         audioStreamResolver: YouTubeAudioStreamResolver,
+        mediaCacheProvider: MediaCacheProvider,
         json: Json,
         @ApplicationScope scope: CoroutineScope,
     ) : this(
@@ -125,6 +130,7 @@ class PlayerControllerManager internal constructor(
         diagnosticLogger = diagnosticLogger,
         downloadTracker = downloadTracker,
         audioStreamResolver = audioStreamResolver,
+        onEvictStreamCache = { trackId -> mediaCacheProvider.evictStreamCacheForTrack(trackId) },
         playerConnector = { error("Replaced in init") },
     ) {
         this.mediaControllerConnector = { connectMediaController(context, ::onControllerDisconnected) }
@@ -363,6 +369,7 @@ class PlayerControllerManager internal constructor(
             val currentState = _playbackState.value
             val failingTrack = currentState.currentTrack
             val player = activeConnectedPlayerOrNull()
+            val causeSummary = describePlaybackErrorCause(error)
             if (failingTrack != null &&
                 player != null &&
                 !failingTrack.isLocalDeviceTrack &&
@@ -380,8 +387,9 @@ class PlayerControllerManager internal constructor(
                 diagnosticLogger?.record(
                     severity = DiagnosticSeverity.WARN,
                     tag = "Player",
-                    message = "Auto-recovering ${failingTrack.id} at ${resumePositionMs}ms after ${error.errorCodeName}",
+                    message = "Auto-recovering ${failingTrack.id} at ${resumePositionMs}ms after ${error.errorCodeName} ($causeSummary)",
                 )
+                onEvictStreamCache?.invoke(failingTrack.id)
                 audioStreamResolver?.invalidate(failingTrack.streamUrl)
                 player.seekTo(resumeIndex, resumePositionMs)
                 player.prepare()
@@ -390,11 +398,11 @@ class PlayerControllerManager internal constructor(
             }
 
             stopPositionTicker()
-            val errorMsg = error.localizedMessage ?: DEFAULT_PLAYBACK_ERROR
+            val errorMsg = formatUserFriendlyPlaybackError(error)
             diagnosticLogger?.record(
                 severity = DiagnosticSeverity.ERROR,
                 tag = "Player",
-                message = "code=${error.errorCodeName}: $errorMsg",
+                message = "code=${error.errorCodeName} ($causeSummary): $errorMsg",
             )
             syncStateFromPlayer(errorMessage = errorMsg)
         }
@@ -2296,9 +2304,62 @@ class PlayerControllerManager internal constructor(
         private const val MAX_TASTE_SEEDS = 2
         private const val MAX_ADDITIONAL_SEEDS = 3
         private val DASH_SEPARATOR_REGEX = Regex("\\s+[-–—]\\s+")
-        private const val DEFAULT_PLAYBACK_ERROR = "Unable to play track"
+        private const val DEFAULT_PLAYBACK_ERROR = "Gagal memutar lagu. Coba putar ulang."
         private const val OFFLINE_MODE_TRACK_UNAVAILABLE_ERROR =
             "Offline mode is on — only downloaded or local tracks can be played"
+
+        @androidx.annotation.OptIn(UnstableApi::class)
+        internal fun describePlaybackErrorCause(error: PlaybackException): String {
+            var current: Throwable? = error.cause
+            var depth = 0
+            while (current != null && depth < 6) {
+                if (current is HttpDataSource.InvalidResponseCodeException) {
+                    return "HTTP ${current.responseCode}: ${current.responseMessage.orEmpty()}".trim()
+                }
+                if (current.cause == null) {
+                    return "${current.javaClass.simpleName}: ${current.message.orEmpty()}".trim()
+                }
+                current = current.cause
+                depth++
+            }
+            return error.localizedMessage ?: error.errorCodeName
+        }
+
+        @androidx.annotation.OptIn(UnstableApi::class)
+        internal fun formatUserFriendlyPlaybackError(error: PlaybackException): String {
+            var current: Throwable? = error.cause
+            var depth = 0
+            while (current != null && depth < 6) {
+                if (current is HttpDataSource.InvalidResponseCodeException) {
+                    return when (current.responseCode) {
+                        403, 410 -> "Sumber audio dibatasi sementara (HTTP ${current.responseCode}). Coba putar ulang atau pilih versi lain."
+                        404 -> "Audio lagu tidak tersedia di server."
+                        503, 502, 504 -> "Server audio sedang sibuk. Coba lagi sebentar."
+                        else -> "Gagal memuat audio (HTTP ${current.responseCode}). Coba putar ulang."
+                    }
+                }
+                current = current.cause
+                depth++
+            }
+            return when (error.errorCode) {
+                PlaybackException.ERROR_CODE_IO_NETWORK_CONNECTION_FAILED,
+                PlaybackException.ERROR_CODE_IO_NETWORK_CONNECTION_TIMEOUT,
+                -> "Koneksi internet terputus saat memuat lagu. Periksa jaringan lalu coba lagi."
+                PlaybackException.ERROR_CODE_IO_BAD_HTTP_STATUS ->
+                    "Sumber audio menolak permintaan. Coba putar ulang lagu ini."
+                PlaybackException.ERROR_CODE_PARSING_CONTAINER_MALFORMED,
+                PlaybackException.ERROR_CODE_PARSING_CONTAINER_UNSUPPORTED,
+                -> "Format audio tidak terbaca. Cache dibersihkan — coba putar ulang."
+                else -> {
+                    val raw = error.localizedMessage?.trim().orEmpty()
+                    if (raw.isBlank() || raw.equals("Source error", ignoreCase = true)) {
+                        "Gagal memuat sumber audio. Coba putar ulang atau ganti lagu."
+                    } else {
+                        raw
+                    }
+                }
+            }
+        }
 
         private suspend fun connectMediaController(
             context: Context,

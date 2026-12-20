@@ -11,7 +11,7 @@
 [![Jetpack Compose](https://img.shields.io/badge/Compose%20BOM-2026.03.01-111111?style=flat-square)](gradle/libs.versions.toml)
 [![Media3](https://img.shields.io/badge/Media3-1.10.1-111111?style=flat-square)](gradle/libs.versions.toml)
 [![Android API](https://img.shields.io/badge/API-26%2B%20(Target%2035)-111111?style=flat-square)](app/build.gradle.kts)
-[![Test Suite](https://img.shields.io/badge/Tests-321%20Passing-111111?style=flat-square)](app/src/test)
+[![Test Suite](https://img.shields.io/badge/Tests-326%20Passing-111111?style=flat-square)](app/src/test)
 
 [Download APK](#download) | [Overview](#overview) | [Key Capabilities](#key-capabilities) | [Architecture](#architecture) | [Tech Stack](#tech-stack) | [Repository Layout](#repository-layout) | [Security Model](#security-model) | [Local Setup](#local-setup) | [Build & Verification](#build-and-verification) | [Release History](#release-history)
 
@@ -25,7 +25,7 @@
 | :---: | :---: | :---: | :---: | :--- |
 | **`v4.2.0`** | `14` | Android 8.0 (API 26) | `6.19 MB` | [Download via GitHub Releases](https://github.com/RiskiJayaPutra/Mood-Music_on_our_Demand-/releases/latest) |
 
-- **SHA-256 (`MOOD-v4.2.0.apk`)**: `224EEF1BD2F9D37B0F930E15E65D6CA560837EBEB481508A0F5E50A12518CA40`
+- **SHA-256 (`MOOD-v4.2.0.apk`)**: `E710B457D3525EF60FC28A0526ADB3F7D9BA6098992CC7789C9A0D7EFAA15CEE`
 - **Installation**: Download `MOOD-v4.2.0.apk` from the latest GitHub Release on your Android device, allow installation from unknown sources if prompted, and install directly over any previous MOOD version. Release binaries are distributed via GitHub Releases rather than committed into the Git source tree.
 
 ---
@@ -226,7 +226,7 @@ For full backend API contracts, PostgreSQL schema details, and deployment instru
 Run the following commands from the repository root (PowerShell on Windows):
 
 ```powershell
-# Run all 312 Android unit & Robolectric tests (51 suites)
+# Run all 317 Android unit & Robolectric tests (52 suites)
 .\gradlew.bat :app:testDebugUnitTest
 
 # Run all 9 Ktor Cloud Backend HTTP integration tests

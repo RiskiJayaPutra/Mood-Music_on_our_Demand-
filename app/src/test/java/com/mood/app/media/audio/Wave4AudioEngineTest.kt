@@ -189,12 +189,13 @@ class Wave4AudioEngineTest {
         )
         assertEquals(m4a141.content, ultraHighChoice?.content)
 
-        // DATA_SAVER picks efficient <= 96 kbps Opus stream over high-bitrate streams and M4A.
+        // DATA_SAVER picks reliable ~70 kbps Opus (itag 250) first over 50 kbps (249) / 48 kbps (139)
+        // which frequently hit HTTP 403 on YouTube VISIONOS CDN edges.
         val dataSaverChoice = NewPipeYouTubeAudioStreamResolver.selectBestAudioStream(
             audioStreams = listOf(m4a139, m4a140, opus249, opus250, opus251),
             quality = AudioQualityPreference.DATA_SAVER,
         )
-        assertEquals(opus249.content, dataSaverChoice?.content)
+        assertEquals(opus250.content, dataSaverChoice?.content)
 
         // AUTO adapts dynamically based on metered network state.
         val autoWifi = NewPipeYouTubeAudioStreamResolver.selectBestAudioStream(

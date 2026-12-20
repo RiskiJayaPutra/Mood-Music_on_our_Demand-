@@ -39,6 +39,7 @@ data class ResolvedAudioStream(
     val loudnessDb: Float? = null,
     val formatLabel: String? = null,
     val itag: Int? = null,
+    val fallbackUrls: List<String> = emptyList(),
 )
 
 /**
@@ -47,7 +48,11 @@ data class ResolvedAudioStream(
 interface YouTubeAudioStreamResolver {
     suspend fun resolveAudioUrl(watchUrl: String): String
     fun resolveAudioUrlBlocking(watchUrl: String): String
+    fun resolveAudioCandidateUrlsBlocking(watchUrl: String): List<String> =
+        listOf(resolveAudioUrlBlocking(watchUrl))
     fun invalidate(watchUrl: String) = Unit
+    fun markStreamUrlFailed(watchUrl: String, failedUrl: String) = Unit
+    fun currentEffectiveQuality(): AudioQualityPreference = AudioQualityPreference.HIGH
     fun getCachedRelatedTracks(watchUrlOrId: String): List<Track>? = null
     fun cachedLoudnessDb(watchUrlOrId: String): Float? = null
     fun getCachedStreamMetadata(watchUrlOrId: String): ResolvedAudioStream? = null
@@ -114,10 +119,16 @@ class NewPipeYouTubeAudioStreamResolver internal constructor(
             initializer.ensureInitialized()
             val extractor = ServiceList.YouTube.getStreamExtractor(url)
             val info = StreamInfo.getInfo(extractor)
-            val best = selectBestAudioStream(
+            val ranked = rankAudioStreams(
                 audioStreams = info.audioStreams,
                 quality = effectiveQuality,
-            ) ?: throw IOException("No progressive audio stream found for $url")
+            )
+            val best = ranked.firstOrNull()
+                ?: throw IOException("No progressive audio stream found for $url")
+            val fallbackUrls = ranked.drop(1)
+                .map { it.content }
+                .distinct()
+                .filter { it != best.content }
             val loudnessDb = extractLoudnessDb(info = info, extractor = extractor)
             val related = info.relatedItems
                 .filterIsInstance<StreamInfoItem>()
@@ -129,6 +140,7 @@ class NewPipeYouTubeAudioStreamResolver internal constructor(
                 loudnessDb = loudnessDb,
                 formatLabel = buildFormatLabel(best),
                 itag = runCatching { best.itag }.getOrNull()?.takeIf { it > 0 },
+                fallbackUrls = fallbackUrls,
             )
         }
     }
@@ -171,6 +183,57 @@ class NewPipeYouTubeAudioStreamResolver internal constructor(
 
     override fun resolveAudioUrlBlocking(watchUrl: String): String =
         resolveAudioStreamBlocking(watchUrl).url
+
+    override fun resolveAudioCandidateUrlsBlocking(watchUrl: String): List<String> {
+        val resolved = resolveAudioStreamBlocking(watchUrl)
+        return buildList(1 + resolved.fallbackUrls.size) {
+            if (resolved.url.isNotBlank()) add(resolved.url)
+            resolved.fallbackUrls.forEach { fallback ->
+                if (fallback.isNotBlank() && fallback != resolved.url) add(fallback)
+            }
+        }.distinct()
+    }
+
+    override fun currentEffectiveQuality(): AudioQualityPreference {
+        ensureInitialQualityPreferenceHydrated()
+        return resolveEffectiveQuality(
+            preference = audioQualityPreference,
+            isNetworkMetered = isNetworkMetered(),
+        )
+    }
+
+    override fun markStreamUrlFailed(watchUrl: String, failedUrl: String) {
+        if (failedUrl.isBlank()) return
+        val normalized = normalizeUrlKey(watchUrl)
+        synchronized(cacheLock) {
+            AudioQualityPreference.entries.forEach { tier ->
+                val key = buildStreamCacheKey(normalized, tier)
+                val entry = cache[key] ?: return@forEach
+                val stream = entry.stream
+                if (stream.url == failedUrl) {
+                    val remaining = stream.fallbackUrls.filter { it != failedUrl && it.isNotBlank() }
+                    if (remaining.isNotEmpty()) {
+                        cache[key] = entry.copy(
+                            stream = stream.copy(
+                                url = remaining.first(),
+                                fallbackUrls = remaining.drop(1),
+                                formatLabel = null,
+                                itag = null,
+                            ),
+                        )
+                    } else {
+                        cache.remove(key)
+                    }
+                } else if (failedUrl in stream.fallbackUrls) {
+                    cache[key] = entry.copy(
+                        stream = stream.copy(
+                            fallbackUrls = stream.fallbackUrls.filter { it != failedUrl },
+                        ),
+                    )
+                }
+            }
+        }
+    }
 
     internal fun resolveAudioStreamBlocking(watchUrl: String): ResolvedAudioStream {
         ensureInitialQualityPreferenceHydrated()
@@ -337,6 +400,7 @@ class NewPipeYouTubeAudioStreamResolver internal constructor(
         private const val ITAG_OPUS_LOW = 249
         private const val ITAG_OPUS_MEDIUM = 250
         private const val ITAG_OPUS_HIGH = 251
+        private const val DATA_SAVER_RELIABLE_MIN_KBPS = 60
         private const val DATA_SAVER_MAX_KBPS = 96
         private const val OPUS_PERCEPTUAL_WEIGHT = 1.25
 
@@ -364,60 +428,83 @@ class NewPipeYouTubeAudioStreamResolver internal constructor(
         }
 
         /**
-         * Selects the optimal progressive HTTP audio stream for [quality].
+         * Returns all progressive HTTP audio streams ranked by quality and CDN reliability.
          *
          * - [AudioQualityPreference.HIGH]: favors high-bitrate Opus/WebM (`itag 251`, ~160 kbps)
-         *   and ultra-high M4A/AAC (`itag 141`, ~256 kbps) over standard 128 kbps M4A (`itag 140`)
-         *   using perceptual efficiency weighting (Opus 1.25x equivalent bitrate).
-         * - [AudioQualityPreference.DATA_SAVER]: selects efficient `<= 96 kbps` Opus/M4A streams
-         *   (preferring Opus `itag 249`/`250` over M4A `itag 139` when available).
+         *   and ultra-high M4A/AAC (`itag 141`, ~256 kbps) over standard 128 kbps M4A (`itag 140`),
+         *   while keeping lower bitrates as ordered fallbacks.
+         * - [AudioQualityPreference.DATA_SAVER]: prioritizes reliable ~70 kbps Opus (`itag 250`)
+         *   first (saving ~60% data vs `itag 251` while avoiding YouTube's frequent HTTP 403 on
+         *   ultra-low 48-50 kbps `itag 249`/`139` streams), falling back through `itag 140` (M4A
+         *   128 kbps), `itag 251` (Opus 160 kbps), and only then `itag 249`/`139`.
          */
-        fun selectBestAudioStream(
+        fun rankAudioStreams(
             audioStreams: List<AudioStream>,
             quality: AudioQualityPreference,
             isNetworkMetered: Boolean = false,
-        ): AudioStream? {
+        ): List<AudioStream> {
             val candidates = audioStreams.filter { stream ->
                 stream.isUrl &&
                     stream.deliveryMethod == DeliveryMethod.PROGRESSIVE_HTTP &&
                     stream.content.isNotBlank()
             }
-            if (candidates.isEmpty()) return null
+            if (candidates.isEmpty()) return emptyList()
 
             val effectiveQuality = resolveEffectiveQuality(quality, isNetworkMetered)
             val preferredFormats = candidates.filter { isOpusStream(it) || isM4aStream(it) }
-            val pool = preferredFormats.ifEmpty { candidates }
+            val otherFormats = candidates.filterNot { isOpusStream(it) || isM4aStream(it) }
 
-            return when (effectiveQuality) {
-                AudioQualityPreference.DATA_SAVER -> selectDataSaverStream(pool)
+            val rankedPreferred = when (effectiveQuality) {
+                AudioQualityPreference.DATA_SAVER -> rankDataSaverStreams(preferredFormats)
                 AudioQualityPreference.HIGH,
                 AudioQualityPreference.AUTO,
-                -> selectHighQualityStream(pool)
+                -> rankHighQualityStreams(preferredFormats)
             }
+            return rankedPreferred + rankHighQualityStreams(otherFormats)
         }
 
-        private fun selectHighQualityStream(pool: List<AudioStream>): AudioStream? =
-            pool.maxWithOrNull(
-                compareBy<AudioStream> { perceptualScoreKbps(it) }
-                    .thenBy { if (isOpusStream(it)) 1 else 0 }
-                    .thenBy { effectiveKbps(it) },
+        /**
+         * Selects the top-ranked progressive HTTP audio stream for [quality].
+         */
+        fun selectBestAudioStream(
+            audioStreams: List<AudioStream>,
+            quality: AudioQualityPreference,
+            isNetworkMetered: Boolean = false,
+        ): AudioStream? = rankAudioStreams(audioStreams, quality, isNetworkMetered).firstOrNull()
+
+        private fun rankHighQualityStreams(pool: List<AudioStream>): List<AudioStream> =
+            pool.sortedWith(
+                compareByDescending<AudioStream> { perceptualScoreKbps(it) }
+                    .thenByDescending { if (isOpusStream(it)) 1 else 0 }
+                    .thenByDescending { effectiveKbps(it) },
             )
 
-        private fun selectDataSaverStream(pool: List<AudioStream>): AudioStream? {
-            val efficient = pool.filter { effectiveKbps(it) in 1..DATA_SAVER_MAX_KBPS }
-            if (efficient.isNotEmpty()) {
-                val efficientOpus = efficient.filter { isOpusStream(it) }
-                val saverPool = efficientOpus.ifEmpty { efficient }
-                return saverPool.minWithOrNull(
-                    compareBy<AudioStream> { effectiveKbps(it) }
-                        .thenBy { if (isOpusStream(it)) 0 else 1 },
-                )
-            }
-            return pool.minWithOrNull(
-                compareBy<AudioStream> {
-                    effectiveKbps(it).takeIf { kbps -> kbps > 0 } ?: Int.MAX_VALUE
-                }.thenBy { if (isOpusStream(it)) 0 else 1 },
+        private fun rankDataSaverStreams(pool: List<AudioStream>): List<AudioStream> =
+            pool.sortedWith(
+                compareBy<AudioStream> { dataSaverPriorityBucket(it) }
+                    .thenBy { effectiveKbps(it).takeIf { kbps -> kbps > 0 } ?: Int.MAX_VALUE }
+                    .thenBy { if (isOpusStream(it)) 0 else 1 },
             )
+
+        private fun dataSaverPriorityBucket(stream: AudioStream): Int {
+            val itag = runCatching { stream.itag }.getOrDefault(-1)
+            val kbps = effectiveKbps(stream)
+            return when {
+                // Sweet spot: ~70 kbps Opus (itag 250) — reliable 206 on VISIONOS & ~60% smaller than 251
+                itag == ITAG_OPUS_MEDIUM ||
+                    (isOpusStream(stream) && kbps in DATA_SAVER_RELIABLE_MIN_KBPS..DATA_SAVER_MAX_KBPS) -> 0
+                // Bulletproof M4A 128 kbps fallback (itag 140)
+                itag == ITAG_M4A_MEDIUM ||
+                    (isM4aStream(stream) && kbps in DATA_SAVER_RELIABLE_MIN_KBPS..144) -> 1
+                // Bulletproof high Opus fallback (itag 251)
+                itag == ITAG_OPUS_HIGH || (isOpusStream(stream) && kbps > DATA_SAVER_MAX_KBPS) -> 2
+                // High M4A fallback (itag 141)
+                isM4aStream(stream) && kbps > 144 -> 3
+                // Ultra-low Opus (itag 249, ~50 kbps) — kept as fallback due to frequent YouTube HTTP 403
+                itag == ITAG_OPUS_LOW || isOpusStream(stream) -> 4
+                // Ultra-low M4A (itag 139, ~48 kbps) — same 403 risk
+                else -> 5
+            }
         }
 
         internal fun isOpusStream(stream: AudioStream): Boolean {

@@ -12,6 +12,7 @@ import androidx.media3.datasource.DefaultDataSource
 import androidx.media3.datasource.cache.Cache
 import androidx.media3.datasource.cache.CacheDataSource
 import androidx.media3.datasource.cache.CacheEvictor
+import androidx.media3.datasource.cache.CacheKeyFactory
 import androidx.media3.datasource.cache.CacheSpan
 import androidx.media3.datasource.cache.NoOpCacheEvictor
 import androidx.media3.datasource.cache.SimpleCache
@@ -20,7 +21,10 @@ import androidx.media3.exoplayer.offline.DefaultDownloadIndex
 import androidx.media3.exoplayer.offline.Download
 import com.mood.app.data.local.prefs.UserSettingsDataSource
 import com.mood.app.data.remote.youtube.OkHttpDownloaderImpl
+import com.mood.app.data.remote.youtube.YouTubeAudioStreamResolver
+import com.mood.app.data.remote.youtube.YouTubeMapper
 import com.mood.app.di.MediaOkHttpClient
+import com.mood.app.domain.model.AudioQualityPreference
 import com.mood.app.domain.model.UserSettings
 import dagger.hilt.android.qualifiers.ApplicationContext
 import java.io.File
@@ -45,6 +49,7 @@ class MediaCacheProvider @Inject constructor(
     @param:ApplicationContext private val context: Context,
     @param:MediaOkHttpClient private val mediaOkHttpClient: OkHttpClient,
     private val streamResolvingFactory: YouTubeStreamResolvingDataSourceFactory,
+    private val streamResolver: YouTubeAudioStreamResolver,
     private val userSettingsDataSource: UserSettingsDataSource,
 ) {
 
@@ -102,16 +107,26 @@ class MediaCacheProvider @Inject constructor(
     }
 
     val resolvingUpstreamDataSourceFactory: DataSource.Factory by lazy {
-        streamResolvingFactory.wrap(upstreamHttpDataSourceFactory)
+        streamResolvingFactory.wrap(
+            delegate = upstreamHttpDataSourceFactory,
+            onStreamCacheEvict = { cacheKey -> evictStreamCacheForTrack(cacheKey) },
+        )
     }
 
     val upstreamDataSourceFactory: DataSource.Factory by lazy {
         DefaultDataSource.Factory(context, resolvingUpstreamDataSourceFactory)
     }
 
+    private val streamCacheKeyFactory: CacheKeyFactory by lazy {
+        QualityScopedStreamCacheKeyFactory(
+            effectiveQualityProvider = { streamResolver.currentEffectiveQuality() },
+        )
+    }
+
     val streamCacheDataSourceFactory: CacheDataSource.Factory by lazy {
         CacheDataSource.Factory()
             .setCache(streamCache)
+            .setCacheKeyFactory(streamCacheKeyFactory)
             .setUpstreamDataSourceFactory(upstreamDataSourceFactory)
             .setFlags(CacheDataSource.FLAG_IGNORE_CACHE_ON_ERROR)
     }
@@ -158,10 +173,28 @@ class MediaCacheProvider @Inject constructor(
 
     fun offlineDownloadsSizeBytes(): Long = runCatching { downloadCache.cacheSpace }.getOrDefault(0L)
 
+    fun evictStreamCacheForTrack(trackIdOrKey: String) {
+        if (trackIdOrKey.isBlank()) return
+        val baseId = trackIdOrKey.substringBefore('|')
+        runCatching {
+            val cache = streamCache
+            cache.removeResource(trackIdOrKey)
+            if (baseId != trackIdOrKey) {
+                cache.removeResource(baseId)
+            }
+            AudioQualityPreference.entries.forEach { tier ->
+                cache.removeResource("$baseId|${tier.name}")
+            }
+        }
+    }
+
     fun clearStreamCache(excludeTrackId: String? = null) {
         runCatching {
+            val excludedBase = excludeTrackId?.substringBefore('|')
             streamCache.keys.toList().forEach { key ->
-                if (excludeTrackId != null && key == excludeTrackId) return@forEach
+                if (excludedBase != null && (key == excludedBase || key.startsWith("$excludedBase|"))) {
+                    return@forEach
+                }
                 runCatching { streamCache.removeResource(key) }
             }
         }
@@ -187,6 +220,30 @@ class MediaCacheProvider @Inject constructor(
         private const val INITIAL_SETTINGS_READ_TIMEOUT_MS = 300L
         private const val BYTES_PER_MB = 1024L * 1024L
         internal const val DEFAULT_STREAM_CACHE_MAX_BYTES = 1L * 1024L * 1024L * 1024L
+    }
+}
+
+/**
+ * Scopes [MediaCacheProvider.streamCache] keys by active [AudioQualityPreference] for YouTube
+ * streams so Wi-Fi (`HIGH`, ~160 kbps) and cellular (`DATA_SAVER`, ~70 kbps) byte spans never
+ * collide and corrupt container headers or trigger HTTP 416.
+ */
+@OptIn(UnstableApi::class)
+internal class QualityScopedStreamCacheKeyFactory(
+    private val effectiveQualityProvider: () -> AudioQualityPreference,
+) : CacheKeyFactory {
+    override fun buildCacheKey(dataSpec: androidx.media3.datasource.DataSpec): String {
+        val baseKey = CacheKeyFactory.DEFAULT.buildCacheKey(dataSpec)
+        val rawUri = dataSpec.uri.toString()
+        if (!YouTubeMapper.isYouTubeWatchUrl(rawUri)) {
+            return baseKey
+        }
+        val quality = effectiveQualityProvider()
+        return if (baseKey.endsWith("|${quality.name}")) {
+            baseKey
+        } else {
+            "$baseKey|${quality.name}"
+        }
     }
 }
 
