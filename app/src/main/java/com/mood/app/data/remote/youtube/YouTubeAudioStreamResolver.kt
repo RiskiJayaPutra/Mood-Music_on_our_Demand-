@@ -3,6 +3,8 @@ package com.mood.app.data.remote.youtube
 import android.content.Context
 import android.net.ConnectivityManager
 import com.mood.app.data.local.prefs.UserSettingsDataSource
+import com.mood.app.data.remote.cloud.MoodCloudApiClient
+import com.mood.app.data.remote.cloud.StreamFallbackQuality
 import com.mood.app.di.ApplicationScope
 import com.mood.app.domain.model.AudioQualityPreference
 import com.mood.app.domain.model.Track
@@ -91,6 +93,7 @@ class NewPipeYouTubeAudioStreamResolver internal constructor(
         @ApplicationContext context: Context,
         initializer: NewPipeInitializer,
         userSettingsDataSource: UserSettingsDataSource,
+        cloudApiClient: MoodCloudApiClient,
         @ApplicationScope scope: CoroutineScope,
     ) : this(
         initializer = initializer,
@@ -116,32 +119,61 @@ class NewPipeYouTubeAudioStreamResolver internal constructor(
             .launchIn(scope)
 
         this.streamInfoFetcher = { url, effectiveQuality ->
-            initializer.ensureInitialized()
-            val extractor = ServiceList.YouTube.getStreamExtractor(url)
-            val info = StreamInfo.getInfo(extractor)
-            val ranked = rankAudioStreams(
-                audioStreams = info.audioStreams,
-                quality = effectiveQuality,
-            )
-            val best = ranked.firstOrNull()
-                ?: throw IOException("No progressive audio stream found for $url")
-            val fallbackUrls = ranked.drop(1)
-                .map { it.content }
-                .distinct()
-                .filter { it != best.content }
-            val loudnessDb = extractLoudnessDb(info = info, extractor = extractor)
-            val related = info.relatedItems
-                .filterIsInstance<StreamInfoItem>()
-                .mapNotNull { YouTubeMapper.toTrack(it, catalogSource = TrackCatalogSource.YOUTUBE_RELATED) }
-                .distinctBy { it.id }
-            cacheRelatedTracks(url, related)
-            ResolvedAudioStream(
-                url = best.content,
-                loudnessDb = loudnessDb,
-                formatLabel = buildFormatLabel(best),
-                itag = runCatching { best.itag }.getOrNull()?.takeIf { it > 0 },
-                fallbackUrls = fallbackUrls,
-            )
+            try {
+                initializer.ensureInitialized()
+                val extractor = ServiceList.YouTube.getStreamExtractor(url)
+                val info = StreamInfo.getInfo(extractor)
+                val ranked = rankAudioStreams(
+                    audioStreams = info.audioStreams,
+                    quality = effectiveQuality,
+                )
+                val best = ranked.firstOrNull()
+                    ?: throw IOException("No progressive audio stream found for $url")
+                val fallbackUrls = ranked.drop(1)
+                    .map { it.content }
+                    .distinct()
+                    .filter { it != best.content }
+                val loudnessDb = extractLoudnessDb(info = info, extractor = extractor)
+                val related = info.relatedItems
+                    .filterIsInstance<StreamInfoItem>()
+                    .mapNotNull { YouTubeMapper.toTrack(it, catalogSource = TrackCatalogSource.YOUTUBE_RELATED) }
+                    .distinctBy { it.id }
+                cacheRelatedTracks(url, related)
+                ResolvedAudioStream(
+                    url = best.content,
+                    loudnessDb = loudnessDb,
+                    formatLabel = buildFormatLabel(best),
+                    itag = runCatching { best.itag }.getOrNull()?.takeIf { it > 0 },
+                    fallbackUrls = fallbackUrls,
+                )
+            } catch (primaryError: Throwable) {
+                val videoId = YouTubeMapper.extractYouTubeVideoId(url)
+                val cloudFallback = if (!videoId.isNullOrBlank() && cloudApiClient.isEnabled) {
+                    val qualityParam = when (effectiveQuality) {
+                        AudioQualityPreference.DATA_SAVER -> StreamFallbackQuality.DATA_SAVER
+                        AudioQualityPreference.HIGH -> StreamFallbackQuality.HIGH
+                        AudioQualityPreference.AUTO -> StreamFallbackQuality.AUTO
+                    }
+                    runCatching {
+                        runBlocking {
+                            withTimeoutOrNull(4_500L) {
+                                cloudApiClient.fetchStreamFallback(videoId = videoId, quality = qualityParam)
+                            }
+                        }
+                    }.getOrNull()
+                } else {
+                    null
+                }
+                if (cloudFallback != null && cloudFallback.streamUrl.isNotBlank()) {
+                    ResolvedAudioStream(
+                        url = cloudFallback.streamUrl,
+                        loudnessDb = cloudFallback.loudnessDb?.toFloat(),
+                        formatLabel = "Cloud ${cloudFallback.bitrateKbps} kbps",
+                    )
+                } else {
+                    throw primaryError
+                }
+            }
         }
     }
 

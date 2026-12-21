@@ -147,6 +147,46 @@ data class LyricsOffsetVoteRequest(
     val offsetMs: Int
 )
 
+// 7b. Shared Lyric Translation & Romanization Cache (v5.2)
+@Serializable
+data class SharedLyricTranslationDto(
+    val trackId: String,
+    val targetLang: String = "id",
+    val sourceLang: String = "auto",
+    val translatedLines: List<String>,
+    val romanizedLines: List<String> = emptyList(),
+)
+
+@Serializable
+data class SharedLyricTranslationUpsertRequest(
+    val targetLang: String = "id",
+    val sourceLang: String = "auto",
+    val translatedLines: List<String>,
+    val romanizedLines: List<String> = emptyList(),
+)
+
+// 10. Dynamic App Release & Remote Stream Itag Config (v5.2)
+@Serializable
+data class RemoteStreamConfigDto(
+    val dataSaverItags: List<Int> = listOf(250, 140, 251, 141),
+    val highQualityItags: List<Int> = listOf(251, 141, 140, 250),
+)
+
+@Serializable
+data class AppReleaseResponse(
+    val versionCode: Int,
+    val versionName: String,
+    val minRequiredVersionCode: Int = 1,
+    val mandatory: Boolean = false,
+    val title: String,
+    val message: String,
+    val releaseNotes: String = "",
+    val downloadUrl: String,
+    val apkUrl: String = "",
+    val sha256: String = "",
+    val streamConfig: RemoteStreamConfigDto = RemoteStreamConfigDto(),
+)
+
 // 8. Playback Telemetry Batch (Idempotent)
 @Serializable
 data class PlaybackEventDto(

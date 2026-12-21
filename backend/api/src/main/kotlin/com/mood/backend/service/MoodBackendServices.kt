@@ -2,6 +2,7 @@ package com.mood.backend.service
 
 import com.mood.backend.model.ApiException
 import com.mood.backend.model.ApiValidation
+import com.mood.backend.model.AppReleaseResponse
 import com.mood.backend.model.CanonicalTrackDto
 import com.mood.backend.model.ChannelTrustEntryDto
 import com.mood.backend.model.ClientConfigResponse
@@ -16,8 +17,12 @@ import com.mood.backend.model.PlaybackEventBatchResponse
 import com.mood.backend.model.PlaybackEventDto
 import com.mood.backend.model.RecommendedTrackDto
 import com.mood.backend.model.RecommenderWeightsDto
+import com.mood.backend.model.SharedLyricTranslationDto
+import com.mood.backend.model.SharedLyricTranslationUpsertRequest
 import com.mood.backend.model.StreamFallbackResponse
 import com.mood.backend.model.TrustRegistryDeltaResponse
+import com.mood.backend.repository.InMemoryMoodPersistenceStore
+import com.mood.backend.repository.MoodPersistenceStore
 import kotlinx.serialization.encodeToString
 import kotlinx.serialization.json.Json
 import java.net.InetAddress
@@ -244,8 +249,11 @@ class MoodBackendServices(
         "mood-music.example.com"
     ),
     internal val idempotencyStore: ConcurrentHashMap<String, IdempotencyRecord> = ConcurrentHashMap(),
+    private val persistenceStore: MoodPersistenceStore = InMemoryMoodPersistenceStore(),
     private val clock: () -> Long = System::currentTimeMillis
 ) {
+    val persistenceBackendKind: String
+        get() = persistenceStore.backendKind
     private val canonicalJson = Json {
         encodeDefaults = true
     }
@@ -262,6 +270,12 @@ class MoodBackendServices(
 
     init {
         seedDefaultCatalog()
+        // Hydrate any persisted trust entries from Postgres on startup
+        runCatching {
+            persistenceStore.loadTrustEntries().forEach { entry ->
+                trustEntries[entry.channelId] = entry
+            }
+        }
     }
 
     // --- 2. Client Config ---
@@ -297,6 +311,7 @@ class MoodBackendServices(
 
     fun upsertTrustEntry(entry: ChannelTrustEntryDto) {
         trustEntries[entry.channelId] = entry
+        runCatching { persistenceStore.upsertTrustEntry(entry) }
     }
 
     // --- 4. Catalog Canonical Track Resolve ---
@@ -306,12 +321,59 @@ class MoodBackendServices(
     }
 
     fun registerCatalogTrack(indexedTrack: IndexedCatalogTrack) {
-        catalogByVideoId[indexedTrack.track.primaryVideoId] = IndexedCatalogTrack(
+        val normalized = IndexedCatalogTrack(
             track = indexedTrack.track,
             channelName = indexedTrack.channelName,
             embedding = VectorMath.normalize(indexedTrack.embedding)
         )
+        catalogByVideoId[indexedTrack.track.primaryVideoId] = normalized
+        runCatching { persistenceStore.upsertCanonicalTrack(normalized) }
     }
+
+    // --- 7b. Shared Lyric Translation Cache ---
+    fun getSharedLyricTranslation(trackId: String, targetLang: String): SharedLyricTranslationDto? {
+        return persistenceStore.getSharedLyricTranslation(trackId, targetLang.lowercase(Locale.ROOT))
+    }
+
+    fun upsertSharedLyricTranslation(
+        trackId: String,
+        request: SharedLyricTranslationUpsertRequest,
+    ): SharedLyricTranslationDto {
+        val normalizedLang = request.targetLang.trim().lowercase(Locale.ROOT).ifBlank { "id" }
+        val dto = SharedLyricTranslationDto(
+            trackId = trackId,
+            targetLang = normalizedLang,
+            sourceLang = request.sourceLang.trim().lowercase(Locale.ROOT).ifBlank { "auto" },
+            translatedLines = request.translatedLines,
+            romanizedLines = request.romanizedLines,
+        )
+        persistenceStore.upsertSharedLyricTranslation(dto)
+        return dto
+    }
+
+    // --- 10. Dynamic App Release Manifest ---
+    fun getActiveAppRelease(): AppReleaseResponse {
+        return persistenceStore.getActiveRelease() ?: defaultActiveRelease()
+    }
+
+    fun upsertAppRelease(release: AppReleaseResponse) {
+        persistenceStore.upsertRelease(release)
+    }
+
+    fun activeReleaseEtag(release: AppReleaseResponse): String {
+        val hash = Hashing.sha256Hex(canonicalJson.encodeToString(release)).take(16)
+        return "\"rel-$hash\""
+    }
+
+    private fun defaultActiveRelease(): AppReleaseResponse = AppReleaseResponse(
+        versionCode = 21,
+        versionName = "5.2.0",
+        minRequiredVersionCode = 13,
+        mandatory = false,
+        title = "Pembaruan MOOD v5.2.0",
+        message = "Integrasi Cloud Backend v5.2 (Supabase PostgreSQL, Shared Lyric Translation Cache, dan Stream Fallback).",
+        downloadUrl = "https://github.com/RiskiJayaPutra/Mood-Music_on_our_Demand-/releases/latest",
+    )
 
     // --- 5. Hybrid Recommender ---
     fun recommendNext(request: HybridRecommendRequest): HybridRecommendResponse {
@@ -573,6 +635,8 @@ class MoodBackendServices(
                 val eventComposite = "$userId:${event.eventId}"
                 if (seenUserEventIds.add(eventComposite)) {
                     bucket.add(event)
+                    runCatching { persistenceStore.appendPlaybackEvent(userId, event) }
+                    lazyIngestTrackFromEvent(event)
                     accepted += 1
                 } else {
                     duplicateSkipped += 1
@@ -597,6 +661,30 @@ class MoodBackendServices(
     }
 
     // --- 9. Cloud Insights Summary ---
+    private fun lazyIngestTrackFromEvent(event: PlaybackEventDto) {
+        if (event.videoId.isBlank() || catalogByVideoId.containsKey(event.videoId)) return
+        val resolvedChannelId = event.channelId.trim().ifBlank { "ch_ingested_${event.artistName.lowercase(Locale.ROOT).hashCode()}" }
+        val knownTrust = trustEntries[resolvedChannelId]?.trustTier ?: "OFFICIAL_CHANNEL"
+        val durationSec = ((event.durationMs / 1000L).toInt()).takeIf { it > 0 } ?: 180
+        val dim = catalogByVideoId.values.firstOrNull()?.embedding?.size ?: EMBEDDING_DIM
+        val track = CanonicalTrackDto(
+            canonicalId = "ingested-${event.videoId}",
+            primaryVideoId = event.videoId,
+            title = event.title.trim(),
+            artistName = event.artistName.trim(),
+            channelId = resolvedChannelId,
+            trustTier = knownTrust,
+            durationSec = durationSec,
+        )
+        registerCatalogTrack(
+            IndexedCatalogTrack(
+                track = track,
+                channelName = event.artistName.trim(),
+                embedding = fallbackEmbeddingForSeed(event.videoId, dim),
+            ),
+        )
+    }
+
     fun getInsightsSummary(userId: String, window: String): CloudInsightsSummaryResponse {
         val nowMs = clock()
         val cutoffMs = when (window) {

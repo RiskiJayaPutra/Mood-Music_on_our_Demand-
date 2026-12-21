@@ -212,6 +212,29 @@ data class CloudLyricsOffsetResponse(
 )
 
 /**
+ * `GET /v1/lyrics/{trackId}/translation?lang=id` response body.
+ */
+@Serializable
+data class CloudSharedLyricTranslationDto(
+    val trackId: String = "",
+    val targetLang: String = "id",
+    val sourceLang: String = "auto",
+    val translatedLines: List<String> = emptyList(),
+    val romanizedLines: List<String> = emptyList(),
+)
+
+/**
+ * `PUT /v1/lyrics/{trackId}/translation` request body.
+ */
+@Serializable
+data class CloudSharedLyricTranslationRequest(
+    val targetLang: String = "id",
+    val sourceLang: String = "auto",
+    val translatedLines: List<String>,
+    val romanizedLines: List<String> = emptyList(),
+)
+
+/**
  * Single telemetry event uploaded in `POST /v1/events/playback/batch`.
  */
 @Serializable

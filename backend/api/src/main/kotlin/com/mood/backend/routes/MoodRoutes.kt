@@ -6,6 +6,7 @@ import com.mood.backend.model.HealthResponse
 import com.mood.backend.model.HybridRecommendRequest
 import com.mood.backend.model.LyricsOffsetVoteRequest
 import com.mood.backend.model.PlaybackEventBatchRequest
+import com.mood.backend.model.SharedLyricTranslationUpsertRequest
 import com.mood.backend.security.RequestAuthVerifier
 import com.mood.backend.security.requireAuthenticatedUser
 import com.mood.backend.service.Hashing
@@ -34,10 +35,23 @@ fun Route.registerMoodV1Routes(
                 HttpStatusCode.OK,
                 HealthResponse(
                     status = "ok",
-                    version = "4.0.0",
+                    version = "5.2.0",
                     timestamp = Instant.now().toString()
                 )
             )
+        }
+
+        // 1b. Public Dynamic App Release & Stream Itag Config (ETag + 304)
+        get("/app/release") {
+            val release = services.getActiveAppRelease()
+            val etag = services.activeReleaseEtag(release)
+            call.response.header(HttpHeaders.ETag, etag)
+            call.response.header(HttpHeaders.CacheControl, "public, max-age=180, stale-while-revalidate=600")
+            if (Hashing.etagMatches(call.request.header(HttpHeaders.IfNoneMatch), etag)) {
+                call.respond(HttpStatusCode.NotModified)
+                return@get
+            }
+            call.respond(HttpStatusCode.OK, release)
         }
 
         // 2. Public Client Config (ETag cached)
@@ -164,6 +178,53 @@ fun Route.registerMoodV1Routes(
                 offsetMs = body.offsetMs
             )
             call.respond(HttpStatusCode.OK, updated)
+        }
+
+        // 7c. Public Shared Lyric Translation & Romanization Lookup
+        get("/lyrics/{trackId}/translation") {
+            val trackId = ApiValidation.requireValidTrackId(call.parameters["trackId"])
+            val lang = call.request.queryParameters["lang"]?.trim()?.lowercase()?.ifBlank { "id" } ?: "id"
+            if (lang.length !in 2..10 || !lang.all { it in 'a'..'z' || it == '-' }) {
+                throw ApiException(
+                    statusCode = 422,
+                    code = "VALIDATION_ERROR",
+                    message = "Invalid language code '$lang'",
+                    details = mapOf("lang" to "Must be a 2-10 char lowercase language code"),
+                )
+            }
+            val translation = services.getSharedLyricTranslation(trackId, lang)
+                ?: throw ApiException(
+                    statusCode = 404,
+                    code = "NOT_FOUND",
+                    message = "Shared lyric translation not found for trackId '$trackId' ($lang)",
+                )
+            call.response.header(HttpHeaders.CacheControl, "public, max-age=3600")
+            call.respond(HttpStatusCode.OK, translation)
+        }
+
+        // 7d. Authenticated Shared Lyric Translation Upsert
+        put("/lyrics/{trackId}/translation") {
+            call.requireAuthenticatedUser(authVerifier)
+            val trackId = ApiValidation.requireValidTrackId(call.parameters["trackId"])
+            val body = call.receive<SharedLyricTranslationUpsertRequest>()
+            if (body.translatedLines.isEmpty() || body.translatedLines.size > 500) {
+                throw ApiException(
+                    statusCode = 422,
+                    code = "VALIDATION_ERROR",
+                    message = "translatedLines must contain between 1 and 500 lines",
+                    details = mapOf("translatedLines" to "Must have size in 1..500"),
+                )
+            }
+            if (body.romanizedLines.isNotEmpty() && body.romanizedLines.size != body.translatedLines.size) {
+                throw ApiException(
+                    statusCode = 422,
+                    code = "VALIDATION_ERROR",
+                    message = "romanizedLines size must match translatedLines size when provided",
+                    details = mapOf("romanizedLines" to "Length mismatch"),
+                )
+            }
+            val saved = services.upsertSharedLyricTranslation(trackId = trackId, request = body)
+            call.respond(HttpStatusCode.OK, saved)
         }
 
         // 8. Authenticated Playback Telemetry Batch (Strict Idempotency Contract)

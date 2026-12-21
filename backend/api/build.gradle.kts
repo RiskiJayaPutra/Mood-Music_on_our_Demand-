@@ -5,7 +5,7 @@ plugins {
 }
 
 group = "com.mood.backend"
-version = "4.0.0"
+version = "5.2.0"
 
 kotlin {
     jvmToolchain(17)
@@ -19,6 +19,8 @@ val ktorVersion = "3.1.1"
 val coroutinesVersion = "1.10.2"
 val serializationVersion = "1.8.0"
 val logbackVersion = "1.5.16"
+val postgresVersion = "42.7.5"
+val hikariVersion = "6.2.1"
 val junitVersion = "4.13.2"
 
 dependencies {
@@ -32,6 +34,8 @@ dependencies {
     implementation("org.jetbrains.kotlinx:kotlinx-serialization-json:$serializationVersion")
     implementation("org.jetbrains.kotlinx:kotlinx-coroutines-core:$coroutinesVersion")
     implementation("ch.qos.logback:logback-classic:$logbackVersion")
+    implementation("org.postgresql:postgresql:$postgresVersion")
+    implementation("com.zaxxer:HikariCP:$hikariVersion")
 
     testImplementation("io.ktor:ktor-server-test-host:$ktorVersion")
     testImplementation(kotlin("test-junit"))

@@ -107,7 +107,7 @@ class MoodBackendApiTest {
 
         val body = json.decodeFromString<HealthResponse>(response.bodyAsText())
         assertEquals("ok", body.status)
-        assertEquals("4.0.0", body.version)
+        assertEquals("5.2.0", body.version)
         assertTrue(body.timestamp.isNotBlank())
     }
 

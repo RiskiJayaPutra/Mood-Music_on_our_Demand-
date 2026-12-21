@@ -21,6 +21,8 @@ import coil3.fetch.ImageFetchResult
 import coil3.memory.MemoryCache
 import coil3.network.okhttp.OkHttpNetworkFetcherFactory
 import coil3.request.Options
+import com.mood.app.data.remote.cloud.MoodCloudApiClient
+import com.mood.app.data.remote.cloud.MoodCloudSyncCoordinator
 import com.mood.app.di.ApplicationScope
 import com.mood.app.di.MediaOkHttpClient
 import com.mood.app.media.download.WifiOfflineSyncScheduler
@@ -31,6 +33,7 @@ import java.io.StringWriter
 import javax.inject.Inject
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 import okhttp3.OkHttpClient
 
@@ -53,11 +56,26 @@ class MoodApplication : Application(), SingletonImageLoader.Factory {
     @Inject
     lateinit var wifiOfflineSyncScheduler: WifiOfflineSyncScheduler
 
+    @Inject
+    lateinit var cloudApiClient: MoodCloudApiClient
+
+    @Inject
+    lateinit var cloudSyncCoordinator: MoodCloudSyncCoordinator
+
     override fun onCreate() {
         super.onCreate()
         installCrashLogger()
         if (::wifiOfflineSyncScheduler.isInitialized && ::applicationScope.isInitialized) {
             wifiOfflineSyncScheduler.observeAndSchedule(applicationScope)
+        }
+        if (::cloudApiClient.isInitialized &&
+            ::cloudSyncCoordinator.isInitialized &&
+            ::applicationScope.isInitialized &&
+            cloudApiClient.isEnabled
+        ) {
+            applicationScope.launch(Dispatchers.IO) {
+                runCatching { cloudSyncCoordinator.syncTrustRegistryDelta() }
+            }
         }
     }
 

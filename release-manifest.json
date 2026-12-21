@@ -1,14 +1,14 @@
 {
-  "versionCode": 20,
-  "versionName": "5.1.0",
+  "versionCode": 21,
+  "versionName": "5.2.0",
   "minRequiredVersionCode": 13,
   "mandatory": false,
-  "title": "Pembaruan MOOD v5.1.0",
-  "message": "Android Logic Polish: pre-resolve stream instan untuk lagu Next di Wi-Fi, perbaikan line-alignment terjemahan lirik + simpan mode Romaji/ID otomatis, rotasi LRU Wi-Fi Auto-Sync (Room v9, 100% lindungi unduhan manual), serta resumable In-App APK Updater (HTTP 206) & remote itag config.",
-  "releaseNotes": "- Instant Next Stream Pre-Resolve: menghangatkan URL audio lagu Autoplay & Putar Berikutnya di Wi-Fi/HIGH tanpa mengorbankan aturan hemat kuota seluler\n- Terjemahan & Romanisasi Lirik lebih akurat: deduplikasi refrain + deteksi drift jumlah baris dengan binary-split otomatis (1:1 alignment), serta preferensi mode lirik tersimpan otomatis lintas lagu\n- Wi-Fi Auto-Sync LRU Rotation (Room v9): memisahkan asal unduhan MANUAL vs AUTO_WIFI sehingga lagu auto-sync lama dapat dirotasi otomatis saat selera berganti tanpa pernah menyentuh unduhan manual\n- Resumable Background In-App APK Updater (HTTP 206 Range resume + verifikasi SHA-256 penuh) dan Remote Stream itag Config untuk hotfix prioritas audio tanpa rebuild APK darurat",
+  "title": "Pembaruan MOOD v5.2.0",
+  "message": "Jalur 1 & 2 Selesai: Android Logic Polish (Instant Next, Lyric Alignment, Room v9 LRU Auto-Sync, Resumable Updater, Remote itag Config) + Production Cloud Backend v5.2 (Supabase PostgreSQL + HikariCP, Shared Lyric Translation Cache, Piped Stream Fallback, dan Wiring Aktif di Android).",
+  "releaseNotes": "- Production Cloud Backend (backend/api v5.2.0): dukungan persistensi Supabase PostgreSQL + HikariCP (prepareThreshold=0 untuk Transaction Pooler) dan migrasi SQL 0002 (shared_lyric_translations & app_releases)\n- Real Stream Fallback Resolver (PipedHttpStreamFallbackResolver) berbasis host HTTPS allowlist menggantikan placeholder dummy, plus Lazy Catalog Ingestion otomatis dari playback telemetry\n- Shared Lyric Translation Cache (GET/PUT /v1/lyrics/{trackId}/translation) & Dynamic App Release Endpoint (GET /v1/app/release dengan ETag 304) termasuk routing Cloudflare Edge Worker\n- Wiring aktif MoodCloudApiClient & MoodCloudSyncCoordinator di Android: startup trust registry sync, shared cloud lyric translation sebelum Google Translate, dan fallback audio stream cloud otomatis saat MOOD_CLOUD_API_URL dikonfigurasi",
   "downloadUrl": "https://github.com/RiskiJayaPutra/Mood-Music_on_our_Demand-/releases/latest",
-  "apkUrl": "https://github.com/RiskiJayaPutra/Mood-Music_on_our_Demand-/releases/download/v5.1.0/MOOD-v5.1.0.apk",
-  "sha256": "14feaabfb25d6ba5079b13ddb0c6e286c54f5e84af95992ad8942a8190ce09ae",
+  "apkUrl": "https://github.com/RiskiJayaPutra/Mood-Music_on_our_Demand-/releases/download/v5.2.0/MOOD-v5.2.0.apk",
+  "sha256": "9abbc585b5db8170a2f7cade0d8b16957485caa7b1b76f5ede20d1b0a25952b3",
   "streamConfig": {
     "dataSaverItags": [250, 140, 251, 141],
     "highQualityItags": [251, 141, 140, 250]

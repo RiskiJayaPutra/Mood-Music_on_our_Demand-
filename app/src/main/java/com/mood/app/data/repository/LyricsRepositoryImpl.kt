@@ -5,6 +5,8 @@ import com.mood.app.data.local.db.CachedLyricTranslationEntity
 import com.mood.app.data.local.db.CachedLyricsEntity
 import com.mood.app.data.local.db.LyricsDao
 import com.mood.app.data.local.media.MediaStoreLocalAudioRepository
+import com.mood.app.data.remote.cloud.CloudSharedLyricTranslationRequest
+import com.mood.app.data.remote.cloud.MoodCloudApiClient
 import com.mood.app.data.remote.lyrics.LrcLibClient
 import com.mood.app.data.remote.lyrics.LyricTranslationClient
 import com.mood.app.domain.lyrics.LrcParser
@@ -40,6 +42,7 @@ class LyricsRepositoryImpl internal constructor(
     private val localLrcReader: suspend (Track) -> String? = { null },
     private val lyricTranslationClient: LyricTranslationClient? = null,
     private val json: Json = Json { ignoreUnknownKeys = true },
+    private val cloudApiClient: MoodCloudApiClient? = null,
 ) : LyricsRepository {
 
     private val negativeCache = ConcurrentHashMap<String, Long>()
@@ -51,6 +54,7 @@ class LyricsRepositoryImpl internal constructor(
         lrcLibClient: LrcLibClient,
         lyricTranslationClient: LyricTranslationClient,
         json: Json,
+        cloudApiClient: MoodCloudApiClient,
     ) : this(
         lyricsDao = lyricsDao,
         lrcLibClient = lrcLibClient,
@@ -58,6 +62,7 @@ class LyricsRepositoryImpl internal constructor(
         localLrcReader = { track -> MediaStoreLocalAudioRepository.findSidecarLrcText(context, track) },
         lyricTranslationClient = lyricTranslationClient,
         json = json,
+        cloudApiClient = cloudApiClient,
     )
 
     constructor(
@@ -235,6 +240,45 @@ class LyricsRepositoryImpl internal constructor(
             }
         }
 
+        // Step 2: Check shared MOOD Cloud lyric translation cache before hitting Google Translate.
+        val cloud = cloudApiClient?.takeIf { it.isEnabled }
+        if (cloud != null) {
+            val shared = runCatching {
+                cloud.fetchSharedLyricTranslation(trackId = trackId, targetLang = targetLang)
+            }.getOrNull()
+            if (shared != null &&
+                shared.translatedLines.size == lines.size &&
+                (shared.romanizedLines.isEmpty() || shared.romanizedLines.size == lines.size)
+            ) {
+                val alignedRomanized = if (shared.romanizedLines.size == lines.size) {
+                    shared.romanizedLines
+                } else {
+                    List(lines.size) { "" }
+                }
+                val fromCloud = LyricTranslationResult(
+                    trackId = trackId,
+                    sourceLang = shared.sourceLang.ifBlank { "auto" },
+                    targetLang = shared.targetLang.ifBlank { targetLang },
+                    translatedLines = shared.translatedLines,
+                    romanizedLines = alignedRomanized,
+                )
+                runCatching {
+                    lyricsDao.upsertTranslation(
+                        CachedLyricTranslationEntity(
+                            trackId = trackId,
+                            targetLang = fromCloud.targetLang,
+                            sourceLang = fromCloud.sourceLang,
+                            translatedLinesJson = json.encodeToString(listSerializer, fromCloud.translatedLines),
+                            romanizedLinesJson = json.encodeToString(listSerializer, fromCloud.romanizedLines),
+                            fetchedAt = nowMs(),
+                        ),
+                    )
+                    lyricsDao.trimTranslations(MAX_CACHED_LYRICS_ROWS)
+                }
+                return@withContext Result.success(fromCloud)
+            }
+        }
+
         val client = lyricTranslationClient
             ?: return@withContext Result.failure(IllegalStateException("Layanan terjemahan belum tersedia"))
 
@@ -256,6 +300,19 @@ class LyricsRepositoryImpl internal constructor(
                     ),
                 )
                 lyricsDao.trimTranslations(MAX_CACHED_LYRICS_ROWS)
+            }
+            if (cloud != null && fetched.translatedLines.isNotEmpty()) {
+                runCatching {
+                    cloud.publishSharedLyricTranslation(
+                        trackId = trackId,
+                        payload = CloudSharedLyricTranslationRequest(
+                            targetLang = fetched.targetLang,
+                            sourceLang = fetched.sourceLang,
+                            translatedLines = fetched.translatedLines,
+                            romanizedLines = fetched.romanizedLines,
+                        ),
+                    )
+                }
             }
         }
         remoteResult

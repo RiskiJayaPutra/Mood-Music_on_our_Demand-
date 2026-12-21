@@ -51,6 +51,7 @@ const jwksCache = new Map<string, CachedJwks>();
 const JWKS_TTL_MS = 10 * 60 * 1000;
 
 const CACHEABLE_PUBLIC_GET_PREFIXES = [
+  "/v1/app/release",
   "/v1/config/client",
   "/v1/catalog/registry/delta",
   "/v1/catalog/resolve/",
@@ -59,10 +60,12 @@ const CACHEABLE_PUBLIC_GET_PREFIXES = [
 
 const PUBLIC_GET_PATTERNS: RegExp[] = [
   /^\/v1\/health$/,
+  /^\/v1\/app\/release$/,
   /^\/v1\/config\/client$/,
   /^\/v1\/catalog\/registry\/delta$/,
   /^\/v1\/catalog\/resolve\/[A-Za-z0-9_-]{6,16}$/,
   /^\/v1\/lyrics\/[A-Za-z0-9_:-]{4,64}$/,
+  /^\/v1\/lyrics\/[A-Za-z0-9_:-]{4,64}\/translation$/,
 ];
 
 function isPublicRoute(method: string, pathname: string): boolean {

@@ -3,10 +3,13 @@ package com.mood.backend
 import com.mood.backend.model.APIError
 import com.mood.backend.model.ApiException
 import com.mood.backend.model.ErrorDetail
+import com.mood.backend.repository.InMemoryMoodPersistenceStore
+import com.mood.backend.repository.PostgresMoodPersistenceStore
 import com.mood.backend.routes.registerMoodV1Routes
 import com.mood.backend.security.MoodRequestAuthVerifier
 import com.mood.backend.security.RequestAuthVerifier
 import com.mood.backend.service.MoodBackendServices
+import com.mood.backend.service.PipedHttpStreamFallbackResolver
 import io.ktor.http.HttpStatusCode
 import io.ktor.serialization.kotlinx.json.json
 import io.ktor.server.application.Application
@@ -31,7 +34,14 @@ fun main() {
     val firebaseProjectId = System.getenv("FIREBASE_PROJECT_ID") ?: "mood-prod-placeholder"
     val edgeSharedSecret = System.getenv("EDGE_SHARED_SECRET")
 
-    val services = MoodBackendServices()
+    val persistenceStore = PostgresMoodPersistenceStore.fromEnvironmentOrNull()
+        ?: InMemoryMoodPersistenceStore()
+    appLogger.info("Starting MOOD Cloud API v5.2.0 with persistence={}", persistenceStore.backendKind)
+
+    val services = MoodBackendServices(
+        streamFallbackResolver = PipedHttpStreamFallbackResolver.fromEnvironment(),
+        persistenceStore = persistenceStore,
+    )
     val authVerifier = MoodRequestAuthVerifier(
         firebaseProjectId = firebaseProjectId,
         edgeSharedSecret = edgeSharedSecret

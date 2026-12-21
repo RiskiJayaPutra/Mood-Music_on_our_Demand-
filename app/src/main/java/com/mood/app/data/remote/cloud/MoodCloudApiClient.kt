@@ -236,6 +236,48 @@ class MoodCloudApiClient internal constructor(
     }
 
     /**
+     * `GET /v1/lyrics/{trackId}/translation?lang=id`
+     */
+    suspend fun fetchSharedLyricTranslation(
+        trackId: String,
+        targetLang: String = "id",
+    ): CloudSharedLyricTranslationDto? {
+        val cleanTrackId = trackId.trim()
+        if (cleanTrackId.isEmpty()) return null
+        val url = buildUrl(
+            segments = arrayOf("v1", "lyrics", cleanTrackId, "translation"),
+            queryParams = mapOf("lang" to targetLang.trim().lowercase().ifBlank { "id" }),
+        ) ?: return null
+        val request = buildAuthorizedRequest(url)
+            .get()
+            .build()
+        return executeAndDecodeOrNull(
+            client = okHttpClient,
+            request = request,
+        ) { raw -> wireJson.decodeFromString<CloudSharedLyricTranslationDto>(raw) }
+    }
+
+    /**
+     * `PUT /v1/lyrics/{trackId}/translation`
+     */
+    suspend fun publishSharedLyricTranslation(
+        trackId: String,
+        payload: CloudSharedLyricTranslationRequest,
+    ): CloudSharedLyricTranslationDto? {
+        val cleanTrackId = trackId.trim()
+        if (cleanTrackId.isEmpty() || payload.translatedLines.isEmpty()) return null
+        val url = buildUrl("v1", "lyrics", cleanTrackId, "translation") ?: return null
+        val body = wireJson.encodeToString(payload).toRequestBody(MEDIA_TYPE_JSON)
+        val request = buildAuthorizedRequest(url)
+            .put(body)
+            .build()
+        return executeAndDecodeOrNull(
+            client = okHttpClient,
+            request = request,
+        ) { raw -> wireJson.decodeFromString<CloudSharedLyricTranslationDto>(raw) }
+    }
+
+    /**
      * `POST /v1/events/playback/batch` with stable SHA-256 intent-based `Idempotency-Key`.
      */
     suspend fun uploadPlaybackEventsBatch(
