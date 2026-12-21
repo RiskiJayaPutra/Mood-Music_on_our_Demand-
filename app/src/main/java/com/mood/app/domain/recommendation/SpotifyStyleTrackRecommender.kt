@@ -392,12 +392,15 @@ class SpotifyStyleTrackRecommender @Inject constructor() {
             .eachCount()
 
         val seedArtist = normalizeArtist(context.seedTrack.artistName)
-        val recentArtistTail = (context.queueTracks.takeLast(4) + stateSnapshot.recentTracks.takeLast(4))
+        val recentArtistTail = (context.queueTracks.takeLast(6) + stateSnapshot.recentTracks.takeLast(6))
             .filterNot { it.id == context.seedTrack.id }
             .map { normalizeArtist(it.artistName) }
             .filter { it.isNotEmpty() }
             .groupingBy { it }
             .eachCount()
+        val recentSeedArtistTotal = (context.queueTracks.takeLast(6) + stateSnapshot.recentTracks.takeLast(6))
+            .distinctBy { it.id }
+            .count { normalizeArtist(it.artistName) == seedArtist && seedArtist.isNotEmpty() }
 
         val allowLongMixes = allSeeds.any { it.durationSec > MAX_STANDARD_SONG_SEC }
         val isSkipPivotActive = stateSnapshot.consecutiveSkips >= SKIP_PIVOT_THRESHOLD
@@ -643,12 +646,15 @@ class SpotifyStyleTrackRecommender @Inject constructor() {
                     0.0
                 }
 
-                // 6. Anti-fatigue & Artist Freshness (allow popular hits by the same artist, spaced by 1+ other artist)
+                // 6. Anti-fatigue & Artist Freshness (allow popular hits by the same artist, spaced by 1+ other artist,
+                //    but strongly break out if the seed artist already played >= 2 times recently).
                 val sameAsSeedPenalty = when {
                     artistKey.isEmpty() || artistKey != seedArtist -> 0.0
+                    recentSeedArtistTotal >= 3 -> 3.2
+                    recentSeedArtistTotal == 2 -> 1.65
                     candidate.viewCount >= POPULAR_SAME_ARTIST_MIN_VIEWS ||
-                        (candidate.viewCount == 0L && candidate.isOfficialMusic) -> 0.15
-                    else -> 0.55
+                        (candidate.viewCount == 0L && candidate.isOfficialMusic) -> 0.35
+                    else -> 0.75
                 }
                 val recentRepeatPenalty = ((recentArtistTail[artistKey] ?: 0) * 0.95).coerceAtMost(2.4)
                 val isFreshArtist = artistKey.isNotEmpty() &&
@@ -702,15 +708,35 @@ class SpotifyStyleTrackRecommender @Inject constructor() {
             0.0
         }
 
-        val ordered = if (effectiveTemperature > 0.0 && scored.size > 1) {
+        // Pre-cap every artist to MAX_PER_ARTIST_IN_BATCH BEFORE sampling top-K so a dominant
+        // artist (e.g. 20 One Direction tracks in RDAMVM) can never fill all SAMPLING_TOP_K slots
+        // and crowd out other artists before spaceByArtist() interleaves them.
+        val sortedAllDesc = scored.sortedByDescending { it.second }
+        val preCappedCounts = mutableMapOf<String, Int>()
+        val artistDiverseScored = sortedAllDesc.filter { (track, _) ->
+            val artist = normalizeArtist(track.artistName)
+            if (artist.isEmpty()) {
+                true
+            } else {
+                val count = preCappedCounts[artist] ?: 0
+                if (count < MAX_PER_ARTIST_IN_BATCH) {
+                    preCappedCounts[artist] = count + 1
+                    true
+                } else {
+                    false
+                }
+            }
+        }
+
+        val ordered = if (effectiveTemperature > 0.0 && artistDiverseScored.size > 1) {
             sampleTopKWithTemperature(
-                scored = scored,
-                limit = (context.limit * 2).coerceAtMost(scored.size),
+                scored = artistDiverseScored,
+                limit = (context.limit * 3).coerceAtMost(artistDiverseScored.size),
                 temperature = effectiveTemperature,
                 random = context.diversitySeed?.let { Random(it) } ?: Random.Default,
             )
         } else {
-            scored.sortedByDescending { it.second }.map { it.first }
+            artistDiverseScored.map { it.first }
         }
 
         return spaceByArtist(sorted = ordered, limit = context.limit, seedArtist = seedArtist)

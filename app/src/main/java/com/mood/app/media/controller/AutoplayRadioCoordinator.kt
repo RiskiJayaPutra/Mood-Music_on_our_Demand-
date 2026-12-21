@@ -168,13 +168,21 @@ internal class AutoplayRadioCoordinator(
                 }
 
                 // Emergency Fallback A: extract real artist from title/channel (e.g. "Hongkong - The Weeknd")
-                // and search official songs when RDAMVM/related returned empty or only non-official items.
+                // and search similar official songs (avoiding single-artist echo chamber) when RDAMVM/related
+                // returned empty or only non-official items.
                 val artistQuery = YouTubeRadioService.extractCandidateArtistForQuery(seedTrack)
                 if (artistQuery.isNotBlank()) {
+                    val diverseQuery = "$artistQuery similar songs"
                     val artistSearchTracks = runCatching {
-                        repo.searchTracks(query = artistQuery, pageSize = 15).getOrDefault(emptyList())
+                        repo.searchTracks(query = diverseQuery, pageSize = 15).getOrDefault(emptyList())
                     }.onFailure { if (it is CancellationException) throw it }
                         .getOrDefault(emptyList())
+                        .ifEmpty {
+                            runCatching {
+                                repo.searchTracks(query = artistQuery, pageSize = 15).getOrDefault(emptyList())
+                            }.onFailure { if (it is CancellationException) throw it }
+                                .getOrDefault(emptyList())
+                        }
                     if (artistSearchTracks.isNotEmpty()) {
                         val artistFallback = recommender.recommendNext(
                             context = RecommendationContext(

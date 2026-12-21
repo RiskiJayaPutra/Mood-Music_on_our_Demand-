@@ -1,14 +1,14 @@
 {
-  "versionCode": 21,
-  "versionName": "5.2.0",
+  "versionCode": 22,
+  "versionName": "5.2.1",
   "minRequiredVersionCode": 13,
   "mandatory": false,
-  "title": "Pembaruan MOOD v5.2.0",
-  "message": "Jalur 1 & 2 Selesai: Android Logic Polish (Instant Next, Lyric Alignment, Room v9 LRU Auto-Sync, Resumable Updater, Remote itag Config) + Production Cloud Backend v5.2 (Supabase PostgreSQL + HikariCP, Shared Lyric Translation Cache, Piped Stream Fallback, dan Wiring Aktif di Android).",
-  "releaseNotes": "- Production Cloud Backend (backend/api v5.2.0): dukungan persistensi Supabase PostgreSQL + HikariCP (prepareThreshold=0 untuk Transaction Pooler) dan migrasi SQL 0002 (shared_lyric_translations & app_releases)\n- Real Stream Fallback Resolver (PipedHttpStreamFallbackResolver) berbasis host HTTPS allowlist menggantikan placeholder dummy, plus Lazy Catalog Ingestion otomatis dari playback telemetry\n- Shared Lyric Translation Cache (GET/PUT /v1/lyrics/{trackId}/translation) & Dynamic App Release Endpoint (GET /v1/app/release dengan ETag 304) termasuk routing Cloudflare Edge Worker\n- Wiring aktif MoodCloudApiClient & MoodCloudSyncCoordinator di Android: startup trust registry sync, shared cloud lyric translation sebelum Google Translate, dan fallback audio stream cloud otomatis saat MOOD_CLOUD_API_URL dikonfigurasi",
+  "title": "Pembaruan MOOD v5.2.1",
+  "message": "Perbaikan Anti-Monopoli Artis Tunggal di Next / Autoplay: menekan dominasi lagu dari satu artis saja pada radio YouTube Music (RDAMVM) sehingga perpindahan Next lebih beragam lintas artis yang satu vibe dan tetap memberi ruang 2-3 hits populer artis yang sama secara berselang-seling.",
+  "releaseNotes": "- Anti-Monopoli Radio YouTube Music (YouTubeRadioService): membatasi maksimal 4 lagu dari artis seed dalam bundel kandidat radio dan memicu pengayaan sumber non-seed (StreamInfo related, query kontekstual lintas artis, serta 2-hop expansion) berdasarkan jumlah lagu resmi dari artis lain\n- Perbaikan Rekomendasi Next (SpotifyStyleTrackRecommender): menerapkan batas per-artis sebelum top-K temperature sampling agar artis dominan tidak menyingkirkan artis lain sebelum spacing, serta penalti cross-batch pada riwayat 6 lagu terakhir\n- Perbaikan Fallback Autoplay (AutoplayRadioCoordinator): fallback pencarian kini mencari lagu serupa lintas artis terlebih dahulu sebelum fallback artis tunggal",
   "downloadUrl": "https://github.com/RiskiJayaPutra/Mood-Music_on_our_Demand-/releases/latest",
-  "apkUrl": "https://github.com/RiskiJayaPutra/Mood-Music_on_our_Demand-/releases/download/v5.2.0/MOOD-v5.2.0.apk",
-  "sha256": "9abbc585b5db8170a2f7cade0d8b16957485caa7b1b76f5ede20d1b0a25952b3",
+  "apkUrl": "https://github.com/RiskiJayaPutra/Mood-Music_on_our_Demand-/releases/download/v5.2.1/MOOD-v5.2.1.apk",
+  "sha256": "6597a7e31e29af0126c8f9d91df172066345ead1a927f959c186722339d0c2b5",
   "streamConfig": {
     "dataSaverItags": [250, 140, 251, 141],
     "highQualityItags": [251, 141, 140, 250]

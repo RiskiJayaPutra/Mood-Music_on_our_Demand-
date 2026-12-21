@@ -28,8 +28,10 @@ internal object YouTubeRadioService {
     private const val RADIO_MIX_TIMEOUT_MS = 4_000L
     private const val STANDARD_MIX_TIMEOUT_MS = 3_500L
     private const val SECONDARY_ENRICHMENT_TIMEOUT_MS = 4_000L
-    private const val MIN_RADIO_TRACKS_TO_SKIP_WATCH_FETCH = 8
-    private const val MIN_OFFICIAL_TRACKS_BEFORE_HOP2 = 10
+    private const val MIN_NON_SEED_OFFICIAL_TO_SKIP_WATCH_FETCH = 8
+    private const val MIN_NON_SEED_OFFICIAL_FOR_ENRICHMENT = 10
+    private const val MIN_NON_SEED_OFFICIAL_BEFORE_HOP2 = 10
+    internal const val MAX_SAME_ARTIST_IN_RADIO_BUNDLE = 4
     private val TOPIC_SUFFIX_REGEX = Regex("\\s*-\\s*topic$", RegexOption.IGNORE_CASE)
     private val TITLE_DASH_SPLIT_REGEX = Regex("\\s+[-–—|]\\s+")
     private val NOISE_PAREN_REGEX = Regex("[\\(\\[\\{].*?[\\)\\]\\}]")
@@ -68,14 +70,31 @@ internal object YouTubeRadioService {
         val combined = LinkedHashMap<String, Track>()
         val provenance = LinkedHashMap<String, CandidateProvenance>()
         val sourceRank = LinkedHashMap<String, Int>()
+        val seedArtistKey = normalizeArtistKey(track.artistName)
+        var sameArtistRecorded = 0
+
+        fun isSameAsSeedArtist(candidate: Track): Boolean {
+            if (seedArtistKey.isEmpty()) return false
+            val candKey = normalizeArtistKey(candidate.artistName)
+            return candKey.isNotEmpty() && candKey == seedArtistKey
+        }
+
+        fun countNonSeedOfficial(): Int =
+            combined.values.count { it.isOfficialMusic && !isSameAsSeedArtist(it) }
 
         fun recordCandidates(items: List<Track>, source: CandidateProvenance) {
             var rank = 0
             for (candidate in items) {
                 if (candidate.id == track.id || !YouTubeMapper.isQualityMusicTrack(candidate)) continue
+                val sameArtist = isSameAsSeedArtist(candidate)
+                if (sameArtist && sameArtistRecorded >= MAX_SAME_ARTIST_IN_RADIO_BUNDLE) {
+                    rank++
+                    continue
+                }
                 if (combined.putIfAbsent(candidate.id, candidate) == null) {
                     provenance[candidate.id] = source
                     sourceRank[candidate.id] = rank
+                    if (sameArtist) sameArtistRecorded++
                 }
                 rank++
             }
@@ -132,17 +151,16 @@ internal object YouTubeRadioService {
             }
         }
         recordCandidates(radioTracks, CandidateProvenance.RADIO_MIX)
-        val validRadioCount = combined.size
 
-        // Source 2: Zero-cost cached StreamInfo relatedItems. Only fetch the watch page HTML
-        // if RDAMVM produced fewer than 8 quality tracks AND cache is empty.
+        // Source 2: Zero-cost cached StreamInfo relatedItems. Fetch watch page HTML whenever
+        // RDAMVM did not supply enough Official tracks from OTHER artists (prevents artist monopoly).
         val relatedFromStream = if (track.isLocalDeviceTrack) {
             emptyList()
         } else {
             val cachedRelated = audioStreamResolver.getCachedRelatedTracks(track.id).orEmpty()
             if (cachedRelated.isNotEmpty()) {
                 cachedRelated
-            } else if (validRadioCount < MIN_RADIO_TRACKS_TO_SKIP_WATCH_FETCH) {
+            } else if (countNonSeedOfficial() < MIN_NON_SEED_OFFICIAL_TO_SKIP_WATCH_FETCH) {
                 val watchUrl = YouTubeMapper.extractYouTubeVideoId(track.streamUrl)
                     ?.let(YouTubeMapper::canonicalWatchUrl)
                     ?: YouTubeMapper.canonicalWatchUrl(track.id)
@@ -160,13 +178,14 @@ internal object YouTubeRadioService {
         }
         recordCandidates(relatedFromStream, CandidateProvenance.DIRECT_RELATED)
 
-        // Source 3: Taste Bridge (A+B+C -> D) or contextual official MUSIC_SONGS query — ONLY
-        // when Radio + Direct Related have not filled the requested candidate pool.
-        if (combined.size < safeLimit) {
-            val enrichmentQuery = buildTasteBridgeEnrichmentQuery(
+        // Source 3: Diverse multi-artist MUSIC_SONGS enrichment — runs whenever non-seed Official
+        // artists are scarce (even if RDAMVM returned 20+ tracks of the seed artist!).
+        if (combined.size < safeLimit || countNonSeedOfficial() < MIN_NON_SEED_OFFICIAL_FOR_ENRICHMENT) {
+            val enrichmentQuery = buildDiverseEnrichmentQuery(
                 seedTrack = track,
                 seedContext = seedContext,
                 tasteSeedTracks = tasteSeedTracks,
+                preferNonSeedArtistQuery = sameArtistRecorded >= 2,
             )
             val contextualResults = withTimeoutOrNull(SECONDARY_ENRICHMENT_TIMEOUT_MS) {
                 runCatching {
@@ -174,7 +193,7 @@ internal object YouTubeRadioService {
                         query = enrichmentQuery,
                         filter = YoutubeSearchQueryHandlerFactory.MUSIC_SONGS,
                         page = 0,
-                        pageSize = (safeLimit - combined.size).coerceAtLeast(10),
+                        pageSize = (safeLimit - countNonSeedOfficial()).coerceAtLeast(12),
                         filterQualityMusic = true,
                     ).items
                 }.onFailure { throwable ->
@@ -184,23 +203,21 @@ internal object YouTubeRadioService {
             recordCandidates(contextualResults, CandidateProvenance.CONTEXTUAL_SEARCH)
         }
 
-        // Source 4: 2-Hop Graph Expansion — strictly gated to < 10 official tracks to eliminate
-        // wasteful background watch-page HTML fetches during normal sessions.
-        val seedArtistLower = track.artistName.lowercase(Locale.ROOT).trim()
+        // Source 4: 2-Hop Graph Expansion from a DIFFERENT artist — gated on non-seed Official count.
         val hopPool = relatedFromStream.ifEmpty { radioTracks }
         val hopSeed = hopPool.firstOrNull { candidate ->
             candidate.id != track.id &&
                 !candidate.isLocalDeviceTrack &&
                 candidate.isOfficialMusic &&
-                candidate.artistName.lowercase(Locale.ROOT).trim() != seedArtistLower &&
+                !isSameAsSeedArtist(candidate) &&
                 YouTubeMapper.isQualityMusicTrack(candidate)
         } ?: hopPool.firstOrNull { candidate ->
             candidate.id != track.id &&
                 !candidate.isLocalDeviceTrack &&
-                candidate.artistName.lowercase(Locale.ROOT).trim() != seedArtistLower &&
+                !isSameAsSeedArtist(candidate) &&
                 YouTubeMapper.isQualityMusicTrack(candidate)
         }
-        if (hopSeed != null && combined.values.count { it.isOfficialMusic } < MIN_OFFICIAL_TRACKS_BEFORE_HOP2) {
+        if (hopSeed != null && countNonSeedOfficial() < MIN_NON_SEED_OFFICIAL_BEFORE_HOP2) {
             val hopCandidates = audioStreamResolver.getCachedRelatedTracks(hopSeed.id)
                 ?: withTimeoutOrNull(SECONDARY_ENRICHMENT_TIMEOUT_MS) {
                     runCatching {
@@ -229,6 +246,30 @@ internal object YouTubeRadioService {
         sliceRelatedBundle(fullBundle, safeLimit)
     }
 
+
+    internal fun normalizeArtistKey(rawArtist: String): String =
+        cleanArtistForQuery(rawArtist)
+            .lowercase(Locale.ROOT)
+            .replace(Regex("[^\\p{L}\\p{N}]+"), " ")
+            .trim()
+
+    internal fun buildDiverseEnrichmentQuery(
+        seedTrack: Track,
+        seedContext: TrackContext,
+        tasteSeedTracks: List<Track>,
+        preferNonSeedArtistQuery: Boolean,
+    ): String {
+        if (preferNonSeedArtistQuery) {
+            val contextualQuery = TrackContextExtractor.buildContextualDiscoveryQuery(seedTrack, seedContext).trim()
+            val cleanSeedArtist = extractCandidateArtistForQuery(seedTrack)
+            val containsSeedArtist = cleanSeedArtist.isNotBlank() &&
+                contextualQuery.contains(cleanSeedArtist, ignoreCase = true)
+            if (contextualQuery.isNotBlank() && !containsSeedArtist) {
+                return contextualQuery
+            }
+        }
+        return buildTasteBridgeEnrichmentQuery(seedTrack, seedContext, tasteSeedTracks)
+    }
 
     internal fun sliceRelatedBundle(bundle: RelatedTrackBundle, limit: Int): RelatedTrackBundle {
         val tracks = bundle.tracks.take(limit)
