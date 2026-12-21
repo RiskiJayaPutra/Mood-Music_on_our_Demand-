@@ -18,7 +18,12 @@ interface DownloadRepository {
 
     fun observeDownloadedSizes(userId: String): Flow<Map<String, Long>> = flowOf(emptyMap())
 
+    fun observeAutoSyncedTrackIds(userId: String): Flow<Set<String>> = flowOf(emptySet())
+
     suspend fun enqueueDownload(userId: String, track: Track): Result<Unit>
+
+    suspend fun enqueueAutoSyncDownload(userId: String, track: Track): Result<Unit> =
+        enqueueDownload(userId, track)
 
     suspend fun removeDownload(userId: String, trackId: String): Result<Unit>
 }

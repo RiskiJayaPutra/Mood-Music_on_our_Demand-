@@ -472,19 +472,40 @@ class NewPipeYouTubeAudioStreamResolver internal constructor(
             isNetworkMetered: Boolean = false,
         ): AudioStream? = rankAudioStreams(audioStreams, quality, isNetworkMetered).firstOrNull()
 
-        private fun rankHighQualityStreams(pool: List<AudioStream>): List<AudioStream> =
-            pool.sortedWith(
-                compareByDescending<AudioStream> { perceptualScoreKbps(it) }
+        private fun rankHighQualityStreams(pool: List<AudioStream>): List<AudioStream> {
+            val remotePriority = StreamItagConfigRegistry.highQualityItagPriority()
+            return pool.sortedWith(
+                compareBy<AudioStream> { stream ->
+                    if (remotePriority.isEmpty()) {
+                        0
+                    } else {
+                        val itag = runCatching { stream.itag }.getOrDefault(-1)
+                        val idx = remotePriority.indexOf(itag)
+                        if (idx >= 0) idx else remotePriority.size
+                    }
+                }
+                    .thenByDescending { perceptualScoreKbps(it) }
                     .thenByDescending { if (isOpusStream(it)) 1 else 0 }
                     .thenByDescending { effectiveKbps(it) },
             )
+        }
 
-        private fun rankDataSaverStreams(pool: List<AudioStream>): List<AudioStream> =
-            pool.sortedWith(
-                compareBy<AudioStream> { dataSaverPriorityBucket(it) }
+        private fun rankDataSaverStreams(pool: List<AudioStream>): List<AudioStream> {
+            val remotePriority = StreamItagConfigRegistry.dataSaverItagPriority()
+            return pool.sortedWith(
+                compareBy<AudioStream> { stream ->
+                    if (remotePriority.isEmpty()) {
+                        dataSaverPriorityBucket(stream)
+                    } else {
+                        val itag = runCatching { stream.itag }.getOrDefault(-1)
+                        val idx = remotePriority.indexOf(itag)
+                        if (idx >= 0) idx else remotePriority.size + dataSaverPriorityBucket(stream)
+                    }
+                }
                     .thenBy { effectiveKbps(it).takeIf { kbps -> kbps > 0 } ?: Int.MAX_VALUE }
                     .thenBy { if (isOpusStream(it)) 0 else 1 },
             )
+        }
 
         private fun dataSaverPriorityBucket(stream: AudioStream): Int {
             val itag = runCatching { stream.itag }.getOrDefault(-1)

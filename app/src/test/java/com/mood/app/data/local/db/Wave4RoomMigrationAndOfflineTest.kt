@@ -119,9 +119,13 @@ class Wave4RoomMigrationAndOfflineTest {
             db.version = 6
         }
 
-        // 2. Open with Room v8 + chained MIGRATION_6_7 -> MIGRATION_7_8 (Room validates every table, column, and index).
+        // 2. Open with Room v9 + chained MIGRATION_6_7 -> MIGRATION_7_8 -> MIGRATION_8_9.
         val migratedDb = Room.databaseBuilder(context, MoodDatabase::class.java, dbFile.absolutePath)
-            .addMigrations(MoodDatabase.MIGRATION_6_7, MoodDatabase.MIGRATION_7_8)
+            .addMigrations(
+                MoodDatabase.MIGRATION_6_7,
+                MoodDatabase.MIGRATION_7_8,
+                MoodDatabase.MIGRATION_8_9,
+            )
             .allowMainThreadQueries()
             .build()
         try {
@@ -216,6 +220,22 @@ class Wave4RoomMigrationAndOfflineTest {
             val savedTranslation = lyricsDao.getTranslation("hakujitsu", "id")
             assertEquals("ja", savedTranslation?.sourceLang)
             assertEquals("""["Tersenyum seperti biasa"]""", savedTranslation?.translatedLinesJson)
+
+            // Verify v9 user_downloads.downloadOrigin default & AUTO_WIFI round-trip.
+            val dlDao = migratedDb.downloadOwnershipDao()
+            dlDao.upsertUserDownload(
+                UserDownloadEntity(
+                    userId = "user-1",
+                    trackId = "auto-t1",
+                    trackSnapshotJson = seedJson,
+                    createdAt = 70_000L,
+                    downloadOrigin = com.mood.app.domain.model.DownloadOrigin.AUTO_WIFI.name,
+                ),
+            )
+            assertEquals(
+                com.mood.app.domain.model.DownloadOrigin.AUTO_WIFI.name,
+                dlDao.getUserDownload("user-1", "auto-t1")?.downloadOrigin,
+            )
         } finally {
             migratedDb.close()
         }

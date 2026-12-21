@@ -315,6 +315,37 @@ class PlayerViewModel @Inject constructor(
                 }
             }
             .launchIn(viewModelScope)
+
+        // Auto-apply the user's persisted lyric display preference when lyrics load for a new song.
+        combine(
+            lyricsFlow,
+            settingsRepository?.settings?.map { it.defaultLyricDisplayMode }?.distinctUntilChanged()
+                ?: flowOf(LyricDisplayMode.ORIGINAL),
+        ) { lyricsState, preferredMode ->
+            lyricsState to preferredMode
+        }
+            .distinctUntilChanged()
+            .onEach { (lyricsState, preferredMode) ->
+                val available = lyricsState as? LyricsState.Available ?: return@onEach
+                if (preferredMode == LyricDisplayMode.ORIGINAL) return@onEach
+                if (lyricOverlayState.value.translation?.trackId == available.lyrics.trackId) return@onEach
+                val lines = available.lyrics.toSelectableLines().map { it.text }
+                if (lines.isEmpty()) return@onEach
+                val hasNonLatin = LyricRomanizer.containsNonLatinScript(lines)
+                val effectiveMode = when {
+                    preferredMode == LyricDisplayMode.ROMANIZED && !hasNonLatin -> LyricDisplayMode.ORIGINAL
+                    preferredMode == LyricDisplayMode.BOTH && !hasNonLatin -> LyricDisplayMode.TRANSLATED_ID
+                    else -> preferredMode
+                }
+                if (effectiveMode != LyricDisplayMode.ORIGINAL) {
+                    applyLyricDisplayMode(
+                        mode = effectiveMode,
+                        trackId = available.lyrics.trackId,
+                        lines = lines,
+                    )
+                }
+            }
+            .launchIn(viewModelScope)
     }
 
     fun togglePlayPause() {
@@ -577,14 +608,30 @@ class PlayerViewModel @Inject constructor(
     }
 
     fun setLyricDisplayMode(mode: LyricDisplayMode) {
+        viewModelScope.launch {
+            settingsRepository?.setDefaultLyricDisplayMode(mode)
+        }
+        val available = uiState.value.lyricsState as? LyricsState.Available
+        if (available == null || mode == LyricDisplayMode.ORIGINAL) {
+            lyricOverlayState.update { it.copy(displayMode = mode, error = null) }
+            return
+        }
+        val lines = available.lyrics.toSelectableLines().map { it.text }
+        if (lines.isEmpty()) {
+            lyricOverlayState.update { it.copy(displayMode = mode, error = null) }
+            return
+        }
+        applyLyricDisplayMode(mode = mode, trackId = available.lyrics.trackId, lines = lines)
+    }
+
+    private fun applyLyricDisplayMode(
+        mode: LyricDisplayMode,
+        trackId: String,
+        lines: List<String>,
+    ) {
         val currentOverlay = lyricOverlayState.value
         lyricOverlayState.update { it.copy(displayMode = mode, error = null) }
         if (mode == LyricDisplayMode.ORIGINAL) return
-
-        val available = uiState.value.lyricsState as? LyricsState.Available ?: return
-        val lines = available.lyrics.toSelectableLines().map { it.text }
-        if (lines.isEmpty()) return
-        val trackId = available.lyrics.trackId
 
         // If we already have a cached/fetched translation for this track, no network call needed.
         if (currentOverlay.translation?.trackId == trackId) return

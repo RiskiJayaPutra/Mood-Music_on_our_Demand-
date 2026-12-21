@@ -9,6 +9,7 @@ import com.mood.app.data.local.db.UserDownloadEntity
 import com.mood.app.data.local.db.toSnapshotJson
 import com.mood.app.domain.model.ActiveDownloadItem
 import com.mood.app.domain.model.AppError
+import com.mood.app.domain.model.DownloadOrigin
 import com.mood.app.domain.model.DownloadState
 import com.mood.app.domain.model.Track
 import com.mood.app.domain.model.TrackUrlSanitizer
@@ -20,6 +21,7 @@ import javax.inject.Singleton
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.NonCancellable
 import kotlinx.coroutines.flow.Flow
+import kotlinx.coroutines.flow.map
 import kotlinx.coroutines.sync.Mutex
 import kotlinx.coroutines.sync.withLock
 import kotlinx.coroutines.withContext
@@ -52,6 +54,14 @@ class DownloadRepositoryImpl @Inject constructor(
     override fun observeDownloadedSizes(userId: String): Flow<Map<String, Long>> =
         downloadTracker.observeDownloadedSizes(userId)
 
+    override fun observeAutoSyncedTrackIds(userId: String): Flow<Set<String>> =
+        downloadOwnershipDao.observeUserDownloads(userId).map { entities ->
+            entities.asSequence()
+                .filter { it.downloadOrigin == DownloadOrigin.AUTO_WIFI.name }
+                .map { it.trackId }
+                .toSet()
+        }
+
     /**
      * Returns `true` only when [DownloadTracker] verifies `Download.STATE_COMPLETED` in Media3's
      * download index (never relying on partial 1-byte stream cache checks).
@@ -59,7 +69,17 @@ class DownloadRepositoryImpl @Inject constructor(
     fun isTrackDownloaded(trackId: String): Boolean =
         downloadTracker.isTrackDownloaded(trackId)
 
-    override suspend fun enqueueDownload(userId: String, track: Track): Result<Unit> {
+    override suspend fun enqueueDownload(userId: String, track: Track): Result<Unit> =
+        enqueueDownloadInternal(userId = userId, track = track, origin = DownloadOrigin.MANUAL)
+
+    override suspend fun enqueueAutoSyncDownload(userId: String, track: Track): Result<Unit> =
+        enqueueDownloadInternal(userId = userId, track = track, origin = DownloadOrigin.AUTO_WIFI)
+
+    private suspend fun enqueueDownloadInternal(
+        userId: String,
+        track: Track,
+        origin: DownloadOrigin,
+    ): Result<Unit> {
         if (userId.isBlank()) {
             return Result.failure(AppError.NotAuthenticated)
         }
@@ -81,6 +101,15 @@ class DownloadRepositoryImpl @Inject constructor(
                 return@withLock Result.failure(AppError.UnknownError(e))
             }
 
+            // Preserve MANUAL protection if the user already explicitly downloaded this track.
+            val effectiveOrigin = if (origin == DownloadOrigin.AUTO_WIFI &&
+                existingEntity?.downloadOrigin == DownloadOrigin.MANUAL.name
+            ) {
+                DownloadOrigin.MANUAL
+            } else {
+                origin
+            }
+
             try {
                 downloadOwnershipDao.upsertUserDownload(
                     UserDownloadEntity(
@@ -88,6 +117,7 @@ class DownloadRepositoryImpl @Inject constructor(
                         trackId = track.id,
                         trackSnapshotJson = track.toSnapshotJson(json),
                         createdAt = System.currentTimeMillis(),
+                        downloadOrigin = effectiveOrigin.name,
                     ),
                 )
                 val request = DownloadRequest.Builder(track.id, Uri.parse(safeUrl))

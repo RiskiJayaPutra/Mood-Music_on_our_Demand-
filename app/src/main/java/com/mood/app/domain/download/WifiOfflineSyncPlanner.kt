@@ -6,6 +6,7 @@ import com.mood.app.domain.model.TrackAffinity
 
 data class WifiSyncPlan(
     val tracksToEnqueue: List<Track>,
+    val tracksToPrune: List<String> = emptyList(),
     val existingOfflineCount: Int,
     val remainingBudget: Int,
     val blockedByLowStorage: Boolean = false,
@@ -14,6 +15,9 @@ data class WifiSyncPlan(
 /**
  * Pure domain planner selecting which Liked and Frequently Played tracks should be
  * auto-cached on Wi-Fi without exceeding the user's offline track cap or exhausting disk space.
+ *
+ * Supports LRU rotation for [autoSyncedTrackIds] only — manually downloaded tracks are
+ * strictly protected and never pruned.
  */
 object WifiOfflineSyncPlanner {
 
@@ -28,6 +32,7 @@ object WifiOfflineSyncPlanner {
         maxTracks: Int,
         availableStorageBytes: Long,
         maxEnqueuePerRun: Int = MAX_ENQUEUE_PER_RUN,
+        autoSyncedTrackIds: Set<String> = emptySet(),
     ): WifiSyncPlan {
         val activeOrCompletedIds = existingDownloadStates
             .filterValues { state ->
@@ -38,25 +43,7 @@ object WifiOfflineSyncPlanner {
             .keys
 
         val existingCount = activeOrCompletedIds.size
-        val remainingBudget = (maxTracks - existingCount).coerceAtLeast(0)
-
-        if (availableStorageBytes < MIN_FREE_STORAGE_BYTES) {
-            return WifiSyncPlan(
-                tracksToEnqueue = emptyList(),
-                existingOfflineCount = existingCount,
-                remainingBudget = remainingBudget,
-                blockedByLowStorage = true,
-            )
-        }
-
-        if (remainingBudget == 0 || maxEnqueuePerRun <= 0) {
-            return WifiSyncPlan(
-                tracksToEnqueue = emptyList(),
-                existingOfflineCount = existingCount,
-                remainingBudget = remainingBudget,
-                blockedByLowStorage = false,
-            )
-        }
+        val safeMaxTracks = maxTracks.coerceAtLeast(0)
 
         val frequentTracks = affinities
             .asSequence()
@@ -69,28 +56,83 @@ object WifiOfflineSyncPlanner {
             .map { it.track }
             .toList()
 
+        val likedIds = likedTracks.mapTo(HashSet()) { it.id }
+        val affinityById = affinities.associateBy { it.track.id }
+
+        // Only completed/active AUTO_WIFI tracks can ever be rotated out (MANUAL downloads are untouchable).
+        val completedAutoSyncIds = activeOrCompletedIds.filter { it in autoSyncedTrackIds }
+        val rankedStaleAutoSyncIds = completedAutoSyncIds.sortedWith(
+            compareBy<String> { if (it in likedIds) 1 else 0 }
+                .thenBy { affinityById[it]?.positivePlayCount ?: 0 }
+                .thenBy { affinityById[it]?.lastPlayedAt ?: 0L },
+        )
+
+        // 1. If user lowered maxTracks below existingCount, prune oldest/stalest AUTO_WIFI overflow first.
+        val overflowCount = (existingCount - safeMaxTracks).coerceAtLeast(0)
+        val overflowPrunes = rankedStaleAutoSyncIds.take(overflowCount)
+
+        if (availableStorageBytes < MIN_FREE_STORAGE_BYTES) {
+            return WifiSyncPlan(
+                tracksToEnqueue = emptyList(),
+                tracksToPrune = overflowPrunes,
+                existingOfflineCount = existingCount,
+                remainingBudget = (safeMaxTracks - (existingCount - overflowPrunes.size)).coerceAtLeast(0),
+                blockedByLowStorage = true,
+            )
+        }
+
         val orderedCandidates = buildList {
             addAll(likedTracks)
             addAll(frequentTracks)
             addAll(recentHistory)
         }
 
-        val limit = minOf(remainingBudget, maxEnqueuePerRun)
         val seenIds = HashSet<String>(activeOrCompletedIds)
-        val selected = mutableListOf<Track>()
-
+        val missingHighPriority = mutableListOf<Track>()
         for (track in orderedCandidates) {
-            if (selected.size >= limit) break
-            if (track.id.isBlank()) continue
-            if (track.isLocalDeviceTrack) continue
+            if (track.id.isBlank() || track.isLocalDeviceTrack) continue
             if (!seenIds.add(track.id)) continue
-            selected += track
+            missingHighPriority += track
         }
+
+        val effectiveExistingAfterOverflow = existingCount - overflowPrunes.size
+        val freeSlots = (safeMaxTracks - effectiveExistingAfterOverflow).coerceAtLeast(0)
+
+        // 2. LRU Rotation: if cap is full (or nearly full) and there are newly Liked / high-play tracks,
+        // swap out stale non-liked AUTO_WIFI tracks to make room.
+        val desiredCount = minOf(missingHighPriority.size, maxEnqueuePerRun.coerceAtLeast(0))
+        val additionalSlotsNeeded = (desiredCount - freeSlots).coerceAtLeast(0)
+        val swappableAutoSyncIds = rankedStaleAutoSyncIds
+            .drop(overflowPrunes.size)
+            .filter { staleId -> staleId !in likedIds }
+
+        val rotationPrunes = mutableListOf<String>()
+        if (additionalSlotsNeeded > 0 && swappableAutoSyncIds.isNotEmpty()) {
+            // Only rotate stale non-liked AUTO_WIFI tracks for candidates that are Liked or have higher plays
+            val eligibleForRotation = missingHighPriority
+                .drop(freeSlots)
+                .take(additionalSlotsNeeded)
+            for ((idx, candidate) in eligibleForRotation.withIndex()) {
+                val staleId = swappableAutoSyncIds.getOrNull(idx) ?: break
+                val candidateIsLiked = candidate.id in likedIds
+                val candidatePlays = affinityById[candidate.id]?.positivePlayCount ?: 0
+                val stalePlays = affinityById[staleId]?.positivePlayCount ?: 0
+                if (candidateIsLiked || candidatePlays > stalePlays) {
+                    rotationPrunes += staleId
+                }
+            }
+        }
+
+        val totalPrunes = (overflowPrunes + rotationPrunes).distinct()
+        val effectiveBudget = (safeMaxTracks - (existingCount - totalPrunes.size)).coerceAtLeast(0)
+        val enqueueLimit = minOf(effectiveBudget, maxEnqueuePerRun.coerceAtLeast(0))
+        val selected = missingHighPriority.take(enqueueLimit)
 
         return WifiSyncPlan(
             tracksToEnqueue = selected,
+            tracksToPrune = totalPrunes,
             existingOfflineCount = existingCount,
-            remainingBudget = remainingBudget,
+            remainingBudget = effectiveBudget,
             blockedByLowStorage = false,
         )
     }

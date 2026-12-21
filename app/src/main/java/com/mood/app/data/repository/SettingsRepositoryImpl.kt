@@ -7,6 +7,7 @@ import com.mood.app.di.ApplicationScope
 import com.mood.app.domain.model.AppThemeMode
 import com.mood.app.domain.model.AudioQualityPreference
 import com.mood.app.domain.model.EqualizerPreset
+import com.mood.app.domain.model.LyricDisplayMode
 import com.mood.app.domain.model.StorageUsageSummary
 import com.mood.app.domain.model.UserSettings
 import com.mood.app.domain.repository.SettingsRepository
@@ -150,6 +151,10 @@ class SettingsRepositoryImpl @Inject constructor(
 
     override suspend fun setWifiAutoSyncMaxTracks(maxTracks: Int) {
         settingsDataSource.setWifiAutoSyncMaxTracks(maxTracks)
+    }
+
+    override suspend fun setDefaultLyricDisplayMode(mode: LyricDisplayMode) {
+        settingsDataSource.setDefaultLyricDisplayMode(mode)
     }
 
     override suspend fun getStorageUsage(): StorageUsageSummary = withContext(Dispatchers.IO) {

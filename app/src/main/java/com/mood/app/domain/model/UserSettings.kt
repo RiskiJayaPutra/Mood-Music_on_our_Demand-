@@ -150,6 +150,7 @@ data class UserSettings(
     val streamCacheMaxMb: Int = DEFAULT_STREAM_CACHE_MAX_MB,
     val wifiAutoSyncEnabled: Boolean = false,
     val wifiAutoSyncMaxTracks: Int = DEFAULT_WIFI_AUTO_SYNC_MAX_TRACKS,
+    val defaultLyricDisplayMode: LyricDisplayMode = LyricDisplayMode.ORIGINAL,
 ) {
     companion object {
         const val DEFAULT_STREAM_CACHE_MAX_MB = 1024

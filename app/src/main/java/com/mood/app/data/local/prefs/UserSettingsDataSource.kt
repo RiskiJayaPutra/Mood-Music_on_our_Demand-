@@ -13,6 +13,7 @@ import com.mood.app.domain.model.AppThemeMode
 import com.mood.app.domain.model.AudioQualityPreference
 import com.mood.app.domain.model.EqualizerPreset
 import com.mood.app.domain.model.EqualizerSettings
+import com.mood.app.domain.model.LyricDisplayMode
 import com.mood.app.domain.model.UserSettings
 import java.io.IOException
 import kotlinx.coroutines.flow.Flow
@@ -76,6 +77,9 @@ class UserSettingsDataSource(
                 wifiAutoSyncMaxTracks = UserSettings.sanitizeWifiAutoSyncMaxTracks(
                     prefs[WIFI_AUTO_SYNC_MAX_TRACKS_KEY] ?: UserSettings.DEFAULT_WIFI_AUTO_SYNC_MAX_TRACKS,
                 ),
+                defaultLyricDisplayMode = LyricDisplayMode.entries.firstOrNull {
+                    it.name == prefs[DEFAULT_LYRIC_DISPLAY_MODE_KEY]
+                } ?: LyricDisplayMode.ORIGINAL,
             )
         }
 
@@ -243,6 +247,12 @@ class UserSettingsDataSource(
         }
     }
 
+    suspend fun setDefaultLyricDisplayMode(mode: LyricDisplayMode) {
+        dataStore.edit { prefs ->
+            prefs[DEFAULT_LYRIC_DISPLAY_MODE_KEY] = mode.name
+        }
+    }
+
     private companion object {
         val AUTOPLAY_KEY = booleanPreferencesKey("settings_autoplay_enabled")
         val AUDIO_QUALITY_KEY = stringPreferencesKey("settings_audio_quality")
@@ -263,6 +273,7 @@ class UserSettingsDataSource(
         val STREAM_CACHE_MAX_MB_KEY = intPreferencesKey("stream_cache_max_mb")
         val WIFI_AUTO_SYNC_ENABLED_KEY = booleanPreferencesKey("settings_wifi_auto_sync_enabled")
         val WIFI_AUTO_SYNC_MAX_TRACKS_KEY = intPreferencesKey("settings_wifi_auto_sync_max_tracks")
+        val DEFAULT_LYRIC_DISPLAY_MODE_KEY = stringPreferencesKey("settings_default_lyric_display_mode")
 
         fun parseBandGains(raw: String?): List<Float> {
             val parsed = raw.orEmpty()

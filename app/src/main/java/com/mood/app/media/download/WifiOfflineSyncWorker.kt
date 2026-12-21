@@ -60,6 +60,7 @@ class WifiOfflineSyncWorker(
             val affinities = deps.libraryRepository().observeAllTrackAffinities(user.uid).first()
             val history = deps.libraryRepository().observeHistory(user.uid).first()
             val downloadStates = deps.downloadRepository().observeDownloadStates(user.uid).first()
+            val autoSyncedIds = deps.downloadRepository().observeAutoSyncedTrackIds(user.uid).first()
             val availableBytes = runCatching {
                 StatFs(applicationContext.filesDir.path).availableBytes
             }.getOrDefault(Long.MAX_VALUE)
@@ -71,30 +72,39 @@ class WifiOfflineSyncWorker(
                 existingDownloadStates = downloadStates,
                 maxTracks = settings.wifiAutoSyncMaxTracks,
                 availableStorageBytes = availableBytes,
+                autoSyncedTrackIds = autoSyncedIds,
             )
+
+            var prunedCount = 0
+            for (staleTrackId in plan.tracksToPrune) {
+                val removed = deps.downloadRepository().removeDownload(user.uid, staleTrackId)
+                if (removed.isSuccess) {
+                    prunedCount++
+                }
+            }
 
             if (plan.blockedByLowStorage) {
                 deps.diagnosticLogger().record(
                     DiagnosticSeverity.WARN,
                     TAG,
-                    "Auto-sync Wi-Fi dilewati: ruang penyimpanan tersisa rendah",
+                    "Auto-sync Wi-Fi dilewati: ruang penyimpanan tersisa rendah (pruned: $prunedCount)",
                 )
                 return@withContext Result.success()
             }
 
             var enqueuedCount = 0
             for (track in plan.tracksToEnqueue) {
-                val res = deps.downloadRepository().enqueueDownload(user.uid, track)
+                val res = deps.downloadRepository().enqueueAutoSyncDownload(user.uid, track)
                 if (res.isSuccess) {
                     enqueuedCount++
                 }
             }
 
-            if (enqueuedCount > 0) {
+            if (enqueuedCount > 0 || prunedCount > 0) {
                 deps.diagnosticLogger().record(
                     DiagnosticSeverity.INFO,
                     TAG,
-                    "Auto-sync Wi-Fi menjadwalkan $enqueuedCount lagu baru (total offline: ${plan.existingOfflineCount + enqueuedCount}/${settings.wifiAutoSyncMaxTracks})",
+                    "Auto-sync Wi-Fi: +$enqueuedCount baru, -$prunedCount rotasi LRU (total: ${plan.existingOfflineCount - prunedCount + enqueuedCount}/${settings.wifiAutoSyncMaxTracks})",
                 )
             }
             Result.success()

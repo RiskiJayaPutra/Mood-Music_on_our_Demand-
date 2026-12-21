@@ -3,6 +3,7 @@ package com.mood.app.domain.repository
 import com.mood.app.domain.model.AppThemeMode
 import com.mood.app.domain.model.AudioQualityPreference
 import com.mood.app.domain.model.EqualizerPreset
+import com.mood.app.domain.model.LyricDisplayMode
 import com.mood.app.domain.model.StorageUsageSummary
 import com.mood.app.domain.model.UserSettings
 import kotlinx.coroutines.flow.Flow
@@ -54,6 +55,8 @@ interface SettingsRepository {
     suspend fun setWifiAutoSyncEnabled(enabled: Boolean) = Unit
 
     suspend fun setWifiAutoSyncMaxTracks(maxTracks: Int) = Unit
+
+    suspend fun setDefaultLyricDisplayMode(mode: LyricDisplayMode) = Unit
 
     suspend fun getStorageUsage(): StorageUsageSummary
 

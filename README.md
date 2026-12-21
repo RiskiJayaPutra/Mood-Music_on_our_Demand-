@@ -6,12 +6,12 @@
 
 **Native Android music streaming, local audio playback, real-time DSP, and hybrid cloud recommendation platform built with Kotlin, Jetpack Compose, AndroidX Media3, and Ktor.**
 
-[![Version](https://img.shields.io/badge/version-5.0.1-111111?style=flat-square)](app/build.gradle.kts)
+[![Version](https://img.shields.io/badge/version-5.1.0-111111?style=flat-square)](app/build.gradle.kts)
 [![Kotlin](https://img.shields.io/badge/Kotlin-2.3.20-111111?style=flat-square)](gradle/libs.versions.toml)
 [![Jetpack Compose](https://img.shields.io/badge/Compose%20BOM-2026.03.01-111111?style=flat-square)](gradle/libs.versions.toml)
 [![Media3](https://img.shields.io/badge/Media3-1.10.1-111111?style=flat-square)](gradle/libs.versions.toml)
 [![Android API](https://img.shields.io/badge/API-26%2B%20(Target%2035)-111111?style=flat-square)](app/build.gradle.kts)
-[![Test Suite](https://img.shields.io/badge/Tests-357%20Passing-111111?style=flat-square)](app/src/test)
+[![Test Suite](https://img.shields.io/badge/Tests-361%20Passing-111111?style=flat-square)](app/src/test)
 
 [Download APK](#download) | [Overview](#overview) | [Key Capabilities](#key-capabilities) | [Architecture](#architecture) | [Tech Stack](#tech-stack) | [Repository Layout](#repository-layout) | [Security Model](#security-model) | [Local Setup](#local-setup) | [Build & Verification](#build-and-verification) | [Release History](#release-history)
 
@@ -23,10 +23,10 @@
 
 | Release | Version Code | Minimum Android | Size | Release Package |
 | :---: | :---: | :---: | :---: | :--- |
-| **`v5.0.1`** | `19` | Android 8.0 (API 26) | `6.24 MB` | [Download via GitHub Releases](https://github.com/RiskiJayaPutra/Mood-Music_on_our_Demand-/releases/latest) |
+| **`v5.1.0`** | `20` | Android 8.0 (API 26) | `6.24 MB` | [Download via GitHub Releases](https://github.com/RiskiJayaPutra/Mood-Music_on_our_Demand-/releases/latest) |
 
-- **SHA-256 (`MOOD-v5.0.1.apk`)**: `9188427F21162C22513ACD95D5EFFF29EAC81DD85195488EC0D0DCA50B540D61`
-- **Installation**: Download `MOOD-v5.0.1.apk` from the latest GitHub Release (or update directly inside MOOD via the SHA-256 verified In-App Updater), allow installation from unknown sources if prompted, and install directly over any previous MOOD version. Release binaries are distributed via GitHub Releases rather than committed into the Git source tree.
+- **SHA-256 (`MOOD-v5.1.0.apk`)**: `14FEAABFB25D6BA5079B13DDB0C6E286C54F5E84AF95992AD8942A8190CE09AE`
+- **Installation**: Download `MOOD-v5.1.0.apk` from the latest GitHub Release (or update directly inside MOOD via the SHA-256 verified In-App Updater), allow installation from unknown sources if prompted, and install directly over any previous MOOD version. Release binaries are distributed via GitHub Releases rather than committed into the Git source tree.
 
 ---
 
@@ -36,7 +36,7 @@
 
 The repository contains two coordinated subsystems:
 
-1. **Android Client (`app/`)**: Native Kotlin and Jetpack Compose application supporting official-first music discovery, context-aware recommendation and smart shuffle, real-time 5-band biquad DSP, dual-slot crossfade, Room `v8` queue & lyric translation persistence, Wi-Fi auto-sync offline downloads, in-app SHA-256 APK updates, local device audio management, multi-line synced lyrics with romanization/Indonesian translation and Ultra-HD share card generation, responsive Jetpack Glance widgets, and Android Auto integration.
+1. **Android Client (`app/`)**: Native Kotlin and Jetpack Compose application supporting official-first music discovery, context-aware recommendation and smart shuffle, real-time 5-band biquad DSP, dual-slot crossfade, Room `v9` queue, download-origin, and lyric translation persistence, Wi-Fi auto-sync LRU offline downloads, resumable SHA-256 in-app APK updates, local device audio management, multi-line synced lyrics with aligned romanization/Indonesian translation and Ultra-HD share card generation, responsive Jetpack Glance widgets, and Android Auto integration.
 2. **Optional Hybrid Cloud Backend (`backend/`)**: Three-tier backend reference stack (Cloudflare Workers Edge Gateway, Google Cloud Run Kotlin/Ktor API, and Supabase PostgreSQL 16 with `pgvector` HNSW and Row-Level Security). The Android app remains fully functional standalone when no cloud endpoint is configured and seamlessly activates hybrid features when `MOOD_CLOUD_API_URL` is provided.
 
 ---
@@ -76,7 +76,7 @@ The repository contains two coordinated subsystems:
 
 ### 4. Offline-First Storage, Local Audio, Widgets, and Themes
 
-- **Room `v8` Persistence**: UID-partitioned local database with exported schemas (`v1` to `v8`) and verified migrations, including `persisted_queue` so custom and "Play Next" queues survive cold process restarts and `cached_lyric_translations` for offline translated/romanized lyrics.
+- **Room `v9` Persistence**: UID-partitioned local database with exported schemas (`v1` to `v9`) and verified migrations, including `persisted_queue` so custom and "Play Next" queues survive cold process restarts, `cached_lyric_translations` for offline translated/romanized lyrics, and `user_downloads.downloadOrigin` (`MANUAL` vs `AUTO_WIFI`) for safe Wi-Fi Auto-Sync LRU rotation.
 - **Global Offline-Only Mode & Download Hygiene**: One-tap offline switch confining playback to local audio and verified offline downloads; synchronous `downloadOverWifiOnly` enforcement at `DownloadManager` startup; completion verification via `DownloadIndex` (`Download.STATE_COMPLETED`).
 - **Local Music Power-User Features**: `MediaStore` scanner with `ContentObserver`, folder browser and folder exclusion list (to exclude voice notes or call recordings), uppercase format badges (`FLAC`, `WAV`, `MP3`, `M4A`, `OPUS`), and sibling `.lrc` sidecar lyrics loading.
 - **Smart Auto-Playlists & Insights**: Automatically generates playable mixes (*Paling Sering Diputar*, *Favorit Terlupakan*, *Mix Malam*) and computes personal listening insights across four local time-of-day buckets synchronized to Firestore via chunked `WriteBatch`.
@@ -257,6 +257,7 @@ adb shell am start -n com.mood.app/.MainActivity
 
 | Version | Highlights |
 | :---: | :--- |
+| **`v5.1.0`** | Track 1 Android Logic Polish: Instant Next stream pre-resolve on Wi-Fi/HIGH after Autoplay append & Play Next while preserving cellular Data Saver 15s guard; `LyricTranslationClient` chorus deduplication + automatic drift-detection binary-split alignment (1:1 timestamp fidelity) and persisted `defaultLyricDisplayMode` preference across songs; Room `v9` (`MIGRATION_8_9`) adding `user_downloads.downloadOrigin` (`MANUAL` vs `AUTO_WIFI`) powering `WifiOfflineSyncPlanner` LRU rotation without ever touching manual downloads; process-scoped resumable `InAppApkUpdater` (HTTP `206` Range resume + full SHA-256 verification) and `StreamItagConfigRegistry` runtime `itag` priority overrides from `release-manifest.json`. |
 | **`v5.0.1`** | Next-Track & Recommendation Queue Fix: Fixed stuck Next button on Search/non-official single-track queues by never caching completed-empty recommendation `Deferred`s in `AutoplayRadioCoordinator`; added multi-tier anti-dead-end candidate fallbacks (`RD{videoId}` standard YouTube Mix when `RDAMVM` is empty, fan-upload title artist extraction in `YouTubeRadioService`, artist search fallback, and Official trending fallback); enabled manual Next to advance past `RepeatMode.ONE` (matching Spotify/YouTube Music); switched Search *Rekomendasi Cepat* and Home *Mungkin Kamu Suka* clicks to single-track seed queues so Next adapts to the chosen song while keeping *Lanjutkan Mendengarkan*, *Sering Kamu Putar*, and *Mix Waktu* sequential; and added a Next-button spinner plus `"Menyiapkan lagu berikutnya..."` feedback when lookup exceeds 1s. |
 | **`v5.0.0`** | Phase 4 High-Value Features: SHA-256 verified In-App Update Downloader & Installer (`InAppApkUpdater` with HTTPS host allowlist, APK magic-byte check, streaming SHA-256 verification, FileProvider handoff, and live progress UI in `ForceUpdateScreen` and Settings); Smart Auto-Cache / Wi-Fi Offline Sync (`WifiOfflineSyncPlanner`, `WifiOfflineSyncWorker`, and DataStore-driven `WifiOfflineSyncScheduler` constrained to unmetered Wi-Fi + battery-not-low with 15/25/50 track cap and 250 MB storage guard); Lyrics Romanization & Indonesian Translation (`LyricRomanizer` offline Japanese Kana/Hepburn & Korean Hangul/Revised Romanization, `LyricTranslationClient` batch JP/KR/EN -> ID + Kanji romanization, Room `v8` `cached_lyric_translations` with `MIGRATION_7_8`, and `Asli` / `Romaji` / `Terjemahan ID` / `Romaji + ID` pills in `FullScreenLyricsOverlay`). |
 | **`v4.4.0`** | Phase 3 Structural Refactoring & Performance: Split 3 largest core files with zero behavior change (`PlayerControllerManager` -> `QueueMutationCoordinator` + `AutoplayRadioCoordinator` + `NextTrackPreResolver`; `ShareCardRenderer` `2,391 -> 696` LOC -> `ArtworkPaletteSampler` + `LyricCardPainter` + `VinylCardPainter` + `StatsCardPainter` + `ShareCardSharer`; `YouTubeMusicClient` `1,539 -> 284` LOC -> `YouTubeSearchService` + `YouTubeRadioService` + `YouTubeCatalogService`); embedded ART Baseline Profile (`androidx.profileinstaller` + `baseline-prof.txt` -> `assets/dexopt/baseline.prof`); eliminated 500ms tick recompositions on `NowPlayingArtworkPager` and `ShareStudioSheet`; cut Insights Share Studio bitmap RAM by ~90% (`320px` thumbnail decoding + disposal cleanup); and added `app/src/androidTest` device smoke test suite (`MoodDeviceSmokeTest`). |

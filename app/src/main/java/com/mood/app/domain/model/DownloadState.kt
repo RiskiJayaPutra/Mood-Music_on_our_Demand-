@@ -3,6 +3,15 @@ package com.mood.app.domain.model
 import java.util.Locale
 
 /**
+ * Tracks whether an offline download was explicitly requested by the user ([MANUAL], never auto-pruned)
+ * or automatically cached by Wi-Fi Auto-Sync ([AUTO_WIFI], eligible for LRU rotation when tastes shift).
+ */
+enum class DownloadOrigin {
+    MANUAL,
+    AUTO_WIFI,
+}
+
+/**
  * Offline download lifecycle state for a track.
  *
  * `Queued` and `Downloading` preserve equality semantics on [progress] so existing state

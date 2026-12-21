@@ -22,7 +22,12 @@ import okhttp3.Request
 /**
  * Lightweight HTTPS batch client translating lyric lines to Indonesian (`tl=id`) while
  * simultaneously requesting source romanization (`dt=rm`) for Japanese Kanji/Kana, Korean Hangul,
- * and Mandarin CJK lines. Merges missing romanizations with offline [LyricRomanizer].
+ * and Mandarin CJK lines.
+ *
+ * Includes:
+ * - Chorus / repeated-line deduplication (cuts network requests & enforces identical translations)
+ * - Automatic newline drift detection with binary-split re-fetch to guarantee 1:1 line alignment
+ * - Offline fallback to [LyricRomanizer] for missing Kana/Hangul romanization
  */
 @Singleton
 class LyricTranslationClient internal constructor(
@@ -63,13 +68,48 @@ class LyricTranslationClient internal constructor(
 
         return withContext(Dispatchers.IO) {
             try {
-                val chunks = chunkLines(lines, MAX_CHUNK_CHARS)
-                val allTranslated = ArrayList<String>(lines.size)
-                val allRomanized = ArrayList<String>(lines.size)
+                // 1. Deduplicate repeated lines (e.g. chorus) so we send fewer chars and get
+                // 100% consistent translations across repeated sections.
+                val uniqueLines = ArrayList<String>()
+                val uniqueIndexByKey = LinkedHashMap<String, Int>()
+                val originalToUniqueIdx = IntArray(lines.size) { -1 }
+
+                lines.forEachIndexed { idx, raw ->
+                    val normalized = raw.trim()
+                    if (normalized.isEmpty()) {
+                        originalToUniqueIdx[idx] = -1
+                    } else {
+                        val existing = uniqueIndexByKey[normalized]
+                        if (existing != null) {
+                            originalToUniqueIdx[idx] = existing
+                        } else {
+                            val newIdx = uniqueLines.size
+                            uniqueLines += normalized
+                            uniqueIndexByKey[normalized] = newIdx
+                            originalToUniqueIdx[idx] = newIdx
+                        }
+                    }
+                }
+
+                if (uniqueLines.isEmpty()) {
+                    return@withContext Result.success(
+                        LyricTranslationResult(
+                            trackId = trackId,
+                            sourceLang = targetLang,
+                            targetLang = targetLang,
+                            translatedLines = List(lines.size) { "" },
+                            romanizedLines = List(lines.size) { "" },
+                        ),
+                    )
+                }
+
+                val chunks = chunkLines(uniqueLines, MAX_CHUNK_CHARS)
+                val uniqueTranslated = ArrayList<String>(uniqueLines.size)
+                val uniqueRomanized = ArrayList<String>(uniqueLines.size)
                 var detectedLang = ""
 
                 for (chunk in chunks) {
-                    val parsed = fetchChunk(chunk, targetLang)
+                    val parsed = fetchChunkWithExactAlignment(chunk, targetLang)
                     if (detectedLang.isBlank() && parsed.sourceLang.isNotBlank()) {
                         detectedLang = parsed.sourceLang
                     }
@@ -78,13 +118,23 @@ class LyricTranslationClient internal constructor(
                         val translated = parsed.translatedLines.getOrElse(idx) { "" }.trim()
                         val remoteRomanized = parsed.romanizedLines.getOrElse(idx) { "" }.trim()
                         val mergedRomanized = when {
-                            remoteRomanized.isNotEmpty() && !remoteRomanized.equals(orig.trim(), ignoreCase = true) ->
+                            remoteRomanized.isNotEmpty() && !remoteRomanized.equals(orig, ignoreCase = true) ->
                                 remoteRomanized
                             else -> LyricRomanizer.romanizeLine(orig).orEmpty()
                         }
-                        allTranslated += translated
-                        allRomanized += mergedRomanized
+                        uniqueTranslated += translated
+                        uniqueRomanized += mergedRomanized
                     }
+                }
+
+                // 2. Scatter deduplicated translations back to all original line indices (1:1).
+                val finalTranslated = List(lines.size) { idx ->
+                    val uIdx = originalToUniqueIdx[idx]
+                    if (uIdx >= 0) uniqueTranslated.getOrElse(uIdx) { "" } else ""
+                }
+                val finalRomanized = List(lines.size) { idx ->
+                    val uIdx = originalToUniqueIdx[idx]
+                    if (uIdx >= 0) uniqueRomanized.getOrElse(uIdx) { "" } else ""
                 }
 
                 Result.success(
@@ -92,8 +142,8 @@ class LyricTranslationClient internal constructor(
                         trackId = trackId,
                         sourceLang = detectedLang.ifBlank { "auto" },
                         targetLang = targetLang,
-                        translatedLines = allTranslated,
-                        romanizedLines = allRomanized,
+                        translatedLines = finalTranslated,
+                        romanizedLines = finalRomanized,
                     ),
                 )
             } catch (ce: CancellationException) {
@@ -102,6 +152,30 @@ class LyricTranslationClient internal constructor(
                 Result.failure(t)
             }
         }
+    }
+
+    /**
+     * Fetches a chunk and verifies that the returned newline count matches [chunk.size].
+     * When Google Translate merges or splits lines (drift), binary-splits the chunk down
+     * to single-line requests so every timestamp stays aligned 1:1.
+     */
+    private fun fetchChunkWithExactAlignment(
+        chunk: List<String>,
+        targetLang: String,
+    ): ParsedChunk {
+        val rawParsed = fetchChunk(chunk, targetLang)
+        if (chunk.size <= 1 || !rawParsed.hasLineCountDrift) {
+            return rawParsed
+        }
+        val mid = chunk.size / 2
+        val left = fetchChunkWithExactAlignment(chunk.subList(0, mid), targetLang)
+        val right = fetchChunkWithExactAlignment(chunk.subList(mid, chunk.size), targetLang)
+        return ParsedChunk(
+            sourceLang = left.sourceLang.ifBlank { right.sourceLang },
+            translatedLines = left.translatedLines + right.translatedLines,
+            romanizedLines = left.romanizedLines + right.romanizedLines,
+            hasLineCountDrift = false,
+        )
     }
 
     private fun fetchChunk(
@@ -143,6 +217,7 @@ class LyricTranslationClient internal constructor(
         val sourceLang: String,
         val translatedLines: List<String>,
         val romanizedLines: List<String>,
+        val hasLineCountDrift: Boolean = false,
     )
 
     internal companion object {
@@ -197,10 +272,22 @@ class LyricTranslationClient internal constructor(
             }
 
             val detectedLang = (root.getOrNull(2) as? JsonPrimitive)?.contentOrNull.orEmpty()
+            val rawTranslatedLines = splitPreservingLines(translatedBuilder.toString())
+            val translatedDrift = expectedLineCount > 1 && rawTranslatedLines.size != expectedLineCount
 
-            val translatedSplit = alignLines(translatedBuilder.toString(), expectedLineCount)
+            val translatedSplit = if (expectedLineCount == 1) {
+                listOf(rawTranslatedLines.joinToString(" ").trim())
+            } else {
+                List(expectedLineCount) { idx -> rawTranslatedLines.getOrElse(idx) { "" }.trim() }
+            }
+
             val romanizedSplit = if (romanizedBuilder.isNotEmpty()) {
-                alignLines(romanizedBuilder.toString(), expectedLineCount)
+                val rawRomajiLines = splitPreservingLines(romanizedBuilder.toString())
+                if (expectedLineCount == 1) {
+                    listOf(rawRomajiLines.joinToString(" ").trim())
+                } else {
+                    List(expectedLineCount) { idx -> rawRomajiLines.getOrElse(idx) { "" }.trim() }
+                }
             } else {
                 List(expectedLineCount) { "" }
             }
@@ -209,14 +296,14 @@ class LyricTranslationClient internal constructor(
                 sourceLang = detectedLang,
                 translatedLines = translatedSplit,
                 romanizedLines = romanizedSplit,
+                hasLineCountDrift = translatedDrift,
             )
         }
 
-        private fun alignLines(rawBlock: String, expectedCount: Int): List<String> {
-            val split = rawBlock.replace("\r\n", "\n").split('\n')
-            return List(expectedCount) { idx ->
-                split.getOrElse(idx) { "" }.trim()
-            }
+        private fun splitPreservingLines(rawBlock: String): List<String> {
+            val normalized = rawBlock.replace("\r\n", "\n").trimEnd('\n')
+            if (normalized.isEmpty()) return emptyList()
+            return normalized.split('\n').map { it.trim() }
         }
     }
 }

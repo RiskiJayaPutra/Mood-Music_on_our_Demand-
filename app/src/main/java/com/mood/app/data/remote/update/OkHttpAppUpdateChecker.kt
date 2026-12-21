@@ -2,6 +2,7 @@ package com.mood.app.data.remote.update
 
 import com.google.firebase.firestore.FirebaseFirestore
 import com.mood.app.BuildConfig
+import com.mood.app.data.remote.youtube.StreamItagConfigRegistry
 import com.mood.app.di.MediaOkHttpClient
 import com.mood.app.domain.diagnostics.AppDiagnosticLogger
 import com.mood.app.domain.diagnostics.DiagnosticSeverity
@@ -22,6 +23,12 @@ import okhttp3.OkHttpClient
 import okhttp3.Request
 
 @Serializable
+internal data class RemoteStreamConfigDto(
+    val dataSaverItags: List<Int> = emptyList(),
+    val highQualityItags: List<Int> = emptyList(),
+)
+
+@Serializable
 internal data class RemoteUpdateManifestDto(
     val versionCode: Int = 0,
     val versionName: String = "",
@@ -33,6 +40,7 @@ internal data class RemoteUpdateManifestDto(
     val mandatory: Boolean = false,
     val title: String = "",
     val message: String = "",
+    val streamConfig: RemoteStreamConfigDto? = null,
 )
 
 /**
@@ -126,6 +134,12 @@ class OkHttpAppUpdateChecker(
                         return@withContext AppUpdateStatus.Error("Manifest update kosong")
                     }
                     val dto = json.decodeFromString(RemoteUpdateManifestDto.serializer(), body)
+                    dto.streamConfig?.let { streamCfg ->
+                        StreamItagConfigRegistry.applyOverrides(
+                            dataSaverItags = streamCfg.dataSaverItags,
+                            highQualityItags = streamCfg.highQualityItags,
+                        )
+                    }
                     if (dto.versionCode <= currentVersionCode) {
                         return@withContext AppUpdateStatus.UpToDate(
                             currentVersionName = currentVersionName,

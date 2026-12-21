@@ -1,12 +1,16 @@
 {
-  "versionCode": 19,
-  "versionName": "5.0.1",
+  "versionCode": 20,
+  "versionName": "5.1.0",
   "minRequiredVersionCode": 13,
   "mandatory": false,
-  "title": "Pembaruan MOOD v5.0.1",
-  "message": "Perbaikan tombol Next yang tidak berpindah pada lagu Search / non-official (termasuk saat Repeat 1 aktif), fallback multi-tier anti-buntu, rekomendasi kontekstual dari lagu yang dipilih pada rak Rekomendasi, dan indikator \"Menyiapkan lagu berikutnya...\".",
-  "releaseNotes": "- Perbaikan bug tombol Next stuck pada lagu Search & non-official (menghapus cache Deferred kosong yang nyangkut dan menambahkan fallback multi-tier: YouTube Mix RD{id}, ekstraksi artis dari judul lagu, hingga Official Trending)\n- Tombol Next manual kini tetap berpindah ke lagu berikutnya meski Repeat 1 sedang aktif (mengikuti perilaku Spotify dan YouTube Music)\n- Klik lagu pada Rekomendasi Cepat (Cari) dan Mungkin Kamu Suka (Beranda) kini menyemai 1 lagu anchor sehingga Next selalu merekomendasikan lagu yang se-vibe dengan lagu pilihan, sementara Lanjutkan Mendengarkan, Sering Kamu Putar, dan Mix Waktu tetap berurutan (Opsi B)\n- Menambahkan spinner tombol Next dan notifikasi \"Menyiapkan lagu berikutnya...\" saat pencarian rekomendasi berlangsung lebih dari 1 detik",
+  "title": "Pembaruan MOOD v5.1.0",
+  "message": "Android Logic Polish: pre-resolve stream instan untuk lagu Next di Wi-Fi, perbaikan line-alignment terjemahan lirik + simpan mode Romaji/ID otomatis, rotasi LRU Wi-Fi Auto-Sync (Room v9, 100% lindungi unduhan manual), serta resumable In-App APK Updater (HTTP 206) & remote itag config.",
+  "releaseNotes": "- Instant Next Stream Pre-Resolve: menghangatkan URL audio lagu Autoplay & Putar Berikutnya di Wi-Fi/HIGH tanpa mengorbankan aturan hemat kuota seluler\n- Terjemahan & Romanisasi Lirik lebih akurat: deduplikasi refrain + deteksi drift jumlah baris dengan binary-split otomatis (1:1 alignment), serta preferensi mode lirik tersimpan otomatis lintas lagu\n- Wi-Fi Auto-Sync LRU Rotation (Room v9): memisahkan asal unduhan MANUAL vs AUTO_WIFI sehingga lagu auto-sync lama dapat dirotasi otomatis saat selera berganti tanpa pernah menyentuh unduhan manual\n- Resumable Background In-App APK Updater (HTTP 206 Range resume + verifikasi SHA-256 penuh) dan Remote Stream itag Config untuk hotfix prioritas audio tanpa rebuild APK darurat",
   "downloadUrl": "https://github.com/RiskiJayaPutra/Mood-Music_on_our_Demand-/releases/latest",
-  "apkUrl": "https://github.com/RiskiJayaPutra/Mood-Music_on_our_Demand-/releases/download/v5.0.1/MOOD-v5.0.1.apk",
-  "sha256": "9188427f21162c22513acd95d5efff29eac81dd85195488ec0d0dca50b540d61"
+  "apkUrl": "https://github.com/RiskiJayaPutra/Mood-Music_on_our_Demand-/releases/download/v5.1.0/MOOD-v5.1.0.apk",
+  "sha256": "14feaabfb25d6ba5079b13ddb0c6e286c54f5e84af95992ad8942a8190ce09ae",
+  "streamConfig": {
+    "dataSaverItags": [250, 140, 251, 141],
+    "highQualityItags": [251, 141, 140, 250]
+  }
 }

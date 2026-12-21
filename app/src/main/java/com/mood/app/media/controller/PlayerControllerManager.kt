@@ -639,6 +639,12 @@ class PlayerControllerManager internal constructor(
                     queue = updatedQueue,
                     smartInjectedTrackIds = smartInjectedTrackIds.toSet(),
                 )
+                if (audioStreamResolver?.currentEffectiveQuality() != com.mood.app.domain.model.AudioQualityPreference.DATA_SAVER) {
+                    maybePreresolveNextTrackLocked(
+                        currentTrackId = _playbackState.value.currentTrack?.id,
+                        nextTrack = resolveNextUpcomingTrackLocked(player),
+                    )
+                }
                 saveCurrentSnapshotAsync(persistQueue = true)
             }
             if (startEmptyQueue) {
@@ -669,6 +675,12 @@ class PlayerControllerManager internal constructor(
                     queue = updatedQueue,
                     smartInjectedTrackIds = smartInjectedTrackIds.toSet(),
                 )
+                if (audioStreamResolver?.currentEffectiveQuality() != com.mood.app.domain.model.AudioQualityPreference.DATA_SAVER) {
+                    maybePreresolveNextTrackLocked(
+                        currentTrackId = _playbackState.value.currentTrack?.id,
+                        nextTrack = resolveNextUpcomingTrackLocked(player),
+                    )
+                }
                 saveCurrentSnapshotAsync(persistQueue = true)
             }
             if (startEmptyQueue) {
@@ -1876,6 +1888,13 @@ class PlayerControllerManager internal constructor(
 
         if (autoAdvance) {
             advanceToQueueIndexLocked(player = player, targetIndex = insertStartIndex)
+        } else if (audioStreamResolver?.currentEffectiveQuality() != com.mood.app.domain.model.AudioQualityPreference.DATA_SAVER) {
+            // Proactively warm the audio stream URL for the very next Autoplay track on Wi-Fi/HIGH
+            // so manual Next taps start almost instantaneously without wasting cellular data.
+            maybePreresolveNextTrackLocked(
+                currentTrackId = currentState.currentTrack?.id,
+                nextTrack = resolveNextUpcomingTrackLocked(player),
+            )
         }
     }
 

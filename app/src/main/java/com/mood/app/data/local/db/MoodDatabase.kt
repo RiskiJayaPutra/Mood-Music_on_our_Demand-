@@ -20,7 +20,7 @@ import androidx.sqlite.db.SupportSQLiteDatabase
         RecentSearchEntity::class,
         PersistedQueueItemEntity::class,
     ],
-    version = 8,
+    version = 9,
     exportSchema = true,
 )
 abstract class MoodDatabase : RoomDatabase() {
@@ -150,6 +150,14 @@ abstract class MoodDatabase : RoomDatabase() {
                         PRIMARY KEY(`trackId`, `targetLang`)
                     )
                     """.trimIndent(),
+                )
+            }
+        }
+
+        val MIGRATION_8_9 = object : Migration(8, 9) {
+            override fun migrate(db: SupportSQLiteDatabase) {
+                db.execSQL(
+                    "ALTER TABLE `user_downloads` ADD COLUMN `downloadOrigin` TEXT NOT NULL DEFAULT 'MANUAL'",
                 )
             }
         }

@@ -4,6 +4,7 @@ import androidx.room.ColumnInfo
 import androidx.room.Entity
 import androidx.room.Index
 import com.mood.app.domain.model.ChannelTrustTier
+import com.mood.app.domain.model.DownloadOrigin
 import com.mood.app.domain.model.Track
 import com.mood.app.domain.model.TrackCatalogSource
 import com.mood.app.domain.policy.OfficialChannelClassifier
@@ -58,6 +59,8 @@ data class UserDownloadEntity(
     val trackId: String,
     val trackSnapshotJson: String,
     val createdAt: Long,
+    @ColumnInfo(defaultValue = "MANUAL")
+    val downloadOrigin: String = DownloadOrigin.MANUAL.name,
 )
 
 @Entity(
