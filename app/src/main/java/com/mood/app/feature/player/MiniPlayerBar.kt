@@ -362,11 +362,19 @@ fun MiniPlayerBar(
                         onClick = onSkipNext,
                         modifier = Modifier.size(48.dp),
                     ) {
-                        Icon(
-                            imageVector = Icons.Rounded.SkipNext,
-                            contentDescription = "Lagu berikutnya",
-                            tint = MaterialTheme.colorScheme.onSurface,
-                        )
+                        if (uiState.isPreparingNextTrack) {
+                            CircularProgressIndicator(
+                                modifier = Modifier.size(18.dp),
+                                strokeWidth = 2.dp,
+                                color = MaterialTheme.colorScheme.primary,
+                            )
+                        } else {
+                            Icon(
+                                imageVector = Icons.Rounded.SkipNext,
+                                contentDescription = "Lagu berikutnya",
+                                tint = MaterialTheme.colorScheme.onSurface,
+                            )
+                        }
                     }
                 }
 

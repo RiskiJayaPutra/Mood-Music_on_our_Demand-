@@ -1247,10 +1247,10 @@ class SearchViewModel @Inject constructor(
     }
 
     fun playRecommendedTrack(track: Track) {
-        val list = _uiState.value.recommendedTracks.ifEmpty { listOf(track) }
-        val index = list.indexOfFirst { it.id == track.id }.let { if (it >= 0) it else 0 }
+        // Seed a 1-track queue so Next generates contextual recommendations anchored to the chosen
+        // song rather than stepping sequentially through the mixed pre-search recommendation shelf.
         viewModelScope.launch {
-            playerRepository.playQueue(tracks = list, startIndex = index)
+            playerRepository.playQueue(tracks = listOf(track), startIndex = 0)
         }
     }
 

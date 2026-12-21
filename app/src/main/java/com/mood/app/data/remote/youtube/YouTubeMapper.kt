@@ -29,6 +29,7 @@ object YouTubeMapper {
 
     private val VIDEO_ID_REGEX = Regex("^[A-Za-z0-9_-]{6,}$")
     const val RADIO_PLAYLIST_PREFIX = "RDAMVM"
+    const val STANDARD_MIX_PREFIX = "RD"
     private const val MIN_QUALITY_TRACK_SEC = 60
     private const val MAX_QUALITY_TRACK_SEC = 600
     private val AMBIENT_OR_COMPILATION_REGEX = Regex(
@@ -68,6 +69,9 @@ object YouTubeMapper {
 
     fun canonicalRadioPlaylistUrl(videoId: String): String =
         canonicalPlaylistUrl("$RADIO_PLAYLIST_PREFIX${videoId.trim()}")
+
+    fun canonicalMixPlaylistUrl(videoId: String): String =
+        canonicalPlaylistUrl("$STANDARD_MIX_PREFIX${videoId.trim()}")
 
     fun extractYouTubeVideoId(url: String): String? {
         val uri = runCatching { URI(url.trim()) }.getOrNull() ?: return null

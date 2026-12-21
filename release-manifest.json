@@ -1,12 +1,12 @@
 {
-  "versionCode": 18,
-  "versionName": "5.0.0",
+  "versionCode": 19,
+  "versionName": "5.0.1",
   "minRequiredVersionCode": 13,
   "mandatory": false,
-  "title": "Pembaruan MOOD v5.0.0",
-  "message": "Fase 4 Fitur Bernilai Tinggi: In-App Update Downloader & Installer (verifikasi SHA-256 otomatis), Smart Auto-Cache / Wi-Fi Offline Sync berbasis WorkManager, serta Terjemahan Bahasa Indonesia & Romanisasi Lirik (JP/KR/EN) dengan cache persisten Room v8.",
-  "releaseNotes": "- In-App Update Downloader & Installer: unduh APK langsung di dalam MOOD dengan progress bar real-time, verifikasi integritas SHA-256 + magic-byte APK otomatis, dan handoff langsung ke Package Installer Android\n- Smart Auto-Cache / Wi-Fi Offline Sync: opsi simpan otomatis lagu Disukai & Sering Diputar saat terhubung Wi-Fi (batas 15 / 25 / 50 lagu + tombol Sinkronkan Sekarang) berbasis WorkManager dengan guard ruang penyimpanan\n- Terjemahan & Romanisasi Lirik (JP/KR/EN ke ID): toggle Asli / Romaji / Terjemahan ID / Romaji + ID langsung di layar lirik penuh, lengkap dengan romanizer offline Kana/Hangul dan cache persisten Room v8\n- Kesiapan Cloud Backend terverifikasi (9/9 test Ktor lulus + panduan aktivasi Cloud Run, Cloudflare Worker, dan Supabase)",
+  "title": "Pembaruan MOOD v5.0.1",
+  "message": "Perbaikan tombol Next yang tidak berpindah pada lagu Search / non-official (termasuk saat Repeat 1 aktif), fallback multi-tier anti-buntu, rekomendasi kontekstual dari lagu yang dipilih pada rak Rekomendasi, dan indikator \"Menyiapkan lagu berikutnya...\".",
+  "releaseNotes": "- Perbaikan bug tombol Next stuck pada lagu Search & non-official (menghapus cache Deferred kosong yang nyangkut dan menambahkan fallback multi-tier: YouTube Mix RD{id}, ekstraksi artis dari judul lagu, hingga Official Trending)\n- Tombol Next manual kini tetap berpindah ke lagu berikutnya meski Repeat 1 sedang aktif (mengikuti perilaku Spotify dan YouTube Music)\n- Klik lagu pada Rekomendasi Cepat (Cari) dan Mungkin Kamu Suka (Beranda) kini menyemai 1 lagu anchor sehingga Next selalu merekomendasikan lagu yang se-vibe dengan lagu pilihan, sementara Lanjutkan Mendengarkan, Sering Kamu Putar, dan Mix Waktu tetap berurutan (Opsi B)\n- Menambahkan spinner tombol Next dan notifikasi \"Menyiapkan lagu berikutnya...\" saat pencarian rekomendasi berlangsung lebih dari 1 detik",
   "downloadUrl": "https://github.com/RiskiJayaPutra/Mood-Music_on_our_Demand-/releases/latest",
-  "apkUrl": "https://github.com/RiskiJayaPutra/Mood-Music_on_our_Demand-/releases/download/v5.0.0/MOOD-v5.0.0.apk",
-  "sha256": "0bc976875349c3fbf6471a331cd41c3569f3e01a63636ef7bf6eeef821f4f207"
+  "apkUrl": "https://github.com/RiskiJayaPutra/Mood-Music_on_our_Demand-/releases/download/v5.0.1/MOOD-v5.0.1.apk",
+  "sha256": "9188427f21162c22513acd95d5efff29eac81dd85195488ec0d0dca50b540d61"
 }

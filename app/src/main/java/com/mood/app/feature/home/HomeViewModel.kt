@@ -591,7 +591,11 @@ class HomeViewModel @Inject constructor(
     }
 
     fun playRecommendedTrack(track: Track) {
-        playFromList(track = track, list = _uiState.value.recommendedTracks)
+        // Seed a 1-track queue for "Mungkin Kamu Suka" so Next recommends songs matching the chosen
+        // track's vibe/artist instead of playing the unrelated next card from the mixed shelf.
+        viewModelScope.launch {
+            playerRepository.playQueue(tracks = listOf(track), startIndex = 0)
+        }
     }
 
     fun playNext(track: Track) {

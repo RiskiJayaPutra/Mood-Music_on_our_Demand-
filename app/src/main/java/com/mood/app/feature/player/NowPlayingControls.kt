@@ -109,6 +109,7 @@ internal fun NowPlayingControlsSection(
     TransportControlsRow(
         isPlaying = uiState.isPlaying,
         isBuffering = uiState.isBuffering,
+        isPreparingNextTrack = uiState.isPreparingNextTrack,
         shuffleMode = uiState.shuffleMode,
         repeatMode = uiState.repeatMode,
         accentColor = accentColor,
@@ -332,6 +333,7 @@ private fun PlaybackScrubber(
 private fun TransportControlsRow(
     isPlaying: Boolean,
     isBuffering: Boolean,
+    isPreparingNextTrack: Boolean,
     shuffleMode: ShuffleMode,
     repeatMode: RepeatMode,
     accentColor: Color,
@@ -419,12 +421,20 @@ private fun TransportControlsRow(
             onClick = onSkipNext,
             modifier = Modifier.size(48.dp),
         ) {
-            Icon(
-                imageVector = Icons.Rounded.SkipNext,
-                contentDescription = "Lagu berikutnya",
-                tint = MoodColors.TextPrimary,
-                modifier = Modifier.size(34.dp),
-            )
+            if (isPreparingNextTrack) {
+                CircularProgressIndicator(
+                    modifier = Modifier.size(22.dp),
+                    strokeWidth = 2.4.dp,
+                    color = accentColor,
+                )
+            } else {
+                Icon(
+                    imageVector = Icons.Rounded.SkipNext,
+                    contentDescription = "Lagu berikutnya",
+                    tint = MoodColors.TextPrimary,
+                    modifier = Modifier.size(34.dp),
+                )
+            }
         }
 
         IconButton(

@@ -2,10 +2,13 @@ package com.mood.app.media.controller
 
 import com.mood.app.data.local.db.LibraryDao
 import com.mood.app.data.local.db.toTrack
+import com.mood.app.data.remote.youtube.YouTubeRadioService
 import com.mood.app.domain.model.ShuffleMode
 import com.mood.app.domain.model.Track
 import com.mood.app.domain.model.TrackAffinity
 import com.mood.app.domain.policy.CoreSongTitleDeduplicator
+import com.mood.app.domain.policy.TrackVisibilityPolicy
+import com.mood.app.domain.recommendation.CandidateProvenance
 import com.mood.app.domain.recommendation.RecommendationContext
 import com.mood.app.domain.recommendation.SpotifyStyleTrackRecommender
 import com.mood.app.domain.recommendation.TrackContextExtractor
@@ -16,6 +19,7 @@ import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Deferred
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.ExperimentalCoroutinesApi
 import kotlinx.coroutines.async
 import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.withContext
@@ -73,6 +77,7 @@ internal class AutoplayRadioCoordinator(
         cachedPersistedAffinities = emptyList()
     }
 
+    @OptIn(ExperimentalCoroutinesApi::class)
     fun getOrCreateRecommendationDeferred(
         expectedEpoch: Long,
         seedTrack: Track,
@@ -86,7 +91,15 @@ internal class AutoplayRadioCoordinator(
             seedTrackId = seedTrack.id,
         )
         val existing = inFlightRecommendationJob
-        if (!forceRefresh && inFlightRecommendationKey == requestKey && existing != null && !existing.isCancelled) {
+        val existingCompletedEmpty = existing != null &&
+            existing.isCompleted &&
+            runCatching { existing.getCompleted() }.getOrDefault(emptyList()).isEmpty()
+        if (!forceRefresh &&
+            inFlightRecommendationKey == requestKey &&
+            existing != null &&
+            !existing.isCancelled &&
+            !existingCompletedEmpty
+        ) {
             return existing
         }
         val repo = musicRepository
@@ -116,42 +129,130 @@ internal class AutoplayRadioCoordinator(
                     likedTracks = likedTracks,
                     persistedAffinities = persistedAffinities,
                 )
+                val additionalSeeds = (listOfNotNull(anchorSnapshot) + tasteSeeds)
+                    .distinctBy { it.id }
+                    .filter { it.id != seedTrack.id }
+                    .take(MAX_ADDITIONAL_SEEDS)
+
                 val bundle = fetchRelatedTrackBundle(
                     repo = repo,
                     seedTrack = seedTrack,
                     tasteSeeds = tasteSeeds,
                     limit = CANDIDATE_FETCH_LIMIT,
                 )
-                if (bundle.tracks.isEmpty()) return@async emptyList()
-
-                val additionalSeeds = (listOfNotNull(anchorSnapshot) + tasteSeeds)
-                    .distinctBy { it.id }
-                    .filter { it.id != seedTrack.id }
-                    .take(MAX_ADDITIONAL_SEEDS)
-
-                recommender.recommendNext(
-                    context = RecommendationContext(
-                        seedTrack = seedTrack,
-                        additionalSeeds = additionalSeeds,
-                        queueTracks = queueSnapshot,
-                        likedTracks = likedTracks,
-                        historyTracks = historyTracks,
-                        persistedAffinities = persistedAffinities,
-                        limit = RecommendationContext.DEFAULT_RECOMMEND_LIMIT,
-                        nowMs = System.currentTimeMillis(),
-                        diversityTemperature = RecommendationContext.DEFAULT_LIVE_TEMPERATURE,
-                        diversitySeed = System.nanoTime(),
+                val primaryRecommended = if (bundle.tracks.isNotEmpty()) {
+                    recommender.recommendNext(
+                        context = RecommendationContext(
+                            seedTrack = seedTrack,
+                            additionalSeeds = additionalSeeds,
+                            queueTracks = queueSnapshot,
+                            likedTracks = likedTracks,
+                            historyTracks = historyTracks,
+                            persistedAffinities = persistedAffinities,
+                            limit = RecommendationContext.DEFAULT_RECOMMEND_LIMIT,
+                            nowMs = System.currentTimeMillis(),
+                            diversityTemperature = RecommendationContext.DEFAULT_LIVE_TEMPERATURE,
+                            diversitySeed = System.nanoTime(),
+                            candidateProvenance = bundle.provenance,
+                            candidateSourceRank = bundle.sourceRank,
+                        ),
+                        candidates = bundle.tracks,
                         candidateProvenance = bundle.provenance,
                         candidateSourceRank = bundle.sourceRank,
-                    ),
-                    candidates = bundle.tracks,
-                    candidateProvenance = bundle.provenance,
-                    candidateSourceRank = bundle.sourceRank,
-                )
+                    )
+                } else {
+                    emptyList()
+                }
+                if (primaryRecommended.isNotEmpty()) {
+                    return@async primaryRecommended
+                }
+
+                // Emergency Fallback A: extract real artist from title/channel (e.g. "Hongkong - The Weeknd")
+                // and search official songs when RDAMVM/related returned empty or only non-official items.
+                val artistQuery = YouTubeRadioService.extractCandidateArtistForQuery(seedTrack)
+                if (artistQuery.isNotBlank()) {
+                    val artistSearchTracks = runCatching {
+                        repo.searchTracks(query = artistQuery, pageSize = 15).getOrDefault(emptyList())
+                    }.onFailure { if (it is CancellationException) throw it }
+                        .getOrDefault(emptyList())
+                    if (artistSearchTracks.isNotEmpty()) {
+                        val artistFallback = recommender.recommendNext(
+                            context = RecommendationContext(
+                                seedTrack = seedTrack,
+                                additionalSeeds = additionalSeeds,
+                                queueTracks = queueSnapshot,
+                                likedTracks = likedTracks,
+                                historyTracks = historyTracks,
+                                persistedAffinities = persistedAffinities,
+                                limit = RecommendationContext.DEFAULT_RECOMMEND_LIMIT,
+                                nowMs = System.currentTimeMillis(),
+                                diversityTemperature = RecommendationContext.DEFAULT_LIVE_TEMPERATURE,
+                                diversitySeed = System.nanoTime(),
+                            ),
+                            candidates = artistSearchTracks,
+                        )
+                        if (artistFallback.isNotEmpty()) {
+                            return@async artistFallback
+                        }
+                    }
+                }
+
+                // Emergency Fallback B: Official trending tracks (keeps Next button alive on rare/fan uploads).
+                val trendingTracks = runCatching {
+                    repo.getTrendingTracks(page = 0, pageSize = 20).getOrDefault(emptyList())
+                }.onFailure { if (it is CancellationException) throw it }
+                    .getOrDefault(emptyList())
+                if (trendingTracks.isNotEmpty()) {
+                    val trendingProvenance = trendingTracks.associate { it.id to CandidateProvenance.CATALOG }
+                    val scoredTrending = recommender.recommendNext(
+                        context = RecommendationContext(
+                            seedTrack = seedTrack,
+                            additionalSeeds = additionalSeeds,
+                            queueTracks = queueSnapshot,
+                            likedTracks = likedTracks,
+                            historyTracks = historyTracks,
+                            persistedAffinities = persistedAffinities,
+                            limit = RecommendationContext.DEFAULT_RECOMMEND_LIMIT,
+                            nowMs = System.currentTimeMillis(),
+                            diversityTemperature = RecommendationContext.DEFAULT_LIVE_TEMPERATURE,
+                            diversitySeed = System.nanoTime(),
+                            candidateProvenance = trendingProvenance,
+                        ),
+                        candidates = trendingTracks,
+                        candidateProvenance = trendingProvenance,
+                    )
+                    if (scoredTrending.isNotEmpty()) {
+                        return@async scoredTrending
+                    }
+                    // Final safety net: official trending tracks not already in queue or same core title
+                    val likedIds = likedTracks.mapTo(HashSet()) { it.id }
+                    val existingIds = queueSnapshot.mapTo(HashSet()) { it.id }.apply { add(seedTrack.id) }
+                    val existingCoreTitles = (queueSnapshot + seedTrack)
+                        .mapNotNull { CoreSongTitleDeduplicator.extractCoreSongTitle(it).takeIf { t -> t.length >= 2 } }
+                        .toSet()
+                    val safeTrending = trendingTracks.filter { candidate ->
+                        candidate.id !in existingIds &&
+                            TrackVisibilityPolicy.isVisibleOnDiscovery(candidate, likedIds) &&
+                            !CoreSongTitleDeduplicator.matchesAnyCoreTitle(candidate, existingCoreTitles)
+                    }.take(RecommendationContext.DEFAULT_RECOMMEND_LIMIT)
+                    if (safeTrending.isNotEmpty()) {
+                        return@async safeTrending
+                    }
+                }
+
+                emptyList()
             } catch (ce: CancellationException) {
                 throw ce
             } catch (_: Throwable) {
                 emptyList()
+            }
+        }
+        job.invokeOnCompletion {
+            val completedEmpty = !job.isCancelled &&
+                runCatching { job.getCompleted() }.getOrDefault(emptyList()).isEmpty()
+            if (completedEmpty && inFlightRecommendationJob === job) {
+                inFlightRecommendationKey = null
+                inFlightRecommendationJob = null
             }
         }
         inFlightRecommendationKey = requestKey

@@ -580,10 +580,22 @@ class PlayerControllerManager internal constructor(
             commandMutex.withLock {
                 lastCommandWasManualNext = true
                 val (player, _) = ensureConnectedAndPrepared(autoPlay = false) ?: return@withLock
+                val currentIndex = player.currentMediaItemIndex.takeIf { it in activeQueue.indices }
+                    ?: _playbackState.value.currentIndex
+                val hasNextLinearTrack = currentIndex >= 0 && currentIndex + 1 in activeQueue.indices
                 val hasNextInQueue = player.hasNextMediaItem() ||
+                    hasNextLinearTrack ||
                     (_playbackState.value.repeatMode == RepeatMode.ALL && activeQueue.size > 1)
-                if (hasNextInQueue || !shouldAutoRecommendLocked()) {
+                if (hasNextInQueue) {
                     rerankAutoAppendedTailOnSkipLocked(player)
+                    if (player.hasNextMediaItem() || _playbackState.value.repeatMode == RepeatMode.ALL) {
+                        player.seekToNext()
+                    } else if (hasNextLinearTrack) {
+                        advanceToQueueIndexLocked(player = player, targetIndex = currentIndex + 1)
+                    }
+                    return@withLock
+                }
+                if (!shouldAutoRecommendLocked(allowManualRepeatOneOverride = true)) {
                     player.seekToNext()
                     return@withLock
                 }
@@ -1629,7 +1641,7 @@ class PlayerControllerManager internal constructor(
         return crossDeviceResumeEnabled
     }
 
-    private fun shouldAutoRecommendLocked(): Boolean {
+    private fun shouldAutoRecommendLocked(allowManualRepeatOneOverride: Boolean = false): Boolean {
         if (musicRepository == null || !isAutoplayCurrentlyEnabled() || isOfflineModeCurrentlyEnabled()) {
             return false
         }
@@ -1638,7 +1650,7 @@ class PlayerControllerManager internal constructor(
         val queue = activeQueue
         if (queue.isEmpty()) return false
         val repeatMode = _playbackState.value.repeatMode
-        if (repeatMode == RepeatMode.ONE) return false
+        if (repeatMode == RepeatMode.ONE && !allowManualRepeatOneOverride) return false
         if (repeatMode == RepeatMode.ALL && queue.size > 1) return false
         return true
     }
@@ -1710,11 +1722,17 @@ class PlayerControllerManager internal constructor(
 
         commandMutex.withLock {
             val player = activeConnectedPlayerOrNull() ?: return@withLock
+            val currentIndex = player.currentMediaItemIndex.takeIf { it in activeQueue.indices }
+                ?: _playbackState.value.currentIndex
             if (player.hasNextMediaItem()) {
                 player.seekToNext()
                 return@withLock
             }
-            if (!shouldAutoRecommendLocked()) {
+            if (currentIndex >= 0 && currentIndex + 1 in activeQueue.indices) {
+                advanceToQueueIndexLocked(player = player, targetIndex = currentIndex + 1)
+                return@withLock
+            }
+            if (!shouldAutoRecommendLocked(allowManualRepeatOneOverride = wasManualSkip)) {
                 return@withLock
             }
             val currentOrSeed = _playbackState.value.currentTrack ?: activeQueue.lastOrNull() ?: return@withLock
@@ -1747,8 +1765,39 @@ class PlayerControllerManager internal constructor(
             )
         }
 
-        val recommended = deferred?.await().orEmpty()
-        if (recommended.isEmpty()) return
+        val preparingNoticeJob = if (wasManualSkip) {
+            scope.launch(mainDispatcher) {
+                delay(PREPARING_NEXT_FEEDBACK_DELAY_MS)
+                if (sessionEpoch == expectedEpoch) {
+                    _playbackState.value = _playbackState.value.copy(isPreparingNextTrack = true)
+                }
+            }
+        } else {
+            null
+        }
+
+        val recommended = try {
+            deferred?.await().orEmpty()
+        } finally {
+            preparingNoticeJob?.cancel()
+            if (_playbackState.value.isPreparingNextTrack) {
+                _playbackState.value = _playbackState.value.copy(isPreparingNextTrack = false)
+            }
+        }
+
+        if (recommended.isEmpty()) {
+            if (wasManualSkip) {
+                commandMutex.withLock {
+                    if (sessionEpoch == expectedEpoch) {
+                        _playbackState.value = _playbackState.value.copy(
+                            isPreparingNextTrack = false,
+                            errorMessage = NEXT_TRACK_UNAVAILABLE_ERROR,
+                        )
+                    }
+                }
+            }
+            return
+        }
 
         commandMutex.withLock {
             if (sessionEpoch != expectedEpoch || activeUserId != expectedUserId) return@withLock
@@ -1978,9 +2027,12 @@ class PlayerControllerManager internal constructor(
         private const val SETTINGS_READ_TIMEOUT_MS = 500L
         private const val MAX_REMOTE_CLOCK_SKEW_FUTURE_MS = 5L * 60L * 1000L
         private const val PREFETCH_REMAINING_THRESHOLD = 1
+        private const val PREPARING_NEXT_FEEDBACK_DELAY_MS = 1_000L
         private const val NEXT_TRACK_PRERESOLVE_WINDOW_MS = 15_000L
         private const val MAX_TASTE_SEEDS = 2
         private const val DEFAULT_PLAYBACK_ERROR = "Gagal memutar lagu. Coba putar ulang."
+        private const val NEXT_TRACK_UNAVAILABLE_ERROR =
+            "Tidak dapat memuat lagu berikutnya. Periksa koneksi internet."
         private const val OFFLINE_MODE_TRACK_UNAVAILABLE_ERROR =
             "Offline mode is on — only downloaded or local tracks can be played"
 

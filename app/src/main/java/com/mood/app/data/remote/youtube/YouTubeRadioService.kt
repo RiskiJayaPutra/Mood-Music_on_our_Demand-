@@ -25,11 +25,19 @@ import org.schabi.newpipe.extractor.stream.StreamInfoItem
  * [NewPipeYouTubeMusicClient].
  */
 internal object YouTubeRadioService {
-    private const val RADIO_MIX_TIMEOUT_MS = 3_000L
-    private const val SECONDARY_ENRICHMENT_TIMEOUT_MS = 2_500L
+    private const val RADIO_MIX_TIMEOUT_MS = 4_000L
+    private const val STANDARD_MIX_TIMEOUT_MS = 3_500L
+    private const val SECONDARY_ENRICHMENT_TIMEOUT_MS = 4_000L
     private const val MIN_RADIO_TRACKS_TO_SKIP_WATCH_FETCH = 8
     private const val MIN_OFFICIAL_TRACKS_BEFORE_HOP2 = 10
     private val TOPIC_SUFFIX_REGEX = Regex("\\s*-\\s*topic$", RegexOption.IGNORE_CASE)
+    private val TITLE_DASH_SPLIT_REGEX = Regex("\\s+[-–—|]\\s+")
+    private val NOISE_PAREN_REGEX = Regex("[\\(\\[\\{].*?[\\)\\]\\}]")
+    private val GENERIC_UPLOADER_HINTS = setOf(
+        "lyrics", "lirik", "music", "musik", "audio", "channel", "records", "official",
+        "tv", "vibes", "chill", "sound", "sounds", "playlist", "mix", "radio", "cover",
+        "fan", "upload", "uploader", "archive", "vault", "unreleased", "slowed", "reverb",
+    )
 
     suspend fun NewPipeYouTubeMusicClient.performGetRelatedTracks(
         track: Track,
@@ -75,6 +83,8 @@ internal object YouTubeRadioService {
 
         // Source 1 (Primary): YouTube Music Song Radio (RDAMVM{videoId}) — lean AutoMix playlist
         // preserving honest channel trust classification via YOUTUBE_PLAYLIST.
+        // Tier 1B: If RDAMVM is empty (common on fan uploads / regular YouTube videos), fall back
+        // to standard YouTube Mix (RD{videoId}).
         val radioTracks = if (track.isLocalDeviceTrack) {
             emptyList()
         } else {
@@ -82,7 +92,7 @@ internal object YouTubeRadioService {
             if (videoId.isBlank()) {
                 emptyList()
             } else {
-                withTimeoutOrNull(RADIO_MIX_TIMEOUT_MS) {
+                val rdamvmTracks = withTimeoutOrNull(RADIO_MIX_TIMEOUT_MS) {
                     runCatching {
                         val radioUrl = YouTubeMapper.canonicalRadioPlaylistUrl(videoId)
                         PlaylistInfo.getInfo(ServiceList.YouTube, radioUrl)
@@ -98,6 +108,27 @@ internal object YouTubeRadioService {
                         if (throwable is CancellationException) throw throwable
                     }.getOrDefault(emptyList())
                 }.orEmpty()
+
+                if (rdamvmTracks.isNotEmpty()) {
+                    rdamvmTracks
+                } else {
+                    withTimeoutOrNull(STANDARD_MIX_TIMEOUT_MS) {
+                        runCatching {
+                            val mixUrl = YouTubeMapper.canonicalMixPlaylistUrl(videoId)
+                            PlaylistInfo.getInfo(ServiceList.YouTube, mixUrl)
+                                .relatedItems
+                                .filterIsInstance<StreamInfoItem>()
+                                .mapNotNull { item ->
+                                    YouTubeMapper.toTrack(
+                                        item = item,
+                                        catalogSource = TrackCatalogSource.YOUTUBE_PLAYLIST,
+                                    )
+                                }
+                        }.onFailure { throwable ->
+                            if (throwable is CancellationException) throw throwable
+                        }.getOrDefault(emptyList())
+                    }.orEmpty()
+                }
             }
         }
         recordCandidates(radioTracks, CandidateProvenance.RADIO_MIX)
@@ -209,6 +240,73 @@ internal object YouTubeRadioService {
         )
     }
 
+    internal fun extractCandidateArtistForQuery(track: Track): String {
+        val cleanChannelArtist = cleanArtistForQuery(track.artistName)
+        if (track.isOfficialMusic && cleanChannelArtist.isNotBlank()) {
+            return cleanChannelArtist
+        }
+        val titleArtist = extractArtistFromDelimitedTitle(track.title)
+        if (titleArtist.isNotBlank()) {
+            return titleArtist
+        }
+        if (cleanChannelArtist.isNotBlank() && !looksLikeGenericFanUploader(cleanChannelArtist)) {
+            return cleanChannelArtist
+        }
+        return cleanChannelArtist
+    }
+
+    private fun extractArtistFromDelimitedTitle(rawTitle: String): String {
+        val cleaned = rawTitle.replace(NOISE_PAREN_REGEX, " ").trim()
+        val parts = cleaned.split(TITLE_DASH_SPLIT_REGEX)
+            .map { it.trim() }
+            .filter { it.length >= 2 }
+        if (parts.size < 2) return ""
+        val first = parts.first()
+        val second = parts[1]
+        // Prefer the segment that resembles a known artist or shorter clean artist name
+        // (handles both "Hongkong - The Weeknd" and "The Weeknd - Hongkong").
+        val firstScore = artistSegmentLikelihood(first)
+        val secondScore = artistSegmentLikelihood(second)
+        return when {
+            secondScore > firstScore -> second
+            firstScore > secondScore -> first
+            else -> second
+        }
+    }
+
+    private fun artistSegmentLikelihood(segment: String): Int {
+        val lower = segment.lowercase(Locale.ROOT)
+        if (looksLikeGenericFanUploader(lower)) return -2
+        var score = 0
+        if (lower.startsWith("the ")) score += 2
+        val tokens = lower.split(' ').filter { it.isNotBlank() }
+        if (tokens.size in 1..3) score += 1
+        // Check if TrackContextExtractor recognizes a known artist/language marker in this segment
+        val probeTrack = Track(
+            id = "",
+            title = "",
+            artistName = segment,
+            albumName = "",
+            albumId = "",
+            durationSec = 0,
+            artworkUrl = "",
+            streamUrl = "",
+            downloadUrl = null,
+            isDownloadAllowed = false,
+        )
+        if (TrackContextExtractor.extract(probeTrack).language != com.mood.app.domain.recommendation.LanguageCluster.UNKNOWN) {
+            score += 3
+        }
+        return score
+    }
+
+    private fun looksLikeGenericFanUploader(name: String): Boolean {
+        val tokens = name.lowercase(Locale.ROOT)
+            .split(Regex("[^\\p{L}\\p{N}]+"))
+            .filter { it.isNotBlank() }
+        return tokens.isNotEmpty() && tokens.any { it in GENERIC_UPLOADER_HINTS }
+    }
+
     private fun cleanArtistForQuery(rawArtist: String): String {
             val cleaned = rawArtist.replace(TOPIC_SUFFIX_REGEX, "").trim()
             if (cleaned.isBlank()) return ""
@@ -224,7 +322,7 @@ internal object YouTubeRadioService {
             seedContext: TrackContext,
             tasteSeedTracks: List<Track>,
         ): String {
-            val cleanSeedArtist = cleanArtistForQuery(seedTrack.artistName)
+            val cleanSeedArtist = extractCandidateArtistForQuery(seedTrack)
             val compatibleTasteArtist = tasteSeedTracks.asSequence()
                 .filter { it.id != seedTrack.id }
                 .mapNotNull { tasteSeed ->

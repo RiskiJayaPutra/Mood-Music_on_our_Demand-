@@ -78,6 +78,7 @@ data class PlayerUiState(
     val currentIndex: Int get() = playbackState.currentIndex
     val isPlaying: Boolean get() = playbackState.isPlaying
     val isBuffering: Boolean get() = playbackState.isBuffering
+    val isPreparingNextTrack: Boolean get() = playbackState.isPreparingNextTrack
     val durationMs: Long
         get() = playbackState.durationMs.takeIf { it > 0L }
             ?: ((playbackState.currentTrack?.durationSec ?: 0) * 1000L)
@@ -303,6 +304,16 @@ class PlayerViewModel @Inject constructor(
             .distinctUntilChanged()
             .filterNotNull()
             .onEach { error -> _events.trySend(error) }
+            .launchIn(viewModelScope)
+
+        playerRepository.playbackState
+            .map { it.isPreparingNextTrack }
+            .distinctUntilChanged()
+            .onEach { preparing ->
+                if (preparing) {
+                    _events.trySend("Menyiapkan lagu berikutnya...")
+                }
+            }
             .launchIn(viewModelScope)
     }
 
