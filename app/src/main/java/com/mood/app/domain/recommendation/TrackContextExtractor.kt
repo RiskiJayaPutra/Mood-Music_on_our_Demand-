@@ -74,6 +74,23 @@ enum class TrackStyleFlag {
     SPED_UP,
 }
 
+enum class GenreFamily(
+    val label: String,
+    val queryHint: String,
+) {
+    POP("Pop", "pop hits"),
+    INDIE_ALTERNATIVE("Indie & Alternative", "indie alternative"),
+    RNB_SOUL("R&B & Soul", "rnb soul"),
+    ROCK_METAL("Rock", "rock music"),
+    HIPHOP_RAP("Hip-Hop & Rap", "hip hop rap"),
+    ELECTRONIC_DANCE("Electronic & Dance", "electronic dance"),
+    ACOUSTIC_FOLK("Acoustic & Folk", "acoustic folk"),
+    JAZZ_LOFI("Jazz & Lo-Fi", "jazz chill"),
+    CLASSICAL_SOUNDTRACK("Soundtrack & Classical", "soundtrack instrumental"),
+    DANGDUT_KOPLO("Dangdut & Koplo", "dangdut koplo"),
+    UNKNOWN("", ""),
+}
+
 data class TrackContext(
     val releaseYear: Int?,
     val era: EraBucket,
@@ -82,6 +99,7 @@ data class TrackContext(
     val language: LanguageCluster,
     val styleFlag: TrackStyleFlag,
     val tokens: Set<String>,
+    val genreFamily: GenreFamily = GenreFamily.UNKNOWN,
 )
 
 /**
@@ -278,7 +296,11 @@ object TrackContextExtractor {
     private val ACOUSTIC_MARKERS = setOf("acoustic", "akustik", "unplugged", "stripped", "piano")
     private val LIVE_MARKERS = setOf("live", "concert", "konser", "stage", "session")
 
-    fun extract(track: Track): TrackContext {
+    fun extract(
+        track: Track,
+        primaryGenreOverride: String? = null,
+        releaseYearOverride: Int? = null,
+    ): TrackContext {
         val rawText = "${track.title} ${track.artistName} ${track.albumName}"
         val lower = rawText.lowercase(Locale.ROOT)
         val tokens = lower.split(NON_ALNUM_REGEX)
@@ -287,7 +309,8 @@ object TrackContextExtractor {
             .filter { it.length >= 2 && it !in STOP_WORDS }
             .toSet()
 
-        val year = track.releaseYear?.takeIf { it in MIN_RELEASE_YEAR..MAX_RELEASE_YEAR }
+        val year = releaseYearOverride?.takeIf { it in MIN_RELEASE_YEAR..MAX_RELEASE_YEAR }
+            ?: track.releaseYear?.takeIf { it in MIN_RELEASE_YEAR..MAX_RELEASE_YEAR }
             ?: extractReleaseYearFromText(rawText)
         val era = yearToEraBucket(year)
 
@@ -306,6 +329,10 @@ object TrackContextExtractor {
         val primaryVibe = vibeScores.maxByOrNull { it.value }?.key
         val language = detectLanguage(rawText, track.channelName, track.artistName, tokens)
         val styleFlag = detectStyleFlag(lower, tokens)
+        val genreFamily = classifyGenreFamily(
+            rawGenre = primaryGenreOverride ?: track.primaryGenre,
+            tokens = tokens,
+        )
 
         return TrackContext(
             releaseYear = year,
@@ -315,7 +342,74 @@ object TrackContextExtractor {
             language = language,
             styleFlag = styleFlag,
             tokens = tokens,
+            genreFamily = genreFamily,
         )
+    }
+
+    /**
+     * Maps raw external genre labels (iTunes / Deezer `primaryGenreName`) into a normalized
+     * [GenreFamily] so genre similarity scoring works across English, Indonesian, J-Pop, and K-Pop.
+     */
+    fun classifyGenreFamily(
+        rawGenre: String?,
+        tokens: Set<String> = emptySet(),
+    ): GenreFamily {
+        val g = rawGenre?.trim()?.lowercase(Locale.ROOT).orEmpty()
+        if (g.isNotEmpty()) {
+            return when {
+                g.contains("dangdut") || g.contains("koplo") -> GenreFamily.DANGDUT_KOPLO
+                g.contains("hip-hop") || g.contains("hip hop") || g.contains("rap") -> GenreFamily.HIPHOP_RAP
+                g.contains("r&b") || g.contains("rnb") || g.contains("soul") || g.contains("funk") -> GenreFamily.RNB_SOUL
+                g.contains("rock") || g.contains("metal") || g.contains("punk") || g.contains("grunge") -> GenreFamily.ROCK_METAL
+                g.contains("indie") || g.contains("alternative") || g.contains("britpop") || g.contains("shoegaze") -> GenreFamily.INDIE_ALTERNATIVE
+                g.contains("electronic") || g.contains("dance") || g.contains("edm") || g.contains("house") || g.contains("techno") || g.contains("trance") -> GenreFamily.ELECTRONIC_DANCE
+                g.contains("folk") || g.contains("singer/songwriter") || g.contains("acoustic") || g.contains("country") -> GenreFamily.ACOUSTIC_FOLK
+                g.contains("jazz") || g.contains("blues") || g.contains("lo-fi") || g.contains("lofi") || g.contains("bossa") -> GenreFamily.JAZZ_LOFI
+                g.contains("classical") || g.contains("soundtrack") || g.contains("anime") || g.contains("instrumental") || g.contains("orchestral") -> GenreFamily.CLASSICAL_SOUNDTRACK
+                g.contains("pop") || g.contains("kayokyoku") || g.contains("mandopop") || g.contains("cantopop") -> GenreFamily.POP
+                else -> GenreFamily.UNKNOWN
+            }
+        }
+        return when {
+            "koplo" in tokens || "dangdut" in tokens -> GenreFamily.DANGDUT_KOPLO
+            "metal" in tokens || "punk" in tokens || "rock" in tokens -> GenreFamily.ROCK_METAL
+            "edm" in tokens || "phonk" in tokens || "techno" in tokens -> GenreFamily.ELECTRONIC_DANCE
+            "jazz" in tokens || "lofi" in tokens -> GenreFamily.JAZZ_LOFI
+            else -> GenreFamily.UNKNOWN
+        }
+    }
+
+    /**
+     * Scores genre-family cohesion between seed and candidate. Returns `0.0` whenever either side
+     * lacks genre metadata so unenriched tracks are never unfairly penalized.
+     */
+    fun genreAffinityScore(seed: GenreFamily, candidate: GenreFamily): Double {
+        if (seed == GenreFamily.UNKNOWN || candidate == GenreFamily.UNKNOWN) return 0.0
+        if (seed == candidate) return 0.95
+
+        val pair = setOf(seed, candidate)
+        return when {
+            pair == setOf(GenreFamily.POP, GenreFamily.RNB_SOUL) -> 0.45
+            pair == setOf(GenreFamily.POP, GenreFamily.INDIE_ALTERNATIVE) -> 0.45
+            pair == setOf(GenreFamily.POP, GenreFamily.ACOUSTIC_FOLK) -> 0.35
+            pair == setOf(GenreFamily.POP, GenreFamily.ELECTRONIC_DANCE) -> 0.30
+            pair == setOf(GenreFamily.INDIE_ALTERNATIVE, GenreFamily.ACOUSTIC_FOLK) -> 0.50
+            pair == setOf(GenreFamily.INDIE_ALTERNATIVE, GenreFamily.ROCK_METAL) -> 0.35
+            pair == setOf(GenreFamily.RNB_SOUL, GenreFamily.HIPHOP_RAP) -> 0.45
+            pair == setOf(GenreFamily.RNB_SOUL, GenreFamily.JAZZ_LOFI) -> 0.40
+            pair == setOf(GenreFamily.ACOUSTIC_FOLK, GenreFamily.JAZZ_LOFI) -> 0.40
+            pair == setOf(GenreFamily.ROCK_METAL, GenreFamily.ACOUSTIC_FOLK) -> -0.85
+            pair == setOf(GenreFamily.ROCK_METAL, GenreFamily.JAZZ_LOFI) -> -0.95
+            pair == setOf(GenreFamily.ROCK_METAL, GenreFamily.CLASSICAL_SOUNDTRACK) -> -0.85
+            pair == setOf(GenreFamily.ROCK_METAL, GenreFamily.DANGDUT_KOPLO) -> -1.10
+            pair == setOf(GenreFamily.ELECTRONIC_DANCE, GenreFamily.ACOUSTIC_FOLK) -> -0.80
+            pair == setOf(GenreFamily.ELECTRONIC_DANCE, GenreFamily.CLASSICAL_SOUNDTRACK) -> -0.95
+            pair == setOf(GenreFamily.DANGDUT_KOPLO, GenreFamily.CLASSICAL_SOUNDTRACK) -> -1.10
+            pair == setOf(GenreFamily.DANGDUT_KOPLO, GenreFamily.JAZZ_LOFI) -> -0.95
+            pair == setOf(GenreFamily.DANGDUT_KOPLO, GenreFamily.INDIE_ALTERNATIVE) -> -0.85
+            pair == setOf(GenreFamily.HIPHOP_RAP, GenreFamily.CLASSICAL_SOUNDTRACK) -> -0.85
+            else -> -0.15
+        }
     }
 
     /**
@@ -463,17 +557,16 @@ object TrackContextExtractor {
                 LanguageGateDecision.HARD_BLOCK
             }
         }
+        if (seedLanguage == LanguageCluster.UNKNOWN) {
+            return LanguageGateDecision.ALLOW_MATCH
+        }
         if (userProfile.hasLearnedAffinity(candidateLanguage)) {
             return LanguageGateDecision.ALLOW_LEARNED_CROSSOVER
         }
         if (sameVibeOrArtist && candidateViewCount >= TRENDING_CROSSOVER_MIN_VIEWS) {
             return LanguageGateDecision.ALLOW_TRENDING_CROSSOVER
         }
-        return if (seedLanguage != LanguageCluster.UNKNOWN) {
-            LanguageGateDecision.HARD_BLOCK
-        } else {
-            LanguageGateDecision.ALLOW_MATCH
-        }
+        return LanguageGateDecision.HARD_BLOCK
     }
 
     fun styleAffinityScore(seed: TrackStyleFlag, candidate: TrackStyleFlag): Double = when {
@@ -506,6 +599,15 @@ object TrackContextExtractor {
         val parts = mutableListOf<String>()
         val primaryLead = if (context.primaryVibe != null) {
             localizedVibeQueryHint(context.primaryVibe, language)
+        } else if (context.genreFamily != GenreFamily.UNKNOWN) {
+            when (language) {
+                LanguageCluster.INDONESIAN -> "lagu ${context.genreFamily.queryHint} indonesia"
+                LanguageCluster.JAPANESE -> "jpop ${context.genreFamily.queryHint}"
+                LanguageCluster.KOREAN -> "kpop ${context.genreFamily.queryHint}"
+                LanguageCluster.MANDARIN -> "mandopop ${context.genreFamily.queryHint}"
+                LanguageCluster.ENGLISH_WESTERN -> "english ${context.genreFamily.queryHint}"
+                else -> context.genreFamily.queryHint
+            }
         } else {
             when (language) {
                 LanguageCluster.INDONESIAN -> "lagu pop"
@@ -625,7 +727,9 @@ object TrackContextExtractor {
      */
     fun formatSummaryLabel(context: TrackContext, isSmartShuffle: Boolean = false): String {
         val parts = buildList {
-            context.primaryVibe?.label?.takeIf { it.isNotBlank() }?.let { add(it) }
+            val vibeOrGenre = context.primaryVibe?.label?.takeIf { it.isNotBlank() }
+                ?: context.genreFamily.label.takeIf { it.isNotBlank() }
+            vibeOrGenre?.let { add(it) }
             context.era.label.takeIf { it.isNotBlank() }?.let { add(it) }
             if (context.language != LanguageCluster.UNKNOWN) {
                 add(context.language.label)

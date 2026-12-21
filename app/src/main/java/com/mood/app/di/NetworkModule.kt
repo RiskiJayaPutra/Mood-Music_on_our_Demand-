@@ -3,11 +3,13 @@ package com.mood.app.di
 import com.mood.app.BuildConfig
 import com.mood.app.data.remote.lyrics.LrcLibClient
 import com.mood.app.data.remote.lyrics.OkHttpLrcLibClient
+import com.mood.app.data.remote.metadata.HybridMusicGraphEnricher
 import com.mood.app.data.remote.youtube.NewPipeYouTubeAudioStreamResolver
 import com.mood.app.data.remote.youtube.NewPipeYouTubeMusicClient
 import com.mood.app.data.remote.youtube.YouTubeAudioStreamResolver
 import com.mood.app.data.remote.youtube.YouTubeMusicClient
 import com.mood.app.data.repository.MusicRepositoryImpl
+import com.mood.app.domain.recommendation.MusicGraphEnricher
 import com.mood.app.domain.repository.MusicRepository
 import dagger.Binds
 import dagger.Module
@@ -44,6 +46,10 @@ abstract class NetworkModule {
     @Binds
     @Singleton
     abstract fun bindLrcLibClient(impl: OkHttpLrcLibClient): LrcLibClient
+
+    @Binds
+    @Singleton
+    abstract fun bindMusicGraphEnricher(impl: HybridMusicGraphEnricher): MusicGraphEnricher
 
     companion object {
         private const val TIMEOUT_SECONDS = 20L

@@ -25,6 +25,8 @@ import com.mood.app.domain.model.PagedResult
 import com.mood.app.domain.model.Playlist
 import com.mood.app.domain.model.Track
 import com.mood.app.domain.policy.TrackVisibilityPolicy
+import com.mood.app.domain.recommendation.MusicGraphEnricher
+import com.mood.app.domain.recommendation.NoOpMusicGraphEnricher
 import com.mood.app.domain.recommendation.TrackContext
 import com.mood.app.domain.repository.RelatedTrackBundle
 import java.util.LinkedHashMap
@@ -85,7 +87,17 @@ interface YouTubeMusicClient {
 class NewPipeYouTubeMusicClient @Inject constructor(
     internal val initializer: NewPipeInitializer,
     internal val audioStreamResolver: YouTubeAudioStreamResolver,
+    internal val musicGraphEnricher: MusicGraphEnricher,
 ) : YouTubeMusicClient {
+
+    constructor(
+        initializer: NewPipeInitializer,
+        audioStreamResolver: YouTubeAudioStreamResolver,
+    ) : this(
+        initializer = initializer,
+        audioStreamResolver = audioStreamResolver,
+        musicGraphEnricher = NoOpMusicGraphEnricher,
+    )
 
     internal data class PaginationKey(
         val query: String,

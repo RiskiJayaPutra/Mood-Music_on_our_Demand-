@@ -4,6 +4,7 @@ import com.mood.app.data.remote.youtube.YouTubeSearchService.executeTrackSearchP
 import com.mood.app.domain.model.Track
 import com.mood.app.domain.model.TrackCatalogSource
 import com.mood.app.domain.recommendation.CandidateProvenance
+import com.mood.app.domain.recommendation.EnrichedTrackMetadata
 import com.mood.app.domain.recommendation.TrackContext
 import com.mood.app.domain.recommendation.TrackContextExtractor
 import com.mood.app.domain.repository.RelatedTrackBundle
@@ -11,6 +12,7 @@ import java.util.Locale
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.async
+import kotlinx.coroutines.awaitAll
 import kotlinx.coroutines.coroutineScope
 import kotlinx.coroutines.withContext
 import kotlinx.coroutines.withTimeoutOrNull
@@ -28,7 +30,11 @@ internal object YouTubeRadioService {
     private const val RADIO_MIX_TIMEOUT_MS = 4_000L
     private const val STANDARD_MIX_TIMEOUT_MS = 3_500L
     private const val SECONDARY_ENRICHMENT_TIMEOUT_MS = 4_000L
+    private const val RELATED_ARTIST_GRAPH_TIMEOUT_MS = 3_200L
+    private const val MAX_RELATED_ARTIST_QUERIES = 3
+    private const val MAX_TRACKS_PER_RELATED_ARTIST = 3
     private const val MIN_NON_SEED_OFFICIAL_TO_SKIP_WATCH_FETCH = 8
+    private const val MIN_NON_SEED_OFFICIAL_FOR_RELATED_GRAPH = 12
     private const val MIN_NON_SEED_OFFICIAL_FOR_ENRICHMENT = 10
     private const val MIN_NON_SEED_OFFICIAL_BEFORE_HOP2 = 10
     internal const val MAX_SAME_ARTIST_IN_RADIO_BUNDLE = 4
@@ -102,53 +108,74 @@ internal object YouTubeRadioService {
 
         // Source 1 (Primary): YouTube Music Song Radio (RDAMVM{videoId}) — lean AutoMix playlist
         // preserving honest channel trust classification via YOUTUBE_PLAYLIST.
-        // Tier 1B: If RDAMVM is empty (common on fan uploads / regular YouTube videos), fall back
-        // to standard YouTube Mix (RD{videoId}).
-        val radioTracks = if (track.isLocalDeviceTrack) {
-            emptyList()
-        } else {
-            val videoId = YouTubeMapper.extractYouTubeVideoId(track.streamUrl) ?: track.id
-            if (videoId.isBlank()) {
-                emptyList()
-            } else {
-                val rdamvmTracks = withTimeoutOrNull(RADIO_MIX_TIMEOUT_MS) {
-                    runCatching {
-                        val radioUrl = YouTubeMapper.canonicalRadioPlaylistUrl(videoId)
-                        PlaylistInfo.getInfo(ServiceList.YouTube, radioUrl)
-                            .relatedItems
-                            .filterIsInstance<StreamInfoItem>()
-                            .mapNotNull { item ->
-                                YouTubeMapper.toTrack(
-                                    item = item,
-                                    catalogSource = TrackCatalogSource.YOUTUBE_PLAYLIST,
-                                )
-                            }
-                    }.onFailure { throwable ->
+        // Run external MusicGraphEnricher (iTunes genre/releaseYear + Deezer related artists) in
+        // parallel so enrichment adds near-zero latency while RDAMVM is in flight.
+        val (radioTracks, seedMetadata) = coroutineScope {
+            val metadataDeferred = async {
+                runCatching { musicGraphEnricher.enrichTrack(track) }
+                    .onFailure { throwable ->
                         if (throwable is CancellationException) throw throwable
-                    }.getOrDefault(emptyList())
-                }.orEmpty()
-
-                if (rdamvmTracks.isNotEmpty()) {
-                    rdamvmTracks
+                    }
+                    .getOrDefault(EnrichedTrackMetadata())
+            }
+            val radioDeferred = async {
+                if (track.isLocalDeviceTrack) {
+                    emptyList()
                 } else {
-                    withTimeoutOrNull(STANDARD_MIX_TIMEOUT_MS) {
-                        runCatching {
-                            val mixUrl = YouTubeMapper.canonicalMixPlaylistUrl(videoId)
-                            PlaylistInfo.getInfo(ServiceList.YouTube, mixUrl)
-                                .relatedItems
-                                .filterIsInstance<StreamInfoItem>()
-                                .mapNotNull { item ->
-                                    YouTubeMapper.toTrack(
-                                        item = item,
-                                        catalogSource = TrackCatalogSource.YOUTUBE_PLAYLIST,
-                                    )
-                                }
-                        }.onFailure { throwable ->
-                            if (throwable is CancellationException) throw throwable
-                        }.getOrDefault(emptyList())
-                    }.orEmpty()
+                    val videoId = YouTubeMapper.extractYouTubeVideoId(track.streamUrl) ?: track.id
+                    if (videoId.isBlank()) {
+                        emptyList()
+                    } else {
+                        val rdamvmTracks = withTimeoutOrNull(RADIO_MIX_TIMEOUT_MS) {
+                            runCatching {
+                                val radioUrl = YouTubeMapper.canonicalRadioPlaylistUrl(videoId)
+                                PlaylistInfo.getInfo(ServiceList.YouTube, radioUrl)
+                                    .relatedItems
+                                    .filterIsInstance<StreamInfoItem>()
+                                    .mapNotNull { item ->
+                                        YouTubeMapper.toTrack(
+                                            item = item,
+                                            catalogSource = TrackCatalogSource.YOUTUBE_PLAYLIST,
+                                        )
+                                    }
+                            }.onFailure { throwable ->
+                                if (throwable is CancellationException) throw throwable
+                            }.getOrDefault(emptyList())
+                        }.orEmpty()
+
+                        if (rdamvmTracks.isNotEmpty()) {
+                            rdamvmTracks
+                        } else {
+                            withTimeoutOrNull(STANDARD_MIX_TIMEOUT_MS) {
+                                runCatching {
+                                    val mixUrl = YouTubeMapper.canonicalMixPlaylistUrl(videoId)
+                                    PlaylistInfo.getInfo(ServiceList.YouTube, mixUrl)
+                                        .relatedItems
+                                        .filterIsInstance<StreamInfoItem>()
+                                        .mapNotNull { item ->
+                                            YouTubeMapper.toTrack(
+                                                item = item,
+                                                catalogSource = TrackCatalogSource.YOUTUBE_PLAYLIST,
+                                            )
+                                        }
+                                }.onFailure { throwable ->
+                                    if (throwable is CancellationException) throw throwable
+                                }.getOrDefault(emptyList())
+                            }.orEmpty()
+                        }
+                    }
                 }
             }
+            radioDeferred.await() to metadataDeferred.await().takeUnless { it.isEmpty }
+        }
+        val enrichedSeedContext = if (seedMetadata != null) {
+            TrackContextExtractor.extract(
+                track = track,
+                primaryGenreOverride = seedMetadata.primaryGenre,
+                releaseYearOverride = seedMetadata.releaseYear,
+            )
+        } else {
+            seedContext
         }
         recordCandidates(radioTracks, CandidateProvenance.RADIO_MIX)
 
@@ -178,12 +205,54 @@ internal object YouTubeRadioService {
         }
         recordCandidates(relatedFromStream, CandidateProvenance.DIRECT_RELATED)
 
+        // Source 2.5 (Hybrid Artist-Graph Fusion): When collaborative related artists are available
+        // (Deezer artist graph) and non-seed diversity is still building, pull top official songs
+        // from up to 3 real related artists in parallel (e.g. One Direction -> 5SOS, Zayn, Shawn Mendes).
+        val relatedArtistsToFetch = seedMetadata?.relatedArtists
+            .orEmpty()
+            .filter { normalizeArtistKey(it).let { key -> key.isNotEmpty() && key != seedArtistKey } }
+            .take(MAX_RELATED_ARTIST_QUERIES)
+        if (relatedArtistsToFetch.isNotEmpty() &&
+            (countNonSeedOfficial() < MIN_NON_SEED_OFFICIAL_FOR_RELATED_GRAPH || sameArtistRecorded >= 2)
+        ) {
+            val graphCandidates = withTimeoutOrNull(RELATED_ARTIST_GRAPH_TIMEOUT_MS) {
+                coroutineScope {
+                    relatedArtistsToFetch.map { relatedArtist ->
+                        async {
+                            runCatching {
+                                executeTrackSearchPaged(
+                                    query = relatedArtist,
+                                    filter = YoutubeSearchQueryHandlerFactory.MUSIC_SONGS,
+                                    page = 0,
+                                    pageSize = 6,
+                                    filterQualityMusic = true,
+                                ).items
+                                    .filter { it.isOfficialMusic && !isSameAsSeedArtist(it) }
+                                    .take(MAX_TRACKS_PER_RELATED_ARTIST)
+                                    .map { candidate ->
+                                        val seedGenre = seedMetadata?.primaryGenre
+                                        if (candidate.primaryGenre == null && !seedGenre.isNullOrBlank()) {
+                                            candidate.copy(primaryGenre = seedGenre)
+                                        } else {
+                                            candidate
+                                        }
+                                    }
+                            }.onFailure { throwable ->
+                                if (throwable is CancellationException) throw throwable
+                            }.getOrDefault(emptyList())
+                        }
+                    }.awaitAll().flatten()
+                }
+            }.orEmpty()
+            recordCandidates(graphCandidates, CandidateProvenance.RELATED_ARTIST_GRAPH)
+        }
+
         // Source 3: Diverse multi-artist MUSIC_SONGS enrichment — runs whenever non-seed Official
         // artists are scarce (even if RDAMVM returned 20+ tracks of the seed artist!).
         if (combined.size < safeLimit || countNonSeedOfficial() < MIN_NON_SEED_OFFICIAL_FOR_ENRICHMENT) {
             val enrichmentQuery = buildDiverseEnrichmentQuery(
                 seedTrack = track,
-                seedContext = seedContext,
+                seedContext = enrichedSeedContext,
                 tasteSeedTracks = tasteSeedTracks,
                 preferNonSeedArtistQuery = sameArtistRecorded >= 2,
             )
@@ -239,6 +308,7 @@ internal object YouTubeRadioService {
             tracks = combined.values.toList(),
             provenance = provenance.toMap(),
             sourceRank = sourceRank.toMap(),
+            seedMetadata = seedMetadata,
         )
         if (fullBundle.tracks.isNotEmpty()) {
             putCachedRelated(relatedCacheKey, fullBundle)
@@ -278,6 +348,7 @@ internal object YouTubeRadioService {
             tracks = tracks,
             provenance = bundle.provenance.filterKeys { it in allowedIds },
             sourceRank = bundle.sourceRank.filterKeys { it in allowedIds },
+            seedMetadata = bundle.seedMetadata,
         )
     }
 

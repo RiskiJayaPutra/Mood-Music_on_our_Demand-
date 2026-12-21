@@ -8,14 +8,17 @@ import com.mood.app.domain.model.PagedResult
 import com.mood.app.domain.model.Playlist
 import com.mood.app.domain.model.Track
 import com.mood.app.domain.recommendation.CandidateProvenance
+import com.mood.app.domain.recommendation.EnrichedTrackMetadata
 
 /**
- * Related candidate tracks together with their retrieval provenance and 0-based source ranks.
+ * Related candidate tracks together with their retrieval provenance, 0-based source ranks,
+ * and optional external music-graph metadata for the seed track.
  */
 data class RelatedTrackBundle(
     val tracks: List<Track>,
     val provenance: Map<String, CandidateProvenance> = emptyMap(),
     val sourceRank: Map<String, Int> = emptyMap(),
+    val seedMetadata: EnrichedTrackMetadata? = null,
 )
 
 /**

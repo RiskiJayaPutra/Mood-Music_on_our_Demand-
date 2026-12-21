@@ -5,6 +5,7 @@ import com.mood.app.domain.model.Track
 import com.mood.app.domain.model.TrackAffinity
 import com.mood.app.domain.policy.CoreSongTitleDeduplicator
 import com.mood.app.domain.policy.TrackVisibilityPolicy
+import java.time.ZoneId
 import java.util.Locale
 import javax.inject.Inject
 import javax.inject.Singleton
@@ -14,10 +15,11 @@ import kotlin.random.Random
 
 /**
  * Source provenance of a candidate track so genuine YouTube co-occurrence (`relatedItems`)
- * is weighted above secondary search fill regardless of merged list order.
+ * and collaborative artist-graph lookups are weighted above secondary search fill.
  */
 enum class CandidateProvenance(val coOccurrenceWeight: Double) {
     RADIO_MIX(2.6),
+    RELATED_ARTIST_GRAPH(2.45),
     DIRECT_RELATED(2.4),
     HOP2_RELATED(1.7),
     CONTEXTUAL_SEARCH(1.0),
@@ -56,6 +58,8 @@ data class RecommendationContext(
     val blockedTrackIds: Set<String> = emptySet(),
     val blockedArtists: Set<String> = emptySet(),
     val sessionSignals: List<SessionTrackSignal> = emptyList(),
+    val seedMetadata: EnrichedTrackMetadata? = null,
+    val timeZoneId: ZoneId = ZoneId.systemDefault(),
 ) {
     companion object {
         const val DEFAULT_RECOMMEND_LIMIT = 5
@@ -87,6 +91,7 @@ class SpotifyStyleTrackRecommender @Inject constructor() {
     private val lock = Any()
 
     private val recentSessionTracks = ArrayDeque<Track>()
+    private val recentPositiveTracks = ArrayDeque<Track>()
     private val positiveArtistScores = mutableMapOf<String, Double>()
     private val positiveTokenScores = mutableMapOf<String, Double>()
     private val earlySkippedTrackIds = mutableSetOf<String>()
@@ -141,6 +146,11 @@ class SpotifyStyleTrackRecommender @Inject constructor() {
                 consecutiveEarlySkips = 0
                 consecutiveExploreSkips = 0
                 recentSkipPivotTokens.clear()
+                recentPositiveTracks.removeAll { it.id == track.id }
+                recentPositiveTracks.addLast(track)
+                while (recentPositiveTracks.size > MAX_POSITIVE_TRAJECTORY_MEMORY) {
+                    recentPositiveTracks.removeFirst()
+                }
                 if (artistKey.isNotEmpty()) {
                     positiveArtistScores[artistKey] =
                         ((positiveArtistScores[artistKey] ?: 0.0) + 0.85).coerceAtMost(MAX_POSITIVE_ARTIST_WEIGHT)
@@ -199,11 +209,21 @@ class SpotifyStyleTrackRecommender @Inject constructor() {
     }
 
     /**
+     * Returns the most recent tracks in this active session that achieved positive engagement
+     * (`>= 30s`), newest first, so Autoplay can lock onto the user's real-time listening trajectory.
+     */
+    fun getRecentPositiveTrajectory(limit: Int = MAX_TRAJECTORY_SEEDS): List<Track> =
+        synchronized(lock) {
+            if (limit <= 0) emptyList() else recentPositiveTracks.toList().asReversed().take(limit)
+        }
+
+    /**
      * Clears per-session reinforcement signals (e.g., on user logout).
      */
     fun resetSession() {
         synchronized(lock) {
             recentSessionTracks.clear()
+            recentPositiveTracks.clear()
             positiveArtistScores.clear()
             positiveTokenScores.clear()
             earlySkippedTrackIds.clear()
@@ -253,6 +273,7 @@ class SpotifyStyleTrackRecommender @Inject constructor() {
         val stateSnapshot = synchronized(lock) {
             SessionStateSnapshot(
                 recentTracks = recentSessionTracks.toList(),
+                recentPositiveTracks = recentPositiveTracks.toList(),
                 positiveArtists = positiveArtistScores.toMap(),
                 positiveTokens = positiveTokenScores.toMap(),
                 skippedIds = earlySkippedTrackIds.toSet(),
@@ -270,6 +291,10 @@ class SpotifyStyleTrackRecommender @Inject constructor() {
         val persistedSkippedArtists = mutableMapOf<String, Int>()
         val persistedDislikedTrackIds = mutableSetOf<String>()
         val hardCooldownTrackIds = mutableSetOf<String>()
+        val currentTimeOfDayBucket = TimeOfDayRecommender(zoneId = context.timeZoneId)
+            .bucketForTimestamp(context.nowMs)
+        val artistBucketListenMs = mutableMapOf<String, Long>()
+        val artistTotalBucketListenMs = mutableMapOf<String, Long>()
 
         context.persistedAffinities.forEach { affinity ->
             affinityByTrackId[affinity.track.id] = affinity
@@ -285,6 +310,16 @@ class SpotifyStyleTrackRecommender @Inject constructor() {
                     persistedSkippedArtists[artistKey] =
                         ((persistedSkippedArtists[artistKey] ?: 0) + netSkips).coerceAtMost(MAX_SKIP_COUNT)
                 }
+                val perBucketSum = affinity.morningListenMs.coerceAtLeast(0L) +
+                    affinity.afternoonListenMs.coerceAtLeast(0L) +
+                    affinity.eveningListenMs.coerceAtLeast(0L) +
+                    affinity.lateNightListenMs.coerceAtLeast(0L)
+                if (perBucketSum > 0L) {
+                    artistTotalBucketListenMs[artistKey] =
+                        (artistTotalBucketListenMs[artistKey] ?: 0L) + perBucketSum
+                    artistBucketListenMs[artistKey] =
+                        (artistBucketListenMs[artistKey] ?: 0L) + listenMsForBucket(affinity, currentTimeOfDayBucket)
+                }
             }
             if (affinity.earlySkipCount > affinity.positivePlayCount * 2) {
                 persistedDislikedTrackIds += affinity.track.id
@@ -296,9 +331,26 @@ class SpotifyStyleTrackRecommender @Inject constructor() {
         }
 
         val allSeeds = listOf(context.seedTrack) + context.additionalSeeds
-        val seedContexts = allSeeds.map { TrackContextExtractor.extract(it) }
-        val primarySeedContext = seedContexts.first()
-        val additionalSeedContexts = seedContexts.drop(1)
+        val primarySeedContext = TrackContextExtractor.extract(
+            track = context.seedTrack,
+            primaryGenreOverride = context.seedMetadata?.primaryGenre,
+            releaseYearOverride = context.seedMetadata?.releaseYear,
+        )
+        val additionalSeedContexts = context.additionalSeeds.map { TrackContextExtractor.extract(it) }
+        val seedContexts = listOf(primarySeedContext) + additionalSeedContexts
+        val relatedGraphArtists = context.seedMetadata?.relatedArtists
+            .orEmpty()
+            .asSequence()
+            .map(::normalizeArtist)
+            .filter { it.isNotEmpty() }
+            .toSet()
+        val trajectoryTracks = (stateSnapshot.recentPositiveTracks +
+            context.sessionSignals
+                .filter { it.playedDurationMs >= POSITIVE_LISTEN_THRESHOLD_MS }
+                .map { it.track })
+            .distinctBy { it.id }
+            .takeLast(MAX_TRAJECTORY_SEEDS)
+        val trajectoryContexts = trajectoryTracks.map { TrackContextExtractor.extract(it) }
         val additionalSeedArtists = context.additionalSeeds
             .map { normalizeArtist(it.artistName) }
             .filter { it.isNotEmpty() }
@@ -470,17 +522,27 @@ class SpotifyStyleTrackRecommender @Inject constructor() {
                     else -> 0.0
                 }
 
-                // 2. Context-First continuity: Mood/Vibe, Release Era, Adaptive Language Gate, Style
+                // 2. Context-First continuity: Mood/Vibe, Genre Family, Release Era, Adaptive Language Gate, Style
                 val vibeScore = seedContexts.maxOf { seedCtx ->
                     TrackContextExtractor.vibeAffinityScore(seedCtx, candContext)
                 }
+                val genreScore = TrackContextExtractor.genreAffinityScore(
+                    seed = primarySeedContext.genreFamily,
+                    candidate = candContext.genreFamily,
+                )
                 val eraScore = seedContexts.maxOf { seedCtx ->
                     TrackContextExtractor.eraAffinityScore(seedCtx.era, candContext.era)
                 }
+                val isRelatedGraphArtist = artistKey.isNotEmpty() && artistKey in relatedGraphArtists
+                val relatedArtistGraphBonus = if (isRelatedGraphArtist) RELATED_ARTIST_GRAPH_BONUS else 0.0
                 val sameVibeOrArtist = vibeScore >= 0.65 ||
+                    genreScore >= 0.45 ||
+                    isRelatedGraphArtist ||
                     (artistKey.isNotEmpty() && (artistKey == seedArtist || artistKey in likedArtistCounts))
                 val isStrongCoOccurrenceNeighbor = candidate.isOfficialMusic &&
-                    (provenance == CandidateProvenance.RADIO_MIX || provenance == CandidateProvenance.DIRECT_RELATED)
+                    (provenance == CandidateProvenance.RADIO_MIX ||
+                        provenance == CandidateProvenance.RELATED_ARTIST_GRAPH ||
+                        provenance == CandidateProvenance.DIRECT_RELATED)
                 val languageDecision = TrackContextExtractor.evaluateLanguageCompatibility(
                     seedLanguage = primarySeedContext.language,
                     candidateLanguage = candContext.language,
@@ -496,6 +558,7 @@ class SpotifyStyleTrackRecommender @Inject constructor() {
                     candidate.id !in likedIds &&
                     candidate.viewCount in 1L until UNKNOWN_LANGUAGE_MIN_VIEWS &&
                     provenance != CandidateProvenance.RADIO_MIX &&
+                    provenance != CandidateProvenance.RELATED_ARTIST_GRAPH &&
                     provenance != CandidateProvenance.DIRECT_RELATED
                 ) {
                     return@forEach
@@ -553,6 +616,39 @@ class SpotifyStyleTrackRecommender @Inject constructor() {
                 )
                 val tasteIntersectionBonus = if (matchesPrimarySeedContext && matchesAdditionalTasteSeed) {
                     TASTE_INTERSECTION_BONUS
+                } else {
+                    0.0
+                }
+
+                // 2d. Session Trajectory Window: reward candidates aligned with the last 2-3 full (>=30s) listens
+                val sessionTrajectoryBonus = if (trajectoryContexts.size >= 2) {
+                    val alignedTrajectoryCount = trajectoryContexts.count { trajCtx ->
+                        TrackContextExtractor.vibeAffinityScore(trajCtx, candContext) >= 0.65 ||
+                            TrackContextExtractor.genreAffinityScore(trajCtx.genreFamily, candContext.genreFamily) >= 0.45 ||
+                            TrackContextExtractor.eraAffinityScore(trajCtx.era, candContext.era) >= 0.85 ||
+                            trajCtx.tokens.intersect(candContext.tokens).isNotEmpty()
+                    }
+                    when {
+                        alignedTrajectoryCount >= 3 -> SESSION_TRAJECTORY_STRONG_BONUS
+                        alignedTrajectoryCount == 2 -> SESSION_TRAJECTORY_MEDIUM_BONUS
+                        else -> 0.0
+                    }
+                } else {
+                    0.0
+                }
+
+                // 2e. Time-of-Day Personal & Contextual Affinity (uses persisted Room morning/afternoon/evening/lateNight ms)
+                val timeOfDayPersonalBonus = computeTimeOfDayPersonalBonus(
+                    trackAffinity = affinityByTrackId[candidate.id],
+                    bucket = currentTimeOfDayBucket,
+                    artistBucketMs = artistBucketListenMs[artistKey] ?: 0L,
+                    artistTotalMs = artistTotalBucketListenMs[artistKey] ?: 0L,
+                )
+                val timeOfDayContextualBonus = if (primarySeedContext.primaryVibe == null) {
+                    computeTimeOfDayVibeNudge(
+                        bucket = currentTimeOfDayBucket,
+                        candidateContext = candContext,
+                    )
                 } else {
                     0.0
                 }
@@ -671,11 +767,16 @@ class SpotifyStyleTrackRecommender @Inject constructor() {
                 val totalScore = coOccurrenceScore +
                     officialPriorityBonus +
                     vibeScore +
+                    genreScore +
                     eraScore +
+                    relatedArtistGraphBonus +
                     languageScore +
                     styleScore +
                     popularityScore +
                     tasteIntersectionBonus +
+                    sessionTrajectoryBonus +
+                    timeOfDayPersonalBonus +
+                    timeOfDayContextualBonus +
                     seedTokenOverlap +
                     durationCohesion +
                     sessionTokenBonus +
@@ -988,6 +1089,64 @@ class SpotifyStyleTrackRecommender @Inject constructor() {
     private fun extractStyleTokens(track: Track): Set<String> =
         TrackContextExtractor.extract(track).tokens
 
+    private fun listenMsForBucket(
+        affinity: TrackAffinity,
+        bucket: TimeOfDayBucket,
+    ): Long = when (bucket) {
+        TimeOfDayBucket.MORNING -> affinity.morningListenMs
+        TimeOfDayBucket.AFTERNOON -> affinity.afternoonListenMs
+        TimeOfDayBucket.EVENING -> affinity.eveningListenMs
+        TimeOfDayBucket.LATE_NIGHT -> affinity.lateNightListenMs
+    }.coerceAtLeast(0L)
+
+    private fun computeTimeOfDayPersonalBonus(
+        trackAffinity: TrackAffinity?,
+        bucket: TimeOfDayBucket,
+        artistBucketMs: Long,
+        artistTotalMs: Long,
+    ): Double {
+        var bestShare = 0.0
+        if (trackAffinity != null) {
+            val trackTotal = trackAffinity.morningListenMs.coerceAtLeast(0L) +
+                trackAffinity.afternoonListenMs.coerceAtLeast(0L) +
+                trackAffinity.eveningListenMs.coerceAtLeast(0L) +
+                trackAffinity.lateNightListenMs.coerceAtLeast(0L)
+            val trackBucket = listenMsForBucket(trackAffinity, bucket)
+            if (trackTotal >= TIME_OF_DAY_MIN_LISTEN_MS && trackBucket >= TIME_OF_DAY_MIN_LISTEN_MS) {
+                bestShare = maxOf(bestShare, trackBucket.toDouble() / trackTotal.toDouble())
+            }
+        }
+        if (artistTotalMs >= TIME_OF_DAY_MIN_LISTEN_MS && artistBucketMs >= TIME_OF_DAY_MIN_LISTEN_MS) {
+            bestShare = maxOf(bestShare, (artistBucketMs.toDouble() / artistTotalMs.toDouble()) * 0.85)
+        }
+        if (bestShare < TIME_OF_DAY_MIN_SHARE) return 0.0
+        val normalized = ((bestShare - TIME_OF_DAY_MIN_SHARE) / (1.0 - TIME_OF_DAY_MIN_SHARE)).coerceIn(0.0, 1.0)
+        return (TIME_OF_DAY_BASE_BONUS + normalized * (MAX_TIME_OF_DAY_PERSONAL_BONUS - TIME_OF_DAY_BASE_BONUS))
+            .coerceAtMost(MAX_TIME_OF_DAY_PERSONAL_BONUS)
+    }
+
+    private fun computeTimeOfDayVibeNudge(
+        bucket: TimeOfDayBucket,
+        candidateContext: TrackContext,
+    ): Double {
+        val vibe = candidateContext.primaryVibe ?: return 0.0
+        return when (bucket) {
+            TimeOfDayBucket.LATE_NIGHT -> when (vibe) {
+                VibeTag.CHILL_ACOUSTIC, VibeTag.SAD_GALAU, VibeTag.ROMANTIC, VibeTag.INDIE_NOSTALGIA -> 0.18
+                else -> 0.0
+            }
+            TimeOfDayBucket.MORNING -> when (vibe) {
+                VibeTag.UPBEAT_HAPPY, VibeTag.ENERGETIC_DANCE -> 0.18
+                else -> 0.0
+            }
+            TimeOfDayBucket.EVENING -> when (vibe) {
+                VibeTag.CHILL_ACOUSTIC, VibeTag.INDIE_NOSTALGIA, VibeTag.ROMANTIC -> 0.14
+                else -> 0.0
+            }
+            TimeOfDayBucket.AFTERNOON -> 0.0
+        }
+    }
+
     private fun tieredSkipPenalty(playedDurationMs: Long, fastSkip: Boolean): Double = when {
         fastSkip || playedDurationMs < FAST_SKIP_THRESHOLD_MS -> FAST_SKIP_PENALTY
         playedDurationMs <= MILD_SKIP_MAX_MS -> MILD_EARLY_SKIP_PENALTY
@@ -996,6 +1155,7 @@ class SpotifyStyleTrackRecommender @Inject constructor() {
 
     private data class SessionStateSnapshot(
         val recentTracks: List<Track>,
+        val recentPositiveTracks: List<Track>,
         val positiveArtists: Map<String, Double>,
         val positiveTokens: Map<String, Double>,
         val skippedIds: Set<String>,
@@ -1023,6 +1183,15 @@ class SpotifyStyleTrackRecommender @Inject constructor() {
         private const val POPULAR_HIT_VIEW_THRESHOLD = 5_000_000L
         private const val MAINSTREAM_HIT_VIEW_THRESHOLD = 30_000_000L
         private const val TASTE_INTERSECTION_BONUS = 1.15
+        private const val RELATED_ARTIST_GRAPH_BONUS = 0.90
+        private const val SESSION_TRAJECTORY_MEDIUM_BONUS = 0.45
+        private const val SESSION_TRAJECTORY_STRONG_BONUS = 0.85
+        private const val MAX_POSITIVE_TRAJECTORY_MEMORY = 5
+        private const val MAX_TRAJECTORY_SEEDS = 3
+        private const val TIME_OF_DAY_MIN_LISTEN_MS = 30_000L
+        private const val TIME_OF_DAY_MIN_SHARE = 0.35
+        private const val TIME_OF_DAY_BASE_BONUS = 0.25
+        private const val MAX_TIME_OF_DAY_PERSONAL_BONUS = 0.55
         private const val FAST_SKIP_PENALTY = 3.5
         private const val MILD_EARLY_SKIP_PENALTY = 1.8
         private const val LATE_EARLY_SKIP_PENALTY = 0.8

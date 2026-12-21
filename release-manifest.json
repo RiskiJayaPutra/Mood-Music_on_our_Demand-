@@ -1,14 +1,14 @@
 {
-  "versionCode": 22,
-  "versionName": "5.2.1",
+  "versionCode": 23,
+  "versionName": "5.3.0",
   "minRequiredVersionCode": 13,
   "mandatory": false,
-  "title": "Pembaruan MOOD v5.2.1",
-  "message": "Perbaikan Anti-Monopoli Artis Tunggal di Next / Autoplay: menekan dominasi lagu dari satu artis saja pada radio YouTube Music (RDAMVM) sehingga perpindahan Next lebih beragam lintas artis yang satu vibe dan tetap memberi ruang 2-3 hits populer artis yang sama secara berselang-seling.",
-  "releaseNotes": "- Anti-Monopoli Radio YouTube Music (YouTubeRadioService): membatasi maksimal 4 lagu dari artis seed dalam bundel kandidat radio dan memicu pengayaan sumber non-seed (StreamInfo related, query kontekstual lintas artis, serta 2-hop expansion) berdasarkan jumlah lagu resmi dari artis lain\n- Perbaikan Rekomendasi Next (SpotifyStyleTrackRecommender): menerapkan batas per-artis sebelum top-K temperature sampling agar artis dominan tidak menyingkirkan artis lain sebelum spacing, serta penalti cross-batch pada riwayat 6 lagu terakhir\n- Perbaikan Fallback Autoplay (AutoplayRadioCoordinator): fallback pencarian kini mencari lagu serupa lintas artis terlebih dahulu sebelum fallback artis tunggal",
+  "title": "Pembaruan MOOD v5.3.0",
+  "message": "Next-Track Intelligence Upgrade: pengayaan metadata genre & tahun rilis asli (iTunes) + graf artis terkait kolaboratif (Deezer Related-Artist Graph) paralel dengan RDAMVM, jendela trajektori sesi aktif, skor afinitas waktu dengar (pagi/siang/sore/larut malam), dan penyaringan taste-seed lintas genre.",
+  "releaseNotes": "- Hybrid Music Graph Enricher (HybridMusicGraphEnricher): memperkaya lagu seed secara paralel dengan genre asli & tahun rilis (iTunes Search API) serta daftar artis terkait kolaboratif (Deezer Public Artist Graph) lengkap dengan timeout ketat & LRU cache lokal\n- Hybrid Artist-Graph + RDAMVM Fusion (YouTubeRadioService): menarik lagu resmi dari hingga 3 artis terkait kolaboratif secara paralel dengan provenans RELATED_ARTIST_GRAPH dan meneruskan bonus kohesi graf artis ke mesin rekomendasi\n- GenreFamily, Session Trajectory Window & Time-of-Day Affinity (TrackContextExtractor & SpotifyStyleTrackRecommender): skor kecocokan genre nyata, jendela 2-3 lagu penuh (>=30s) terakhir di sesi aktif, serta pemanfaatan penuh data morning/afternoon/evening/lateNightListenMs dari Room\n- Perbaikan kompatibilitas bahasa saat seedLanguage=UNKNOWN dan penyaringan taste-seed di AutoplayRadioCoordinator agar Like yang bentrok genre/vibe tidak membocori sesi aktif",
   "downloadUrl": "https://github.com/RiskiJayaPutra/Mood-Music_on_our_Demand-/releases/latest",
-  "apkUrl": "https://github.com/RiskiJayaPutra/Mood-Music_on_our_Demand-/releases/download/v5.2.1/MOOD-v5.2.1.apk",
-  "sha256": "6597a7e31e29af0126c8f9d91df172066345ead1a927f959c186722339d0c2b5",
+  "apkUrl": "https://github.com/RiskiJayaPutra/Mood-Music_on_our_Demand-/releases/download/v5.3.0/MOOD-v5.3.0.apk",
+  "sha256": "25d0ca5cf34131cc764834ac99c16bbc96f67730e7d9ce851d10ed97d292e8ba",
   "streamConfig": {
     "dataSaverItags": [250, 140, 251, 141],
     "highQualityItags": [251, 141, 140, 250]

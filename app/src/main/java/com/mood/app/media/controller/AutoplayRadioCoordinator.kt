@@ -124,12 +124,22 @@ internal class AutoplayRadioCoordinator(
                 val persistedAffinities = loadRecommendationAffinities(userId)
                 cachedPersistedAffinities = persistedAffinities
 
-                val tasteSeeds = selectCompatibleTasteSeeds(
-                    seedTrack = seedTrack,
-                    likedTracks = likedTracks,
-                    persistedAffinities = persistedAffinities,
-                )
-                val additionalSeeds = (listOfNotNull(anchorSnapshot) + tasteSeeds)
+                val trajectorySeeds = recommender.getRecentPositiveTrajectory(limit = MAX_TASTE_SEEDS)
+                    .filter { it.id != seedTrack.id }
+                val tasteSeeds = if (trajectorySeeds.size >= MAX_TASTE_SEEDS) {
+                    trajectorySeeds
+                } else {
+                    val compatibleLongTerm = selectCompatibleTasteSeeds(
+                        seedTrack = seedTrack,
+                        likedTracks = likedTracks,
+                        persistedAffinities = persistedAffinities,
+                        maxSeeds = MAX_TASTE_SEEDS,
+                    )
+                    (trajectorySeeds + compatibleLongTerm)
+                        .distinctBy { it.id }
+                        .take(MAX_TASTE_SEEDS)
+                }
+                val additionalSeeds = (trajectorySeeds + listOfNotNull(anchorSnapshot) + tasteSeeds)
                     .distinctBy { it.id }
                     .filter { it.id != seedTrack.id }
                     .take(MAX_ADDITIONAL_SEEDS)
@@ -155,6 +165,7 @@ internal class AutoplayRadioCoordinator(
                             diversitySeed = System.nanoTime(),
                             candidateProvenance = bundle.provenance,
                             candidateSourceRank = bundle.sourceRank,
+                            seedMetadata = bundle.seedMetadata,
                         ),
                         candidates = bundle.tracks,
                         candidateProvenance = bundle.provenance,
@@ -329,7 +340,8 @@ internal class AutoplayRadioCoordinator(
         maxSeeds: Int = MAX_TASTE_SEEDS,
     ): List<Track> {
         if (maxSeeds <= 0) return emptyList()
-        val seedLanguage = TrackContextExtractor.extract(seedTrack).language
+        val seedContext = TrackContextExtractor.extract(seedTrack)
+        val seedLanguage = seedContext.language
         val seedArtist = CoreSongTitleDeduplicator.normalizeArtist(seedTrack.artistName)
         val positiveAffinityTracks = persistedAffinities
             .asSequence()
@@ -353,8 +365,14 @@ internal class AutoplayRadioCoordinator(
             val candidateArtist = CoreSongTitleDeduplicator.normalizeArtist(candidate.artistName)
             if (candidateArtist.isNotBlank() && candidateArtist in seenArtists) continue
 
-            val candidateLanguage = TrackContextExtractor.extract(candidate).language
-            if (TrackContextExtractor.languageAffinityScore(seedLanguage, candidateLanguage) < 0.0) {
+            val candidateContext = TrackContextExtractor.extract(candidate)
+            if (TrackContextExtractor.languageAffinityScore(seedLanguage, candidateContext.language) < 0.0) {
+                continue
+            }
+            if (TrackContextExtractor.genreAffinityScore(seedContext.genreFamily, candidateContext.genreFamily) < 0.0) {
+                continue
+            }
+            if (TrackContextExtractor.vibeAffinityScore(seedContext, candidateContext) < 0.0) {
                 continue
             }
 
