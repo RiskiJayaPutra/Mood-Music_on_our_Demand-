@@ -72,6 +72,10 @@ class UserSettingsDataSource(
                 streamCacheMaxMb = UserSettings.sanitizeStreamCacheMaxMb(
                     prefs[STREAM_CACHE_MAX_MB_KEY] ?: UserSettings.DEFAULT_STREAM_CACHE_MAX_MB,
                 ),
+                wifiAutoSyncEnabled = prefs[WIFI_AUTO_SYNC_ENABLED_KEY] ?: false,
+                wifiAutoSyncMaxTracks = UserSettings.sanitizeWifiAutoSyncMaxTracks(
+                    prefs[WIFI_AUTO_SYNC_MAX_TRACKS_KEY] ?: UserSettings.DEFAULT_WIFI_AUTO_SYNC_MAX_TRACKS,
+                ),
             )
         }
 
@@ -226,6 +230,19 @@ class UserSettingsDataSource(
         }
     }
 
+    suspend fun setWifiAutoSyncEnabled(enabled: Boolean) {
+        dataStore.edit { prefs ->
+            prefs[WIFI_AUTO_SYNC_ENABLED_KEY] = enabled
+        }
+    }
+
+    suspend fun setWifiAutoSyncMaxTracks(maxTracks: Int) {
+        val sanitized = UserSettings.sanitizeWifiAutoSyncMaxTracks(maxTracks)
+        dataStore.edit { prefs ->
+            prefs[WIFI_AUTO_SYNC_MAX_TRACKS_KEY] = sanitized
+        }
+    }
+
     private companion object {
         val AUTOPLAY_KEY = booleanPreferencesKey("settings_autoplay_enabled")
         val AUDIO_QUALITY_KEY = stringPreferencesKey("settings_audio_quality")
@@ -244,6 +261,8 @@ class UserSettingsDataSource(
         val EXCLUDED_LOCAL_FOLDERS_KEY = stringSetPreferencesKey("settings_excluded_local_folders")
         val LYRIC_OFFSET_MS_KEY = intPreferencesKey("settings_lyric_timing_offset_ms")
         val STREAM_CACHE_MAX_MB_KEY = intPreferencesKey("stream_cache_max_mb")
+        val WIFI_AUTO_SYNC_ENABLED_KEY = booleanPreferencesKey("settings_wifi_auto_sync_enabled")
+        val WIFI_AUTO_SYNC_MAX_TRACKS_KEY = intPreferencesKey("settings_wifi_auto_sync_max_tracks")
 
         fun parseBandGains(raw: String?): List<Float> {
             val parsed = raw.orEmpty()

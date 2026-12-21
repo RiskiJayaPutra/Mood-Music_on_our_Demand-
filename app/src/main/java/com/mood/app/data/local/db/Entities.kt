@@ -120,6 +120,22 @@ data class PersistedQueueItemEntity(
 )
 
 /**
+ * Persistent Room cache for translated and romanized lyric lines per track and target language.
+ */
+@Entity(
+    tableName = "cached_lyric_translations",
+    primaryKeys = ["trackId", "targetLang"],
+)
+data class CachedLyricTranslationEntity(
+    val trackId: String,
+    val targetLang: String,
+    val sourceLang: String,
+    val translatedLinesJson: String,
+    val romanizedLinesJson: String,
+    val fetchedAt: Long,
+)
+
+/**
  * Serializable snapshot of [Track] stored inside Room JSON columns for offline rendering.
  */
 @Serializable

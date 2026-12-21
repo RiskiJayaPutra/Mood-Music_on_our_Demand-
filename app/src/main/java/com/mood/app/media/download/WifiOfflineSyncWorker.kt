@@ -1,0 +1,117 @@
+package com.mood.app.media.download
+
+import android.content.Context
+import android.os.StatFs
+import androidx.work.CoroutineWorker
+import androidx.work.WorkerParameters
+import com.mood.app.domain.diagnostics.AppDiagnosticLogger
+import com.mood.app.domain.diagnostics.DiagnosticSeverity
+import com.mood.app.domain.download.WifiOfflineSyncPlanner
+import com.mood.app.domain.repository.AuthRepository
+import com.mood.app.domain.repository.DownloadRepository
+import com.mood.app.domain.repository.LibraryRepository
+import com.mood.app.domain.repository.SettingsRepository
+import dagger.hilt.EntryPoint
+import dagger.hilt.InstallIn
+import dagger.hilt.android.EntryPointAccessors
+import dagger.hilt.components.SingletonComponent
+import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.flow.first
+import kotlinx.coroutines.withContext
+
+/**
+ * WorkManager worker constrained to unmetered (Wi-Fi) networks that auto-caches the user's
+ * Liked and Frequently Played tracks for offline playback up to their configured track budget.
+ */
+class WifiOfflineSyncWorker(
+    appContext: Context,
+    workerParams: WorkerParameters,
+) : CoroutineWorker(appContext, workerParams) {
+
+    @EntryPoint
+    @InstallIn(SingletonComponent::class)
+    interface WifiOfflineSyncEntryPoint {
+        fun settingsRepository(): SettingsRepository
+        fun authRepository(): AuthRepository
+        fun libraryRepository(): LibraryRepository
+        fun downloadRepository(): DownloadRepository
+        fun diagnosticLogger(): AppDiagnosticLogger
+    }
+
+    override suspend fun doWork(): Result = withContext(Dispatchers.IO) {
+        val deps = EntryPointAccessors.fromApplication(
+            applicationContext,
+            WifiOfflineSyncEntryPoint::class.java,
+        )
+        val settings = deps.settingsRepository().settings.first()
+        val isManualTrigger = inputData.getBoolean(KEY_MANUAL_TRIGGER, false)
+
+        // Always re-read settings inside the worker; return success (not failure/retry) when disabled.
+        if (!settings.wifiAutoSyncEnabled && !isManualTrigger) {
+            return@withContext Result.success()
+        }
+
+        val user = deps.authRepository().currentUser.first()
+            ?: return@withContext Result.success()
+
+        return@withContext try {
+            val likedTracks = deps.libraryRepository().observeLikedTracks(user.uid).first()
+            val affinities = deps.libraryRepository().observeAllTrackAffinities(user.uid).first()
+            val history = deps.libraryRepository().observeHistory(user.uid).first()
+            val downloadStates = deps.downloadRepository().observeDownloadStates(user.uid).first()
+            val availableBytes = runCatching {
+                StatFs(applicationContext.filesDir.path).availableBytes
+            }.getOrDefault(Long.MAX_VALUE)
+
+            val plan = WifiOfflineSyncPlanner.plan(
+                likedTracks = likedTracks,
+                affinities = affinities,
+                recentHistory = history,
+                existingDownloadStates = downloadStates,
+                maxTracks = settings.wifiAutoSyncMaxTracks,
+                availableStorageBytes = availableBytes,
+            )
+
+            if (plan.blockedByLowStorage) {
+                deps.diagnosticLogger().record(
+                    DiagnosticSeverity.WARN,
+                    TAG,
+                    "Auto-sync Wi-Fi dilewati: ruang penyimpanan tersisa rendah",
+                )
+                return@withContext Result.success()
+            }
+
+            var enqueuedCount = 0
+            for (track in plan.tracksToEnqueue) {
+                val res = deps.downloadRepository().enqueueDownload(user.uid, track)
+                if (res.isSuccess) {
+                    enqueuedCount++
+                }
+            }
+
+            if (enqueuedCount > 0) {
+                deps.diagnosticLogger().record(
+                    DiagnosticSeverity.INFO,
+                    TAG,
+                    "Auto-sync Wi-Fi menjadwalkan $enqueuedCount lagu baru (total offline: ${plan.existingOfflineCount + enqueuedCount}/${settings.wifiAutoSyncMaxTracks})",
+                )
+            }
+            Result.success()
+        } catch (ce: CancellationException) {
+            throw ce
+        } catch (t: Throwable) {
+            deps.diagnosticLogger().record(
+                DiagnosticSeverity.WARN,
+                TAG,
+                "Auto-sync Wi-Fi gagal: ${t.message ?: "unknown"}",
+            )
+            Result.retry()
+        }
+    }
+
+    companion object {
+        const val TAG = "WifiOfflineSync"
+        const val KEY_MANUAL_TRIGGER = "manual_trigger"
+    }
+}

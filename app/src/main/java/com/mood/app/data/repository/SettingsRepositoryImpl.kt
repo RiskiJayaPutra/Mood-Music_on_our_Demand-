@@ -144,6 +144,14 @@ class SettingsRepositoryImpl @Inject constructor(
         }
     }
 
+    override suspend fun setWifiAutoSyncEnabled(enabled: Boolean) {
+        settingsDataSource.setWifiAutoSyncEnabled(enabled)
+    }
+
+    override suspend fun setWifiAutoSyncMaxTracks(maxTracks: Int) {
+        settingsDataSource.setWifiAutoSyncMaxTracks(maxTracks)
+    }
+
     override suspend fun getStorageUsage(): StorageUsageSummary = withContext(Dispatchers.IO) {
         StorageUsageSummary(
             streamCacheBytes = mediaCacheProvider.streamCacheSizeBytes(),

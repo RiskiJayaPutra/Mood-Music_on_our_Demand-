@@ -51,6 +51,10 @@ interface SettingsRepository {
 
     suspend fun setStreamCacheMaxMb(maxMb: Int) = Unit
 
+    suspend fun setWifiAutoSyncEnabled(enabled: Boolean) = Unit
+
+    suspend fun setWifiAutoSyncMaxTracks(maxTracks: Int) = Unit
+
     suspend fun getStorageUsage(): StorageUsageSummary
 
     suspend fun clearStreamCache(): StorageUsageSummary

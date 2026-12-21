@@ -80,6 +80,7 @@ import com.mood.app.domain.model.AudioQualityPreference
 import com.mood.app.domain.model.UserSettings
 import com.mood.app.ui.components.AudioEffectsBottomSheet
 import com.mood.app.ui.components.MoodConfirmDialog
+import com.mood.app.ui.components.OptionalUpdateDialog
 import com.mood.app.ui.components.MoodSwitch
 import java.io.ByteArrayOutputStream
 import java.io.InputStream
@@ -445,6 +446,60 @@ fun SettingsScreen(
                         checked = uiState.settings.downloadOverWifiOnly,
                         onCheckedChange = viewModel::setDownloadOverWifiOnly,
                     )
+
+                    SettingsDivider()
+
+                    SettingsToggleRow(
+                        icon = Icons.Rounded.CloudSync,
+                        title = "Auto-Sync Offline di Wi-Fi",
+                        subtitle = "Otomatis simpan lagu Disukai & Sering Diputar saat Wi-Fi aktif agar hemat kuota",
+                        checked = uiState.settings.wifiAutoSyncEnabled,
+                        onCheckedChange = viewModel::setWifiAutoSyncEnabled,
+                    )
+
+                    if (uiState.settings.wifiAutoSyncEnabled) {
+                        Column(
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .padding(start = 48.dp, end = 16.dp, bottom = 14.dp),
+                            verticalArrangement = Arrangement.spacedBy(10.dp),
+                        ) {
+                            Text(
+                                text = "Batas lagu tersimpan otomatis",
+                                style = MaterialTheme.typography.labelMedium,
+                                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                            )
+                            Row(
+                                horizontalArrangement = Arrangement.spacedBy(8.dp),
+                                verticalAlignment = Alignment.CenterVertically,
+                            ) {
+                                UserSettings.WIFI_AUTO_SYNC_MAX_TRACK_OPTIONS.forEach { cap ->
+                                    val selected = uiState.settings.wifiAutoSyncMaxTracks == cap
+                                    FilterChip(
+                                        selected = selected,
+                                        onClick = { viewModel.setWifiAutoSyncMaxTracks(cap) },
+                                        label = { Text("$cap lagu") },
+                                        colors = FilterChipDefaults.filterChipColors(
+                                            selectedContainerColor = MaterialTheme.colorScheme.primary.copy(alpha = 0.22f),
+                                            selectedLabelColor = MaterialTheme.colorScheme.primary,
+                                        ),
+                                    )
+                                }
+                            }
+                            OutlinedButton(
+                                onClick = viewModel::triggerWifiOfflineSyncNow,
+                                shape = RoundedCornerShape(12.dp),
+                            ) {
+                                Icon(
+                                    imageVector = Icons.Rounded.CloudSync,
+                                    contentDescription = null,
+                                    modifier = Modifier.size(16.dp),
+                                )
+                                Spacer(modifier = Modifier.width(8.dp))
+                                Text("Sinkronkan Sekarang (Wi-Fi)")
+                            }
+                        }
+                    }
                 }
             }
         }
@@ -809,37 +864,34 @@ fun SettingsScreen(
     }
 
     uiState.availableUpdate?.let { update ->
-        AlertDialog(
-            onDismissRequest = viewModel::dismissUpdateDialog,
-            title = { Text("Update MOOD v${update.latestVersionName} tersedia") },
-            text = {
-                Text(
-                    text = if (update.releaseNotes.isNotBlank()) {
-                        update.releaseNotes
-                    } else {
-                        "Versi terbaru (${update.latestVersionCode}) siap diunduh untuk menggantikan v${update.currentVersionName}."
-                    },
-                )
-            },
-            confirmButton = {
-                TextButton(
-                    onClick = {
+        OptionalUpdateDialog(
+            update = update,
+            downloadState = uiState.updateDownloadState,
+            onDownloadUpdate = {
+                viewModel.startInAppUpdateDownload(
+                    update = update,
+                    onFallbackToBrowser = { url ->
                         viewModel.dismissUpdateDialog()
                         runCatching {
-                            context.startActivity(Intent(Intent.ACTION_VIEW, Uri.parse(update.downloadUrl)))
+                            context.startActivity(Intent(Intent.ACTION_VIEW, Uri.parse(url)))
                         }.onFailure {
                             onShowMessage("Gagal membuka tautan update")
                         }
                     },
-                ) {
-                    Text("Unduh APK")
+                )
+            },
+            onCancelDownload = viewModel::cancelUpdateDownload,
+            onInstallApk = viewModel::installDownloadedApk,
+            onOpenInstallSettings = viewModel::openInstallUnknownSourcesSettings,
+            onOpenBrowserFallback = {
+                viewModel.dismissUpdateDialog()
+                runCatching {
+                    context.startActivity(Intent(Intent.ACTION_VIEW, Uri.parse(update.downloadUrl)))
+                }.onFailure {
+                    onShowMessage("Gagal membuka tautan update")
                 }
             },
-            dismissButton = {
-                TextButton(onClick = viewModel::dismissUpdateDialog) {
-                    Text("Nanti")
-                }
-            },
+            onDismiss = viewModel::dismissUpdateDialog,
         )
     }
 

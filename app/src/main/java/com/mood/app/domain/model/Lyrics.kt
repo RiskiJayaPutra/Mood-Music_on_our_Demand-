@@ -20,6 +20,34 @@ data class TrackLyrics(
 )
 
 /**
+ * Cached or freshly fetched romanization + Indonesian translation aligned 1:1 with lyric lines.
+ */
+data class LyricTranslationResult(
+    val trackId: String,
+    val sourceLang: String,
+    val targetLang: String = DEFAULT_TARGET_LANG,
+    val translatedLines: List<String>,
+    val romanizedLines: List<String>,
+) {
+    val isAlreadyTargetLanguage: Boolean
+        get() = sourceLang.equals(targetLang, ignoreCase = true)
+
+    companion object {
+        const val DEFAULT_TARGET_LANG = "id"
+    }
+}
+
+/**
+ * Display mode selector for the lyrics viewer in NowPlaying.
+ */
+enum class LyricDisplayMode(val label: String) {
+    ORIGINAL("Asli"),
+    ROMANIZED("Romaji"),
+    TRANSLATED_ID("Terjemahan ID"),
+    BOTH("Romaji + ID"),
+}
+
+/**
  * UI/repository state for loading and displaying a track's lyrics.
  */
 sealed interface LyricsState {
@@ -28,4 +56,3 @@ sealed interface LyricsState {
     data object Unavailable : LyricsState
     data class Error(val message: String) : LyricsState
 }
-

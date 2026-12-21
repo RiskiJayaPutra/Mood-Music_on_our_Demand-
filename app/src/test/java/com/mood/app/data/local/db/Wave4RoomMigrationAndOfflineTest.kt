@@ -119,9 +119,9 @@ class Wave4RoomMigrationAndOfflineTest {
             db.version = 6
         }
 
-        // 2. Open with Room v7 + MIGRATION_6_7 (Room validates every table, column, and index).
+        // 2. Open with Room v8 + chained MIGRATION_6_7 -> MIGRATION_7_8 (Room validates every table, column, and index).
         val migratedDb = Room.databaseBuilder(context, MoodDatabase::class.java, dbFile.absolutePath)
-            .addMigrations(MoodDatabase.MIGRATION_6_7)
+            .addMigrations(MoodDatabase.MIGRATION_6_7, MoodDatabase.MIGRATION_7_8)
             .allowMainThreadQueries()
             .build()
         try {
@@ -200,6 +200,22 @@ class Wave4RoomMigrationAndOfflineTest {
             dao.clearPersistedQueue("user-1")
             assertTrue(dao.getPersistedQueue("user-1").isEmpty())
             assertEquals(1, dao.getPersistedQueue("user-2").size)
+
+            // Verify v8 cached_lyric_translations table round-trip.
+            val lyricsDao = migratedDb.lyricsDao()
+            lyricsDao.upsertTranslation(
+                CachedLyricTranslationEntity(
+                    trackId = "hakujitsu",
+                    targetLang = "id",
+                    sourceLang = "ja",
+                    translatedLinesJson = """["Tersenyum seperti biasa"]""",
+                    romanizedLinesJson = """["Itsumo no you ni warattetanda"]""",
+                    fetchedAt = 60_000L,
+                ),
+            )
+            val savedTranslation = lyricsDao.getTranslation("hakujitsu", "id")
+            assertEquals("ja", savedTranslation?.sourceLang)
+            assertEquals("""["Tersenyum seperti biasa"]""", savedTranslation?.translatedLinesJson)
         } finally {
             migratedDb.close()
         }

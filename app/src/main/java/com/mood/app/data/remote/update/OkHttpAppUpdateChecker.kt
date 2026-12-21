@@ -26,6 +26,8 @@ internal data class RemoteUpdateManifestDto(
     val versionCode: Int = 0,
     val versionName: String = "",
     val downloadUrl: String = "",
+    val apkUrl: String = "",
+    val sha256: String = "",
     val releaseNotes: String = "",
     val minRequiredVersionCode: Int = 0,
     val mandatory: Boolean = false,
@@ -133,6 +135,12 @@ class OkHttpAppUpdateChecker(
                     if (!isTrustedDownloadUrl(dto.downloadUrl, trimmedUrl)) {
                         return@withContext AppUpdateStatus.Error("Tautan unduhan update tidak aman")
                     }
+                    val sanitizedApkUrl = dto.apkUrl.trim().takeIf { raw ->
+                        raw.isNotEmpty() && isTrustedDownloadUrl(raw, trimmedUrl)
+                    }.orEmpty()
+                    val sanitizedSha256 = dto.sha256.trim().lowercase().takeIf { raw ->
+                        raw.isNotEmpty() && AppUpdatePolicy.isValidSha256Hex(raw)
+                    }.orEmpty()
                     val isMandatory = AppUpdatePolicy.isMandatoryUpdate(
                         currentVersionCode = currentVersionCode,
                         latestVersionCode = dto.versionCode,
@@ -150,6 +158,8 @@ class OkHttpAppUpdateChecker(
                         isMandatory = isMandatory,
                         title = dto.title.trim(),
                         message = dto.message.trim(),
+                        apkUrl = sanitizedApkUrl,
+                        sha256 = sanitizedSha256,
                     )
                 }
             } catch (cancelled: CancellationException) {
@@ -196,6 +206,10 @@ class OkHttpAppUpdateChecker(
             val title = snapshot.getString("title")?.trim().orEmpty()
             val message = snapshot.getString("message")?.trim().orEmpty()
             val releaseNotes = snapshot.getString("releaseNotes")?.trim().orEmpty()
+            val rawApkUrl = snapshot.getString("apkUrl")?.trim().orEmpty()
+            val sanitizedApkUrl = rawApkUrl.takeIf { it.isNotEmpty() && isTrustedDownloadUrl(it, manifestUrl) }.orEmpty()
+            val rawSha256 = snapshot.getString("sha256")?.trim()?.lowercase().orEmpty()
+            val sanitizedSha256 = rawSha256.takeIf { it.isNotEmpty() && AppUpdatePolicy.isValidSha256Hex(it) }.orEmpty()
             val isMandatory = AppUpdatePolicy.isMandatoryUpdate(
                 currentVersionCode = currentVersionCode,
                 latestVersionCode = versionCode,
@@ -214,6 +228,8 @@ class OkHttpAppUpdateChecker(
                 isMandatory = isMandatory,
                 title = title,
                 message = message,
+                apkUrl = sanitizedApkUrl,
+                sha256 = sanitizedSha256,
             )
         } catch (cancelled: CancellationException) {
             throw cancelled
@@ -273,6 +289,8 @@ class OkHttpAppUpdateChecker(
                 title = primary.title.ifBlank { secondary.title },
                 message = primary.message.ifBlank { secondary.message },
                 releaseNotes = primary.releaseNotes.ifBlank { secondary.releaseNotes },
+                apkUrl = primary.apkUrl.ifBlank { secondary.apkUrl },
+                sha256 = primary.sha256.ifBlank { secondary.sha256 },
             )
         }
 

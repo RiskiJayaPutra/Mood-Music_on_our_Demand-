@@ -21,12 +21,15 @@ import coil3.fetch.ImageFetchResult
 import coil3.memory.MemoryCache
 import coil3.network.okhttp.OkHttpNetworkFetcherFactory
 import coil3.request.Options
+import com.mood.app.di.ApplicationScope
 import com.mood.app.di.MediaOkHttpClient
+import com.mood.app.media.download.WifiOfflineSyncScheduler
 import dagger.hilt.android.HiltAndroidApp
 import java.io.File
 import java.io.PrintWriter
 import java.io.StringWriter
 import javax.inject.Inject
+import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
 import okhttp3.OkHttpClient
@@ -43,9 +46,19 @@ class MoodApplication : Application(), SingletonImageLoader.Factory {
     @MediaOkHttpClient
     lateinit var mediaOkHttpClient: OkHttpClient
 
+    @Inject
+    @ApplicationScope
+    lateinit var applicationScope: CoroutineScope
+
+    @Inject
+    lateinit var wifiOfflineSyncScheduler: WifiOfflineSyncScheduler
+
     override fun onCreate() {
         super.onCreate()
         installCrashLogger()
+        if (::wifiOfflineSyncScheduler.isInitialized && ::applicationScope.isInitialized) {
+            wifiOfflineSyncScheduler.observeAndSchedule(applicationScope)
+        }
     }
 
     override fun newImageLoader(context: Context): ImageLoader {

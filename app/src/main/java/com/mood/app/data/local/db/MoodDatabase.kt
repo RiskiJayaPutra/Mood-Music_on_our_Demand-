@@ -16,10 +16,11 @@ import androidx.sqlite.db.SupportSQLiteDatabase
         UserDownloadEntity::class,
         TrackAffinityEntity::class,
         CachedLyricsEntity::class,
+        CachedLyricTranslationEntity::class,
         RecentSearchEntity::class,
         PersistedQueueItemEntity::class,
     ],
-    version = 7,
+    version = 8,
     exportSchema = true,
 )
 abstract class MoodDatabase : RoomDatabase() {
@@ -131,6 +132,24 @@ abstract class MoodDatabase : RoomDatabase() {
                 )
                 db.execSQL(
                     "CREATE INDEX IF NOT EXISTS `index_recent_searches_userId_searchedAt` ON `recent_searches` (`userId`, `searchedAt`)",
+                )
+            }
+        }
+
+        val MIGRATION_7_8 = object : Migration(7, 8) {
+            override fun migrate(db: SupportSQLiteDatabase) {
+                db.execSQL(
+                    """
+                    CREATE TABLE IF NOT EXISTS `cached_lyric_translations` (
+                        `trackId` TEXT NOT NULL,
+                        `targetLang` TEXT NOT NULL,
+                        `sourceLang` TEXT NOT NULL,
+                        `translatedLinesJson` TEXT NOT NULL,
+                        `romanizedLinesJson` TEXT NOT NULL,
+                        `fetchedAt` INTEGER NOT NULL,
+                        PRIMARY KEY(`trackId`, `targetLang`)
+                    )
+                    """.trimIndent(),
                 )
             }
         }

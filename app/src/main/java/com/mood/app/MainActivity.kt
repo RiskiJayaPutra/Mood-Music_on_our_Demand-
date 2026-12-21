@@ -26,6 +26,7 @@ import androidx.navigation.NavDestination.Companion.hasRoute
 import androidx.navigation.compose.currentBackStackEntryAsState
 import androidx.navigation.compose.rememberNavController
 import com.mood.app.domain.model.AppThemeMode
+import com.mood.app.domain.model.AppUpdateDownloadState
 import com.mood.app.domain.model.AppUpdateStatus
 import com.mood.app.domain.model.MoodCategory
 import com.mood.app.domain.model.PlaylistShareHelper
@@ -33,6 +34,7 @@ import com.mood.app.domain.model.PlaylistSource
 import com.mood.app.domain.model.TrackShareHelper
 import com.mood.app.domain.model.UserProfile
 import com.mood.app.domain.repository.AppUpdateChecker
+import com.mood.app.domain.repository.AppUpdateInstaller
 import com.mood.app.domain.repository.AuthRepository
 import com.mood.app.domain.repository.LibraryRepository
 import com.mood.app.domain.repository.MusicRepository
@@ -83,10 +85,12 @@ class MainSessionViewModel @Inject constructor(
     private val settingsRepository: SettingsRepository,
     private val downloadCommandDispatcher: DownloadCommandDispatcher,
     private val appUpdateChecker: AppUpdateChecker,
+    private val appUpdateInstaller: AppUpdateInstaller,
     moodWidgetUpdater: MoodWidgetUpdater,
 ) : ViewModel() {
 
     val currentUser: StateFlow<UserProfile?> = authRepository.currentUser
+    val updateDownloadState: StateFlow<AppUpdateDownloadState> = appUpdateInstaller.downloadState
 
     val themeMode: StateFlow<AppThemeMode> = settingsRepository.settings
         .map { it.themeMode }
@@ -119,6 +123,7 @@ class MainSessionViewModel @Inject constructor(
     private var restoreJob: Job? = null
     private var deepLinkTrackJob: Job? = null
     private var updateCheckJob: Job? = null
+    private var updateDownloadJob: Job? = null
 
     init {
         moodWidgetUpdater.ensureObserving()
@@ -256,7 +261,49 @@ class MainSessionViewModel @Inject constructor(
     fun dismissOptionalUpdate() {
         val current = _pendingAppUpdate.value ?: return
         if (!current.isMandatory) {
+            appUpdateInstaller.resetState()
             _optionalUpdateDismissed.value = true
+        }
+    }
+
+    fun startInAppUpdateDownload(
+        update: AppUpdateStatus.UpdateAvailable,
+        onFallbackToBrowser: (String) -> Unit,
+    ) {
+        if (!appUpdateInstaller.supportsInAppDownload(update)) {
+            onFallbackToBrowser(update.downloadUrl)
+            return
+        }
+        updateDownloadJob?.cancel()
+        updateDownloadJob = viewModelScope.launch {
+            val result = appUpdateInstaller.downloadAndVerify(update)
+            if (result is AppUpdateDownloadState.ReadyToInstall) {
+                val launched = appUpdateInstaller.launchInstaller(result.apkFilePath)
+                if (!launched) {
+                    _events.trySend("Gagal membuka installer Android.")
+                }
+            }
+        }
+    }
+
+    fun cancelUpdateDownload() {
+        updateDownloadJob?.cancel()
+        appUpdateInstaller.cancelDownload()
+    }
+
+    fun installDownloadedApk(apkFilePath: String) {
+        if (!appUpdateInstaller.launchInstaller(apkFilePath)) {
+            if (!appUpdateInstaller.canInstallPackages()) {
+                appUpdateInstaller.openUnknownSourcesSettings()
+            } else {
+                _events.trySend("Gagal membuka paket APK pembaruan.")
+            }
+        }
+    }
+
+    fun openInstallUnknownSourcesSettings() {
+        if (!appUpdateInstaller.openUnknownSourcesSettings()) {
+            _events.trySend("Buka Pengaturan perangkat untuk mengizinkan pemasangan APK.")
         }
     }
 }
@@ -287,6 +334,7 @@ class MainActivity : ComponentActivity() {
             val pendingAppUpdate by sessionViewModel.pendingAppUpdate.collectAsStateWithLifecycle()
             val isCheckingUpdate by sessionViewModel.isCheckingUpdate.collectAsStateWithLifecycle()
             val optionalUpdateDismissed by sessionViewModel.optionalUpdateDismissed.collectAsStateWithLifecycle()
+            val updateDownloadState by sessionViewModel.updateDownloadState.collectAsStateWithLifecycle()
             val isMandatoryUpdateBlocking = pendingAppUpdate?.isMandatory == true
 
             LaunchedEffect(themeMode, isMandatoryUpdateBlocking) {
@@ -316,7 +364,17 @@ class MainActivity : ComponentActivity() {
                     pendingUpdate = pendingAppUpdate,
                     isCheckingUpdate = isCheckingUpdate,
                     optionalDismissed = optionalUpdateDismissed,
-                    onDownloadUpdate = { update -> openUpdateDownloadUrl(update.downloadUrl) },
+                    updateDownloadState = updateDownloadState,
+                    onDownloadUpdate = { update ->
+                        sessionViewModel.startInAppUpdateDownload(
+                            update = update,
+                            onFallbackToBrowser = ::openUpdateDownloadUrl,
+                        )
+                    },
+                    onCancelDownload = sessionViewModel::cancelUpdateDownload,
+                    onInstallApk = sessionViewModel::installDownloadedApk,
+                    onOpenInstallSettings = sessionViewModel::openInstallUnknownSourcesSettings,
+                    onOpenBrowserFallback = { update -> openUpdateDownloadUrl(update.downloadUrl) },
                     onRecheckUpdate = { sessionViewModel.recheckAppUpdate(force = true) },
                     onDismissOptionalUpdate = sessionViewModel::dismissOptionalUpdate,
                 )
@@ -361,7 +419,12 @@ private fun MoodApp(
     pendingUpdate: AppUpdateStatus.UpdateAvailable?,
     isCheckingUpdate: Boolean,
     optionalDismissed: Boolean,
+    updateDownloadState: AppUpdateDownloadState,
     onDownloadUpdate: (AppUpdateStatus.UpdateAvailable) -> Unit,
+    onCancelDownload: () -> Unit,
+    onInstallApk: (String) -> Unit,
+    onOpenInstallSettings: () -> Unit,
+    onOpenBrowserFallback: (AppUpdateStatus.UpdateAvailable) -> Unit,
     onRecheckUpdate: () -> Unit,
     onDismissOptionalUpdate: () -> Unit,
 ) {
@@ -369,7 +432,12 @@ private fun MoodApp(
         ForceUpdateScreen(
             update = pendingUpdate,
             isRechecking = isCheckingUpdate,
+            downloadState = updateDownloadState,
             onDownloadUpdate = { onDownloadUpdate(pendingUpdate) },
+            onCancelDownload = onCancelDownload,
+            onInstallApk = onInstallApk,
+            onOpenInstallSettings = onOpenInstallSettings,
+            onOpenBrowserFallback = { onOpenBrowserFallback(pendingUpdate) },
             onRecheck = onRecheckUpdate,
         )
         return
@@ -388,7 +456,12 @@ private fun MoodApp(
     if (pendingUpdate != null && !optionalDismissed) {
         OptionalUpdateDialog(
             update = pendingUpdate,
+            downloadState = updateDownloadState,
             onDownloadUpdate = { onDownloadUpdate(pendingUpdate) },
+            onCancelDownload = onCancelDownload,
+            onInstallApk = onInstallApk,
+            onOpenInstallSettings = onOpenInstallSettings,
+            onOpenBrowserFallback = { onOpenBrowserFallback(pendingUpdate) },
             onDismiss = onDismissOptionalUpdate,
         )
     }

@@ -3,9 +3,13 @@ package com.mood.app.feature.player
 import androidx.lifecycle.ViewModel
 import androidx.lifecycle.viewModelScope
 import com.mood.app.domain.lyrics.LrcParser
+import com.mood.app.domain.lyrics.LyricRomanizer
+import com.mood.app.domain.lyrics.toSelectableLines
 import com.mood.app.domain.model.DownloadState
 import com.mood.app.domain.model.EqualizerPreset
+import com.mood.app.domain.model.LyricDisplayMode
 import com.mood.app.domain.model.LyricLine
+import com.mood.app.domain.model.LyricTranslationResult
 import com.mood.app.domain.model.LyricsState
 import com.mood.app.domain.model.PlaybackState
 import com.mood.app.domain.model.Playlist
@@ -61,6 +65,10 @@ data class PlayerUiState(
     val pendingSeekTargetMs: Long? = null,
     val lyricsState: LyricsState = LyricsState.Unavailable,
     val activeLyricIndex: Int = -1,
+    val lyricDisplayMode: LyricDisplayMode = LyricDisplayMode.ORIGINAL,
+    val lyricTranslation: LyricTranslationResult? = null,
+    val isTranslatingLyrics: Boolean = false,
+    val lyricTranslationError: String? = null,
     val audioSettings: UserSettings = UserSettings(),
     val isMiniPlayerDismissed: Boolean = false,
 ) {
@@ -97,6 +105,13 @@ private data class UserLibrarySnapshot(
     val likedTrackIds: Set<String> = emptySet(),
     val downloadStates: Map<String, DownloadState> = emptyMap(),
     val playlists: List<Playlist> = emptyList(),
+)
+
+private data class LyricOverlayState(
+    val displayMode: LyricDisplayMode = LyricDisplayMode.ORIGINAL,
+    val translation: LyricTranslationResult? = null,
+    val isLoading: Boolean = false,
+    val error: String? = null,
 )
 
 /**
@@ -143,7 +158,9 @@ class PlayerViewModel @Inject constructor(
     private val scrubberState = MutableStateFlow(ScrubberState())
     private val miniPlayerDismissed = MutableStateFlow(false)
     private val lyricsRetryTrigger = MutableStateFlow(0)
+    private val lyricOverlayState = MutableStateFlow(LyricOverlayState())
     private var pendingSeekClearJob: Job? = null
+    private var lyricTranslationJob: Job? = null
 
     private val _events = Channel<String>(Channel.BUFFERED)
     val events: Flow<String> = _events.receiveAsFlow()
@@ -184,10 +201,11 @@ class PlayerViewModel @Inject constructor(
             }
         }
 
-    private val settingsAndOverlayFlow: Flow<Pair<UserSettings, Boolean>> = combine(
+    private val settingsAndOverlayFlow: Flow<Triple<UserSettings, Boolean, LyricOverlayState>> = combine(
         settingsRepository?.settings ?: flowOf(UserSettings()),
         miniPlayerDismissed,
-    ) { settings, dismissed -> settings to dismissed }
+        lyricOverlayState,
+    ) { settings, dismissed, overlay -> Triple(settings, dismissed, overlay) }
 
     val uiState: StateFlow<PlayerUiState> = combine(
         playerRepository.playbackState,
@@ -195,7 +213,7 @@ class PlayerViewModel @Inject constructor(
         scrubberState,
         lyricsFlow,
         settingsAndOverlayFlow,
-    ) { playback, userSnapshot, scrubber, lyricsState, (audioSettings, isMiniDismissed) ->
+    ) { playback, userSnapshot, scrubber, lyricsState, (audioSettings, isMiniDismissed, lyricOverlay) ->
         val trackId = playback.currentTrack?.id
         val hasActiveDownload = userSnapshot.downloadStates.values.any { state ->
             state is DownloadState.Queued || state is DownloadState.Downloading
@@ -212,6 +230,7 @@ class PlayerViewModel @Inject constructor(
                 offsetMs = audioSettings.lyricTimingOffsetMs,
             )
         } ?: -1
+        val matchingTranslation = lyricOverlay.translation?.takeIf { it.trackId == trackId }
         PlayerUiState(
             playbackState = playback,
             isLiked = trackId != null && trackId in userSnapshot.likedTrackIds,
@@ -223,6 +242,10 @@ class PlayerViewModel @Inject constructor(
             pendingSeekTargetMs = scrubber.pendingSeekTargetMs,
             lyricsState = lyricsState,
             activeLyricIndex = activeLyricIndex,
+            lyricDisplayMode = lyricOverlay.displayMode,
+            lyricTranslation = matchingTranslation,
+            isTranslatingLyrics = lyricOverlay.isLoading,
+            lyricTranslationError = lyricOverlay.error,
             audioSettings = audioSettings,
             isMiniPlayerDismissed = isMiniDismissed,
         )
@@ -238,8 +261,10 @@ class PlayerViewModel @Inject constructor(
             .distinctUntilChanged()
             .onEach {
                 pendingSeekClearJob?.cancel()
+                lyricTranslationJob?.cancel()
                 scrubberState.value = ScrubberState()
                 miniPlayerDismissed.value = false
+                lyricOverlayState.value = LyricOverlayState()
             }
             .launchIn(viewModelScope)
 
@@ -538,6 +563,95 @@ class PlayerViewModel @Inject constructor(
 
     fun reportMessage(message: String) {
         _events.trySend(message)
+    }
+
+    fun setLyricDisplayMode(mode: LyricDisplayMode) {
+        val currentOverlay = lyricOverlayState.value
+        lyricOverlayState.update { it.copy(displayMode = mode, error = null) }
+        if (mode == LyricDisplayMode.ORIGINAL) return
+
+        val available = uiState.value.lyricsState as? LyricsState.Available ?: return
+        val lines = available.lyrics.toSelectableLines().map { it.text }
+        if (lines.isEmpty()) return
+        val trackId = available.lyrics.trackId
+
+        // If we already have a cached/fetched translation for this track, no network call needed.
+        if (currentOverlay.translation?.trackId == trackId) return
+
+        // For pure Kana/Hangul romanization without Kanji, offline LyricRomanizer is instant.
+        if (mode == LyricDisplayMode.ROMANIZED && !LyricRomanizer.containsCjkKanji(lines)) {
+            val offlineRomaji = LyricRomanizer.romanizeLines(lines)
+            if (offlineRomaji.any { it.isNotBlank() }) {
+                lyricOverlayState.update {
+                    it.copy(
+                        translation = LyricTranslationResult(
+                            trackId = trackId,
+                            sourceLang = "auto",
+                            translatedLines = List(lines.size) { "" },
+                            romanizedLines = offlineRomaji,
+                        ),
+                        isLoading = false,
+                        error = null,
+                    )
+                }
+                return
+            }
+        }
+
+        requestLyricTranslation(trackId = trackId, lines = lines)
+    }
+
+    fun retryLyricTranslation() {
+        val available = uiState.value.lyricsState as? LyricsState.Available ?: return
+        val lines = available.lyrics.toSelectableLines().map { it.text }
+        if (lines.isEmpty()) return
+        requestLyricTranslation(trackId = available.lyrics.trackId, lines = lines)
+    }
+
+    private fun requestLyricTranslation(trackId: String, lines: List<String>) {
+        lyricTranslationJob?.cancel()
+        lyricTranslationJob = viewModelScope.launch {
+            lyricOverlayState.update { it.copy(isLoading = true, error = null) }
+            val result = lyricsRepository.getOrFetchTranslation(
+                trackId = trackId,
+                lines = lines,
+            )
+            result.fold(
+                onSuccess = { fetched ->
+                    if (uiState.value.currentTrack?.id == trackId) {
+                        lyricOverlayState.update {
+                            it.copy(
+                                translation = fetched,
+                                isLoading = false,
+                                error = null,
+                            )
+                        }
+                    }
+                },
+                onFailure = {
+                    if (uiState.value.currentTrack?.id == trackId) {
+                        val offlineRomaji = LyricRomanizer.romanizeLines(lines)
+                        val fallback = if (offlineRomaji.any { it.isNotBlank() }) {
+                            LyricTranslationResult(
+                                trackId = trackId,
+                                sourceLang = "auto",
+                                translatedLines = List(lines.size) { "" },
+                                romanizedLines = offlineRomaji,
+                            )
+                        } else {
+                            null
+                        }
+                        lyricOverlayState.update {
+                            it.copy(
+                                translation = it.translation ?: fallback,
+                                isLoading = false,
+                                error = "Gagal memuat terjemahan. Periksa koneksi internet.",
+                            )
+                        }
+                    }
+                },
+            )
+        }
     }
 
     fun openArtistSearch(artistName: String): Boolean {

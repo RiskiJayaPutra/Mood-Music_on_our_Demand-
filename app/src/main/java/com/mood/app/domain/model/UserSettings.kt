@@ -148,10 +148,14 @@ data class UserSettings(
     val excludedLocalFolders: Set<String> = emptySet(),
     val lyricTimingOffsetMs: Int = 0,
     val streamCacheMaxMb: Int = DEFAULT_STREAM_CACHE_MAX_MB,
+    val wifiAutoSyncEnabled: Boolean = false,
+    val wifiAutoSyncMaxTracks: Int = DEFAULT_WIFI_AUTO_SYNC_MAX_TRACKS,
 ) {
     companion object {
         const val DEFAULT_STREAM_CACHE_MAX_MB = 1024
         val STREAM_CACHE_OPTIONS_MB = listOf(300, 500, 1024)
+        const val DEFAULT_WIFI_AUTO_SYNC_MAX_TRACKS = 25
+        val WIFI_AUTO_SYNC_MAX_TRACK_OPTIONS = listOf(15, 25, 50)
         val CROSSFADE_OPTIONS_SEC = listOf(0, 3, 5, 8, 12)
         val SPEED_PRESETS = listOf(0.8f, 0.9f, 1.0f, 1.15f, 1.25f, 1.5f)
         const val MIN_SPEED = 0.75f
@@ -164,6 +168,9 @@ data class UserSettings(
 
         fun sanitizeStreamCacheMaxMb(mb: Int): Int =
             if (mb in STREAM_CACHE_OPTIONS_MB) mb else DEFAULT_STREAM_CACHE_MAX_MB
+
+        fun sanitizeWifiAutoSyncMaxTracks(count: Int): Int =
+            if (count in WIFI_AUTO_SYNC_MAX_TRACK_OPTIONS) count else DEFAULT_WIFI_AUTO_SYNC_MAX_TRACKS
 
         fun sanitizeSpeed(raw: Float): Float {
             if (!raw.isFinite()) return 1.0f

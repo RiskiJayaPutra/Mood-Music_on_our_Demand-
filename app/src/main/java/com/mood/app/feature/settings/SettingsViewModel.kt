@@ -13,6 +13,7 @@ import com.mood.app.domain.diagnostics.DiagnosticEntry
 import com.mood.app.domain.diagnostics.DiagnosticReportFormatter
 import com.mood.app.domain.diagnostics.DiagnosticSeverity
 import com.mood.app.domain.model.AppThemeMode
+import com.mood.app.domain.model.AppUpdateDownloadState
 import com.mood.app.domain.model.AppUpdateStatus
 import com.mood.app.domain.model.AudioQualityPreference
 import com.mood.app.domain.model.DownloadState
@@ -20,12 +21,14 @@ import com.mood.app.domain.model.EqualizerPreset
 import com.mood.app.domain.model.StorageUsageSummary
 import com.mood.app.domain.model.UserSettings
 import com.mood.app.domain.repository.AppUpdateChecker
+import com.mood.app.domain.repository.AppUpdateInstaller
 import com.mood.app.domain.repository.AuthRepository
 import com.mood.app.domain.repository.DownloadRepository
 import com.mood.app.domain.repository.PlayerRepository
 import com.mood.app.domain.repository.SettingsRepository
 import com.mood.app.domain.usecase.LibraryBackupUseCase
 import com.mood.app.domain.usecase.SignOutUseCase
+import com.mood.app.media.download.WifiOfflineSyncScheduler
 import dagger.hilt.android.lifecycle.HiltViewModel
 import javax.inject.Inject
 import kotlinx.coroutines.CancellationException
@@ -62,6 +65,7 @@ data class SettingsUiState(
     val appVersionLabel: String = "v${BuildConfig.VERSION_NAME} (${BuildConfig.VERSION_CODE})",
     val isCheckingUpdate: Boolean = false,
     val availableUpdate: AppUpdateStatus.UpdateAvailable? = null,
+    val updateDownloadState: AppUpdateDownloadState = AppUpdateDownloadState.Idle,
     val isBackupBusy: Boolean = false,
     val pendingBackupImport: PendingBackupImport? = null,
 )
@@ -75,11 +79,13 @@ class SettingsViewModel private constructor(
     private val settingsRepository: SettingsRepository,
     private val authRepository: AuthRepository,
     private val appUpdateChecker: AppUpdateChecker,
+    private val appUpdateInstaller: AppUpdateInstaller?,
     private val diagnosticLogger: AppDiagnosticLogger,
     private val libraryBackupUseCase: LibraryBackupUseCase?,
     private val signOutUseCase: SignOutUseCase?,
     private val playerRepository: PlayerRepository?,
     private val downloadRepository: DownloadRepository?,
+    private val wifiOfflineSyncScheduler: WifiOfflineSyncScheduler?,
     private val lastCrashLogProvider: () -> String?,
     @Suppress("UNUSED_PARAMETER") internalMarker: Unit,
 ) : ViewModel() {
@@ -90,20 +96,24 @@ class SettingsViewModel private constructor(
         settingsRepository: SettingsRepository,
         authRepository: AuthRepository,
         appUpdateChecker: AppUpdateChecker,
+        appUpdateInstaller: AppUpdateInstaller,
         diagnosticLogger: AppDiagnosticLogger,
         libraryBackupUseCase: LibraryBackupUseCase,
         signOutUseCase: SignOutUseCase,
         playerRepository: PlayerRepository,
         downloadRepository: DownloadRepository,
+        wifiOfflineSyncScheduler: WifiOfflineSyncScheduler,
     ) : this(
         settingsRepository = settingsRepository,
         authRepository = authRepository,
         appUpdateChecker = appUpdateChecker,
+        appUpdateInstaller = appUpdateInstaller,
         diagnosticLogger = diagnosticLogger,
         libraryBackupUseCase = libraryBackupUseCase,
         signOutUseCase = signOutUseCase,
         playerRepository = playerRepository,
         downloadRepository = downloadRepository,
+        wifiOfflineSyncScheduler = wifiOfflineSyncScheduler,
         lastCrashLogProvider = { MoodApplication.readLastCrashLog(context.filesDir) },
         internalMarker = Unit,
     )
@@ -121,11 +131,13 @@ class SettingsViewModel private constructor(
         settingsRepository = settingsRepository,
         authRepository = authRepository,
         appUpdateChecker = appUpdateChecker,
+        appUpdateInstaller = null,
         diagnosticLogger = diagnosticLogger,
         libraryBackupUseCase = libraryBackupUseCase,
         signOutUseCase = signOutUseCase,
         playerRepository = playerRepository,
         downloadRepository = downloadRepository,
+        wifiOfflineSyncScheduler = null,
         lastCrashLogProvider = { null },
         internalMarker = Unit,
     )
@@ -139,11 +151,13 @@ class SettingsViewModel private constructor(
         settingsRepository = settingsRepository,
         authRepository = authRepository,
         appUpdateChecker = appUpdateChecker,
+        appUpdateInstaller = null,
         diagnosticLogger = diagnosticLogger,
         libraryBackupUseCase = null,
         signOutUseCase = null,
         playerRepository = null,
         downloadRepository = null,
+        wifiOfflineSyncScheduler = null,
         lastCrashLogProvider = { null },
         internalMarker = Unit,
     )
@@ -157,6 +171,7 @@ class SettingsViewModel private constructor(
         appUpdateChecker = AppUpdateChecker {
             AppUpdateStatus.NotConfigured(BuildConfig.VERSION_NAME, BuildConfig.VERSION_CODE)
         },
+        appUpdateInstaller = null,
         diagnosticLogger = object : AppDiagnosticLogger {
             override fun record(severity: DiagnosticSeverity, tag: String, message: String) = Unit
             override fun entriesSnapshot(): List<DiagnosticEntry> = emptyList()
@@ -166,6 +181,7 @@ class SettingsViewModel private constructor(
         signOutUseCase = null,
         playerRepository = null,
         downloadRepository = null,
+        wifiOfflineSyncScheduler = null,
         lastCrashLogProvider = { null },
         internalMarker = Unit,
     )
@@ -193,6 +209,12 @@ class SettingsViewModel private constructor(
                 }
             }
             .launchIn(viewModelScope)
+
+        appUpdateInstaller?.downloadState
+            ?.onEach { downloadState ->
+                _uiState.update { it.copy(updateDownloadState = downloadState) }
+            }
+            ?.launchIn(viewModelScope)
 
         refreshStorageUsage()
 
@@ -239,6 +261,37 @@ class SettingsViewModel private constructor(
                 if (wifiOnly) "Unduhan hanya lewat Wi-Fi aktif" else "Unduhan lewat data seluler diizinkan",
             )
         }
+    }
+
+    fun setWifiAutoSyncEnabled(enabled: Boolean) {
+        viewModelScope.launch {
+            settingsRepository.setWifiAutoSyncEnabled(enabled)
+            _events.trySend(
+                if (enabled) {
+                    "Auto-Sync Offline di Wi-Fi aktif (maks ${_uiState.value.settings.wifiAutoSyncMaxTracks} lagu)"
+                } else {
+                    "Auto-Sync Offline di Wi-Fi dimatikan"
+                },
+            )
+        }
+    }
+
+    fun setWifiAutoSyncMaxTracks(maxTracks: Int) {
+        val sanitized = UserSettings.sanitizeWifiAutoSyncMaxTracks(maxTracks)
+        viewModelScope.launch {
+            settingsRepository.setWifiAutoSyncMaxTracks(sanitized)
+            _events.trySend("Batas Auto-Sync Wi-Fi diatur ke $sanitized lagu")
+        }
+    }
+
+    fun triggerWifiOfflineSyncNow() {
+        val scheduler = wifiOfflineSyncScheduler
+        if (scheduler == null) {
+            _events.trySend("Penjadwal sinkronisasi belum siap")
+            return
+        }
+        scheduler.triggerImmediateWifiSync()
+        _events.trySend("Sinkronisasi offline dijadwalkan saat terhubung Wi-Fi")
     }
 
     fun setLoudnessNormalizationEnabled(enabled: Boolean) {
@@ -534,7 +587,49 @@ class SettingsViewModel private constructor(
     }
 
     fun dismissUpdateDialog() {
+        appUpdateInstaller?.resetState()
         _uiState.update { it.copy(availableUpdate = null) }
+    }
+
+    fun startInAppUpdateDownload(
+        update: AppUpdateStatus.UpdateAvailable,
+        onFallbackToBrowser: (String) -> Unit,
+    ) {
+        val installer = appUpdateInstaller
+        if (installer == null || !installer.supportsInAppDownload(update)) {
+            onFallbackToBrowser(update.downloadUrl)
+            return
+        }
+        viewModelScope.launch {
+            val result = installer.downloadAndVerify(update)
+            if (result is AppUpdateDownloadState.ReadyToInstall) {
+                if (!installer.launchInstaller(result.apkFilePath)) {
+                    _events.trySend("Gagal membuka installer Android")
+                }
+            }
+        }
+    }
+
+    fun cancelUpdateDownload() {
+        appUpdateInstaller?.cancelDownload()
+    }
+
+    fun installDownloadedApk(apkFilePath: String) {
+        val installer = appUpdateInstaller ?: return
+        if (!installer.launchInstaller(apkFilePath)) {
+            if (!installer.canInstallPackages()) {
+                installer.openUnknownSourcesSettings()
+            } else {
+                _events.trySend("Gagal membuka paket APK pembaruan")
+            }
+        }
+    }
+
+    fun openInstallUnknownSourcesSettings() {
+        val installer = appUpdateInstaller ?: return
+        if (!installer.openUnknownSourcesSettings()) {
+            _events.trySend("Buka Pengaturan perangkat untuk mengizinkan pemasangan APK")
+        }
     }
 
     fun buildDiagnosticReport(): String {

@@ -22,11 +22,47 @@ sealed interface AppUpdateStatus {
         val isMandatory: Boolean = false,
         val title: String = "",
         val message: String = "",
-    ) : AppUpdateStatus
+        val apkUrl: String = "",
+        val sha256: String = "",
+    ) : AppUpdateStatus {
+        /** Direct HTTPS APK URL when available, or empty if only a release page URL exists. */
+        fun resolvedDirectApkUrl(): String {
+            val candidate = apkUrl.trim()
+            if (candidate.isNotEmpty()) return candidate
+            val fallback = downloadUrl.trim()
+            return if (fallback.lowercase().substringBefore('?').endsWith(".apk")) fallback else ""
+        }
+    }
 
     data class Error(
         val message: String,
     ) : AppUpdateStatus
+}
+
+sealed interface AppUpdateDownloadState {
+    data object Idle : AppUpdateDownloadState
+
+    data class Downloading(
+        val downloadedBytes: Long,
+        val totalBytes: Long,
+        val percent: Int,
+    ) : AppUpdateDownloadState
+
+    data object Verifying : AppUpdateDownloadState
+
+    data class ReadyToInstall(
+        val apkFilePath: String,
+        val verifiedSha256: String,
+    ) : AppUpdateDownloadState
+
+    data class NeedsInstallPermission(
+        val apkFilePath: String,
+    ) : AppUpdateDownloadState
+
+    data class Error(
+        val message: String,
+        val fallbackUrl: String = "",
+    ) : AppUpdateDownloadState
 }
 
 object AppUpdatePolicy {
@@ -38,5 +74,11 @@ object AppUpdatePolicy {
     ): Boolean {
         return currentVersionCode < minRequiredVersionCode ||
             (mandatoryFlag && currentVersionCode < latestVersionCode)
+    }
+
+    fun isValidSha256Hex(raw: String): Boolean {
+        val normalized = raw.trim()
+        if (normalized.length != 64) return false
+        return normalized.all { it in '0'..'9' || it in 'a'..'f' || it in 'A'..'F' }
     }
 }

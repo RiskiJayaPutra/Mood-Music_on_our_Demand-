@@ -83,14 +83,20 @@ import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.DpSize
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
+import com.mood.app.domain.lyrics.LyricRomanizer
 import com.mood.app.domain.lyrics.LyricSelectionPolicy
 import com.mood.app.domain.lyrics.LyricSelectionState
 import com.mood.app.domain.lyrics.SelectableLyricLine
 import com.mood.app.domain.lyrics.toSelectableLines
+import com.mood.app.domain.model.LyricDisplayMode
+import com.mood.app.domain.model.LyricTranslationResult
 import com.mood.app.domain.model.LyricsState
 import com.mood.app.domain.model.TrackLyrics
 import com.mood.app.domain.model.UserSettings
 import com.mood.app.ui.theme.MoodColors
+import androidx.compose.foundation.lazy.LazyRow
+import androidx.compose.foundation.lazy.items
+import androidx.compose.ui.text.font.FontStyle
 import java.util.Locale
 import kotlin.math.abs
 import kotlin.math.roundToLong
@@ -898,6 +904,12 @@ internal fun FullScreenLyricsOverlay(
     accentColor: Color,
     lyricTimingOffsetMs: Int,
     contentPadding: PaddingValues,
+    lyricDisplayMode: LyricDisplayMode = LyricDisplayMode.ORIGINAL,
+    lyricTranslation: LyricTranslationResult? = null,
+    isTranslatingLyrics: Boolean = false,
+    lyricTranslationError: String? = null,
+    onSelectLyricDisplayMode: (LyricDisplayMode) -> Unit = {},
+    onRetryLyricTranslation: () -> Unit = {},
     onScrubChange: (Long) -> Unit,
     onScrubCommit: (Long) -> Unit,
     onTogglePlayPause: () -> Unit,
@@ -920,6 +932,31 @@ internal fun FullScreenLyricsOverlay(
     val availableLyrics = (lyricsState as? LyricsState.Available)?.lyrics
     val selectableLines = remember(availableLyrics) {
         availableLyrics?.toSelectableLines().orEmpty()
+    }
+    val hasNonLatinScript = remember(selectableLines) {
+        LyricRomanizer.containsNonLatinScript(selectableLines.map { it.text })
+    }
+    val offlineRomanizedLines = remember(selectableLines, hasNonLatinScript) {
+        if (hasNonLatinScript) {
+            LyricRomanizer.romanizeLines(selectableLines.map { it.text })
+        } else {
+            emptyList()
+        }
+    }
+    val availableDisplayModes = remember(hasNonLatinScript) {
+        if (hasNonLatinScript) {
+            listOf(
+                LyricDisplayMode.ORIGINAL,
+                LyricDisplayMode.ROMANIZED,
+                LyricDisplayMode.TRANSLATED_ID,
+                LyricDisplayMode.BOTH,
+            )
+        } else {
+            listOf(
+                LyricDisplayMode.ORIGINAL,
+                LyricDisplayMode.TRANSLATED_ID,
+            )
+        }
     }
     val isSynced = availableLyrics?.syncedLines?.isNotEmpty() == true && selectableLines.isNotEmpty()
     val activeSelectableIndex = remember(availableLyrics, selectableLines, activeLyricIndex) {
@@ -1041,6 +1078,18 @@ internal fun FullScreenLyricsOverlay(
                 } else {
                     Spacer(modifier = Modifier.width(48.dp))
                 }
+            }
+
+            // Romanization & Indonesian Translation mode selector bar
+            if (availableLyrics != null && !availableLyrics.isInstrumental && selectableLines.isNotEmpty() && !selectionState.isActive) {
+                LyricDisplayModeBar(
+                    modes = availableDisplayModes,
+                    selectedMode = lyricDisplayMode,
+                    isLoading = isTranslatingLyrics,
+                    errorMessage = lyricTranslationError,
+                    onSelectMode = onSelectLyricDisplayMode,
+                    onRetry = onRetryLyricTranslation,
+                )
             }
 
             // Selection mode guidance banner
@@ -1282,25 +1331,29 @@ internal fun FullScreenLyricsOverlay(
                                                     }
                                                 }
                                             }
-                                            Text(
-                                                text = line.text,
-                                                style = MaterialTheme.typography.headlineSmall.copy(
-                                                    fontSize = when {
-                                                        isSelected -> 23.sp
-                                                        !selectionState.isActive && isActive -> 24.sp
-                                                        else -> 22.sp
-                                                    },
-                                                    lineHeight = when {
-                                                        isSelected -> 31.sp
-                                                        !selectionState.isActive && isActive -> 32.sp
-                                                        else -> 30.sp
-                                                    },
-                                                    fontWeight = when {
-                                                        isSelected || (!selectionState.isActive && isActive) -> FontWeight.ExtraBold
-                                                        else -> FontWeight.Bold
-                                                    },
-                                                ),
-                                                color = Color.White,
+                                            val romajiLine = if (
+                                                lyricDisplayMode == LyricDisplayMode.ROMANIZED ||
+                                                lyricDisplayMode == LyricDisplayMode.BOTH
+                                            ) {
+                                                lyricTranslation?.romanizedLines?.getOrNull(index)
+                                                    ?.takeIf { it.isNotBlank() }
+                                                    ?: offlineRomanizedLines.getOrNull(index)?.takeIf { it.isNotBlank() }
+                                            } else {
+                                                null
+                                            }
+                                            val translatedLine = if (
+                                                lyricDisplayMode == LyricDisplayMode.TRANSLATED_ID ||
+                                                lyricDisplayMode == LyricDisplayMode.BOTH
+                                            ) {
+                                                lyricTranslation?.translatedLines?.getOrNull(index)
+                                                    ?.takeIf {
+                                                        it.isNotBlank() &&
+                                                            !it.equals(line.text.trim(), ignoreCase = true)
+                                                    }
+                                            } else {
+                                                null
+                                            }
+                                            Column(
                                                 modifier = Modifier
                                                     .weight(1f)
                                                     .graphicsLayer {
@@ -1310,7 +1363,52 @@ internal fun FullScreenLyricsOverlay(
                                                         alpha = lineAlpha
                                                         transformOrigin = TransformOrigin(0f, 0.5f)
                                                     },
-                                            )
+                                                verticalArrangement = Arrangement.spacedBy(3.dp),
+                                            ) {
+                                                Text(
+                                                    text = line.text,
+                                                    style = MaterialTheme.typography.headlineSmall.copy(
+                                                        fontSize = when {
+                                                            isSelected -> 23.sp
+                                                            !selectionState.isActive && isActive -> 24.sp
+                                                            else -> 22.sp
+                                                        },
+                                                        lineHeight = when {
+                                                            isSelected -> 31.sp
+                                                            !selectionState.isActive && isActive -> 32.sp
+                                                            else -> 30.sp
+                                                        },
+                                                        fontWeight = when {
+                                                            isSelected || (!selectionState.isActive && isActive) -> FontWeight.ExtraBold
+                                                            else -> FontWeight.Bold
+                                                        },
+                                                    ),
+                                                    color = Color.White,
+                                                )
+                                                if (romajiLine != null) {
+                                                    Text(
+                                                        text = romajiLine,
+                                                        style = MaterialTheme.typography.bodyMedium.copy(
+                                                            fontSize = 14.sp,
+                                                            lineHeight = 20.sp,
+                                                            fontStyle = FontStyle.Italic,
+                                                            fontWeight = FontWeight.Medium,
+                                                        ),
+                                                        color = Color.White.copy(alpha = 0.78f),
+                                                    )
+                                                }
+                                                if (translatedLine != null) {
+                                                    Text(
+                                                        text = translatedLine,
+                                                        style = MaterialTheme.typography.bodyMedium.copy(
+                                                            fontSize = 15.sp,
+                                                            lineHeight = 21.sp,
+                                                            fontWeight = FontWeight.Medium,
+                                                        ),
+                                                        color = lerp(accentColor, Color.White, 0.55f),
+                                                    )
+                                                }
+                                            }
                                         }
 
                                         if (line.isStanzaBreakAfter) {
@@ -1623,6 +1721,102 @@ private fun FullScreenLyricsScrubber(
                 style = MaterialTheme.typography.labelSmall,
                 color = Color.White.copy(alpha = 0.78f),
             )
+        }
+    }
+}
+
+@Composable
+private fun LyricDisplayModeBar(
+    modes: List<LyricDisplayMode>,
+    selectedMode: LyricDisplayMode,
+    isLoading: Boolean,
+    errorMessage: String?,
+    onSelectMode: (LyricDisplayMode) -> Unit,
+    onRetry: () -> Unit,
+) {
+    Column(
+        modifier = Modifier
+            .fillMaxWidth()
+            .padding(bottom = 4.dp),
+        verticalArrangement = Arrangement.spacedBy(6.dp),
+    ) {
+        LazyRow(
+            contentPadding = PaddingValues(horizontal = 20.dp),
+            horizontalArrangement = Arrangement.spacedBy(8.dp),
+            verticalAlignment = Alignment.CenterVertically,
+        ) {
+            items(modes, key = { it.name }) { mode ->
+                val selected = mode == selectedMode
+                Surface(
+                    modifier = Modifier
+                        .clip(RoundedCornerShape(999.dp))
+                        .clickable { onSelectMode(mode) },
+                    shape = RoundedCornerShape(999.dp),
+                    color = if (selected) {
+                        Color.White
+                    } else {
+                        Color.Black.copy(alpha = 0.28f)
+                    },
+                    border = BorderStroke(
+                        width = 1.dp,
+                        color = if (selected) {
+                            Color.White
+                        } else {
+                            Color.White.copy(alpha = 0.20f)
+                        },
+                    ),
+                ) {
+                    Row(
+                        modifier = Modifier.padding(horizontal = 12.dp, vertical = 6.dp),
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(6.dp),
+                    ) {
+                        Text(
+                            text = mode.label,
+                            style = MaterialTheme.typography.labelMedium,
+                            fontWeight = if (selected) FontWeight.Bold else FontWeight.Medium,
+                            color = if (selected) Color(0xFF0A0D10) else Color.White.copy(alpha = 0.88f),
+                        )
+                        if (selected && isLoading && mode != LyricDisplayMode.ORIGINAL) {
+                            CircularProgressIndicator(
+                                strokeWidth = 1.8.dp,
+                                color = Color(0xFF0A0D10),
+                                modifier = Modifier.size(12.dp),
+                            )
+                        }
+                    }
+                }
+            }
+        }
+
+        if (errorMessage != null && selectedMode != LyricDisplayMode.ORIGINAL) {
+            Row(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .padding(horizontal = 20.dp),
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.SpaceBetween,
+            ) {
+                Text(
+                    text = errorMessage,
+                    style = MaterialTheme.typography.labelSmall,
+                    color = Color(0xFFFFE082),
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis,
+                    modifier = Modifier.weight(1f),
+                )
+                TextButton(
+                    onClick = onRetry,
+                    contentPadding = PaddingValues(horizontal = 8.dp, vertical = 2.dp),
+                ) {
+                    Text(
+                        text = "Coba Lagi",
+                        style = MaterialTheme.typography.labelSmall,
+                        fontWeight = FontWeight.Bold,
+                        color = Color.White,
+                    )
+                }
+            }
         }
     }
 }

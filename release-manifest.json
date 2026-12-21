@@ -1,10 +1,12 @@
 {
-  "versionCode": 17,
-  "versionName": "4.4.0",
+  "versionCode": 18,
+  "versionName": "5.0.0",
   "minRequiredVersionCode": 13,
   "mandatory": false,
-  "title": "Pembaruan MOOD v4.4.0",
-  "message": "Fase 3 Refactoring Struktural & Performa: ART Baseline Profile untuk cold-start dan scroll lebih cepat, eliminasi recomposition 500ms di NowPlaying, penghematan memori bitmap Share Studio hingga 90%, pemecahan 3 modul inti, dan suite smoke instrumentation test.",
-  "releaseNotes": "- ART Baseline Profile (androidx.profileinstaller + baseline-prof.txt) untuk mempercepat cold-start dan mengurangi jank scroll awal di Beranda, Cari, dan NowPlaying\n- Optimasi performa NowPlaying: isolasi pembacaan posisi lagu via lambda provider sehingga artwork pager tidak lagi recompose tiap 500ms\n- Penghematan memori Share Studio Insights hingga 90% (downsampling thumbnail 320px + pembersihan referensi bitmap saat sheet ditutup)\n- Refactoring modular tanpa perubahan perilaku pada 3 file inti terbesar (PlayerControllerManager, ShareCardRenderer, YouTubeMusicClient)\n- Penambahan suite instrumentation smoke test (app/src/androidTest) untuk verifikasi perangkat nyata",
-  "downloadUrl": "https://github.com/RiskiJayaPutra/Mood-Music_on_our_Demand-/releases/latest"
+  "title": "Pembaruan MOOD v5.0.0",
+  "message": "Fase 4 Fitur Bernilai Tinggi: In-App Update Downloader & Installer (verifikasi SHA-256 otomatis), Smart Auto-Cache / Wi-Fi Offline Sync berbasis WorkManager, serta Terjemahan Bahasa Indonesia & Romanisasi Lirik (JP/KR/EN) dengan cache persisten Room v8.",
+  "releaseNotes": "- In-App Update Downloader & Installer: unduh APK langsung di dalam MOOD dengan progress bar real-time, verifikasi integritas SHA-256 + magic-byte APK otomatis, dan handoff langsung ke Package Installer Android\n- Smart Auto-Cache / Wi-Fi Offline Sync: opsi simpan otomatis lagu Disukai & Sering Diputar saat terhubung Wi-Fi (batas 15 / 25 / 50 lagu + tombol Sinkronkan Sekarang) berbasis WorkManager dengan guard ruang penyimpanan\n- Terjemahan & Romanisasi Lirik (JP/KR/EN ke ID): toggle Asli / Romaji / Terjemahan ID / Romaji + ID langsung di layar lirik penuh, lengkap dengan romanizer offline Kana/Hangul dan cache persisten Room v8\n- Kesiapan Cloud Backend terverifikasi (9/9 test Ktor lulus + panduan aktivasi Cloud Run, Cloudflare Worker, dan Supabase)",
+  "downloadUrl": "https://github.com/RiskiJayaPutra/Mood-Music_on_our_Demand-/releases/latest",
+  "apkUrl": "https://github.com/RiskiJayaPutra/Mood-Music_on_our_Demand-/releases/download/v5.0.0/MOOD-v5.0.0.apk",
+  "sha256": "0bc976875349c3fbf6471a331cd41c3569f3e01a63636ef7bf6eeef821f4f207"
 }

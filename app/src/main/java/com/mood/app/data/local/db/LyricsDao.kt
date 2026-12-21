@@ -38,5 +38,23 @@ interface LyricsDao {
             "(SELECT trackId FROM cached_lyrics ORDER BY fetchedAt DESC LIMIT :maxRows)",
     )
     suspend fun trimLyrics(maxRows: Int = 200)
+
+    @Query(
+        "SELECT * FROM cached_lyric_translations " +
+            "WHERE trackId = :trackId AND targetLang = :targetLang LIMIT 1",
+    )
+    suspend fun getTranslation(
+        trackId: String,
+        targetLang: String,
+    ): CachedLyricTranslationEntity?
+
+    @Upsert
+    suspend fun upsertTranslation(entity: CachedLyricTranslationEntity)
+
+    @Query(
+        "DELETE FROM cached_lyric_translations WHERE trackId NOT IN " +
+            "(SELECT trackId FROM cached_lyric_translations ORDER BY fetchedAt DESC LIMIT :maxRows)",
+    )
+    suspend fun trimTranslations(maxRows: Int = 200)
 }
 

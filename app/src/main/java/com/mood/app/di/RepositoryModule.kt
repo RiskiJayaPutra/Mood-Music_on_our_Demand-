@@ -6,6 +6,7 @@ import com.mood.app.data.remote.firebase.AuthDataSource
 import com.mood.app.data.remote.firebase.FirebaseAuthDataSource
 import com.mood.app.data.remote.firebase.FirestoreLibraryDataSource
 import com.mood.app.data.remote.firebase.LibraryRemoteDataSource
+import com.mood.app.data.remote.update.InAppApkUpdater
 import com.mood.app.data.remote.update.OkHttpAppUpdateChecker
 import com.mood.app.data.repository.AuthRepositoryImpl
 import com.mood.app.data.repository.LibraryRepositoryImpl
@@ -17,6 +18,7 @@ import com.mood.app.domain.recommendation.ListeningInsightsCalculator
 import com.mood.app.domain.recommendation.SpotifyStyleTrackRecommender
 import com.mood.app.domain.recommendation.TimeOfDayRecommender
 import com.mood.app.domain.repository.AppUpdateChecker
+import com.mood.app.domain.repository.AppUpdateInstaller
 import com.mood.app.domain.repository.AuthRepository
 import com.mood.app.domain.repository.DownloadRepository
 import com.mood.app.domain.repository.LibraryRepository
@@ -83,6 +85,10 @@ abstract class RepositoryModule {
     @Binds
     @Singleton
     abstract fun bindAppUpdateChecker(impl: OkHttpAppUpdateChecker): AppUpdateChecker
+
+    @Binds
+    @Singleton
+    abstract fun bindAppUpdateInstaller(impl: InAppApkUpdater): AppUpdateInstaller
 
     @Binds
     @Singleton
