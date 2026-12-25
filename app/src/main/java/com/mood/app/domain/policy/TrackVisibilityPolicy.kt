@@ -201,16 +201,19 @@ object TrackVisibilityPolicy {
         if (tracks.isEmpty()) return emptyList()
         val requestedBucket = CoreSongTitleDeduplicator.detectVersionBucket(query)
         val preserveVersionBucket = requestedBucket != CoreSongTitleDeduplicator.TrackVersionBucket.STUDIO
-        val deduped = deduplicatePreferringOfficial(
-            tracks = tracks,
-            likedTrackIds = likedTrackIds,
+        val deduped = collapseFanReuploadsIntoOfficial(
+            tracks = deduplicatePreferringOfficial(
+                tracks = tracks,
+                likedTrackIds = likedTrackIds,
+                requestedBucket = requestedBucket,
+                keySelector = { track ->
+                    CoreSongTitleDeduplicator.searchDedupKey(
+                        track = track,
+                        preserveVersionBucket = preserveVersionBucket,
+                    )
+                },
+            ),
             requestedBucket = requestedBucket,
-            keySelector = { track ->
-                CoreSongTitleDeduplicator.searchDedupKey(
-                    track = track,
-                    preserveVersionBucket = preserveVersionBucket,
-                )
-            },
         )
         val queryTokens = extractSearchTokens(query)
         val wantsLongForm = hasLongFormQueryIntent(query)
@@ -222,6 +225,7 @@ object TrackVisibilityPolicy {
                         .thenByDescending { it.value.isOfficialMusic }
                         .thenByDescending { it.value.channelTrustTier.priorityRank }
                         .thenByDescending { it.value.id in likedTrackIds }
+                        .thenByDescending { popularityTieBreakBucket(it.value) }
                         .thenBy { it.index },
                 )
                 .map { it.value }
@@ -239,29 +243,49 @@ object TrackVisibilityPolicy {
                     .thenByDescending { it.value.isOfficialMusic }
                     .thenByDescending { it.value.channelTrustTier.priorityRank }
                     .thenByDescending { it.value.id in likedTrackIds }
-                    .thenByDescending { popularityTieBreakBucket(it.value.viewCount) }
+                    .thenByDescending { popularityTieBreakBucket(it.value) }
+                    .thenByDescending { it.value.externalPopularityRank }
                     .thenBy { it.index },
             )
             .map { it.value }
     }
 
-    private fun popularityTieBreakBucket(viewCount: Long): Int = when {
-        viewCount >= 10_000_000L -> 3
-        viewCount >= 1_000_000L -> 2
-        viewCount >= 100_000L -> 1
-        else -> 0
+    private fun popularityTieBreakBucket(track: Track): Int {
+        if (track.viewCount > 0L) {
+            return when {
+                track.viewCount >= 10_000_000L -> 3
+                track.viewCount >= 1_000_000L -> 2
+                track.viewCount >= 100_000L -> 1
+                else -> 0
+            }
+        }
+        return when {
+            track.externalPopularityRank >= 800_000 -> 4
+            track.externalPopularityRank >= 600_000 -> 3
+            track.externalPopularityRank >= 400_000 -> 2
+            track.externalPopularityRank >= 200_000 -> 1
+            else -> 0
+        }
     }
 
     /**
      * Checks how many tracks in [candidates] achieve a strong full-intent match for [query].
-     * Used by `NewPipeYouTubeMusicClient.searchTracks` to decide whether to augment `MUSIC_SONGS`
-     * with `VIDEOS` (e.g. when searching `"All I Ask Bruno Mars"` or `"Terlalu Cinta Afgan"`
-     * where no licensed studio Art Track exists).
      */
     fun countFullIntentMatches(query: String, candidates: List<Track>): Int {
         val queryTokens = extractSearchTokens(query)
         if (queryTokens.isEmpty()) return candidates.size
         return candidates.count { computeQueryIntentTier(queryTokens, it) >= INTENT_TIER_FULL }
+    }
+
+    /**
+     * Checks how many OFFICIAL tracks in [candidates] achieve a full-intent match for [query].
+     * Used by `YouTubeSearchService` so standard song queries with an exact Official studio hit
+     * skip unnecessary `VIDEOS` blending (preventing fan-cover/lyric clutter and 2x latency).
+     */
+    fun countOfficialFullIntentMatches(query: String, candidates: List<Track>): Int {
+        val queryTokens = extractSearchTokens(query)
+        if (queryTokens.isEmpty()) return candidates.count { it.isOfficialMusic }
+        return candidates.count { it.isOfficialMusic && computeQueryIntentTier(queryTokens, it) >= INTENT_TIER_FULL }
     }
 
     internal fun computeQueryIntentTier(queryTokens: List<String>, track: Track): Int {
@@ -286,6 +310,7 @@ object TrackVisibilityPolicy {
 
         val matched = queryTokens.count { token ->
             token in haystackTokens ||
+                (token.length >= 3 && haystackTokens.any { ht -> ht.startsWith(token) }) ||
                 (token.length >= 4 && haystack.contains(token)) ||
                 (token.length >= 4 && haystackCompact.contains(token)) ||
                 (token.length >= 4 && haystackTokens.any { ht -> ht.length >= 4 && isWithinEditDistanceOne(token, ht) })
@@ -358,6 +383,49 @@ object TrackVisibilityPolicy {
         .split(" ")
         .filter { it.length >= 2 && it !in SEARCH_STOP_WORDS }
         .distinct()
+
+    /**
+     * Collapses non-official lyric/reupload videos (e.g. `"Hati-Hati di Jalan - Tulus | Lirik Lagu"`
+     * uploaded by `"Indolirik"`) into an already-present Official studio track of the SAME song and
+     * SAME artist, regardless of `"Song - Artist"` vs `"Artist - Song"` ordering, while preserving
+     * genuine covers by different artists (e.g. `"All I Ask — Bruno Mars"` vs `"All I Ask — Adele"`).
+     */
+    private fun collapseFanReuploadsIntoOfficial(
+        tracks: List<Track>,
+        requestedBucket: CoreSongTitleDeduplicator.TrackVersionBucket,
+    ): List<Track> {
+        if (tracks.size <= 1) return tracks
+        val officialPairs = tracks
+            .filter { it.isOfficialMusic }
+            .mapNotNull { official ->
+                val core = CoreSongTitleDeduplicator.extractCoreSongTitle(official)
+                val artist = CoreSongTitleDeduplicator.normalizeArtist(official.artistName)
+                if (core.length >= 3 && artist.length >= 2) core to artist else null
+            }
+        if (officialPairs.isEmpty()) return tracks
+
+        return tracks.filterNot { candidate ->
+            if (candidate.isOfficialMusic) return@filterNot false
+            if (requestedBucket != CoreSongTitleDeduplicator.TrackVersionBucket.STUDIO &&
+                CoreSongTitleDeduplicator.detectVersionBucket(candidate.title) == requestedBucket
+            ) {
+                return@filterNot false
+            }
+            val normTitle = normalizeIndonesianQuery(candidate.title)
+            val normTitleCompact = normTitle.replace(" ", "")
+            val hasUnofficialMarker = OfficialChannelClassifier.hasUnofficialSignal(
+                title = candidate.title,
+                channelOrArtist = candidate.channelName.ifBlank { candidate.artistName },
+            )
+            if (!hasUnofficialMarker) return@filterNot false
+            officialPairs.any { (officialCore, officialArtist) ->
+                val coreCompact = officialCore.replace(" ", "")
+                val artistCompact = officialArtist.replace(" ", "")
+                (normTitle.contains(officialCore) || normTitleCompact.contains(coreCompact)) &&
+                    (normTitle.contains(officialArtist) || normTitleCompact.contains(artistCompact))
+            }
+        }
+    }
 
     private fun deduplicatePreferringOfficial(
         tracks: List<Track>,

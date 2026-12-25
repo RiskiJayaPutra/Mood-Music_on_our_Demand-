@@ -74,14 +74,14 @@ object OfficialChannelClassifier {
 
     /** Unofficial lyrics hubs, reupload channels, cover channels, and remix aggregators. */
     private val UNOFFICIAL_CHANNEL_REGEX = Regex(
-        pattern = "\\b(lyrics?|lirik|lyric\\s*video|7clouds|syrebralvibes|vibe\\s*music|" +
+        pattern = "(\\b(lyrics?|lirik|indolirik|the\\s*lirik|lyric\\s*video|7clouds|syrebralvibes|vibe\\s*music|" +
             "latin\\s*hype|cloudkid|trap\\s*nation|bass\\s*nation|nightcore|sped\\s*up|" +
             "speed\\s*up|slowed|reverb|karaoke|instrumental\\s*cover|piano\\s*cover|" +
             "guitar\\s*cover|acoustic\\s*cover|fan\\s*made|reupload|musik\\s*lirik|" +
             "lagu\\s*lirik|gudang\\s*lagu|indo\\s*lyrics?|chill\\s*tracks|aesthetic\\s*music|" +
             "unique\\s*vibes|taj\\s*tracks|cassis|shadow\\s*music|lyrics\\s*zone|top\\s*lyrics|" +
             "musik\\s*indo\\s*lirik|lagu\\s*hits\\s*lirik|cover\\s*musik|dj\\s*remix|" +
-            "dj\\s*tiktok|dj\\s*viral)\\b",
+            "dj\\s*tiktok|dj\\s*viral)\\b|lirik\\d*$|lyrics\\d*$)",
         option = RegexOption.IGNORE_CASE,
     )
 
@@ -184,8 +184,7 @@ object OfficialChannelClassifier {
         }
 
         val rawUploader = uploaderName.trim()
-        val normalizedUploader = normalizeName(rawUploader)
-        val isTrustedLabel = normalizedUploader in TRUSTED_OFFICIAL_LABEL_NAMES
+        val isTrustedLabel = isTrustedLabelChannel(rawUploader)
         val isVevo = VEVO_REGEX.containsMatchIn(rawUploader)
         val isTopic = TOPIC_SUFFIX_REGEX.containsMatchIn(rawUploader) &&
             !rawUploader.equals("Release - Topic", ignoreCase = true)
@@ -229,6 +228,14 @@ object OfficialChannelClassifier {
 
         // Step 3: Official Artist Channels, VEVO, and Trusted Official Labels
         if (isVevo || isTrustedLabel) {
+            return ChannelTrustTier.OFFICIAL_CHANNEL
+        }
+
+        // Step 3b: YouTube Music curated Song Radio (RDAMVM{videoId}) — NewPipeExtractor's
+        // PlaylistInfo omits the Verified badge and serves 4:3 i.ytimg thumbnails even for
+        // genuine Official Artist Channels (e.g. One Direction, Tulus, The Weeknd, King Gnu).
+        // Unofficial lyric/cover/remix/nightcore channels & titles were already hard-demoted above.
+        if (catalogSource == TrackCatalogSource.YOUTUBE_RADIO_MIX && rawUploader.isNotBlank()) {
             return ChannelTrustTier.OFFICIAL_CHANNEL
         }
 
@@ -345,6 +352,44 @@ object OfficialChannelClassifier {
         return OFFICIAL_CHANNEL_SIGNAL_REGEX.containsMatchIn(uploaderName) &&
             !UNOFFICIAL_CHANNEL_REGEX.containsMatchIn(uploaderName)
     }
+
+    /**
+     * Returns `true` when [rawUploader] is a known official record label or a YouTube multi-channel
+     * collab containing one (e.g., `"HITS Records and Mahalini"`).
+     */
+    internal fun isTrustedLabelChannel(rawUploader: String): Boolean {
+        if (rawUploader.isBlank()) return false
+        val normalizedFull = normalizeName(rawUploader)
+        if (normalizedFull in TRUSTED_OFFICIAL_LABEL_NAMES) return true
+        val segments = rawUploader.split(COLLAB_UPLOADER_SPLIT_REGEX)
+        if (segments.size > 1) {
+            return segments.any { seg -> normalizeName(seg) in TRUSTED_OFFICIAL_LABEL_NAMES }
+        }
+        return false
+    }
+
+    /**
+     * Extracts the collaborating artist name from a multi-channel label uploader such as
+     * `"HITS Records and Mahalini"` -> `"Mahalini"`, or `null` when only the label is present.
+     */
+    internal fun extractCollabArtistFromLabelUploader(rawUploader: String): String? {
+        val segments = rawUploader.split(COLLAB_UPLOADER_SPLIT_REGEX)
+            .map { it.trim() }
+            .filter { it.isNotBlank() }
+        if (segments.size < 2) return null
+        val nonLabel = segments.firstOrNull { seg -> normalizeName(seg) !in TRUSTED_OFFICIAL_LABEL_NAMES }
+            ?: return null
+        return nonLabel
+            .replace(OFFICIAL_CHANNEL_SUFFIX_CLEANUP_REGEX, "")
+            .trim()
+            .takeIf { it.length >= 2 }
+    }
+
+    private val COLLAB_UPLOADER_SPLIT_REGEX = Regex("\\s+and\\s+|\\s*&\\s*|\\s*,\\s*", RegexOption.IGNORE_CASE)
+    private val OFFICIAL_CHANNEL_SUFFIX_CLEANUP_REGEX = Regex(
+        pattern = "\\s+(official(\\s+youtube)?(\\s+channel)?|music|musik|channel)$",
+        option = RegexOption.IGNORE_CASE,
+    )
 
     private fun normalizeChannelId(raw: String?): String? =
         raw?.trim()?.takeIf { it.isNotEmpty() }

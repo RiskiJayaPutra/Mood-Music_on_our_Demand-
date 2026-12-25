@@ -9,6 +9,7 @@ import com.mood.app.domain.model.Playlist
 import com.mood.app.domain.model.Track
 import com.mood.app.domain.policy.CoreSongTitleDeduplicator
 import com.mood.app.domain.policy.TrackVisibilityPolicy
+import com.mood.app.domain.recommendation.PeerHitTrack
 import com.mood.app.data.remote.youtube.NewPipeYouTubeMusicClient.PaginationKey
 import com.mood.app.data.remote.youtube.NewPipeYouTubeMusicClient.SearchCacheKey
 import com.mood.app.data.remote.youtube.YouTubeCatalogService.mapFilterToCatalogSource
@@ -34,8 +35,24 @@ import org.schabi.newpipe.extractor.stream.StreamInfoItem
  * Search & lyric-lookup extraction service extracted from [NewPipeYouTubeMusicClient].
  */
 internal object YouTubeSearchService {
-    private const val MIN_FULL_INTENT_SONGS_BEFORE_VIDEO_BLEND = 3
+    private const val MIN_OFFICIAL_FULL_INTENT_BEFORE_VIDEO_BLEND = 1
+    private const val POPULARITY_ENRICH_TIMEOUT_MS = 850L
     private const val MAX_SUGGESTIONS = 8
+    private val SUGGESTION_JUNK_REGEX = Regex(
+        pattern = "\\b(karaoke|reaction|tutorial|chord|guitar\\s+lesson|piano\\s+tutorial|" +
+            "breakbeat|jedag\\s*jedug|koplo\\s+remix|dj\\s+remix|dj\\s+slow|dj\\s+viral|" +
+            "sped\\s*up|speed\\s*up|slowed|nightcore|8d\\s*audio|bass\\s+boosted|" +
+            "full\\s+album|1\\s*hour|2\\s*hour|3\\s*hour|concert|konser|fancam|ringtone|" +
+            "minus\\s*one|instrumental\\s+cover|rock\\s+cover|piano\\s+cover|x\\s+arabic|x\\s+shayad)\\b",
+        option = RegexOption.IGNORE_CASE,
+    )
+    private val SUGGESTION_LYRIC_TAIL_REGEX = Regex(
+        pattern = "\\s+\\b(lyrics?|lirik(\\s+lagu)?|cover|piano|live|playlist|songs)\\b$",
+        option = RegexOption.IGNORE_CASE,
+    )
+    private val NON_LATIN_FOREIGN_SUGGESTION_REGEX = Regex(
+        "[\\u0600-\\u06FF\\u0900-\\u097F\\u0400-\\u04FF]",
+    )
     private const val CACHE_FILTER_TRACKS = "TRACKS"
     private const val CACHE_FILTER_LYRICS = "LYRICS"
     private const val CACHE_FILTER_PLAYLISTS = "PLAYLISTS"
@@ -58,18 +75,53 @@ internal object YouTubeSearchService {
     suspend fun NewPipeYouTubeMusicClient.performGetSearchSuggestions(query: String): List<String> = withContext(Dispatchers.IO) {
         val cleanQuery = query.trim()
         if (cleanQuery.length < 2) return@withContext emptyList()
-        runCatching {
+        val raw = runCatching {
             initializer.ensureInitialized()
             ServiceList.YouTube.suggestionExtractor
                 .suggestionList(cleanQuery)
                 .orEmpty()
-                .map { it.trim() }
-                .filter { it.isNotBlank() }
-                .distinctBy { it.lowercase(Locale.ROOT) }
-                .take(MAX_SUGGESTIONS)
         }.onFailure { throwable ->
             if (throwable is CancellationException) throw throwable
         }.getOrDefault(emptyList())
+        filterCleanMusicSuggestions(query = cleanQuery, rawSuggestions = raw)
+    }
+
+    /**
+     * Filters out raw YouTube web junk from autocomplete (karaoke, reactions, Arabic/Hindi mashups
+     * when user typed Latin, breakbeat/nightcore/sped-up/full-album noise, and redundant lyric/cover tails).
+     */
+    internal fun filterCleanMusicSuggestions(
+        query: String,
+        rawSuggestions: List<String>,
+        limit: Int = MAX_SUGGESTIONS,
+    ): List<String> {
+        val queryHasForeignScript = NON_LATIN_FOREIGN_SUGGESTION_REGEX.containsMatchIn(query)
+        val queryExplicitlyWantsJunk = SUGGESTION_JUNK_REGEX.containsMatchIn(query)
+        val seen = HashSet<String>()
+        val cleaned = ArrayList<String>(limit)
+
+        for (raw in rawSuggestions) {
+            val trimmed = raw.trim()
+            if (trimmed.isBlank()) continue
+            if (!queryHasForeignScript && NON_LATIN_FOREIGN_SUGGESTION_REGEX.containsMatchIn(trimmed)) {
+                continue
+            }
+            if (!queryExplicitlyWantsJunk && SUGGESTION_JUNK_REGEX.containsMatchIn(trimmed)) {
+                continue
+            }
+            val stripped = if (!queryExplicitlyWantsJunk && !hasParallelVideoBlendIntent(query)) {
+                trimmed.replace(SUGGESTION_LYRIC_TAIL_REGEX, "").trim()
+            } else {
+                trimmed
+            }
+            if (stripped.length < 2) continue
+            val key = stripped.lowercase(Locale.ROOT)
+            if (seen.add(key)) {
+                cleaned += stripped
+                if (cleaned.size >= limit) break
+            }
+        }
+        return cleaned
     }
 
     suspend fun NewPipeYouTubeMusicClient.performSearchTracksPaged(
@@ -109,7 +161,10 @@ internal object YouTubeSearchService {
 
         // When query expresses cover/live/acoustic/indie intent, run MUSIC_SONGS and VIDEOS in parallel.
         val parallelVideoBlend = page == 0 && hasParallelVideoBlendIntent(trimmed)
-        val (musicSongs, videoSongs) = if (parallelVideoBlend) {
+        val queryWordCount = sanitized.split(Regex("\\s+")).count { it.isNotBlank() }
+        val shouldEnrichPopularity = page == 0 && mood == null && queryWordCount in 1..4
+
+        val (musicSongs, videoSongs, popularityHits) = if (parallelVideoBlend) {
             coroutineScope {
                 val songsDeferred = async {
                     executeTrackSearchPaged(
@@ -131,29 +186,59 @@ internal object YouTubeSearchService {
                         if (throwable is CancellationException) throw throwable
                     }.getOrDefault(PagedResult(emptyList(), hasNextPage = false))
                 }
-                songsDeferred.await() to videosDeferred.await()
+                val hitsDeferred = async {
+                    if (shouldEnrichPopularity) {
+                        withTimeoutOrNull(POPULARITY_ENRICH_TIMEOUT_MS) {
+                            runCatching { musicGraphEnricher.getArtistTopHits(sanitized, limit = 15) }
+                                .onFailure { if (it is CancellationException) throw it }
+                                .getOrDefault(emptyList())
+                        }.orEmpty()
+                    } else {
+                        emptyList()
+                    }
+                }
+                Triple(songsDeferred.await(), videosDeferred.await(), hitsDeferred.await())
             }
         } else {
-            val songs = executeTrackSearchPaged(
-                query = combinedQuery,
-                filter = YoutubeSearchQueryHandlerFactory.MUSIC_SONGS,
-                page = page,
-                pageSize = pageSize,
-            )
+            val (songs, hits) = coroutineScope {
+                val songsDeferred = async {
+                    executeTrackSearchPaged(
+                        query = combinedQuery,
+                        filter = YoutubeSearchQueryHandlerFactory.MUSIC_SONGS,
+                        page = page,
+                        pageSize = maxOf(pageSize, if (page == 0) 20 else pageSize),
+                    )
+                }
+                val hitsDeferred = async {
+                    if (shouldEnrichPopularity) {
+                        withTimeoutOrNull(POPULARITY_ENRICH_TIMEOUT_MS) {
+                            runCatching { musicGraphEnricher.getArtistTopHits(sanitized, limit = 15) }
+                                .onFailure { if (it is CancellationException) throw it }
+                                .getOrDefault(emptyList())
+                        }.orEmpty()
+                    } else {
+                        emptyList()
+                    }
+                }
+                songsDeferred.await() to hitsDeferred.await()
+            }
 
-            // When the user explicitly searches for a specific cover/live artist (e.g. "all i ask bruno mars",
-            // "terlalu cinta afgan") or regional indie song that has < 3 full-intent matches in studio
-            // MUSIC_SONGS, automatically blend VIDEOS so those non-official/live versions are discoverable!
-            val fullIntentInSongs = TrackVisibilityPolicy.countFullIntentMatches(
+            // Skip unnecessary VIDEOS blending whenever MUSIC_SONGS already has >= 1 Official
+            // full-intent match (cuts latency by ~2-4s and stops fan covers/lyric videos/ads
+            // from flooding single-song queries like "hati hati dijalan" or "night chan").
+            // Cross-artist cover queries like "all i ask bruno mars" have 0 Official full-intent
+            // matches in MUSIC_SONGS, so they STILL blend VIDEOS cleanly!
+            val officialFullIntentInSongs = TrackVisibilityPolicy.countOfficialFullIntentMatches(
                 query = sanitized.ifBlank { combinedQuery },
                 candidates = songs.items,
             )
-            if (songs.items.isNotEmpty() && fullIntentInSongs >= MIN_FULL_INTENT_SONGS_BEFORE_VIDEO_BLEND) {
+            if (songs.items.isNotEmpty() && officialFullIntentInSongs >= MIN_OFFICIAL_FULL_INTENT_BEFORE_VIDEO_BLEND) {
+                val enrichedSongs = songs.copy(items = applyPopularityHints(songs.items, hits))
                 putActiveFilter(combinedQuery, YoutubeSearchQueryHandlerFactory.MUSIC_SONGS)
                 if (page == 0) {
-                    putCachedPage0Search(cacheKey, songs)
+                    putCachedPage0Search(cacheKey, enrichedSongs)
                 }
-                return@withContext songs
+                return@withContext enrichedSongs
             }
 
             val videos = runCatching {
@@ -166,24 +251,25 @@ internal object YouTubeSearchService {
             }.onFailure { throwable ->
                 if (throwable is CancellationException) throw throwable
             }.getOrDefault(PagedResult(emptyList(), hasNextPage = false))
-            songs to videos
+            Triple(songs, videos, hits)
         }
 
         if (musicSongs.items.isEmpty()) {
-            if (videoSongs.items.isNotEmpty()) {
+            val enrichedVideos = videoSongs.copy(items = applyPopularityHints(videoSongs.items, popularityHits))
+            if (enrichedVideos.items.isNotEmpty()) {
                 putActiveFilter(combinedQuery, YoutubeSearchQueryHandlerFactory.VIDEOS)
             }
-            if (page == 0 && videoSongs.items.isNotEmpty()) {
-                putCachedPage0Search(cacheKey, videoSongs)
+            if (page == 0 && enrichedVideos.items.isNotEmpty()) {
+                putCachedPage0Search(cacheKey, enrichedVideos)
             }
-            return@withContext videoSongs
+            return@withContext enrichedVideos
         }
 
         // Blend official MUSIC_SONGS + VIDEOS (deduped by videoId), keeping MUSIC_SONGS nextPage
         // token whenever available so pagination never loses licensed songs continuation.
         val merged = LinkedHashMap<String, Track>(musicSongs.items.size + videoSongs.items.size)
-        musicSongs.items.forEach { merged.putIfAbsent(it.id, it) }
-        videoSongs.items.forEach { merged.putIfAbsent(it.id, it) }
+        applyPopularityHints(musicSongs.items, popularityHits).forEach { merged.putIfAbsent(it.id, it) }
+        applyPopularityHints(videoSongs.items, popularityHits).forEach { merged.putIfAbsent(it.id, it) }
         val nextFilter = when {
             musicSongs.hasNextPage -> YoutubeSearchQueryHandlerFactory.MUSIC_SONGS
             videoSongs.hasNextPage -> YoutubeSearchQueryHandlerFactory.VIDEOS
@@ -198,6 +284,39 @@ internal object YouTubeSearchService {
             putCachedPage0Search(cacheKey, result)
         }
         result
+    }
+
+    internal fun applyPopularityHints(
+        tracks: List<Track>,
+        topHits: List<PeerHitTrack>,
+    ): List<Track> {
+        if (tracks.isEmpty() || topHits.isEmpty()) return tracks
+        val rankByTitleAndArtist = HashMap<String, Int>(topHits.size * 2)
+        val rankByTitle = HashMap<String, Int>(topHits.size * 2)
+        for (hit in topHits) {
+            if (hit.popularityRank <= 0) continue
+            val coreTitle = CoreSongTitleDeduplicator.extractCoreSongTitle(hit.title, hit.artistName)
+            val normArtist = CoreSongTitleDeduplicator.normalizeArtist(hit.artistName)
+            if (coreTitle.isNotBlank()) {
+                if (normArtist.isNotBlank()) {
+                    val key = "$coreTitle|$normArtist"
+                    rankByTitleAndArtist[key] = maxOf(rankByTitleAndArtist[key] ?: 0, hit.popularityRank)
+                }
+                rankByTitle[coreTitle] = maxOf(rankByTitle[coreTitle] ?: 0, hit.popularityRank)
+            }
+        }
+        if (rankByTitle.isEmpty()) return tracks
+        return tracks.map { track ->
+            val core = CoreSongTitleDeduplicator.extractCoreSongTitle(track)
+            val artist = CoreSongTitleDeduplicator.normalizeArtist(track.artistName)
+            val matchedRank = rankByTitleAndArtist["$core|$artist"]
+                ?: if (track.isOfficialMusic) rankByTitle[core] else null
+            if (matchedRank != null && matchedRank > track.externalPopularityRank) {
+                track.copy(externalPopularityRank = matchedRank)
+            } else {
+                track
+            }
+        }
     }
 
     suspend fun NewPipeYouTubeMusicClient.performSearchTracksByLyrics(

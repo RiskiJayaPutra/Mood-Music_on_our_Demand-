@@ -162,6 +162,69 @@ object YouTubeMapper {
     }
 
     private val TOPIC_SUFFIX_REGEX = Regex("\\s*-\\s*topic$", RegexOption.IGNORE_CASE)
+    private val OFFICIAL_UPLOADER_SUFFIX_REGEX = Regex(
+        pattern = "\\s+official(\\s+youtube)?(\\s+channel)?$",
+        option = RegexOption.IGNORE_CASE,
+    )
+    private val TITLE_ARTIST_DASH_REGEX = Regex("\\s+[-–—]\\s+")
+    private val PRESERVED_UPPERCASE_ARTISTS = setOf(
+        "BTS", "EXO", "TXT", "NCT", "IVE", "IU", "SZA", "NIKI", "NOAH", "HIVI!", "GAC",
+        "ST12", "JKT48", "AKB48", "RADWIMPS", "YOASOBI", "ONE OK ROCK", "AIMER", "MFS",
+    )
+
+    /**
+     * Resolves a clean performer display name from YouTube's [rawUploader] and [rawTitle].
+     * When a record label uploads a music video (e.g. `"HITS Records"` uploading
+     * `"MAHALINI - BOHONGI HATI (OFFICIAL MUSIC VIDEO)"` or `"HITS Records and Mahalini"`),
+     * extracts the actual performing artist so artist-spacing, cooldowns, and Deezer/iTunes
+     * lookups target the real musician rather than the record label.
+     */
+    internal fun resolveDisplayArtist(rawUploader: String, rawTitle: String): String {
+        val strippedTopic = rawUploader.replace(TOPIC_SUFFIX_REGEX, "").trim()
+        if (strippedTopic.isNotBlank() && OfficialChannelClassifier.isTrustedLabelChannel(strippedTopic)) {
+            OfficialChannelClassifier.extractCollabArtistFromLabelUploader(strippedTopic)?.let { collab ->
+                return formatExtractedArtistCase(collab)
+            }
+            extractPerformerFromLabelTitle(rawTitle)?.let { performer ->
+                return formatExtractedArtistCase(performer)
+            }
+        }
+        val cleaned = strippedTopic
+            .replace(OFFICIAL_UPLOADER_SUFFIX_REGEX, "")
+            .trim()
+        return cleaned.ifBlank { strippedTopic.ifBlank { rawUploader.ifBlank { "Unknown Artist" } } }
+    }
+
+    private fun extractPerformerFromLabelTitle(rawTitle: String): String? {
+        val parts = rawTitle.trim().split(TITLE_ARTIST_DASH_REGEX)
+        if (parts.size < 2) return null
+        val left = parts.first().trim()
+        if (left.length !in 2..48) return null
+        val lower = left.lowercase()
+        if (lower.startsWith("official") || lower.startsWith("mv") || lower.startsWith("teaser") ||
+            lower.startsWith("trailer") || lower.startsWith("ost")
+        ) {
+            return null
+        }
+        val wordCount = left.split(Regex("\\s+")).count { it.isNotBlank() }
+        if (wordCount > 6) return null
+        return left
+    }
+
+    private fun formatExtractedArtistCase(raw: String): String {
+        val trimmed = raw.trim()
+        if (trimmed.isEmpty()) return trimmed
+        val upper = trimmed.uppercase()
+        if (upper in PRESERVED_UPPERCASE_ARTISTS) return upper
+        val letters = trimmed.filter { it.isLetter() }
+        if (letters.length >= 4 && letters.all { it.isUpperCase() }) {
+            return trimmed.lowercase().split(' ').joinToString(" ") { word ->
+                if (word.isEmpty()) word
+                else word.replaceFirstChar { it.titlecase() }
+            }
+        }
+        return trimmed
+    }
 
     fun toTrack(
         item: StreamInfoItem,
@@ -188,10 +251,7 @@ object YouTubeMapper {
             ?.takeIf { it in 1960..2030 }
         val rawTitle = item.name.trim().ifBlank { "Unknown Track" }
         val rawUploader = item.uploaderName.orEmpty().trim()
-        val displayArtist = rawUploader
-            .replace(TOPIC_SUFFIX_REGEX, "")
-            .trim()
-            .ifBlank { rawUploader.ifBlank { "Unknown Artist" } }
+        val displayArtist = resolveDisplayArtist(rawUploader = rawUploader, rawTitle = rawTitle)
         val uploaderUrl = runCatching { item.uploaderUrl }.getOrNull()
         val isVerified = runCatching { item.isUploaderVerified }.getOrDefault(false)
         val viewCount = runCatching { item.viewCount }.getOrDefault(0L).coerceAtLeast(0L)
@@ -248,10 +308,7 @@ object YouTubeMapper {
             ?.takeIf { it in 1960..2030 }
         val rawTitle = info.name.trim().ifBlank { fallbackTitle }
         val rawUploader = info.uploaderName.orEmpty().trim()
-        val displayArtist = rawUploader
-            .replace(TOPIC_SUFFIX_REGEX, "")
-            .trim()
-            .ifBlank { rawUploader.ifBlank { "Unknown Artist" } }
+        val displayArtist = resolveDisplayArtist(rawUploader = rawUploader, rawTitle = rawTitle)
         val uploaderUrl = runCatching { info.uploaderUrl }.getOrNull()
         val isVerified = runCatching { info.isUploaderVerified }.getOrDefault(false)
         val description = runCatching { info.description?.content }.getOrNull()

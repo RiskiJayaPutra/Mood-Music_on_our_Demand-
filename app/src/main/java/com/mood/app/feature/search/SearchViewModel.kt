@@ -14,6 +14,8 @@ import com.mood.app.domain.model.SearchFilterType
 import com.mood.app.domain.model.Track
 import com.mood.app.domain.policy.CoreSongTitleDeduplicator
 import com.mood.app.domain.policy.TrackVisibilityPolicy
+import com.mood.app.domain.recommendation.CandidateProvenance
+import com.mood.app.domain.recommendation.SpotifyStyleTrackRecommender
 import com.mood.app.domain.repository.AuthRepository
 import com.mood.app.domain.repository.DownloadRepository
 import com.mood.app.domain.repository.LibraryRepository
@@ -140,6 +142,7 @@ class SearchViewModel @Inject constructor(
     private val searchNavigationCoordinator: SearchNavigationCoordinator?,
     private val localAudioRepository: LocalAudioRepository,
     private val searchTracksByLyricsUseCase: SearchTracksByLyricsUseCase? = null,
+    private val recommender: SpotifyStyleTrackRecommender = SpotifyStyleTrackRecommender(),
 ) : ViewModel() {
 
     constructor(
@@ -288,16 +291,24 @@ class SearchViewModel @Inject constructor(
         recommendationsJob = viewModelScope.launch {
             _uiState.update { it.copy(isLoadingRecommendations = true) }
             val likedIds = _uiState.value.likedTrackIds
+            var seedTracks: List<Track> = emptyList()
+            var affinities: List<com.mood.app.domain.model.TrackAffinity> = emptyList()
+            var likedTracks: List<Track> = emptyList()
+            var historyTracks: List<Track> = emptyList()
+            val mergedProvenance = LinkedHashMap<String, CandidateProvenance>()
+            val mergedSourceRank = LinkedHashMap<String, Int>()
+
             val personalTracks = if (userId != null) {
-                val seedTracks = runCatching {
-                    val affinities = libraryRepository.observeTrackAffinities(userId).firstOrNull().orEmpty()
+                runCatching {
+                    affinities = libraryRepository.observeTrackAffinities(userId).firstOrNull().orEmpty()
+                    likedTracks = libraryRepository.observeLikedTracks(userId).firstOrNull().orEmpty()
+                    historyTracks = libraryRepository.observeHistory(userId).firstOrNull().orEmpty()
+                    val affinityTracks = affinities
                         .sortedByDescending { it.positivePlayCount }
                         .map { it.track }
-                    val liked = libraryRepository.observeLikedTracks(userId).firstOrNull().orEmpty()
-                    val history = libraryRepository.observeHistory(userId).firstOrNull().orEmpty()
                     val selected = ArrayList<Track>(MAX_RECOMMENDATION_SEEDS)
                     val seenArtists = HashSet<String>()
-                    for (candidate in affinities + liked + history) {
+                    for (candidate in affinityTracks + likedTracks + historyTracks) {
                         if (candidate.isLocalDeviceTrack) continue
                         val artistKey = candidate.artistName.trim().lowercase(Locale.ROOT)
                         if (selected.isEmpty() || artistKey !in seenArtists) {
@@ -306,19 +317,56 @@ class SearchViewModel @Inject constructor(
                             if (selected.size >= MAX_RECOMMENDATION_SEEDS) break
                         }
                     }
-                    selected
-                }.getOrDefault(emptyList())
+                    seedTracks = selected
+                }
 
                 if (seedTracks.isNotEmpty()) {
-                    coroutineScope {
+                    val bundles = coroutineScope {
                         seedTracks.mapIndexed { index, seed ->
-                            val fetchLimit = if (index == 0) 20 else 12
+                            val otherSeeds = seedTracks.filterNot { it.id == seed.id }
+                            val fetchLimit = if (index == 0) 20 else 14
                             async {
-                                runCatching {
-                                    repo.getRelatedTracks(seed, limit = fetchLimit).getOrDefault(emptyList())
-                                }.getOrDefault(emptyList())
+                                val bundle = runCatching {
+                                    repo.getRelatedTrackBundle(
+                                        track = seed,
+                                        tasteSeedTracks = otherSeeds,
+                                        limit = fetchLimit,
+                                    ).getOrNull()
+                                }.getOrNull()
+                                if (bundle != null && bundle.tracks.isNotEmpty()) {
+                                    bundle
+                                } else {
+                                    com.mood.app.domain.repository.RelatedTrackBundle(
+                                        tracks = runCatching {
+                                            repo.getRelatedTracks(seed, limit = fetchLimit).getOrDefault(emptyList())
+                                        }.getOrDefault(emptyList()),
+                                    )
+                                }
                             }
-                        }.flatMap { it.await() }
+                        }.map { it.await() }
+                    }
+                    bundles.forEach { bundle ->
+                        bundle.provenance.forEach { (id, prov) ->
+                            val existing = mergedProvenance[id]
+                            if (existing == null || prov.coOccurrenceWeight > existing.coOccurrenceWeight) {
+                                mergedProvenance[id] = prov
+                            }
+                        }
+                        bundle.sourceRank.forEach { (id, rank) ->
+                            val existing = mergedSourceRank[id]
+                            if (existing == null || rank < existing) {
+                                mergedSourceRank[id] = rank
+                            }
+                        }
+                    }
+                    // Interleave across seeds so all taste clusters appear fairly
+                    val maxLen = bundles.maxOfOrNull { it.tracks.size } ?: 0
+                    buildList {
+                        for (i in 0 until maxLen) {
+                            for (b in bundles) {
+                                if (i < b.tracks.size) add(b.tracks[i])
+                            }
+                        }
                     }
                 } else {
                     emptyList()
@@ -327,33 +375,54 @@ class SearchViewModel @Inject constructor(
                 emptyList()
             }
 
-            // Always evaluate post-filter visible count before deciding whether to backfill,
-            // because raw YouTube related feeds contain many non-official uploads that
-            // TrackVisibilityPolicy filters out on discovery surfaces.
             val personalQuality = personalTracks
                 .filter { YouTubeMapper.isQualityMusicTrack(it) }
                 .distinctBy { it.id }
-            val visiblePersonal = TrackVisibilityPolicy.filterAndRankForDiscovery(
-                tracks = personalQuality,
-                likedTrackIds = likedIds,
-            )
 
-            val trendingTracks = if (visiblePersonal.size < TARGET_RECOMMENDATIONS) {
+            // Score with SpotifyStyleTrackRecommender (enforcing cooldown, taste intersection,
+            // artist spacing, and excluding overplayed frequent songs so Search pre-recommendations
+            // feel fresh & unplayed rather than repeating history).
+            val smartRankedPersonal = if (seedTracks.isNotEmpty() && personalQuality.isNotEmpty()) {
+                val frequentTracks = recommender.rankFrequentlyPlayed(affinities, limit = 8).map { it.track }
+                recommender.recommendForHomeDiscovery(
+                    seeds = seedTracks,
+                    candidates = personalQuality,
+                    affinities = affinities,
+                    likedTracks = likedTracks,
+                    historyTracks = historyTracks,
+                    frequentTracks = frequentTracks,
+                    limit = PAGE_SIZE,
+                    candidateProvenance = mergedProvenance,
+                    candidateSourceRank = mergedSourceRank,
+                )
+            } else {
+                TrackVisibilityPolicy.filterAndRankForDiscovery(
+                    tracks = personalQuality,
+                    likedTrackIds = likedIds,
+                )
+            }
+
+            val trendingTracks = if (smartRankedPersonal.size < TARGET_RECOMMENDATIONS) {
                 runCatching { repo.getTrendingTracks(page = 0, pageSize = PAGE_SIZE).getOrDefault(emptyList()) }
                     .getOrDefault(emptyList())
             } else {
                 emptyList()
             }
 
-            var rawCombined = (personalQuality + trendingTracks)
-                .filter { YouTubeMapper.isQualityMusicTrack(it) }
-                .distinctBy { it.id }
-            var visibleCombined = TrackVisibilityPolicy.filterAndRankForDiscovery(
-                tracks = rawCombined,
-                likedTrackIds = likedIds,
-            )
+            val visibleBackfill = if (trendingTracks.isNotEmpty()) {
+                val existingIds = smartRankedPersonal.mapTo(HashSet()) { it.id }
+                TrackVisibilityPolicy.filterAndRankForDiscovery(
+                    tracks = trendingTracks
+                        .filter { YouTubeMapper.isQualityMusicTrack(it) && it.id !in existingIds },
+                    likedTrackIds = likedIds,
+                )
+            } else {
+                emptyList()
+            }
 
-            if (visibleCombined.size < MIN_RECOMMENDATIONS) {
+            var finalList = (smartRankedPersonal + visibleBackfill).distinctBy { it.id }
+
+            if (finalList.size < MIN_RECOMMENDATIONS) {
                 val moodBackfill = runCatching {
                     repo.getTracksByMood(
                         mood = MoodCategory.CHILL,
@@ -362,26 +431,21 @@ class SearchViewModel @Inject constructor(
                     ).getOrDefault(emptyList())
                 }.getOrDefault(emptyList())
                 if (moodBackfill.isNotEmpty()) {
-                    rawCombined = (rawCombined + moodBackfill)
-                        .filter { YouTubeMapper.isQualityMusicTrack(it) }
-                        .distinctBy { it.id }
-                    visibleCombined = TrackVisibilityPolicy.filterAndRankForDiscovery(
-                        tracks = rawCombined,
+                    val existingIds = finalList.mapTo(HashSet()) { it.id }
+                    val visibleMood = TrackVisibilityPolicy.filterAndRankForDiscovery(
+                        tracks = moodBackfill
+                            .filter { YouTubeMapper.isQualityMusicTrack(it) && it.id !in existingIds },
                         likedTrackIds = likedIds,
                     )
+                    finalList = (finalList + visibleMood).distinctBy { it.id }
                 }
             }
 
-            rawRecommendedTracks = rawCombined
+            rawRecommendedTracks = (personalQuality + trendingTracks).distinctBy { it.id }
             val latestLikedIds = _uiState.value.likedTrackIds
-            val finalVisible = if (latestLikedIds == likedIds) {
-                visibleCombined
-            } else {
-                TrackVisibilityPolicy.filterAndRankForDiscovery(
-                    tracks = rawCombined,
-                    likedTrackIds = latestLikedIds,
-                )
-            }.take(PAGE_SIZE)
+            val finalVisible = finalList
+                .filter { TrackVisibilityPolicy.isVisibleOnDiscovery(it, latestLikedIds) }
+                .take(PAGE_SIZE)
 
             _uiState.update {
                 it.copy(

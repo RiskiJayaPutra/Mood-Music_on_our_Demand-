@@ -1722,9 +1722,57 @@ class PlayerControllerManager internal constructor(
             currentIndex = currentIndex,
             autoAppendedTrackIds = autoAppendedTrackIds,
             userId = uid,
-        ) ?: return
-        replaceQueueTailLocked(player, currentIndex, updatedQueue)
-        _playbackState.value = _playbackState.value.copy(queue = updatedQueue)
+        )
+        if (updatedQueue != null) {
+            replaceQueueTailLocked(player, currentIndex, updatedQueue)
+            _playbackState.value = _playbackState.value.copy(queue = updatedQueue)
+        }
+
+        // True Skip-Pivot Replacement: after >= 2 consecutive early skips, don't just reshuffle
+        // the same boring auto-appended batch — fetch a fresh pivot wave in the background and
+        // replace the upcoming auto-appended tail while keeping any user-pinned "Play Next" items.
+        if (recommender.isSkipPivotActive() && shouldAutoRecommendLocked()) {
+            val staleAutoCount = activeQueue
+                .drop(currentIndex + 1)
+                .count { it.id in autoAppendedTrackIds }
+            if (staleAutoCount > 0) {
+                val expectedEpoch = sessionEpoch
+                val expectedUserId = uid
+                val pivotSeed = activeQueue.getOrNull(currentIndex + 1) ?: currentTrack
+                val deferred = getOrCreateRecommendationDeferredLocked(
+                    expectedEpoch = expectedEpoch,
+                    seedTrack = pivotSeed,
+                    queueSnapshot = activeQueue.toList(),
+                    userId = expectedUserId,
+                    forceRefresh = true,
+                )
+                scope.launch(mainDispatcher) {
+                    val freshPivot = deferred.await()
+                    if (freshPivot.isEmpty()) return@launch
+                    commandMutex.withLock {
+                        if (sessionEpoch != expectedEpoch || activeUserId != expectedUserId) return@withLock
+                        val connectedPlayer = activeConnectedPlayerOrNull() ?: return@withLock
+                        val liveIndex = connectedPlayer.currentMediaItemIndex
+                            .takeIf { it in activeQueue.indices }
+                            ?: _playbackState.value.currentIndex
+                        if (liveIndex !in activeQueue.indices) return@withLock
+                        val prefix = activeQueue.take(liveIndex + 1)
+                        val pinnedTail = activeQueue.drop(liveIndex + 1).filter { it.id !in autoAppendedTrackIds }
+                        val preservedIds = (prefix + pinnedTail).mapTo(HashSet()) { it.id }
+                        val replacementAuto = freshPivot.filter { it.id !in preservedIds }
+                        if (replacementAuto.isEmpty()) return@withLock
+                        activeQueue.drop(liveIndex + 1)
+                            .filter { it.id in autoAppendedTrackIds }
+                            .forEach { autoAppendedTrackIds.remove(it.id) }
+                        replacementAuto.forEach { autoAppendedTrackIds += it.id }
+                        val pivotedQueue = prefix + pinnedTail + replacementAuto
+                        replaceQueueTailLocked(connectedPlayer, liveIndex, pivotedQueue)
+                        _playbackState.value = _playbackState.value.copy(queue = pivotedQueue)
+                        saveCurrentSnapshotAsync(persistQueue = true)
+                    }
+                }
+            }
+        }
     }
 
     private suspend fun advanceWithRecommendations(wasManualSkip: Boolean) {

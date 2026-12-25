@@ -33,6 +33,7 @@ enum class TrackCatalogSource {
     YOUTUBE_MUSIC_VIDEOS,
     YOUTUBE_WEB_VIDEOS,
     YOUTUBE_RELATED,
+    YOUTUBE_RADIO_MIX,
     YOUTUBE_PLAYLIST,
     YOUTUBE_STREAM_INFO,
     LOCAL_DEVICE,
@@ -64,6 +65,7 @@ data class Track(
     val localFolderName: String? = null,
     val viewCount: Long = 0L,
     val primaryGenre: String? = null,
+    val externalPopularityRank: Int = 0,
 ) {
     val isLocalDeviceTrack: Boolean
         get() = id.startsWith(LOCAL_TRACK_ID_PREFIX) ||

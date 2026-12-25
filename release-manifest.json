@@ -1,14 +1,14 @@
 {
-  "versionCode": 23,
-  "versionName": "5.3.0",
+  "versionCode": 24,
+  "versionName": "5.4.0",
   "minRequiredVersionCode": 13,
   "mandatory": false,
-  "title": "Pembaruan MOOD v5.3.0",
-  "message": "Next-Track Intelligence Upgrade: pengayaan metadata genre & tahun rilis asli (iTunes) + graf artis terkait kolaboratif (Deezer Related-Artist Graph) paralel dengan RDAMVM, jendela trajektori sesi aktif, skor afinitas waktu dengar (pagi/siang/sore/larut malam), dan penyaringan taste-seed lintas genre.",
-  "releaseNotes": "- Hybrid Music Graph Enricher (HybridMusicGraphEnricher): memperkaya lagu seed secara paralel dengan genre asli & tahun rilis (iTunes Search API) serta daftar artis terkait kolaboratif (Deezer Public Artist Graph) lengkap dengan timeout ketat & LRU cache lokal\n- Hybrid Artist-Graph + RDAMVM Fusion (YouTubeRadioService): menarik lagu resmi dari hingga 3 artis terkait kolaboratif secara paralel dengan provenans RELATED_ARTIST_GRAPH dan meneruskan bonus kohesi graf artis ke mesin rekomendasi\n- GenreFamily, Session Trajectory Window & Time-of-Day Affinity (TrackContextExtractor & SpotifyStyleTrackRecommender): skor kecocokan genre nyata, jendela 2-3 lagu penuh (>=30s) terakhir di sesi aktif, serta pemanfaatan penuh data morning/afternoon/evening/lateNightListenMs dari Room\n- Perbaikan kompatibilitas bahasa saat seedLanguage=UNKNOWN dan penyaringan taste-seed di AutoplayRadioCoordinator agar Like yang bentrok genre/vibe tidak membocori sesi aktif",
+  "title": "Pembaruan MOOD v5.4.0",
+  "message": "Spotify-Grade Discovery & Smart Search Upgrade: perbaikan P0 trust RDAMVM YouTube Music & stratified bundle slicing, mesin Multi-Artist Taste Intersection Hits untuk lagu ikonik yang belum pernah kamu putar, 5-slot anti-boring pacing + True Skip-Pivot, serta Search cepat berbasis popularitas global & autocomplete bersih.",
+  "releaseNotes": "- Perbaikan P0 RDAMVM & Stratified Bundle Slicing: item AutoMix RDAMVM kini diklasifikasi secara akurat via YOUTUBE_RADIO_MIX (tidak lagi terbuang 100% sebagai NON_OFFICIAL), ekstraksi artis asli pada unggahan label resmi (HITS Records, Musica, dll.), dan seleksi kandidat terstratifikasi agar hasil graf kolaboratif tidak terpotong\n- Mesin Unplayed Taste-Intersection Hits (HybridMusicGraphEnricher & YouTubeRadioService): menghitung irisan artis tetangga lintas artis favoritmu, memutar rotasi artis tiap sesi, dan menarik lagu top-ranked berdasarkan popularitas global Deezer (externalPopularityRank)\n- 5-Slot Anti-Boring Pacing & True Skip-Pivot (SpotifyStyleTrackRecommender & PlayerControllerManager): menjamin minimal 2 slot lagu ikonik belum pernah diputar per gelombang 5 lagu, serta mengganti sisa antrean autoplay saat pengguna melakukan >= 2 early skip beruntun\n- Smart Search v5.4 (YouTubeSearchService, TrackVisibilityPolicy, SearchViewModel): memangkas latency pencarian judul resmi dengan menghentikan blend VIDEOS yang tak perlu, meruntuhkan upload lirik fan urutan terbalik ke lagu Official, ranking artis berbasis popularitas global (Top Hits tampil teratas), filter autocomplete bersih bebas karaoke/reaction/spam, serta Pre-Search Rekomendasi Cepat berbasis SpotifyStyleTrackRecommender",
   "downloadUrl": "https://github.com/RiskiJayaPutra/Mood-Music_on_our_Demand-/releases/latest",
-  "apkUrl": "https://github.com/RiskiJayaPutra/Mood-Music_on_our_Demand-/releases/download/v5.3.0/MOOD-v5.3.0.apk",
-  "sha256": "25d0ca5cf34131cc764834ac99c16bbc96f67730e7d9ce851d10ed97d292e8ba",
+  "apkUrl": "https://github.com/RiskiJayaPutra/Mood-Music_on_our_Demand-/releases/download/v5.4.0/MOOD-v5.4.0.apk",
+  "sha256": "0f1e853be21c41b90c7e7cd831736d321d8ba8b1f21f350e1ef6e1ae0493fe18",
   "streamConfig": {
     "dataSaverItags": [250, 140, 251, 141],
     "highQualityItags": [251, 141, 140, 250]

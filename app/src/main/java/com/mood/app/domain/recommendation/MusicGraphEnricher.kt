@@ -3,6 +3,18 @@ package com.mood.app.domain.recommendation
 import com.mood.app.domain.model.Track
 
 /**
+ * A high-confidence signature hit from a collaborative peer artist or artist catalog,
+ * carrying real external streaming popularity ([popularityRank], 0..1,000,000 on Deezer).
+ */
+data class PeerHitTrack(
+    val title: String,
+    val artistName: String,
+    val popularityRank: Int = 0,
+    val releaseYear: Int? = null,
+    val isTasteIntersection: Boolean = false,
+)
+
+/**
  * Lightweight external music metadata & collaborative artist-graph signals for a seed track,
  * enriching sparse YouTube Music payloads with true genre, release year, and related artists.
  */
@@ -17,10 +29,33 @@ data class EnrichedTrackMetadata(
 
 /**
  * Non-blocking, best-effort metadata & artist-graph enricher used during Next / Autoplay
- * candidate retrieval. Implementations must enforce strict timeouts and never throw on failure.
+ * and popularity-aware Search. Implementations must enforce strict timeouts and never throw.
  */
 interface MusicGraphEnricher {
     suspend fun enrichTrack(track: Track): EnrichedTrackMetadata
+
+    /**
+     * Fetches top signature songs for [artistName] ordered by real streaming popularity,
+     * used to rank artist searches (where YouTube MUSIC_SONGS reports `viewCount == 0`)
+     * and to pick iconic peer hits instead of random album filler.
+     */
+    suspend fun getArtistTopHits(
+        artistName: String,
+        limit: Int = 10,
+    ): List<PeerHitTrack> = emptyList()
+
+    /**
+     * Computes multi-artist collaborative taste intersections: finds peer artists shared across
+     * [seedArtist] and the user's compatible [tasteArtists], rotates across candidates using
+     * [rotationSalt], and returns their top-ranked signature songs so Next surfaces iconic
+     * unplayed tracks the user is highly likely to love.
+     */
+    suspend fun discoverTasteIntersectionHits(
+        seedArtist: String,
+        tasteArtists: List<String> = emptyList(),
+        rotationSalt: Long = 0L,
+        maxHits: Int = 6,
+    ): List<PeerHitTrack> = emptyList()
 }
 
 /**

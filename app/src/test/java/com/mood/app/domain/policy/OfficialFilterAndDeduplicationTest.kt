@@ -341,10 +341,11 @@ class OfficialFilterAndDeduplicationTest {
             mrNeinAsmr.id,
             ranked.last().id,
         )
+        val tulusIdx = ranked.indexOfFirst { it.id == tulusOfficial.id }
+        val cinemaIdx = ranked.indexOfFirst { it.id == cinemaTujoehFan.id }
         assertTrue(
-            "Official Tulus must outrank CINEMA TUJOEH fan upload",
-            ranked.indexOfFirst { it.id == tulusOfficial.id } <
-                ranked.indexOfFirst { it.id == cinemaTujoehFan.id },
+            "Official Tulus must collapse or outrank CINEMA TUJOEH fan lyric upload",
+            cinemaIdx == -1 || tulusIdx < cinemaIdx,
         )
 
         // Explicit long-form query ('asmr' / '1 hour' / 'full album') must NOT demote long tracks

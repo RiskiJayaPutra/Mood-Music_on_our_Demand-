@@ -18,8 +18,9 @@ import kotlin.random.Random
  * and collaborative artist-graph lookups are weighted above secondary search fill.
  */
 enum class CandidateProvenance(val coOccurrenceWeight: Double) {
+    TASTE_INTERSECTION_HIT(2.65),
     RADIO_MIX(2.6),
-    RELATED_ARTIST_GRAPH(2.45),
+    RELATED_ARTIST_GRAPH(2.5),
     DIRECT_RELATED(2.4),
     HOP2_RELATED(1.7),
     CONTEXTUAL_SEARCH(1.0),
@@ -206,6 +207,15 @@ class SpotifyStyleTrackRecommender @Inject constructor() {
             isEarlySkip = isEarlySkip,
             isFastSkip = isFastSkip,
         )
+    }
+
+    /**
+     * Returns `true` when the user has triggered 2+ consecutive early skips in the active session,
+     * signaling [com.mood.app.media.controller.PlayerControllerManager] to evict the stale
+     * auto-appended queue tail and fetch a fresh Skip-Pivot wave.
+     */
+    fun isSkipPivotActive(): Boolean = synchronized(lock) {
+        consecutiveEarlySkips >= SKIP_PIVOT_THRESHOLD
     }
 
     /**
@@ -540,7 +550,8 @@ class SpotifyStyleTrackRecommender @Inject constructor() {
                     isRelatedGraphArtist ||
                     (artistKey.isNotEmpty() && (artistKey == seedArtist || artistKey in likedArtistCounts))
                 val isStrongCoOccurrenceNeighbor = candidate.isOfficialMusic &&
-                    (provenance == CandidateProvenance.RADIO_MIX ||
+                    (provenance == CandidateProvenance.TASTE_INTERSECTION_HIT ||
+                        provenance == CandidateProvenance.RADIO_MIX ||
                         provenance == CandidateProvenance.RELATED_ARTIST_GRAPH ||
                         provenance == CandidateProvenance.DIRECT_RELATED)
                 val languageDecision = TrackContextExtractor.evaluateLanguageCompatibility(
@@ -557,6 +568,7 @@ class SpotifyStyleTrackRecommender @Inject constructor() {
                 if (languageDecision == LanguageGateDecision.SOFT_PENALTY_UNKNOWN &&
                     candidate.id !in likedIds &&
                     candidate.viewCount in 1L until UNKNOWN_LANGUAGE_MIN_VIEWS &&
+                    provenance != CandidateProvenance.TASTE_INTERSECTION_HIT &&
                     provenance != CandidateProvenance.RADIO_MIX &&
                     provenance != CandidateProvenance.RELATED_ARTIST_GRAPH &&
                     provenance != CandidateProvenance.DIRECT_RELATED
@@ -588,6 +600,10 @@ class SpotifyStyleTrackRecommender @Inject constructor() {
                 }
                 val popularityScore = when {
                     candidate.viewCount <= 0L -> when {
+                        candidate.externalPopularityRank >= DEEZER_MEGA_HIT_RANK -> 1.45
+                        candidate.externalPopularityRank >= DEEZER_POPULAR_HIT_RANK -> 1.10
+                        candidate.externalPopularityRank >= DEEZER_SOLID_HIT_RANK -> 0.65
+                        candidate.externalPopularityRank > 0 -> 0.30
                         isStrongCoOccurrenceNeighbor -> ZERO_VIEW_RADIO_OFFICIAL_BONUS
                         !isFamiliarArtistOrLiked &&
                             (provenance == CandidateProvenance.CONTEXTUAL_SEARCH ||
@@ -840,7 +856,53 @@ class SpotifyStyleTrackRecommender @Inject constructor() {
             artistDiverseScored.map { it.first }
         }
 
-        return spaceByArtist(sorted = ordered, limit = context.limit, seedArtist = seedArtist)
+        val spaced = spaceByArtist(sorted = ordered, limit = context.limit, seedArtist = seedArtist)
+        if (context.limit < 4 || spaced.size < 4) return spaced
+
+        // 5-Slot Anti-Boring Discovery Pacing: ensure at least 2 slots in a 4-5 track wave
+        // surface unplayed high-confidence hits (not already in user's history/likes/affinities)
+        // when available in the eligible pool, without breaking artist spacing.
+        val knownPlayedOrLikedIds = HashSet<String>(historyTrackIds.size + likedIds.size + affinityByTrackId.size).apply {
+            addAll(historyTrackIds)
+            addAll(likedIds)
+            affinityByTrackId.forEach { (id, aff) ->
+                if (aff.positivePlayCount > 0) add(id)
+            }
+        }
+        val unplayedAlreadyInBatch = spaced.count { it.id !in knownPlayedOrLikedIds }
+        val targetUnplayed = minOf(2, context.limit / 2)
+        if (unplayedAlreadyInBatch >= targetUnplayed) return spaced
+
+        val batchIds = spaced.mapTo(HashSet()) { it.id }
+        val unplayedReserve = ordered.filter { candidate ->
+            candidate.id !in batchIds &&
+                candidate.id !in knownPlayedOrLikedIds &&
+                normalizeArtist(candidate.artistName) != seedArtist &&
+                (candidateProvenance[candidate.id] == CandidateProvenance.TASTE_INTERSECTION_HIT ||
+                    candidateProvenance[candidate.id] == CandidateProvenance.RELATED_ARTIST_GRAPH ||
+                    candidateProvenance[candidate.id] == CandidateProvenance.RADIO_MIX ||
+                    candidate.externalPopularityRank >= DEEZER_SOLID_HIT_RANK ||
+                    candidate.viewCount >= POPULAR_HIT_VIEW_THRESHOLD)
+        }
+        if (unplayedReserve.isEmpty()) return spaced
+
+        val paced = spaced.toMutableList()
+        var unplayedCount = unplayedAlreadyInBatch
+        val reserveIter = unplayedReserve.iterator()
+        for (slot in paced.lastIndex downTo 1) {
+            if (unplayedCount >= targetUnplayed || !reserveIter.hasNext()) break
+            if (paced[slot].id !in knownPlayedOrLikedIds) continue
+            val replacement = reserveIter.next()
+            val prevArtist = normalizeArtist(paced[slot - 1].artistName)
+            val nextArtist = paced.getOrNull(slot + 1)?.let { normalizeArtist(it.artistName) }.orEmpty()
+            val replArtist = normalizeArtist(replacement.artistName)
+            if (replArtist.isNotEmpty() && (replArtist == prevArtist || replArtist == nextArtist)) {
+                continue
+            }
+            paced[slot] = replacement
+            unplayedCount++
+        }
+        return paced
     }
 
     /**
@@ -1208,6 +1270,9 @@ class SpotifyStyleTrackRecommender @Inject constructor() {
         private const val REDUCED_EXPLORE_CADENCE = 5
         private const val ZERO_VIEW_RADIO_OFFICIAL_BONUS = 0.35
         private const val ZERO_VIEW_UNVERIFIED_PENALTY = 0.45
+        private const val DEEZER_SOLID_HIT_RANK = 350_000
+        private const val DEEZER_POPULAR_HIT_RANK = 550_000
+        private const val DEEZER_MEGA_HIT_RANK = 750_000
         private const val SKIP_PIVOT_THRESHOLD = 2
         private const val FATIGUE_PLAY_THRESHOLD = 3
         private const val MAX_FATIGUE_PENALTY = 2.8
