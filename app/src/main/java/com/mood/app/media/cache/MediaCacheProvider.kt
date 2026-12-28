@@ -17,8 +17,6 @@ import androidx.media3.datasource.cache.CacheSpan
 import androidx.media3.datasource.cache.NoOpCacheEvictor
 import androidx.media3.datasource.cache.SimpleCache
 import androidx.media3.datasource.okhttp.OkHttpDataSource
-import androidx.media3.exoplayer.offline.DefaultDownloadIndex
-import androidx.media3.exoplayer.offline.Download
 import com.mood.app.data.local.prefs.UserSettingsDataSource
 import com.mood.app.data.remote.youtube.OkHttpDownloaderImpl
 import com.mood.app.data.remote.youtube.YouTubeAudioStreamResolver
@@ -31,10 +29,11 @@ import java.io.File
 import java.util.TreeSet
 import javax.inject.Inject
 import javax.inject.Singleton
+import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.flow.first
-import kotlinx.coroutines.runBlocking
-import kotlinx.coroutines.withTimeoutOrNull
+import kotlinx.coroutines.launch
 import okhttp3.OkHttpClient
 
 /**
@@ -82,24 +81,25 @@ class MediaCacheProvider @Inject constructor(
         SimpleCache(downloadsDir, NoOpCacheEvictor(), databaseProvider)
     }
 
-    private val streamCacheEvictor: DynamicLruCacheEvictor by lazy {
-        val initialMaxMb = runCatching {
-            runBlocking(Dispatchers.IO) {
-                withTimeoutOrNull(INITIAL_SETTINGS_READ_TIMEOUT_MS) {
-                    userSettingsDataSource.settings.first().streamCacheMaxMb
-                }
-            }
-        }.getOrNull() ?: UserSettings.DEFAULT_STREAM_CACHE_MAX_MB
-        val initialMaxBytes = UserSettings.sanitizeStreamCacheMaxMb(initialMaxMb) * BYTES_PER_MB
-        DynamicLruCacheEvictor(initialMaxBytes = initialMaxBytes)
-    }
+    private val ioScope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
 
-    private val streamCacheLazy = lazy {
+    private val streamCacheEvictor = DynamicLruCacheEvictor(
+        initialMaxBytes = UserSettings.DEFAULT_STREAM_CACHE_MAX_MB * BYTES_PER_MB,
+    )
+
+    val streamCache: SimpleCache by lazy {
         SimpleCache(streamCacheDir, streamCacheEvictor, databaseProvider)
     }
 
-    val streamCache: SimpleCache
-        get() = streamCacheLazy.value
+    init {
+        ioScope.launch {
+            val configuredMb = runCatching {
+                userSettingsDataSource.settings.first().streamCacheMaxMb
+            }.getOrNull() ?: return@launch
+            val configuredBytes = UserSettings.sanitizeStreamCacheMaxMb(configuredMb) * BYTES_PER_MB
+            updateStreamCacheMaxBytes(configuredBytes)
+        }
+    }
 
     val upstreamHttpDataSourceFactory: OkHttpDataSource.Factory by lazy {
         OkHttpDataSource.Factory(mediaOkHttpClient)
@@ -154,21 +154,6 @@ class MediaCacheProvider @Inject constructor(
         )
     }
 
-    private val downloadIndex: DefaultDownloadIndex by lazy {
-        DefaultDownloadIndex(databaseProvider)
-    }
-
-    /**
-     * Verifies via Media3's [DefaultDownloadIndex] that [cacheKey] has genuinely reached
-     * [Download.STATE_COMPLETED], avoiding false positives from 1-byte partial stream caches.
-     */
-    fun isTrackDownloaded(cacheKey: String): Boolean {
-        if (cacheKey.isBlank()) return false
-        return runCatching {
-            downloadIndex.getDownload(cacheKey)?.state == Download.STATE_COMPLETED
-        }.getOrDefault(false)
-    }
-
     fun streamCacheSizeBytes(): Long = runCatching { streamCache.cacheSpace }.getOrDefault(0L)
 
     fun offlineDownloadsSizeBytes(): Long = runCatching { downloadCache.cacheSpace }.getOrDefault(0L)
@@ -206,20 +191,11 @@ class MediaCacheProvider @Inject constructor(
         streamCacheEvictor.updateMaxBytes(cache = activeCache, newMaxBytes = safeMaxBytes)
     }
 
-    fun release() {
-        if (streamCacheLazy.isInitialized()) {
-            runCatching { streamCacheLazy.value.release() }
-        }
-        runCatching { downloadCache.release() }
-    }
-
     companion object {
         private const val DOWNLOADS_DIR_NAME = "downloads"
         private const val FALLBACK_MUSIC_DIR_NAME = "Music"
         private const val STREAM_CACHE_DIR_NAME = "media_stream_cache"
-        private const val INITIAL_SETTINGS_READ_TIMEOUT_MS = 300L
         private const val BYTES_PER_MB = 1024L * 1024L
-        internal const val DEFAULT_STREAM_CACHE_MAX_BYTES = 1L * 1024L * 1024L * 1024L
     }
 }
 

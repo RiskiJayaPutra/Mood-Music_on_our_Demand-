@@ -379,4 +379,128 @@ class OfficialFilterAndDeduplicationTest {
         )
         assertEquals(longOfficial.id, ranked.first().id)
     }
+
+    @Test
+    fun domainTextNormalizer_normalizesArtistsIndonesianColloquialismsAndEditDistance() {
+        assertEquals("tulus", DomainTextNormalizer.normalizeArtist("Tulus - Topic"))
+        assertEquals("taylorswift", DomainTextNormalizer.normalizeArtist("TaylorSwiftVEVO"))
+        assertEquals("vevo", DomainTextNormalizer.normalizeArtist("VEVO"))
+        assertEquals(
+            "hati hati di jalan sedih banget yang tidak sama",
+            DomainTextNormalizer.normalizeIndonesianQuery("hati2 dijalan sedih bgt yg gak sm"),
+        )
+        assertEquals("part2 vol2", DomainTextNormalizer.normalizeIndonesianQuery("part2 vol2"))
+        assertTrue(DomainTextNormalizer.isWithinEditDistanceOne("monokrom", "monokromm"))
+        assertFalse(DomainTextNormalizer.isWithinEditDistanceOne("monokrom", "monokxxx"))
+    }
+
+    @Test
+    fun mutableCoreTitleIndex_matchesCompactAndFuzzyVariantsIncrementally() {
+        val index = CoreSongTitleDeduplicator.MutableCoreTitleIndex(listOf("Hati-Hati di Jalan"))
+        assertTrue(index.matches(track(id = "c1", title = "TULUS - HATI HATI DIJALAN", artist = "Fan")))
+        assertTrue(index.matches(track(id = "c2", title = "Hati Hati Di Jalann", artist = "Tulus")))
+
+        val monokrom = track(id = "c3", title = "Monokrom", artist = "Tulus")
+        assertFalse(index.matches(monokrom))
+        assertTrue(index.addTrack(monokrom))
+        assertTrue(index.matches(track(id = "c4", title = "Monokrom (Acoustic)", artist = "Tulus")))
+    }
+
+    @Test
+    fun discoveryFilter_preservesDistinctArtistsHomonymousSongsWhileCollapsingSameArtistReuploads() {
+        val stayRihanna = track(
+            id = "stay-rihanna",
+            title = "Stay",
+            artist = "Rihanna",
+            trustTier = ChannelTrustTier.OFFICIAL_ART_TRACK,
+        )
+        val stayLaroi = track(
+            id = "stay-laroi",
+            title = "Stay",
+            artist = "The Kid LAROI",
+            trustTier = ChannelTrustTier.OFFICIAL_ART_TRACK,
+        )
+        val stayRihannaFan = track(
+            id = "stay-rihanna-fan",
+            title = "Rihanna - Stay (Lyrics)",
+            artist = "Indo Lyrics",
+            trustTier = ChannelTrustTier.NON_OFFICIAL,
+        )
+
+        val visible = TrackVisibilityPolicy.filterAndRankForDiscovery(
+            tracks = listOf(stayRihannaFan, stayLaroi, stayRihanna),
+            likedTrackIds = setOf(stayRihannaFan.id),
+        )
+
+        assertEquals(setOf(stayRihanna.id, stayLaroi.id), visible.map { it.id }.toSet())
+        assertFalse(visible.any { it.id == stayRihannaFan.id })
+    }
+
+    @Test
+    fun officialChannelClassifier_excludesReleaseTopicAndRequiresWordBoundaryArtistMatch() {
+        assertEquals(
+            ChannelTrustTier.NON_OFFICIAL,
+            OfficialChannelClassifier.classify(
+                title = "Random Upload",
+                uploaderName = "Release - Topic",
+                isUploaderVerified = false,
+                catalogSource = TrackCatalogSource.YOUTUBE_WEB_VIDEOS,
+                artworkUrl = "https://i.ytimg.com/vi/abc/hqdefault.jpg",
+            ),
+        )
+        assertEquals(
+            ChannelTrustTier.UNKNOWN_LEGACY,
+            OfficialChannelClassifier.inferFromLegacySnapshot(
+                id = "abc",
+                title = "Random Upload",
+                artistName = "Release - Topic",
+                artworkUrl = "https://i.ytimg.com/vi/abc/hqdefault.jpg",
+                streamUrl = "https://www.youtube.com/watch?v=abc",
+            ),
+        )
+        assertTrue(
+            OfficialChannelClassifier.hasUnofficialSignal(
+                title = "Random Upload (Sped Up)",
+                channelOrArtist = "Release - Topic",
+            ),
+        )
+        assertFalse(
+            OfficialChannelClassifier.hasUnofficialSignal(
+                title = "Hati-Hati di Jalan",
+                channelOrArtist = "Tulus - Topic",
+            ),
+        )
+
+        // Substring "ed" inside "Redemption" and 1-char left side "A - ..." must NOT falsely match
+        assertEquals(
+            ChannelTrustTier.NON_OFFICIAL,
+            OfficialChannelClassifier.classify(
+                title = "Redemption",
+                uploaderName = "Ed",
+                isUploaderVerified = true,
+                catalogSource = TrackCatalogSource.YOUTUBE_WEB_VIDEOS,
+                artworkUrl = "https://i.ytimg.com/vi/ed1/hqdefault.jpg",
+            ),
+        )
+        assertEquals(
+            ChannelTrustTier.NON_OFFICIAL,
+            OfficialChannelClassifier.classify(
+                title = "A - Unknown Track",
+                uploaderName = "Random Channel",
+                isUploaderVerified = true,
+                catalogSource = TrackCatalogSource.YOUTUBE_WEB_VIDEOS,
+                artworkUrl = "https://i.ytimg.com/vi/ed2/hqdefault.jpg",
+            ),
+        )
+        assertEquals(
+            ChannelTrustTier.OFFICIAL_CHANNEL,
+            OfficialChannelClassifier.classify(
+                title = "Ed Sheeran - Photograph",
+                uploaderName = "Ed Sheeran",
+                isUploaderVerified = true,
+                catalogSource = TrackCatalogSource.YOUTUBE_WEB_VIDEOS,
+                artworkUrl = "https://i.ytimg.com/vi/ed3/hqdefault.jpg",
+            ),
+        )
+    }
 }

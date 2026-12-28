@@ -72,7 +72,7 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
-import androidx.compose.ui.draw.drawBehind
+import androidx.compose.ui.draw.drawWithCache
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.graphicsLayer
@@ -108,6 +108,7 @@ import com.mood.app.ui.components.MoodModalBottomSheet
 import com.mood.app.ui.components.share.ShareStudioContent
 import com.mood.app.ui.components.share.ShareStudioSheet
 import com.mood.app.ui.components.share.ShareStudioTab
+import com.mood.app.ui.theme.ForceDarkContent
 import com.mood.app.ui.theme.MoodColors
 import java.util.Locale
 import kotlin.math.abs
@@ -128,6 +129,27 @@ fun NowPlayingScreen(
     onOpenArtistDetail: ((artistName: String, channelId: String?) -> Unit)? = null,
     modifier: Modifier = Modifier,
     contentPadding: PaddingValues = PaddingValues(0.dp),
+) {
+    ForceDarkContent {
+        NowPlayingScreenContent(
+            viewModel = viewModel,
+            onBack = onBack,
+            onOpenArtistSearch = onOpenArtistSearch,
+            onOpenArtistDetail = onOpenArtistDetail,
+            modifier = modifier,
+            contentPadding = contentPadding,
+        )
+    }
+}
+
+@Composable
+private fun NowPlayingScreenContent(
+    viewModel: PlayerViewModel,
+    onBack: () -> Unit,
+    onOpenArtistSearch: () -> Unit,
+    onOpenArtistDetail: ((artistName: String, channelId: String?) -> Unit)?,
+    modifier: Modifier,
+    contentPadding: PaddingValues,
 ) {
     val uiState by viewModel.uiState.collectAsStateWithLifecycle()
     val track = uiState.currentTrack
@@ -260,15 +282,16 @@ fun NowPlayingScreen(
                     alpha = (1f - progress * 0.45f).coerceIn(0.55f, 1f)
                 }
                 .background(backgroundBrush)
-                .drawBehind {
-                    drawRect(
-                        brush = smoothRadialGlowBrush(
-                            glowColor = paletteColors.glowTint,
-                            center = Offset(size.width * 0.5f, size.height * 0.24f),
-                            radius = maxOf(size.width, size.height) * 0.72f,
-                            maxAlpha = 0.44f,
-                        ),
+                .drawWithCache {
+                    val glowBrush = smoothRadialGlowBrush(
+                        glowColor = paletteColors.glowTint,
+                        center = Offset(size.width * 0.5f, size.height * 0.24f),
+                        radius = maxOf(size.width, size.height) * 0.72f,
+                        maxAlpha = 0.44f,
                     )
+                    onDrawBehind {
+                        drawRect(brush = glowBrush)
+                    }
                 }
                 .padding(contentPadding),
         ) {
@@ -842,7 +865,7 @@ private fun NowPlayingHeaderBar(
                 )
             }
             if (hasTwoTrailingActions) {
-                Spacer(modifier = Modifier.width(40.dp))
+                Spacer(modifier = Modifier.width(48.dp))
             }
         }
 
@@ -876,7 +899,7 @@ private fun NowPlayingHeaderBar(
             Row(verticalAlignment = Alignment.CenterVertically) {
                 IconButton(
                     onClick = onShareTrack,
-                    modifier = Modifier.size(44.dp),
+                    modifier = Modifier.size(48.dp),
                 ) {
                     Icon(
                         imageVector = Icons.Rounded.Share,
@@ -885,12 +908,12 @@ private fun NowPlayingHeaderBar(
                     )
                 }
                 Box(
-                    modifier = Modifier.size(44.dp),
+                    modifier = Modifier.size(48.dp),
                     contentAlignment = Alignment.Center,
                 ) {
                     IconButton(
                         onClick = onOpenTools,
-                        modifier = Modifier.size(44.dp),
+                        modifier = Modifier.size(48.dp),
                     ) {
                         Icon(
                             imageVector = Icons.Rounded.MoreVert,

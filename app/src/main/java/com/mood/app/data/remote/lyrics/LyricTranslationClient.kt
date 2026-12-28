@@ -1,5 +1,6 @@
 package com.mood.app.data.remote.lyrics
 
+import com.mood.app.data.remote.awaitCancellableResponse
 import com.mood.app.di.MediaOkHttpClient
 import com.mood.app.domain.lyrics.LyricRomanizer
 import com.mood.app.domain.model.LyricTranslationResult
@@ -9,6 +10,8 @@ import javax.inject.Inject
 import javax.inject.Singleton
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.currentCoroutineContext
+import kotlinx.coroutines.ensureActive
 import kotlinx.coroutines.withContext
 import kotlinx.serialization.json.Json
 import kotlinx.serialization.json.JsonArray
@@ -107,9 +110,11 @@ class LyricTranslationClient internal constructor(
                 val uniqueTranslated = ArrayList<String>(uniqueLines.size)
                 val uniqueRomanized = ArrayList<String>(uniqueLines.size)
                 var detectedLang = ""
+                val splitBudget = SplitBudget(MAX_SPLIT_REQUESTS)
 
                 for (chunk in chunks) {
-                    val parsed = fetchChunkWithExactAlignment(chunk, targetLang)
+                    currentCoroutineContext().ensureActive()
+                    val parsed = fetchChunkWithExactAlignment(chunk, targetLang, splitBudget)
                     if (detectedLang.isBlank() && parsed.sourceLang.isNotBlank()) {
                         detectedLang = parsed.sourceLang
                     }
@@ -157,19 +162,22 @@ class LyricTranslationClient internal constructor(
     /**
      * Fetches a chunk and verifies that the returned newline count matches [chunk.size].
      * When Google Translate merges or splits lines (drift), binary-splits the chunk down
-     * to single-line requests so every timestamp stays aligned 1:1.
+     * to single-line requests (capped at [MAX_SPLIT_REQUESTS]) so every timestamp stays aligned 1:1.
      */
-    private fun fetchChunkWithExactAlignment(
+    private suspend fun fetchChunkWithExactAlignment(
         chunk: List<String>,
         targetLang: String,
+        splitBudget: SplitBudget,
     ): ParsedChunk {
+        currentCoroutineContext().ensureActive()
         val rawParsed = fetchChunk(chunk, targetLang)
-        if (chunk.size <= 1 || !rawParsed.hasLineCountDrift) {
+        if (chunk.size <= 1 || !rawParsed.hasLineCountDrift || splitBudget.remaining < 2) {
             return rawParsed
         }
+        splitBudget.remaining -= 2
         val mid = chunk.size / 2
-        val left = fetchChunkWithExactAlignment(chunk.subList(0, mid), targetLang)
-        val right = fetchChunkWithExactAlignment(chunk.subList(mid, chunk.size), targetLang)
+        val left = fetchChunkWithExactAlignment(chunk.subList(0, mid), targetLang, splitBudget)
+        val right = fetchChunkWithExactAlignment(chunk.subList(mid, chunk.size), targetLang, splitBudget)
         return ParsedChunk(
             sourceLang = left.sourceLang.ifBlank { right.sourceLang },
             translatedLines = left.translatedLines + right.translatedLines,
@@ -178,7 +186,7 @@ class LyricTranslationClient internal constructor(
         )
     }
 
-    private fun fetchChunk(
+    private suspend fun fetchChunk(
         chunk: List<String>,
         targetLang: String,
     ): ParsedChunk {
@@ -201,7 +209,7 @@ class LyricTranslationClient internal constructor(
             .header("User-Agent", "Mozilla/5.0")
             .build()
 
-        okHttpClient.newCall(request).execute().use { response ->
+        okHttpClient.newCall(request).awaitCancellableResponse().use { response ->
             if (!response.isSuccessful) {
                 throw IOException("Gagal menerjemahkan lirik (HTTP ${response.code})")
             }
@@ -213,6 +221,8 @@ class LyricTranslationClient internal constructor(
         }
     }
 
+    private class SplitBudget(var remaining: Int)
+
     internal data class ParsedChunk(
         val sourceLang: String,
         val translatedLines: List<String>,
@@ -223,6 +233,7 @@ class LyricTranslationClient internal constructor(
     internal companion object {
         const val DEFAULT_ENDPOINT_URL = "https://translate.googleapis.com/translate_a/single"
         const val MAX_CHUNK_CHARS = 1_600
+        const val MAX_SPLIT_REQUESTS = 16
 
         fun chunkLines(lines: List<String>, maxChars: Int): List<List<String>> {
             val result = mutableListOf<List<String>>()

@@ -1,8 +1,10 @@
 package com.mood.app.domain.backup
 
+import com.mood.app.domain.model.AppThemeMode
 import com.mood.app.domain.model.AudioQualityPreference
 import com.mood.app.domain.model.EqualizerPreset
 import com.mood.app.domain.model.EqualizerSettings
+import com.mood.app.domain.model.LyricDisplayMode
 import com.mood.app.domain.model.Playlist
 import com.mood.app.domain.model.PlaylistSource
 import com.mood.app.domain.model.Track
@@ -35,7 +37,7 @@ data class BackupPlaylistDto(
 @Serializable
 data class BackupSettingsDto(
     val autoplayEnabled: Boolean = true,
-    val audioQuality: String = AudioQualityPreference.HIGH.name,
+    val audioQuality: String = AudioQualityPreference.AUTO.name,
     val downloadOverWifiOnly: Boolean = false,
     val loudnessNormalizationEnabled: Boolean = true,
     val crossfadeDurationSec: Int = 0,
@@ -46,6 +48,12 @@ data class BackupSettingsDto(
     val playbackSpeed: Float = 1.0f,
     val playbackPitch: Float = 1.0f,
     val crossDeviceResumeEnabled: Boolean = true,
+    val themeMode: String = AppThemeMode.DARK.name,
+    val lyricTimingOffsetMs: Int = 0,
+    val streamCacheMaxMb: Int = UserSettings.DEFAULT_STREAM_CACHE_MAX_MB,
+    val wifiAutoSyncEnabled: Boolean = false,
+    val wifiAutoSyncMaxTracks: Int = UserSettings.DEFAULT_WIFI_AUTO_SYNC_MAX_TRACKS,
+    val defaultLyricDisplayMode: String = LyricDisplayMode.ORIGINAL.name,
 )
 
 @Serializable
@@ -232,11 +240,17 @@ object MoodBackupCodec {
         playbackSpeed = playbackSpeed,
         playbackPitch = playbackPitch,
         crossDeviceResumeEnabled = crossDeviceResumeEnabled,
+        themeMode = themeMode.name,
+        lyricTimingOffsetMs = UserSettings.sanitizeLyricOffsetMs(lyricTimingOffsetMs),
+        streamCacheMaxMb = UserSettings.sanitizeStreamCacheMaxMb(streamCacheMaxMb),
+        wifiAutoSyncEnabled = wifiAutoSyncEnabled,
+        wifiAutoSyncMaxTracks = UserSettings.sanitizeWifiAutoSyncMaxTracks(wifiAutoSyncMaxTracks),
+        defaultLyricDisplayMode = defaultLyricDisplayMode.name,
     )
 
     private fun BackupSettingsDto.toDomain(): UserSettings {
         val quality = AudioQualityPreference.entries.firstOrNull { it.name == audioQuality }
-            ?: AudioQualityPreference.HIGH
+            ?: AudioQualityPreference.AUTO
         val preset = EqualizerPreset.entries.firstOrNull { it.name == equalizerPreset }
             ?: EqualizerPreset.FLAT
         val safeCrossfade = if (crossfadeDurationSec in UserSettings.CROSSFADE_OPTIONS_SEC) {
@@ -244,6 +258,10 @@ object MoodBackupCodec {
         } else {
             0
         }
+        val safeThemeMode = AppThemeMode.entries.firstOrNull { it.name == themeMode }
+            ?: AppThemeMode.DARK
+        val safeLyricDisplayMode = LyricDisplayMode.entries.firstOrNull { it.name == defaultLyricDisplayMode }
+            ?: LyricDisplayMode.ORIGINAL
         return UserSettings(
             autoplayEnabled = autoplayEnabled,
             audioQuality = quality,
@@ -259,6 +277,12 @@ object MoodBackupCodec {
             playbackSpeed = UserSettings.sanitizeSpeed(playbackSpeed),
             playbackPitch = UserSettings.sanitizePitch(playbackPitch),
             crossDeviceResumeEnabled = crossDeviceResumeEnabled,
+            themeMode = safeThemeMode,
+            lyricTimingOffsetMs = UserSettings.sanitizeLyricOffsetMs(lyricTimingOffsetMs),
+            streamCacheMaxMb = UserSettings.sanitizeStreamCacheMaxMb(streamCacheMaxMb),
+            wifiAutoSyncEnabled = wifiAutoSyncEnabled,
+            wifiAutoSyncMaxTracks = UserSettings.sanitizeWifiAutoSyncMaxTracks(wifiAutoSyncMaxTracks),
+            defaultLyricDisplayMode = safeLyricDisplayMode,
         )
     }
 }

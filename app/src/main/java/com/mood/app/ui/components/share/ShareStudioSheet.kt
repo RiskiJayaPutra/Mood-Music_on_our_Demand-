@@ -91,7 +91,6 @@ import com.mood.app.ui.components.MoodModalBottomSheet
 import com.mood.app.ui.components.ShareCardRenderer
 import com.mood.app.ui.components.ShareCardSharer
 import com.mood.app.ui.motion.pressScale
-import com.mood.app.ui.theme.MoodColors
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.async
 import kotlinx.coroutines.awaitAll
@@ -363,7 +362,7 @@ fun ShareStudioSheet(
                                 text = "Studio Bagikan",
                                 style = MaterialTheme.typography.titleMedium,
                                 fontWeight = FontWeight.Bold,
-                                color = MoodColors.TextPrimary,
+                                color = MaterialTheme.colorScheme.onSurface,
                             )
                         }
                     }
@@ -372,7 +371,7 @@ fun ShareStudioSheet(
                             text = "Studio Recap MOOD",
                             style = MaterialTheme.typography.titleMedium,
                             fontWeight = FontWeight.Bold,
-                            color = MoodColors.TextPrimary,
+                            color = MaterialTheme.colorScheme.onSurface,
                         )
                     }
                 }
@@ -394,9 +393,9 @@ fun ShareStudioSheet(
                                 haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
                                 aspectRatio = aspectRatio.next()
                             },
-                        color = MoodColors.SurfaceVariant.copy(alpha = 0.85f),
+                        color = MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.85f),
                         shape = RoundedCornerShape(50),
-                        border = BorderStroke(1.dp, MoodColors.OutlineSubtle.copy(alpha = 0.6f)),
+                        border = BorderStroke(1.dp, MaterialTheme.colorScheme.outline.copy(alpha = 0.6f)),
                     ) {
                         Row(
                             modifier = Modifier.padding(horizontal = 12.dp, vertical = 7.dp),
@@ -413,19 +412,19 @@ fun ShareStudioSheet(
                                 text = aspectRatio.shortLabel,
                                 style = MaterialTheme.typography.labelMedium,
                                 fontWeight = FontWeight.Bold,
-                                color = MoodColors.TextPrimary,
+                                color = MaterialTheme.colorScheme.onSurface,
                             )
                         }
                     }
 
                     IconButton(
                         onClick = { hideThen {} },
-                        modifier = Modifier.size(38.dp),
+                        modifier = Modifier.size(48.dp),
                     ) {
                         Icon(
                             imageVector = Icons.Rounded.Close,
                             contentDescription = "Tutup Studio",
-                            tint = MoodColors.TextSecondary,
+                            tint = MaterialTheme.colorScheme.onSurfaceVariant,
                         )
                     }
                 }
@@ -481,14 +480,15 @@ fun ShareStudioSheet(
                                     .heightIn(max = 336.dp)
                                     .aspectRatio(cardRatio, matchHeightConstraintsFirst = true),
                                 shape = RoundedCornerShape(20.dp),
-                                color = MoodColors.SurfaceVariant,
+                                color = MaterialTheme.colorScheme.surfaceVariant,
                                 shadowElevation = 10.dp,
-                                border = BorderStroke(1.dp, MoodColors.OutlineSubtle.copy(alpha = 0.55f)),
+                                border = BorderStroke(1.dp, MaterialTheme.colorScheme.outline.copy(alpha = 0.55f)),
                             ) {
                                 val bmp = previewBitmap
                                 if (bmp != null && !bmp.isRecycled) {
+                                    val imageBitmap = remember(bmp) { bmp.asImageBitmap() }
                                     Image(
-                                        bitmap = bmp.asImageBitmap(),
+                                        bitmap = imageBitmap,
                                         contentDescription = "Pratinjau Kartu MOOD HD",
                                         contentScale = ContentScale.Crop,
                                         modifier = Modifier.fillMaxSize(),
@@ -548,7 +548,7 @@ fun ShareStudioSheet(
                                         text = "Ubah Lirik (${selectedLyricLines.size}/5 baris)",
                                         style = MaterialTheme.typography.labelMedium,
                                         fontWeight = FontWeight.SemiBold,
-                                        color = MoodColors.TextPrimary,
+                                        color = MaterialTheme.colorScheme.onSurface,
                                     )
                                 }
                             }
@@ -564,7 +564,11 @@ fun ShareStudioSheet(
                     horizontalArrangement = Arrangement.spacedBy(8.dp),
                     contentPadding = PaddingValues(horizontal = 2.dp),
                 ) {
-                    items(ShareCardThemePreset.entries, key = { it.name }) { preset ->
+                    items(
+                        items = ShareCardThemePreset.entries,
+                        key = { it.name },
+                        contentType = { "theme_preset" },
+                    ) { preset ->
                         PresetChip(
                             preset = preset,
                             selected = preset == selectedPreset,
@@ -683,10 +687,10 @@ fun ShareStudioSheet(
                             contentPadding = PaddingValues(horizontal = 14.dp),
                             border = BorderStroke(1.2.dp, lerp(accentColor, Color.White, 0.40f).copy(alpha = 0.65f)),
                             colors = ButtonDefaults.outlinedButtonColors(
-                                containerColor = MoodColors.SurfaceVariant.copy(alpha = 0.92f),
-                                contentColor = MoodColors.TextPrimary,
-                                disabledContainerColor = MoodColors.SurfaceVariant.copy(alpha = 0.40f),
-                                disabledContentColor = MoodColors.TextSecondary.copy(alpha = 0.55f),
+                                containerColor = MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.92f),
+                                contentColor = MaterialTheme.colorScheme.onSurface,
+                                disabledContainerColor = MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.40f),
+                                disabledContentColor = MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.55f),
                             ),
                         ) {
                             Icon(
@@ -767,8 +771,8 @@ private fun ModeTogglePills(
 ) {
     Surface(
         shape = RoundedCornerShape(50),
-        color = MoodColors.SurfaceVariant.copy(alpha = 0.8f),
-        border = BorderStroke(1.dp, MoodColors.OutlineSubtle.copy(alpha = 0.45f)),
+        color = MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.8f),
+        border = BorderStroke(1.dp, MaterialTheme.colorScheme.outline.copy(alpha = 0.45f)),
     ) {
         Row(
             modifier = Modifier.padding(3.dp),
@@ -781,7 +785,7 @@ private fun ModeTogglePills(
                     label = "studioTabBg",
                 )
                 val fg by animateColorAsState(
-                    targetValue = if (selected) Color(0xFF0A0D10) else MoodColors.TextSecondary,
+                    targetValue = if (selected) Color(0xFF0A0D10) else MaterialTheme.colorScheme.onSurfaceVariant,
                     label = "studioTabFg",
                 )
                 Box(
@@ -829,10 +833,10 @@ private fun PresetChip(
                 onClick = onClick,
             ),
         shape = RoundedCornerShape(12.dp),
-        color = if (selected) accentColor.copy(alpha = 0.20f) else MoodColors.SurfaceVariant.copy(alpha = 0.65f),
+        color = if (selected) accentColor.copy(alpha = 0.20f) else MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.65f),
         border = BorderStroke(
             width = if (selected) 1.5.dp else 1.dp,
-            color = if (selected) accentColor else MoodColors.OutlineSubtle.copy(alpha = 0.45f),
+            color = if (selected) accentColor else MaterialTheme.colorScheme.outline.copy(alpha = 0.45f),
         ),
     ) {
         Row(
@@ -850,7 +854,7 @@ private fun PresetChip(
                 text = preset.label,
                 style = MaterialTheme.typography.labelMedium,
                 fontWeight = if (selected) FontWeight.Bold else FontWeight.Medium,
-                color = if (selected) MoodColors.TextPrimary else MoodColors.TextSecondary,
+                color = if (selected) MaterialTheme.colorScheme.onSurface else MaterialTheme.colorScheme.onSurfaceVariant,
             )
         }
     }
@@ -870,8 +874,8 @@ private fun UtilityActionPill(
             .clip(RoundedCornerShape(12.dp))
             .clickable(enabled = enabled, onClick = onClick),
         shape = RoundedCornerShape(12.dp),
-        color = MoodColors.SurfaceVariant.copy(alpha = if (enabled) 0.72f else 0.35f),
-        border = BorderStroke(1.dp, MoodColors.OutlineSubtle.copy(alpha = 0.4f)),
+        color = MaterialTheme.colorScheme.surfaceVariant.copy(alpha = if (enabled) 0.72f else 0.35f),
+        border = BorderStroke(1.dp, MaterialTheme.colorScheme.outline.copy(alpha = 0.4f)),
     ) {
         Row(
             modifier = Modifier.fillMaxSize().padding(horizontal = 10.dp),
@@ -881,7 +885,7 @@ private fun UtilityActionPill(
             Icon(
                 imageVector = icon,
                 contentDescription = null,
-                tint = if (enabled) MoodColors.TextPrimary else MoodColors.TextSecondary,
+                tint = if (enabled) MaterialTheme.colorScheme.onSurface else MaterialTheme.colorScheme.onSurfaceVariant,
                 modifier = Modifier.size(16.dp),
             )
             Spacer(modifier = Modifier.width(6.dp))
@@ -889,7 +893,7 @@ private fun UtilityActionPill(
                 text = label,
                 style = MaterialTheme.typography.labelMedium,
                 fontWeight = FontWeight.Medium,
-                color = if (enabled) MoodColors.TextPrimary else MoodColors.TextSecondary,
+                color = if (enabled) MaterialTheme.colorScheme.onSurface else MaterialTheme.colorScheme.onSurfaceVariant,
                 maxLines = 1,
                 overflow = TextOverflow.Ellipsis,
             )
@@ -916,7 +920,7 @@ private fun InlineLyricPickerStage(
             text = selectionState.limitFeedback
                 ?: "Ketuk 1–5 baris berurutan untuk kartu lirik (${selectionState.selectedCount}/${LyricSelectionPolicy.MAX_LINES})",
             style = MaterialTheme.typography.labelMedium,
-            color = if (selectionState.limitFeedback != null) accentColor else MoodColors.TextSecondary,
+            color = if (selectionState.limitFeedback != null) accentColor else MaterialTheme.colorScheme.onSurfaceVariant,
         )
 
         Surface(
@@ -924,14 +928,18 @@ private fun InlineLyricPickerStage(
                 .weight(1f)
                 .fillMaxWidth(),
             shape = RoundedCornerShape(16.dp),
-            color = MoodColors.SurfaceVariant.copy(alpha = 0.55f),
+            color = MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.55f),
         ) {
             LazyColumn(
                 modifier = Modifier.fillMaxSize(),
                 contentPadding = PaddingValues(12.dp),
                 verticalArrangement = Arrangement.spacedBy(6.dp),
             ) {
-                itemsIndexed(lines, key = { idx, line -> "${idx}_${line.text.hashCode()}" }) { index, line ->
+                itemsIndexed(
+                    items = lines,
+                    key = { idx, line -> "${idx}_${line.text.hashCode()}" },
+                    contentType = { _, _ -> "lyric_picker_line" },
+                ) { index, line ->
                     val isSelected = index in selectionState.selectedIndices
                     Row(
                         modifier = Modifier
@@ -947,7 +955,7 @@ private fun InlineLyricPickerStage(
                             modifier = Modifier
                                 .size(22.dp)
                                 .clip(CircleShape)
-                                .background(if (isSelected) accentColor else MoodColors.OutlineSubtle.copy(alpha = 0.5f)),
+                                .background(if (isSelected) accentColor else MaterialTheme.colorScheme.outline.copy(alpha = 0.5f)),
                             contentAlignment = Alignment.Center,
                         ) {
                             if (isSelected) {
@@ -963,7 +971,7 @@ private fun InlineLyricPickerStage(
                             text = line.text,
                             style = MaterialTheme.typography.bodyMedium,
                             fontWeight = if (isSelected) FontWeight.Bold else FontWeight.Normal,
-                            color = if (isSelected) MoodColors.TextPrimary else MoodColors.TextSecondary,
+                            color = if (isSelected) MaterialTheme.colorScheme.onSurface else MaterialTheme.colorScheme.onSurfaceVariant,
                             modifier = Modifier.weight(1f),
                         )
                     }

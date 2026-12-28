@@ -312,7 +312,8 @@ class MoodBackendApiTest {
             }
             val services = MoodBackendServices(
                 streamFallbackResolver = failingResolver,
-                circuitBreaker = StreamCircuitBreaker(failureThreshold = 2, openDurationMs = 60_000L)
+                circuitBreaker = StreamCircuitBreaker(failureThreshold = 2, openDurationMs = 60_000L),
+                allowedStreamHostSuffixes = setOf("googlevideo.com", "mood-music.example.com")
             )
             application { moodModule(services, testAuthVerifier()) }
 

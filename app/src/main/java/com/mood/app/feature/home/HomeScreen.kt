@@ -51,6 +51,7 @@ import androidx.compose.material3.pulltorefresh.PullToRefreshDefaults
 import androidx.compose.material3.pulltorefresh.rememberPullToRefreshState
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.State
 import androidx.compose.runtime.derivedStateOf
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
@@ -77,6 +78,7 @@ import com.mood.app.domain.model.Track
 import com.mood.app.feature.player.rememberAnimatedArtworkPalette
 import com.mood.app.feature.player.smoothVerticalGradientBrush
 import com.mood.app.ui.components.AddToPlaylistSheet
+import com.mood.app.ui.components.CollectUiEvents
 import com.mood.app.ui.components.CuratedPlaylistCard
 import com.mood.app.ui.components.MoodChipRow
 import com.mood.app.ui.components.MoodEmptyState
@@ -120,11 +122,10 @@ fun HomeScreen(
         onMoodChanged(uiState.selectedMood)
     }
 
-    LaunchedEffect(viewModel) {
-        viewModel.events.collect { message ->
-            onShowMessage(message)
-        }
-    }
+    CollectUiEvents(
+        events = viewModel.events,
+        onEvent = onShowMessage,
+    )
 
     val shouldLoadMore by remember {
         derivedStateOf {
@@ -145,10 +146,11 @@ fun HomeScreen(
         fallbackAccent = moodAccent,
         title = uiState.activeTrackTitle,
     )
+    val pageBackground = MaterialTheme.colorScheme.background
     val glowSourceColor = if (uiState.activeTrackId != null) {
-        lerp(MoodColors.Background, artworkPalette.glowTint, 0.42f)
+        lerp(pageBackground, artworkPalette.glowTint, 0.42f)
     } else {
-        lerp(MoodColors.Background, moodAccent, 0.22f)
+        lerp(pageBackground, moodAccent, 0.22f)
     }
 
     val pullToRefreshState = rememberPullToRefreshState()
@@ -172,7 +174,7 @@ fun HomeScreen(
         },
         modifier = Modifier
             .fillMaxSize()
-            .background(MoodColors.Background),
+            .background(pageBackground),
     ) {
         // Draw-phase scroll-away smoothstep ambient glow (zero banding, zero jump when scrolling).
         HomeAmbientGlow(
@@ -493,6 +495,7 @@ private fun HomeAmbientGlow(
     listState: LazyListState,
     modifier: Modifier = Modifier,
 ) {
+    val pageBackground = MaterialTheme.colorScheme.background
     val animatedGlow by animateColorAsState(
         targetValue = glowColor,
         animationSpec = tween(durationMillis = 480),
@@ -513,7 +516,7 @@ private fun HomeAmbientGlow(
             .drawWithCache {
                 val brush = smoothVerticalGradientBrush(
                     from = animatedGlow,
-                    to = MoodColors.Background,
+                    to = pageBackground,
                     steps = 24,
                 )
                 onDrawBehind {
@@ -532,7 +535,7 @@ private fun HomeGreetingHeader(
     onOpenSettings: () -> Unit,
 ) {
     val reducedMotion = LocalReducedMotion.current
-    val refreshRotation = if (isRefreshing && !reducedMotion) {
+    val refreshRotationState: State<Float>? = if (isRefreshing && !reducedMotion) {
         val infinite = rememberInfiniteTransition(label = "HomeRefreshSpin")
         infinite.animateFloat(
             initialValue = 0f,
@@ -542,9 +545,9 @@ private fun HomeGreetingHeader(
                 repeatMode = RepeatMode.Restart,
             ),
             label = "HomeRefreshAngle",
-        ).value
+        )
     } else {
-        0f
+        null
     }
 
     Row(
@@ -582,7 +585,7 @@ private fun HomeGreetingHeader(
                     imageVector = Icons.Rounded.Refresh,
                     contentDescription = "Muat ulang beranda",
                     tint = if (isRefreshing) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.onSurfaceVariant,
-                    modifier = Modifier.graphicsLayer { rotationZ = refreshRotation },
+                    modifier = Modifier.graphicsLayer { rotationZ = refreshRotationState?.value ?: 0f },
                 )
             }
             IconButton(onClick = onOpenSettings) {
@@ -641,11 +644,12 @@ private fun JumpBackInTile(
 ) {
     val shape = RoundedCornerShape(10.dp)
     val interactionSource = remember { MutableInteractionSource() }
+    val baseSurface = MaterialTheme.colorScheme.surface
     val surfaceColor by animateColorAsState(
         targetValue = if (isActive) {
-            lerp(MoodColors.ElevatedSurface, MaterialTheme.colorScheme.primary, 0.14f)
+            lerp(baseSurface, MaterialTheme.colorScheme.primary, 0.14f)
         } else {
-            MoodColors.ElevatedSurface.copy(alpha = 0.88f)
+            baseSurface.copy(alpha = 0.88f)
         },
         animationSpec = tween(durationMillis = 240),
         label = "JumpBackInBg",

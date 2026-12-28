@@ -36,7 +36,6 @@ object MediaCallerValidator {
     private val TRUSTED_GOOGLE_CERT_SHA256: Set<String> = setOf(
         "f0fd6c5b410f25cb25c3b53346c8972fae30f8ee7411df910480ad6b2d60db83",
         "1975b2f17177bc89a5dff31f9e64a6cae281a53dc1d1d59b1d147fe1c82afa00",
-        "38918a453d07199354f8b19af05ec6562ced5788", // legacy SHA-1 fallback ignored when hashing SHA-256
     )
 
     fun isTrustedPackageName(

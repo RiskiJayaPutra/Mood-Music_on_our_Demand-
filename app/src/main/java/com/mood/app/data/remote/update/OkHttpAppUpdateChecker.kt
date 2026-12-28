@@ -2,6 +2,7 @@ package com.mood.app.data.remote.update
 
 import com.google.firebase.firestore.FirebaseFirestore
 import com.mood.app.BuildConfig
+import com.mood.app.data.remote.awaitCancellableResponse
 import com.mood.app.data.remote.youtube.StreamItagConfigRegistry
 import com.mood.app.di.MediaOkHttpClient
 import com.mood.app.domain.diagnostics.AppDiagnosticLogger
@@ -121,7 +122,7 @@ class OkHttpAppUpdateChecker(
                     .get()
                     .build()
 
-                okHttpClient.newCall(request).execute().use { response ->
+                okHttpClient.newCall(request).awaitCancellableResponse().use { response ->
                     if (!response.isSuccessful) {
                         val msg = "Gagal memeriksa update (HTTP ${response.code})"
                         diagnosticLogger?.record(DiagnosticSeverity.WARN, TAG, msg)
@@ -149,12 +150,23 @@ class OkHttpAppUpdateChecker(
                     if (!isTrustedDownloadUrl(dto.downloadUrl, trimmedUrl)) {
                         return@withContext AppUpdateStatus.Error("Tautan unduhan update tidak aman")
                     }
-                    val sanitizedApkUrl = dto.apkUrl.trim().takeIf { raw ->
-                        raw.isNotEmpty() && isTrustedDownloadUrl(raw, trimmedUrl)
-                    }.orEmpty()
-                    val sanitizedSha256 = dto.sha256.trim().lowercase().takeIf { raw ->
-                        raw.isNotEmpty() && AppUpdatePolicy.isValidSha256Hex(raw)
-                    }.orEmpty()
+                    val rawSha256 = dto.sha256.trim().lowercase()
+                    val hasInvalidSha256 = rawSha256.isNotEmpty() && !AppUpdatePolicy.isValidSha256Hex(rawSha256)
+                    if (hasInvalidSha256) {
+                        diagnosticLogger?.record(
+                            DiagnosticSeverity.WARN,
+                            TAG,
+                            "Checksum SHA-256 pada manifest tidak valid; unduhan APK in-app dinonaktifkan",
+                        )
+                    }
+                    val sanitizedSha256 = if (!hasInvalidSha256 && rawSha256.isNotEmpty()) rawSha256 else ""
+                    val sanitizedApkUrl = if (hasInvalidSha256) {
+                        ""
+                    } else {
+                        dto.apkUrl.trim().takeIf { raw ->
+                            raw.isNotEmpty() && isTrustedDownloadUrl(raw, trimmedUrl)
+                        }.orEmpty()
+                    }
                     val isMandatory = AppUpdatePolicy.isMandatoryUpdate(
                         currentVersionCode = currentVersionCode,
                         latestVersionCode = dto.versionCode,
@@ -221,9 +233,21 @@ class OkHttpAppUpdateChecker(
             val message = snapshot.getString("message")?.trim().orEmpty()
             val releaseNotes = snapshot.getString("releaseNotes")?.trim().orEmpty()
             val rawApkUrl = snapshot.getString("apkUrl")?.trim().orEmpty()
-            val sanitizedApkUrl = rawApkUrl.takeIf { it.isNotEmpty() && isTrustedDownloadUrl(it, manifestUrl) }.orEmpty()
             val rawSha256 = snapshot.getString("sha256")?.trim()?.lowercase().orEmpty()
-            val sanitizedSha256 = rawSha256.takeIf { it.isNotEmpty() && AppUpdatePolicy.isValidSha256Hex(it) }.orEmpty()
+            val hasInvalidSha256 = rawSha256.isNotEmpty() && !AppUpdatePolicy.isValidSha256Hex(rawSha256)
+            if (hasInvalidSha256) {
+                diagnosticLogger?.record(
+                    DiagnosticSeverity.WARN,
+                    TAG,
+                    "Checksum SHA-256 pada Firestore app_config/release tidak valid; unduhan APK in-app dinonaktifkan",
+                )
+            }
+            val sanitizedSha256 = if (!hasInvalidSha256 && rawSha256.isNotEmpty()) rawSha256 else ""
+            val sanitizedApkUrl = if (hasInvalidSha256) {
+                ""
+            } else {
+                rawApkUrl.takeIf { it.isNotEmpty() && isTrustedDownloadUrl(it, manifestUrl) }.orEmpty()
+            }
             val isMandatory = AppUpdatePolicy.isMandatoryUpdate(
                 currentVersionCode = currentVersionCode,
                 latestVersionCode = versionCode,
@@ -297,14 +321,15 @@ class OkHttpAppUpdateChecker(
                     mandatoryFlag = false,
                 )
 
+            val sameVersionSecondary = secondary.takeIf { it.latestVersionCode == primary.latestVersionCode }
             return primary.copy(
                 minRequiredVersionCode = mergedMinRequired,
                 isMandatory = mergedMandatory,
                 title = primary.title.ifBlank { secondary.title },
                 message = primary.message.ifBlank { secondary.message },
                 releaseNotes = primary.releaseNotes.ifBlank { secondary.releaseNotes },
-                apkUrl = primary.apkUrl.ifBlank { secondary.apkUrl },
-                sha256 = primary.sha256.ifBlank { secondary.sha256 },
+                apkUrl = primary.apkUrl.ifBlank { sameVersionSecondary?.apkUrl.orEmpty() },
+                sha256 = primary.sha256.ifBlank { sameVersionSecondary?.sha256.orEmpty() },
             )
         }
 

@@ -6,7 +6,10 @@ compatibility_flags = ["nodejs_compat"]
 [vars]
 ENVIRONMENT = "production"
 FIREBASE_PROJECT_ID = "mood-prod-placeholder"
-FIREBASE_APP_CHECK_ENFORCE = "true"
+# Numeric Firebase project number required when FIREBASE_APP_CHECK_ENFORCE = "true"
+FIREBASE_PROJECT_NUMBER = ""
+# Set to "true" once Android Play Integrity App Check SDK is wired and FIREBASE_PROJECT_NUMBER is configured
+FIREBASE_APP_CHECK_ENFORCE = "false"
 ALLOWED_CORS_ORIGINS = "https://mood.example.com"
 CLOUD_RUN_ORIGIN = "https://mood-api-placeholder-uc.a.run.app"
 RATE_LIMIT_WINDOW_SEC = "60"

@@ -150,6 +150,7 @@ fun InsightsScreen(
                     itemsIndexed(
                         items = insights.topArtists,
                         key = { index, artist -> "artist_${index}_${artist.artistName}" },
+                        contentType = { _, _ -> "top_artist" },
                     ) { index, artist ->
                         TopArtistInsightRow(
                             rank = index + 1,
@@ -173,6 +174,7 @@ fun InsightsScreen(
                     itemsIndexed(
                         items = insights.topTracks,
                         key = { _, affinity -> "top_track_${affinity.track.id}" },
+                        contentType = { _, _ -> "top_track" },
                     ) { index, affinity ->
                         Surface(
                             shape = RoundedCornerShape(14.dp),

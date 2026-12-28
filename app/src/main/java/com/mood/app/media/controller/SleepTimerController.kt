@@ -1,5 +1,6 @@
 package com.mood.app.media.controller
 
+import android.os.SystemClock
 import com.mood.app.domain.model.SleepTimerState
 import com.mood.app.domain.model.Track
 import com.mood.app.media.audio.PlaybackAudioCoordinator
@@ -28,6 +29,7 @@ class SleepTimerController(
     private val fadeWindowMs: Long = PlaybackAudioCoordinator.SLEEP_FADE_WINDOW_MS,
     private val countdownTickMs: Long = DEFAULT_COUNTDOWN_TICK_MS,
     private val endOfTrackPollMs: Long = DEFAULT_END_OF_TRACK_POLL_MS,
+    private val nowMs: () -> Long = SystemClock::elapsedRealtime,
 ) {
     data class PlaybackTimingSnapshot(
         val currentTrack: Track?,
@@ -58,6 +60,7 @@ class SleepTimerController(
         }
         cancelSleepTimer(resetGain = true)
         val myGeneration = ++timerGeneration
+        val deadlineMs = nowMs() + totalMs
         updateState(SleepTimerState.Countdown(remainingMs = totalMs, totalDurationMs = totalMs))
         sleepTimerJob = scope.launch(mainDispatcher) {
             var remainingMs = totalMs
@@ -71,8 +74,16 @@ class SleepTimerController(
                         ),
                     )
                     val stepMs = minOf(countdownTickMs, remainingMs - fadeWindowMs)
+                    val beforeDelayMs = nowMs()
                     delay(stepMs)
-                    remainingMs = (remainingMs - stepMs).coerceAtLeast(0L)
+                    val afterDelayMs = nowMs()
+                    val wallRemainingMs = (deadlineMs - afterDelayMs).coerceAtLeast(0L)
+                    val stepRemainingMs = (remainingMs - stepMs).coerceAtLeast(0L)
+                    remainingMs = if (afterDelayMs > beforeDelayMs) {
+                        wallRemainingMs
+                    } else {
+                        minOf(wallRemainingMs, stepRemainingMs)
+                    }
                 }
                 updateState(
                     SleepTimerState.Countdown(

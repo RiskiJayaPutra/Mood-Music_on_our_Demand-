@@ -5,6 +5,7 @@ import android.net.ConnectivityManager
 import com.mood.app.data.local.prefs.UserSettingsDataSource
 import com.mood.app.data.remote.cloud.MoodCloudApiClient
 import com.mood.app.data.remote.cloud.StreamFallbackQuality
+import com.mood.app.data.remote.runNonCancellingCatching
 import com.mood.app.di.ApplicationScope
 import com.mood.app.domain.model.AudioQualityPreference
 import com.mood.app.domain.model.Track
@@ -16,6 +17,7 @@ import java.util.concurrent.ConcurrentHashMap
 import java.util.concurrent.atomic.AtomicBoolean
 import javax.inject.Inject
 import javax.inject.Singleton
+import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.flow.distinctUntilChanged
@@ -146,6 +148,8 @@ class NewPipeYouTubeAudioStreamResolver internal constructor(
                     itag = runCatching { best.itag }.getOrNull()?.takeIf { it > 0 },
                     fallbackUrls = fallbackUrls,
                 )
+            } catch (ce: CancellationException) {
+                throw ce
             } catch (primaryError: Throwable) {
                 val videoId = YouTubeMapper.extractYouTubeVideoId(url)
                 val cloudFallback = if (!videoId.isNullOrBlank() && cloudApiClient.isEnabled) {
@@ -154,7 +158,7 @@ class NewPipeYouTubeAudioStreamResolver internal constructor(
                         AudioQualityPreference.HIGH -> StreamFallbackQuality.HIGH
                         AudioQualityPreference.AUTO -> StreamFallbackQuality.AUTO
                     }
-                    runCatching {
+                    runNonCancellingCatching {
                         runBlocking {
                             withTimeoutOrNull(4_500L) {
                                 cloudApiClient.fetchStreamFallback(videoId = videoId, quality = qualityParam)
@@ -385,7 +389,7 @@ class NewPipeYouTubeAudioStreamResolver internal constructor(
     private fun ensureInitialQualityPreferenceHydrated() {
         if (settingsHydrated.get()) return
         val source = settingsDataSource ?: return
-        val settings = runCatching {
+        val settings = runNonCancellingCatching {
             runBlocking {
                 withTimeoutOrNull(SETTINGS_HYDRATION_TIMEOUT_MS) {
                     source.settings.first()

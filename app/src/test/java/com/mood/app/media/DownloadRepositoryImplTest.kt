@@ -11,6 +11,7 @@ import androidx.media3.exoplayer.offline.DownloadIndex
 import androidx.media3.exoplayer.offline.DownloadManager
 import androidx.media3.exoplayer.offline.DownloadProgress
 import androidx.media3.exoplayer.offline.DownloadRequest
+import androidx.media3.exoplayer.scheduler.Requirements
 import androidx.room.Room
 import androidx.test.core.app.ApplicationProvider
 import com.mood.app.data.local.db.DownloadOwnershipDao
@@ -250,7 +251,7 @@ class DownloadRepositoryImplTest {
             ),
         )
         assertEquals(
-            DownloadState.Queued(0.25f),
+            DownloadState.Queued(0.25f, waitingForWifi = true),
             DownloadTracker.mapToDownloadState(
                 media3Download("t-stopped", Download.STATE_STOPPED, 25f),
             ),
@@ -370,6 +371,59 @@ class DownloadRepositoryImplTest {
         lazyTracker.downloadManagerListener.onInitialized(uninitializedManager)
         testScheduler.advanceUntilIdle()
         assertEquals(mapOf("track-1" to DownloadState.Completed), lazyTracker.downloadStates.value)
+    }
+
+    @Test
+    fun downloadTracker_fastPathsIsTrackDownloadedAfterLoadAndUpdatesStatesOnRequirementsChange() = runTest {
+        val ioDispatcher = StandardTestDispatcher(testScheduler)
+        val completedDownload = media3Download("track-1", Download.STATE_COMPLETED, 100f)
+        val queuedDownload = media3Download("track-q", Download.STATE_QUEUED, 0f)
+        val mockCursor = mockk<DownloadCursor>(relaxed = true)
+        every { mockCursor.moveToNext() } returnsMany listOf(true, false)
+        every { mockCursor.download } returns completedDownload
+
+        val mockIndex = mockk<DownloadIndex>(relaxed = true)
+        every { mockIndex.getDownloads() } returns mockCursor
+
+        val mockDownloadManager = mockk<DownloadManager>(relaxed = true)
+        every { mockDownloadManager.isInitialized } returns true
+        every { mockDownloadManager.downloadIndex } returns mockIndex
+        every { mockDownloadManager.currentDownloads } returns listOf(queuedDownload)
+
+        val tracker = DownloadTracker(
+            downloadOwnershipDao = downloadOwnershipDao,
+            json = json,
+            statesFlow = MutableStateFlow(emptyMap()),
+            downloadManager = mockDownloadManager,
+            ioDispatcher = ioDispatcher,
+            mainDispatcher = ioDispatcher,
+        )
+
+        testScheduler.advanceUntilIdle()
+
+        // Once DownloadIndex has loaded, isTrackDownloaded must use in-memory statesFlow without SQLite lookup.
+        assertTrue(tracker.isTrackDownloaded("track-1"))
+        assertFalse(tracker.isTrackDownloaded("track-missing"))
+        verify(exactly = 0) { mockIndex.getDownload(any()) }
+
+        // Requirements unmet -> statesFlow immediately reflects waitingForWifi = true.
+        val unmeteredReq = Requirements(Requirements.NETWORK_UNMETERED)
+        tracker.downloadManagerListener.onRequirementsStateChanged(
+            mockDownloadManager,
+            unmeteredReq,
+            Requirements.NETWORK_UNMETERED,
+        )
+        val waitingState = tracker.downloadStates.value["track-q"] as? DownloadState.Queued
+        assertTrue(waitingState != null && waitingState.waitingForWifi)
+
+        // Requirements met -> statesFlow immediately clears waitingForWifi = false.
+        tracker.downloadManagerListener.onRequirementsStateChanged(
+            mockDownloadManager,
+            unmeteredReq,
+            0,
+        )
+        val readyState = tracker.downloadStates.value["track-q"] as? DownloadState.Queued
+        assertTrue(readyState != null && !readyState.waitingForWifi)
     }
 
     private fun media3Download(

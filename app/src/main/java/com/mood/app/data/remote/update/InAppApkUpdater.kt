@@ -6,6 +6,7 @@ import android.net.Uri
 import android.os.Build
 import android.provider.Settings
 import androidx.core.content.FileProvider
+import com.mood.app.data.remote.awaitCancellableResponse
 import com.mood.app.di.ApplicationScope
 import com.mood.app.di.MediaOkHttpClient
 import com.mood.app.domain.diagnostics.AppDiagnosticLogger
@@ -26,9 +27,11 @@ import javax.inject.Inject
 import javax.inject.Singleton
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.CoroutineStart
 import kotlinx.coroutines.Deferred
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.async
+import kotlinx.coroutines.currentCoroutineContext
 import kotlinx.coroutines.ensureActive
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
@@ -37,6 +40,7 @@ import kotlinx.coroutines.withContext
 import okhttp3.Call
 import okhttp3.OkHttpClient
 import okhttp3.Request
+import okhttp3.Response
 
 /**
  * Downloads MOOD release APKs in-app on an optional process-lifetime scope with HTTPS host
@@ -84,31 +88,44 @@ class InAppApkUpdater internal constructor(
     private val activeCall = AtomicReference<Call?>(null)
     private val activeJob = AtomicReference<Deferred<AppUpdateDownloadState>?>(null)
 
+    private val noRedirectClient: OkHttpClient by lazy {
+        okHttpClient.newBuilder()
+            .followRedirects(false)
+            .followSslRedirects(false)
+            .build()
+    }
+
     override fun supportsInAppDownload(update: AppUpdateStatus.UpdateAvailable): Boolean {
         val url = update.resolvedDirectApkUrl()
-        return url.isNotEmpty() && isAllowedApkUrl(url, allowCleartextForTesting)
+        val sha256 = update.sha256.trim()
+        return url.isNotEmpty() &&
+            isAllowedApkUrl(url, allowCleartextForTesting) &&
+            AppUpdatePolicy.isValidSha256Hex(sha256)
     }
 
     override suspend fun downloadAndVerify(
         update: AppUpdateStatus.UpdateAvailable,
     ): AppUpdateDownloadState {
-        val bgScope = backgroundScope
-        if (bgScope != null) {
+        val bgScope = backgroundScope ?: return executeDownloadAndVerify(update)
+        while (true) {
             val existing = activeJob.get()
             if (existing != null && existing.isActive) {
                 return existing.await()
             }
-            val deferred = bgScope.async(Dispatchers.IO) {
+            val candidate = bgScope.async(Dispatchers.IO, start = CoroutineStart.LAZY) {
                 executeDownloadAndVerify(update)
             }
-            activeJob.set(deferred)
-            return try {
-                deferred.await()
-            } finally {
-                activeJob.compareAndSet(deferred, null)
+            if (activeJob.compareAndSet(existing, candidate)) {
+                return try {
+                    candidate.start()
+                    candidate.await()
+                } finally {
+                    activeJob.compareAndSet(candidate, null)
+                }
+            } else {
+                candidate.cancel()
             }
         }
-        return executeDownloadAndVerify(update)
     }
 
     private suspend fun executeDownloadAndVerify(
@@ -126,9 +143,9 @@ class InAppApkUpdater internal constructor(
         }
 
         val expectedSha256 = update.sha256.trim().lowercase()
-        if (expectedSha256.isNotEmpty() && !AppUpdatePolicy.isValidSha256Hex(expectedSha256)) {
+        if (!AppUpdatePolicy.isValidSha256Hex(expectedSha256)) {
             val error = AppUpdateDownloadState.Error(
-                message = "Checksum SHA-256 pada manifest tidak valid.",
+                message = "Checksum SHA-256 wajib tersedia dan valid untuk unduhan in-app.",
                 fallbackUrl = fallbackUrl,
             )
             _downloadState.value = error
@@ -146,7 +163,7 @@ class InAppApkUpdater internal constructor(
                 val safeVersionCode = update.latestVersionCode.coerceAtLeast(0)
                 val targetName = "mood-update-v$safeVersionCode.apk"
                 val partName = "$targetName.part"
-                cleanupStaleUpdates(updatesDir, keepPartFileName = partName)
+                cleanupStaleUpdates(updatesDir, keepFileNames = setOf(targetName, partName))
 
                 val targetFile = File(updatesDir, targetName)
                 partFile = File(updatesDir, partName)
@@ -267,31 +284,16 @@ class InAppApkUpdater internal constructor(
         resumeOffset: Long,
         allowRetryWithoutRange: Boolean,
     ) {
-        val requestBuilder = Request.Builder()
-            .url(directUrl)
-            .get()
-        if (resumeOffset > 0L) {
-            requestBuilder.header("Range", "bytes=$resumeOffset-")
-        }
-
-        val call = okHttpClient.newCall(requestBuilder.build())
-        activeCall.set(call)
-
-        call.execute().use { response ->
+        var retryWithoutRange = false
+        openValidatedResponse(directUrl, resumeOffset).use { response ->
             val finalUrl = response.request.url.toString()
             if (!isAllowedApkUrl(finalUrl, allowCleartextForTesting)) {
                 throw SecurityException("Pengalihan unduhan ke domain tidak tepercaya ditolak")
             }
 
             if (response.code == 416 && resumeOffset > 0L && allowRetryWithoutRange) {
-                partFile.delete()
-                downloadWithResumeSupport(
-                    directUrl = directUrl,
-                    partFile = partFile,
-                    resumeOffset = 0L,
-                    allowRetryWithoutRange = false,
-                )
-                return
+                retryWithoutRange = true
+                return@use
             }
 
             if (!response.isSuccessful) {
@@ -319,7 +321,7 @@ class InAppApkUpdater internal constructor(
             FileOutputStream(partFile, isPartialResume).use { output ->
                 body.byteStream().use { input ->
                     while (true) {
-                        kotlinx.coroutines.currentCoroutineContext().ensureActive()
+                        currentCoroutineContext().ensureActive()
                         val read = input.read(buffer)
                         if (read <= 0) break
 
@@ -350,14 +352,70 @@ class InAppApkUpdater internal constructor(
                 output.flush()
             }
         }
+        if (retryWithoutRange) {
+            partFile.delete()
+            downloadWithResumeSupport(
+                directUrl = directUrl,
+                partFile = partFile,
+                resumeOffset = 0L,
+                allowRetryWithoutRange = false,
+            )
+        }
+    }
+
+    private suspend fun openValidatedResponse(
+        initialUrl: String,
+        resumeOffset: Long,
+    ): Response {
+        var currentUrl = initialUrl
+        var redirectHops = 0
+        while (true) {
+            currentCoroutineContext().ensureActive()
+            if (!isAllowedApkUrl(currentUrl, allowCleartextForTesting)) {
+                throw SecurityException("Pengalihan unduhan ke domain tidak tepercaya ditolak")
+            }
+            val requestBuilder = Request.Builder()
+                .url(currentUrl)
+                .get()
+            if (resumeOffset > 0L) {
+                requestBuilder.header("Range", "bytes=$resumeOffset-")
+            }
+
+            val call = noRedirectClient.newCall(requestBuilder.build())
+            activeCall.set(call)
+            val response = call.awaitCancellableResponse()
+            if (response.code in REDIRECT_STATUS_CODES) {
+                val location = response.header("Location")?.trim()
+                val resolvedRedirectUrl = location
+                    ?.takeIf { it.isNotEmpty() }
+                    ?.let { loc -> response.request.url.resolve(loc)?.toString() }
+                response.close()
+                if (resolvedRedirectUrl.isNullOrBlank()) {
+                    throw IOException("Pengalihan unduhan APK tidak memiliki tujuan yang valid")
+                }
+                redirectHops++
+                if (redirectHops > MAX_REDIRECT_HOPS) {
+                    throw IOException("Terlalu banyak pengalihan unduhan APK")
+                }
+                if (!isAllowedApkUrl(resolvedRedirectUrl, allowCleartextForTesting)) {
+                    throw SecurityException("Pengalihan unduhan ke domain tidak tepercaya ditolak")
+                }
+                currentUrl = resolvedRedirectUrl
+                continue
+            }
+            return response
+        }
     }
 
     /**
      * Validates APK ZIP magic header (`PK\x03\x04`) and computes full-file SHA-256, comparing
-     * constant-time against [expectedSha256] when non-empty. Returns the verified hex digest
-     * or `null` if invalid/mismatched.
+     * constant-time against [expectedSha256] (fail-closed: blank or invalid checksums are rejected).
+     * Returns the verified hex digest or `null` if invalid/mismatched.
      */
     private fun verifyFileIntegrityAndSha256(file: File, expectedSha256: String): String? {
+        if (!AppUpdatePolicy.isValidSha256Hex(expectedSha256)) {
+            return null
+        }
         if (!file.exists() || !file.isFile || file.length() < 4L || file.length() > MAX_APK_BYTES) {
             return null
         }
@@ -381,7 +439,7 @@ class InAppApkUpdater internal constructor(
             return null
         }
         val actualSha256 = digest.digest().joinToString("") { "%02x".format(it) }
-        if (expectedSha256.isNotEmpty() && !constantTimeHexEquals(actualSha256, expectedSha256)) {
+        if (!constantTimeHexEquals(actualSha256, expectedSha256)) {
             return null
         }
         return actualSha256
@@ -417,10 +475,10 @@ class InAppApkUpdater internal constructor(
 
     override fun openUnknownSourcesSettings(): Boolean = openUnknownSourcesAction()
 
-    private fun cleanupStaleUpdates(dir: File, keepPartFileName: String) {
+    private fun cleanupStaleUpdates(dir: File, keepFileNames: Set<String>) {
         dir.listFiles()?.forEach { child ->
             if (child.isFile &&
-                child.name != keepPartFileName &&
+                child.name !in keepFileNames &&
                 (child.name.endsWith(".apk") || child.name.endsWith(".part"))
             ) {
                 child.delete()
@@ -433,6 +491,8 @@ class InAppApkUpdater internal constructor(
         const val UPDATES_DIR_NAME = "updates"
         const val APK_MIME_TYPE = "application/vnd.android.package-archive"
         const val MAX_APK_BYTES = 150L * 1024L * 1024L
+        private const val MAX_REDIRECT_HOPS = 5
+        private val REDIRECT_STATUS_CODES = setOf(301, 302, 303, 307, 308)
         private const val DOWNLOAD_BUFFER_BYTES = 32 * 1024
         private const val PROGRESS_THROTTLE_MS = 120L
 

@@ -4,6 +4,7 @@ import com.mood.app.domain.model.ChannelTrustTier
 import com.mood.app.domain.model.Track
 import com.mood.app.domain.model.TrackAffinity
 import com.mood.app.domain.policy.CoreSongTitleDeduplicator
+import com.mood.app.domain.policy.DomainTextNormalizer
 import com.mood.app.domain.policy.TrackVisibilityPolicy
 import java.time.ZoneId
 import java.util.Locale
@@ -299,6 +300,8 @@ class SpotifyStyleTrackRecommender @Inject constructor() {
         val affinityByTrackId = HashMap<String, TrackAffinity>(context.persistedAffinities.size)
         val persistedPositiveArtists = mutableMapOf<String, Int>()
         val persistedSkippedArtists = mutableMapOf<String, Int>()
+        val totalArtistPositives = mutableMapOf<String, Int>()
+        val totalArtistSkips = mutableMapOf<String, Int>()
         val persistedDislikedTrackIds = mutableSetOf<String>()
         val hardCooldownTrackIds = mutableSetOf<String>()
         val currentTimeOfDayBucket = TimeOfDayRecommender(zoneId = context.timeZoneId)
@@ -309,16 +312,14 @@ class SpotifyStyleTrackRecommender @Inject constructor() {
         context.persistedAffinities.forEach { affinity ->
             affinityByTrackId[affinity.track.id] = affinity
             val artistKey = normalizeArtist(affinity.track.artistName)
-            val netPositive = (affinity.positivePlayCount - affinity.earlySkipCount).coerceAtLeast(0)
-            val netSkips = (affinity.earlySkipCount - affinity.positivePlayCount).coerceAtLeast(0)
             if (artistKey.isNotEmpty()) {
-                if (netPositive > 0) {
-                    persistedPositiveArtists[artistKey] =
-                        ((persistedPositiveArtists[artistKey] ?: 0) + netPositive).coerceAtMost(4)
+                val positives = affinity.positivePlayCount.coerceAtLeast(0)
+                val skips = affinity.earlySkipCount.coerceAtLeast(0)
+                if (positives > 0) {
+                    totalArtistPositives[artistKey] = (totalArtistPositives[artistKey] ?: 0) + positives
                 }
-                if (netSkips > 0) {
-                    persistedSkippedArtists[artistKey] =
-                        ((persistedSkippedArtists[artistKey] ?: 0) + netSkips).coerceAtMost(MAX_SKIP_COUNT)
+                if (skips > 0) {
+                    totalArtistSkips[artistKey] = (totalArtistSkips[artistKey] ?: 0) + skips
                 }
                 val perBucketSum = affinity.morningListenMs.coerceAtLeast(0L) +
                     affinity.afternoonListenMs.coerceAtLeast(0L) +
@@ -337,6 +338,20 @@ class SpotifyStyleTrackRecommender @Inject constructor() {
             val ageMs = context.nowMs - affinity.lastPlayedAt
             if (affinity.lastPlayedAt > 0L && ageMs in 0L until COOLDOWN_HARD_MS) {
                 hardCooldownTrackIds += affinity.track.id
+            }
+        }
+
+        val allAffinityArtists = totalArtistPositives.keys + totalArtistSkips.keys
+        allAffinityArtists.forEach { artistKey ->
+            val totalPositives = totalArtistPositives[artistKey] ?: 0
+            val totalSkips = totalArtistSkips[artistKey] ?: 0
+            val netPositive = (totalPositives - totalSkips).coerceAtLeast(0).coerceAtMost(4)
+            if (netPositive > 0) {
+                persistedPositiveArtists[artistKey] = netPositive
+            }
+            val netSkips = (totalSkips - totalPositives).coerceAtLeast(0).coerceAtMost(MAX_SKIP_COUNT)
+            if (netSkips > 0) {
+                persistedSkippedArtists[artistKey] = netSkips
             }
         }
 
@@ -455,6 +470,7 @@ class SpotifyStyleTrackRecommender @Inject constructor() {
 
         val seedArtist = normalizeArtist(context.seedTrack.artistName)
         val recentArtistTail = (context.queueTracks.takeLast(6) + stateSnapshot.recentTracks.takeLast(6))
+            .distinctBy { it.id }
             .filterNot { it.id == context.seedTrack.id }
             .map { normalizeArtist(it.artistName) }
             .filter { it.isNotEmpty() }
@@ -477,7 +493,7 @@ class SpotifyStyleTrackRecommender @Inject constructor() {
         fun scorePool(enforceHardCooldown: Boolean): List<Pair<Track, Double>> {
             val scored = mutableListOf<Pair<Track, Double>>()
             val seenSignatures = HashSet<String>(excludedNormalizedTitles)
-            val seenCoreTitles = HashSet<String>(excludedCoreTitles)
+            val seenCoreTitleIndex = CoreSongTitleDeduplicator.MutableCoreTitleIndex(excludedCoreTitles)
             val totalCandidates = candidates.size.coerceAtLeast(1)
 
             // Prefer evaluating official tracks before non-official duplicates of the same core song
@@ -503,7 +519,7 @@ class SpotifyStyleTrackRecommender @Inject constructor() {
                 // Hard gate 2: Anti-same-song across different channels & within the same batch
                 // (catches spacing/hyphenation, reversed "Song - Artist" on 3rd-party channels,
                 // Jaccard >= 0.80, and Levenshtein <= 1 variants).
-                if (CoreSongTitleDeduplicator.matchesAnyCoreTitle(candidate, seenCoreTitles)) {
+                if (seenCoreTitleIndex.matches(candidate)) {
                     return@forEach
                 }
                 val coreTitle = CoreSongTitleDeduplicator.extractCoreSongTitle(candidate)
@@ -807,7 +823,7 @@ class SpotifyStyleTrackRecommender @Inject constructor() {
                     sameAsSeedPenalty -
                     recentRepeatPenalty
 
-                if (coreTitle.length >= 2) seenCoreTitles.add(coreTitle)
+                if (coreTitle.length >= 2) seenCoreTitleIndex.addCoreTitle(coreTitle)
                 if (sig.isNotEmpty()) seenSignatures.add(sig)
                 scored += candidate to totalScore
             }
@@ -883,23 +899,27 @@ class SpotifyStyleTrackRecommender @Inject constructor() {
                     candidateProvenance[candidate.id] == CandidateProvenance.RADIO_MIX ||
                     candidate.externalPopularityRank >= DEEZER_SOLID_HIT_RANK ||
                     candidate.viewCount >= POPULAR_HIT_VIEW_THRESHOLD)
-        }
+        }.toMutableList()
         if (unplayedReserve.isEmpty()) return spaced
 
         val paced = spaced.toMutableList()
         var unplayedCount = unplayedAlreadyInBatch
-        val reserveIter = unplayedReserve.iterator()
         for (slot in paced.lastIndex downTo 1) {
-            if (unplayedCount >= targetUnplayed || !reserveIter.hasNext()) break
+            if (unplayedCount >= targetUnplayed || unplayedReserve.isEmpty()) break
             if (paced[slot].id !in knownPlayedOrLikedIds) continue
-            val replacement = reserveIter.next()
             val prevArtist = normalizeArtist(paced[slot - 1].artistName)
             val nextArtist = paced.getOrNull(slot + 1)?.let { normalizeArtist(it.artistName) }.orEmpty()
-            val replArtist = normalizeArtist(replacement.artistName)
-            if (replArtist.isNotEmpty() && (replArtist == prevArtist || replArtist == nextArtist)) {
-                continue
+            val reserveIdx = unplayedReserve.indexOfFirst { cand ->
+                val candArtist = normalizeArtist(cand.artistName)
+                if (candArtist.isEmpty()) return@indexOfFirst true
+                if (candArtist == prevArtist || candArtist == nextArtist) return@indexOfFirst false
+                val artistCountInPaced = paced.withIndex().count { (idx, existing) ->
+                    idx != slot && normalizeArtist(existing.artistName) == candArtist
+                }
+                artistCountInPaced < MAX_PER_ARTIST_IN_BATCH
             }
-            paced[slot] = replacement
+            if (reserveIdx < 0) continue
+            paced[slot] = unplayedReserve.removeAt(reserveIdx)
             unplayedCount++
         }
         return paced
@@ -1133,16 +1153,13 @@ class SpotifyStyleTrackRecommender @Inject constructor() {
     }
 
     private fun normalizeArtist(artist: String): String =
-        artist.lowercase(Locale.ROOT)
-            .replace(TOPIC_SUFFIX_REGEX, "")
-            .replace(NON_ALNUM_REGEX, " ")
-            .trim()
+        DomainTextNormalizer.normalizeArtist(artist)
 
     private fun normalizeSongSignature(track: Track): String {
         val cleanTitle = track.title.lowercase(Locale.ROOT)
             .replace(BRACKETED_NOISE_REGEX, " ")
-            .replace(NON_ALNUM_REGEX, " ")
-            .replace(WHITESPACE_REGEX, " ")
+            .replace(DomainTextNormalizer.NON_ALNUM_REGEX, " ")
+            .replace(DomainTextNormalizer.WHITESPACE_REGEX, " ")
             .trim()
         val cleanArtist = normalizeArtist(track.artistName)
         return if (cleanTitle.isEmpty()) track.id else "$cleanTitle|$cleanArtist"
@@ -1287,9 +1304,6 @@ class SpotifyStyleTrackRecommender @Inject constructor() {
         private const val HOME_DISCOVERY_LIMIT = 10
         private const val MILLIS_PER_DAY = 86_400_000L
 
-        private val TOPIC_SUFFIX_REGEX = Regex("\\s*-\\s*topic$", RegexOption.IGNORE_CASE)
         private val BRACKETED_NOISE_REGEX = Regex("\\([^)]*\\)|\\[[^\\]]*\\]")
-        private val NON_ALNUM_REGEX = Regex("[^\\p{L}\\p{N}]+")
-        private val WHITESPACE_REGEX = Regex("\\s+")
     }
 }

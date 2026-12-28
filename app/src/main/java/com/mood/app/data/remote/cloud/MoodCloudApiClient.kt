@@ -2,31 +2,27 @@ package com.mood.app.data.remote.cloud
 
 import com.google.firebase.auth.FirebaseAuth
 import com.mood.app.BuildConfig
+import com.mood.app.data.remote.awaitCancellableResponse
+import com.mood.app.data.remote.runNonCancellingCatching
 import com.mood.app.di.MediaOkHttpClient
-import java.io.IOException
+import com.mood.app.domain.model.TrackUrlSanitizer
 import java.security.MessageDigest
 import java.util.concurrent.TimeUnit
 import javax.inject.Inject
 import javax.inject.Singleton
-import kotlin.coroutines.resume
-import kotlin.coroutines.resumeWithException
 import kotlinx.coroutines.CancellationException
-import kotlinx.coroutines.suspendCancellableCoroutine
 import kotlinx.coroutines.tasks.await
 import kotlinx.coroutines.withTimeoutOrNull
 import kotlinx.serialization.ExperimentalSerializationApi
 import kotlinx.serialization.decodeFromString
 import kotlinx.serialization.encodeToString
 import kotlinx.serialization.json.Json
-import okhttp3.Call
-import okhttp3.Callback
 import okhttp3.HttpUrl
 import okhttp3.HttpUrl.Companion.toHttpUrlOrNull
 import okhttp3.MediaType.Companion.toMediaType
 import okhttp3.OkHttpClient
 import okhttp3.Request
 import okhttp3.RequestBody.Companion.toRequestBody
-import okhttp3.Response
 
 /**
  * Optional hybrid cloud bridge communicating with the MOOD `/v1/...` backend.
@@ -46,6 +42,7 @@ class MoodCloudApiClient internal constructor(
     private val config: MoodCloudConfig,
     private val authTokenProvider: AuthTokenProvider,
     private val appCheckTokenProvider: AppCheckTokenProvider,
+    private val allowCleartextStreamFallbackForTesting: Boolean = false,
 ) {
     @Inject
     constructor(
@@ -57,6 +54,7 @@ class MoodCloudApiClient internal constructor(
         config = MoodCloudConfig(baseUrl = BuildConfig.MOOD_CLOUD_API_URL),
         authTokenProvider = DefaultFirebaseAuthTokenProvider,
         appCheckTokenProvider = NoOpAppCheckTokenProvider,
+        allowCleartextStreamFallbackForTesting = false,
     )
 
     @OptIn(ExperimentalSerializationApi::class)
@@ -71,11 +69,22 @@ class MoodCloudApiClient internal constructor(
         if (config.isEnabled) config.normalizedBaseUrl.toHttpUrlOrNull() else null
 
     /**
-     * Shares connection and thread pools with [okHttpClient] while enforcing a strict 1200ms
-     * end-to-end call budget for hybrid recommendations.
+     * Shares connection and thread pools with [okHttpClient] while disabling HTTP redirects so
+     * Bearer auth / App Check headers are never forwarded to third-party hosts.
+     */
+    private val apiClient: OkHttpClient by lazy {
+        okHttpClient.newBuilder()
+            .followRedirects(false)
+            .followSslRedirects(false)
+            .build()
+    }
+
+    /**
+     * Shares connection and thread pools with [apiClient] while enforcing a strict 1200ms
+     * end-to-end call budget for hybrid recommendations and keeping redirects disabled.
      */
     private val hybridRecommendClient: OkHttpClient by lazy {
-        okHttpClient.newBuilder()
+        apiClient.newBuilder()
             .callTimeout(HYBRID_RECOMMENDER_TIMEOUT_MS, TimeUnit.MILLISECONDS)
             .connectTimeout(HYBRID_RECOMMENDER_TIMEOUT_MS, TimeUnit.MILLISECONDS)
             .readTimeout(HYBRID_RECOMMENDER_TIMEOUT_MS, TimeUnit.MILLISECONDS)
@@ -95,7 +104,7 @@ class MoodCloudApiClient internal constructor(
             .get()
             .build()
         return executeAndDecodeOrNull(
-            client = okHttpClient,
+            client = apiClient,
             request = request,
         ) { raw -> wireJson.decodeFromString<ClientRemoteConfigDto>(raw) }
     }
@@ -122,7 +131,7 @@ class MoodCloudApiClient internal constructor(
         }
 
         return runNonCancellingCatching {
-            okHttpClient.newCall(requestBuilder.build()).awaitResponse().use { response ->
+            apiClient.newCall(requestBuilder.build()).awaitCancellableResponse().use { response ->
                 when (response.code) {
                     HTTP_NOT_MODIFIED -> TrustDeltaResult.NotModified(
                         etag = response.header(HEADER_ETAG)?.trim()?.takeIf { it.isNotEmpty() }
@@ -187,15 +196,20 @@ class MoodCloudApiClient internal constructor(
             .get()
             .build()
         val response = executeAndDecodeOrNull(
-            client = okHttpClient,
+            client = apiClient,
             request = request,
         ) { raw -> wireJson.decodeFromString<StreamFallbackResponse>(raw) } ?: return null
 
         val safeStreamUrl = response.streamUrl.trim()
-        if (!MoodCloudConfig.isAllowedCloudBaseUrl(safeStreamUrl)) {
+        if (!isAllowedFallbackStreamUrl(safeStreamUrl)) {
             return null
         }
         return response.copy(streamUrl = safeStreamUrl)
+    }
+
+    private fun isAllowedFallbackStreamUrl(url: String): Boolean {
+        if (TrackUrlSanitizer.isSafeRemoteHttpsUrl(url)) return true
+        return allowCleartextStreamFallbackForTesting && MoodCloudConfig.isLocalLoopbackHttpUrl(url)
     }
 
     /**
@@ -209,7 +223,7 @@ class MoodCloudApiClient internal constructor(
             .get()
             .build()
         return executeAndDecodeOrNull(
-            client = okHttpClient,
+            client = apiClient,
             request = request,
         ) { raw -> wireJson.decodeFromString<CloudLyricsResponse>(raw) }
     }
@@ -230,7 +244,7 @@ class MoodCloudApiClient internal constructor(
             .put(body)
             .build()
         return executeAndDecodeOrNull(
-            client = okHttpClient,
+            client = apiClient,
             request = request,
         ) { raw -> wireJson.decodeFromString<CloudLyricsOffsetResponse>(raw) }
     }
@@ -252,7 +266,7 @@ class MoodCloudApiClient internal constructor(
             .get()
             .build()
         return executeAndDecodeOrNull(
-            client = okHttpClient,
+            client = apiClient,
             request = request,
         ) { raw -> wireJson.decodeFromString<CloudSharedLyricTranslationDto>(raw) }
     }
@@ -272,7 +286,7 @@ class MoodCloudApiClient internal constructor(
             .put(body)
             .build()
         return executeAndDecodeOrNull(
-            client = okHttpClient,
+            client = apiClient,
             request = request,
         ) { raw -> wireJson.decodeFromString<CloudSharedLyricTranslationDto>(raw) }
     }
@@ -294,7 +308,7 @@ class MoodCloudApiClient internal constructor(
             .post(body)
             .build()
         return executeAndDecodeOrNull(
-            client = okHttpClient,
+            client = apiClient,
             request = request,
         ) { raw -> wireJson.decodeFromString<PlaybackEventBatchResponse>(raw) }
     }
@@ -313,7 +327,7 @@ class MoodCloudApiClient internal constructor(
             .get()
             .build()
         return executeAndDecodeOrNull(
-            client = okHttpClient,
+            client = apiClient,
             request = request,
         ) { raw -> wireJson.decodeFromString<CloudInsightsSummaryResponse>(raw) }
     }
@@ -365,7 +379,7 @@ class MoodCloudApiClient internal constructor(
         request: Request,
         decode: (String) -> T,
     ): T? = runNonCancellingCatching {
-        client.newCall(request).awaitResponse().use { response ->
+        client.newCall(request).awaitCancellableResponse().use { response ->
             if (!response.isSuccessful) return@use null
             val rawBody = response.body?.string().orEmpty()
             if (rawBody.isBlank()) return@use null
@@ -373,40 +387,10 @@ class MoodCloudApiClient internal constructor(
         }
     }.getOrNull()
 
-    private suspend fun Call.awaitResponse(): Response = suspendCancellableCoroutine { cont ->
-        cont.invokeOnCancellation { cancel() }
-        enqueue(
-            object : Callback {
-                override fun onFailure(call: Call, e: IOException) {
-                    if (cont.isActive) {
-                        cont.resumeWithException(e)
-                    }
-                }
-
-                override fun onResponse(call: Call, response: Response) {
-                    if (cont.isActive) {
-                        cont.resume(response)
-                    } else {
-                        response.close()
-                    }
-                }
-            },
-        )
-    }
-
-    private inline fun <T> runNonCancellingCatching(block: () -> T): Result<T> =
-        try {
-            Result.success(block())
-        } catch (ce: CancellationException) {
-            throw ce
-        } catch (t: Throwable) {
-            Result.failure(t)
-        }
-
     companion object {
         const val HYBRID_RECOMMENDER_TIMEOUT_MS = 1_200L
         const val DEFAULT_DELTA_LIMIT = 500
-        private const val MAX_DELTA_LIMIT = 2_000
+        private const val MAX_DELTA_LIMIT = 1_000
         private const val DEFAULT_TOKEN_BUDGET_MS = 800L
         private const val HYBRID_TOKEN_BUDGET_MS = 300L
         private const val HTTP_NOT_MODIFIED = 304

@@ -44,7 +44,7 @@ fun TrackLyrics.toSelectableLines(): List<SelectableLyricLine> {
     }
 
     val rawPlain = plainLyrics?.takeIf { it.isNotBlank() } ?: return emptyList()
-    val rawLines = rawPlain.split(Regex("\\r?\\n"))
+    val rawLines = rawPlain.lines()
     val result = mutableListOf<SelectableLyricLine>()
     var pendingBreak = false
     for (raw in rawLines) {

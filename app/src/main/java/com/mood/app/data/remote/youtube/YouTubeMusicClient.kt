@@ -185,7 +185,8 @@ class NewPipeYouTubeMusicClient @Inject constructor(
     override fun hasMoreTracksForMood(mood: MoodCategory, page: Int): Boolean? {
         val filterKey = "mood:${mood.name}"
         val filter = getActiveFilter(filterKey) ?: YoutubeSearchQueryHandlerFactory.MUSIC_SONGS
-        return getNextPage(PaginationKey(moodQuery(mood), filter, page + 1)) != null
+        val next = getNextPage(PaginationKey(moodQuery(mood), filter, page.coerceAtLeast(0)))
+        return next != null && Page.isValid(next)
     }
 
     override suspend fun getTracksByMoodPaged(mood: MoodCategory, page: Int, pageSize: Int): PagedResult<Track> =

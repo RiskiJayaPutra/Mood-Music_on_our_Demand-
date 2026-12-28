@@ -88,6 +88,9 @@ class DownloadTracker internal constructor(
     private val metricsFlow = MutableStateFlow<Map<String, DownloadMetrics>>(emptyMap())
     private var progressTickerJob: Job? = null
 
+    @Volatile
+    private var downloadIndexLoaded: Boolean = false
+
     val downloadStates: StateFlow<Map<String, DownloadState>> = statesFlow.asStateFlow()
 
     internal val downloadManagerListener = object : DownloadManager.Listener {
@@ -150,6 +153,19 @@ class DownloadTracker internal constructor(
             val waitingForUnmetered = (notMetRequirements and Requirements.NETWORK_UNMETERED) != 0
             val currentDownloads = runCatching { downloadManager.currentDownloads.toList() }.getOrDefault(emptyList())
             if (currentDownloads.isNotEmpty()) {
+                statesFlow.update { current ->
+                    var updated = current
+                    for (download in currentDownloads) {
+                        val id = download.request.id
+                        if (id !in removedTrackIds) {
+                            val mapped = mapToDownloadState(download, waitingForUnmetered)
+                            if (mapped != DownloadState.NotDownloaded) {
+                                updated = updated + (id to mapped)
+                            }
+                        }
+                    }
+                    updated
+                }
                 metricsFlow.update { current ->
                     var updated = current
                     for (download in currentDownloads) {
@@ -166,7 +182,7 @@ class DownloadTracker internal constructor(
                     updated
                 }
             }
-            syncProgressTicker(downloadManager)
+            syncProgressTicker(downloadManager, notMetRequirementsOverride = notMetRequirements)
         }
     }
 
@@ -187,6 +203,9 @@ class DownloadTracker internal constructor(
      */
     fun isTrackDownloaded(trackId: String): Boolean {
         if (trackId.isBlank() || trackId in removedTrackIds) return false
+        if (downloadIndexLoaded) {
+            return statesFlow.value[trackId] is DownloadState.Completed
+        }
         val manager = downloadManager
         if (manager != null) {
             val download = runCatching {
@@ -320,8 +339,16 @@ class DownloadTracker internal constructor(
             }
         }.distinctUntilChanged()
 
-    private fun syncProgressTicker(manager: DownloadManager) {
-        val hasActive = runCatching {
+    private fun syncProgressTicker(
+        manager: DownloadManager,
+        notMetRequirementsOverride: Int? = null,
+    ) {
+        val requirementsMet = if (notMetRequirementsOverride != null) {
+            notMetRequirementsOverride == 0
+        } else {
+            runCatching { manager.notMetRequirements == 0 }.getOrDefault(false)
+        }
+        val hasActive = requirementsMet && runCatching {
             manager.currentDownloads.any { isActivePollingState(it.state) }
         }.getOrDefault(false)
 
@@ -335,8 +362,10 @@ class DownloadTracker internal constructor(
             while (isActive) {
                 delay(PROGRESS_POLL_INTERVAL_MS)
                 val activeDownloads = runCatching { manager.currentDownloads.toList() }.getOrDefault(emptyList())
+                val currentRequirementsMet = runCatching { manager.notMetRequirements == 0 }.getOrDefault(false)
                 val waitingForUnmetered = isWaitingForUnmeteredNetwork(manager)
-                val stillActive = activeDownloads.any { isActivePollingState(it.state) }
+                val stillActive = currentRequirementsMet &&
+                    activeDownloads.any { isActivePollingState(it.state) }
                 if (activeDownloads.isNotEmpty()) {
                     statesFlow.update { current ->
                         var updated = current
@@ -407,6 +436,7 @@ class DownloadTracker internal constructor(
                     val filteredLoaded = loadedMetrics.filterKeys { id -> id !in removedTrackIds }
                     filteredLoaded + current
                 }
+                downloadIndexLoaded = true
             }
         }
     }
@@ -463,8 +493,7 @@ class DownloadTracker internal constructor(
 
         private fun isActivePollingState(state: Int): Boolean =
             state == Download.STATE_DOWNLOADING ||
-                state == Download.STATE_RESTARTING ||
-                state == Download.STATE_QUEUED
+                state == Download.STATE_RESTARTING
 
         private fun activeStateOrder(state: DownloadState): Int = when (state) {
             is DownloadState.Downloading -> 0

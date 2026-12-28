@@ -22,6 +22,9 @@ interface LibraryDao {
     @Query("SELECT EXISTS(SELECT 1 FROM liked_tracks WHERE userId = :userId AND trackId = :trackId)")
     suspend fun isTrackLiked(userId: String, trackId: String): Boolean
 
+    @Query("SELECT * FROM liked_tracks WHERE userId = :userId AND trackId = :trackId LIMIT 1")
+    suspend fun getLikedTrack(userId: String, trackId: String): LikedTrackEntity?
+
     @Upsert
     suspend fun upsertLikedTrack(entity: LikedTrackEntity)
 
@@ -36,9 +39,6 @@ interface LibraryDao {
 
     @Query("DELETE FROM liked_tracks WHERE userId = :userId AND trackId IN (:trackIds)")
     suspend fun deleteLikedTracksByIds(userId: String, trackIds: List<String>)
-
-    @Query("DELETE FROM liked_tracks WHERE userId = :userId")
-    suspend fun deleteLikedTracksForUser(userId: String)
 
     @Transaction
     suspend fun replaceLikedTracksForUser(userId: String, items: List<LikedTrackEntity>) {
@@ -79,9 +79,6 @@ interface LibraryDao {
     @Query("DELETE FROM user_playlists WHERE userId = :userId AND playlistId IN (:playlistIds)")
     suspend fun deletePlaylistsByIds(userId: String, playlistIds: List<String>)
 
-    @Query("DELETE FROM user_playlists WHERE userId = :userId")
-    suspend fun deletePlaylistsForUser(userId: String)
-
     @Transaction
     suspend fun replacePlaylistsForUser(userId: String, items: List<UserPlaylistEntity>) {
         val normalized = items.map { item -> if (item.userId == userId) item else item.copy(userId = userId) }
@@ -106,6 +103,12 @@ interface LibraryDao {
             "(SELECT trackId FROM playback_history WHERE userId = :userId ORDER BY playedAt DESC LIMIT :maxRows)",
     )
     suspend fun trimHistory(userId: String, maxRows: Int = 500)
+
+    @Transaction
+    suspend fun recordHistoryAndTrim(entity: HistoryEntity, maxRows: Int = 500) {
+        upsertHistory(entity)
+        trimHistory(userId = entity.userId, maxRows = maxRows)
+    }
 
     @Query(
         "SELECT * FROM track_affinities WHERE userId = :userId " +

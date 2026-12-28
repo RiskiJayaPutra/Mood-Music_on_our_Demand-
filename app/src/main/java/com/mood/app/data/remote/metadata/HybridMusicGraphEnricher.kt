@@ -1,5 +1,6 @@
 package com.mood.app.data.remote.metadata
 
+import com.mood.app.data.remote.awaitCancellableResponse
 import com.mood.app.data.remote.youtube.YouTubeRadioService
 import com.mood.app.domain.model.Track
 import com.mood.app.domain.policy.CoreSongTitleDeduplicator
@@ -290,7 +291,7 @@ class HybridMusicGraphEnricher internal constructor(
         return selected
     }
 
-    private fun fetchDeezerArtistGraph(cleanArtist: String): CachedArtistGraph? {
+    private suspend fun fetchDeezerArtistGraph(cleanArtist: String): CachedArtistGraph? {
         val normSeedArtist = normalizeForMatch(cleanArtist)
         if (normSeedArtist.isBlank()) return null
 
@@ -323,7 +324,7 @@ class HybridMusicGraphEnricher internal constructor(
         return graph
     }
 
-    private fun resolveDeezerArtistRef(cleanArtist: String): DeezerArtistRef? {
+    private suspend fun resolveDeezerArtistRef(cleanArtist: String): DeezerArtistRef? {
         val normArtist = normalizeForMatch(cleanArtist)
         if (normArtist.isBlank()) return null
 
@@ -362,7 +363,7 @@ class HybridMusicGraphEnricher internal constructor(
         return ref
     }
 
-    private fun fetchDeezerArtistTopHits(
+    private suspend fun fetchDeezerArtistTopHits(
         artistId: Long,
         fallbackArtistName: String,
     ): List<PeerHitTrack> {
@@ -400,7 +401,7 @@ class HybridMusicGraphEnricher internal constructor(
         return hits
     }
 
-    private fun fetchItunesTrackInfo(cleanTitle: String, cleanArtist: String): TrackInfoMatch? {
+    private suspend fun fetchItunesTrackInfo(cleanTitle: String, cleanArtist: String): TrackInfoMatch? {
         val term = listOf(cleanTitle, cleanArtist)
             .filter { it.isNotBlank() }
             .joinToString(" ")
@@ -455,14 +456,14 @@ class HybridMusicGraphEnricher internal constructor(
         )
     }
 
-    private fun executeGet(url: String): String? = try {
+    private suspend fun executeGet(url: String): String? = try {
         val request = Request.Builder()
             .url(url)
             .header("Accept", "application/json")
             .header("User-Agent", USER_AGENT)
             .get()
             .build()
-        fastClient.newCall(request).execute().use { response ->
+        fastClient.newCall(request).awaitCancellableResponse().use { response ->
             if (!response.isSuccessful) return null
             response.body?.string()?.takeIf { it.isNotBlank() }
         }

@@ -2,6 +2,7 @@ package com.mood.app.domain.usecase
 
 import com.mood.app.domain.repository.AuthRepository
 import com.mood.app.domain.repository.PlayerRepository
+import kotlinx.coroutines.CancellationException
 
 /**
  * Enforces deterministic sign-out teardown ordering:
@@ -15,8 +16,20 @@ class SignOutUseCase(
     private val pauseDownloads: () -> Unit = {},
 ) {
     suspend operator fun invoke() {
-        runCatching { pauseDownloads() }
-        runCatching { playerRepository.stopAndClearOnLogout() }
+        try {
+            pauseDownloads()
+        } catch (ce: CancellationException) {
+            throw ce
+        } catch (_: Throwable) {
+            // Best-effort download pause; continue sign-out teardown.
+        }
+        try {
+            playerRepository.stopAndClearOnLogout()
+        } catch (ce: CancellationException) {
+            throw ce
+        } catch (_: Throwable) {
+            // Best-effort player teardown; always complete auth sign-out.
+        }
         authRepository.signOut()
     }
 }

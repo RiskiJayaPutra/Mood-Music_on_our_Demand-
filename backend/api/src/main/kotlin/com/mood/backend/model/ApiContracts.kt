@@ -246,6 +246,11 @@ object ApiValidation {
     val VIDEO_ID_REGEX = Regex("^[A-Za-z0-9_-]{6,16}$")
     val TRACK_ID_REGEX = Regex("^[A-Za-z0-9_:-]{4,64}$")
     val IDEMPOTENCY_KEY_REGEX = Regex("^[A-Za-z0-9_.:-]{8,128}$")
+    val TARGET_LANGUAGE_REGEX = Regex("^[a-z]{2,3}(-[a-z0-9]{2,4})?$")
+    val SOURCE_LANGUAGE_REGEX = Regex("^[a-z]{2,3}(-[a-z0-9]{2,4})?$|^auto$")
+
+    const val MAX_LYRIC_TRANSLATION_LINE_CHARS = 500
+    const val MAX_LYRIC_TRANSLATION_TOTAL_CHARS = 64_000
 
     val OFFICIAL_TRUST_TIERS = setOf("OFFICIAL_ART_TRACK", "OFFICIAL_CHANNEL")
     val ALLOWED_QUALITIES = setOf("AUTO", "HIGH", "DATA_SAVER")

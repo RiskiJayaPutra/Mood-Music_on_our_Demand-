@@ -51,9 +51,10 @@ interface LyricsDao {
     @Upsert
     suspend fun upsertTranslation(entity: CachedLyricTranslationEntity)
 
+    // SQLite's implicit rowid is non-null on standard Room tables and trims composite-PK rows accurately.
     @Query(
-        "DELETE FROM cached_lyric_translations WHERE trackId NOT IN " +
-            "(SELECT trackId FROM cached_lyric_translations ORDER BY fetchedAt DESC LIMIT :maxRows)",
+        "DELETE FROM cached_lyric_translations WHERE rowid NOT IN " +
+            "(SELECT rowid FROM cached_lyric_translations ORDER BY fetchedAt DESC LIMIT :maxRows)",
     )
     suspend fun trimTranslations(maxRows: Int = 200)
 }

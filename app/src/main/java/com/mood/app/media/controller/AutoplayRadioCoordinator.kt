@@ -44,6 +44,7 @@ internal class AutoplayRadioCoordinator(
         val seedTrackId: String,
     )
 
+    private val inFlightLock = Any()
     private var inFlightRecommendationKey: RecommendationRequestKey? = null
     private var inFlightRecommendationJob: Deferred<List<Track>>? = null
 
@@ -60,14 +61,20 @@ internal class AutoplayRadioCoordinator(
         private set
 
     fun cancelInFlight() {
-        inFlightRecommendationJob?.cancel()
-        inFlightRecommendationKey = null
-        inFlightRecommendationJob = null
+        val jobToCancel = synchronized(inFlightLock) {
+            val current = inFlightRecommendationJob
+            inFlightRecommendationKey = null
+            inFlightRecommendationJob = null
+            current
+        }
+        jobToCancel?.cancel()
     }
 
     fun clearInFlightReference() {
-        inFlightRecommendationKey = null
-        inFlightRecommendationJob = null
+        synchronized(inFlightLock) {
+            inFlightRecommendationKey = null
+            inFlightRecommendationJob = null
+        }
     }
 
     fun clearSessionCaches() {
@@ -90,20 +97,21 @@ internal class AutoplayRadioCoordinator(
             sessionEpoch = expectedEpoch,
             seedTrackId = seedTrack.id,
         )
-        val existing = inFlightRecommendationJob
-        val existingCompletedEmpty = existing != null &&
-            existing.isCompleted &&
-            runCatching { existing.getCompleted() }.getOrDefault(emptyList()).isEmpty()
-        if (!forceRefresh &&
-            inFlightRecommendationKey == requestKey &&
-            existing != null &&
-            !existing.isCancelled &&
-            !existingCompletedEmpty
-        ) {
-            return existing
-        }
-        val repo = musicRepository
-        val job = scope.async(Dispatchers.IO) {
+        val job: Deferred<List<Track>> = synchronized(inFlightLock) {
+            val existing = inFlightRecommendationJob
+            val existingCompletedEmpty = existing != null &&
+                existing.isCompleted &&
+                runCatching { existing.getCompleted() }.getOrDefault(emptyList()).isEmpty()
+            if (!forceRefresh &&
+                inFlightRecommendationKey == requestKey &&
+                existing != null &&
+                !existing.isCancelled &&
+                !existingCompletedEmpty
+            ) {
+                return existing
+            }
+            val repo = musicRepository
+            scope.async(Dispatchers.IO) {
             if (repo == null) return@async emptyList()
             val liveSettings = settingsRepository?.settings?.first()
             if (liveSettings?.autoplayEnabled == false || liveSettings?.offlineModeEnabled == true) {
@@ -265,17 +273,23 @@ internal class AutoplayRadioCoordinator(
             } catch (_: Throwable) {
                 emptyList()
             }
+        }.also { created ->
+            inFlightRecommendationKey = requestKey
+            inFlightRecommendationJob = created
+        }
         }
         job.invokeOnCompletion {
             val completedEmpty = !job.isCancelled &&
                 runCatching { job.getCompleted() }.getOrDefault(emptyList()).isEmpty()
-            if (completedEmpty && inFlightRecommendationJob === job) {
-                inFlightRecommendationKey = null
-                inFlightRecommendationJob = null
+            if (completedEmpty) {
+                synchronized(inFlightLock) {
+                    if (inFlightRecommendationJob === job) {
+                        inFlightRecommendationKey = null
+                        inFlightRecommendationJob = null
+                    }
+                }
             }
         }
-        inFlightRecommendationKey = requestKey
-        inFlightRecommendationJob = job
         return job
     }
 

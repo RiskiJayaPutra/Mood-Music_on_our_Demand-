@@ -11,16 +11,25 @@ service cloud.firestore {
     }
 
     function isValidPlaylistPayload(data) {
-      return data.name is string
+      return data.keys().size() <= 10
+        && (!('id' in data) || (data.id is string && data.id.size() > 0 && data.id.size() <= 128))
+        && data.name is string
         && data.name.size() > 0
         && data.name.size() <= 120
         && (!('description' in data) || (data.description is string && data.description.size() <= 500))
+        && (!('artworkUrl' in data) || data.artworkUrl == null || isSafeHttpUrlOrEmpty(data.artworkUrl))
         && data.tracks is list
-        && data.tracks.size() <= 300;
+        && data.tracks.size() <= 300
+        && (!('trackCount' in data) || (data.trackCount is int && data.trackCount >= 0 && data.trackCount <= 300))
+        && (!('updatedAt' in data) || (data.updatedAt is int && data.updatedAt >= 0));
     }
 
     function isValidSharedPlaylistPayload(data) {
       return isValidPlaylistPayload(data)
+        && data.keys().hasOnly([
+          'id', 'ownerUid', 'ownerName', 'name', 'description',
+          'artworkUrl', 'tracks', 'trackCount', 'updatedAt'
+        ])
         && data.ownerUid is string
         && data.ownerUid == request.auth.uid
         && (!('ownerName' in data) || (data.ownerName is string && data.ownerName.size() <= 80));
@@ -29,26 +38,52 @@ service cloud.firestore {
     function isSafeHttpUrlOrEmpty(val) {
       return val is string
         && val.size() <= 1024
-        && (val.size() == 0 || val.matches('^https?://.*'));
+        && (val.size() == 0 || val.matches('^https://.*'));
     }
 
-    function isValidTrackPayload(data) {
+    function isValidTrackFields(data) {
       return data.id is string
         && data.id.size() > 0
         && data.id.size() <= 128
         && data.title is string
         && data.title.size() <= 240
+        && (!('artistName' in data) || (data.artistName is string && data.artistName.size() <= 240))
+        && (!('albumName' in data) || (data.albumName is string && data.albumName.size() <= 240))
+        && (!('albumId' in data) || (data.albumId is string && data.albumId.size() <= 128))
+        && (!('durationSec' in data) || (data.durationSec is int && data.durationSec >= 0 && data.durationSec <= 86400))
         && (!('artworkUrl' in data) || data.artworkUrl == null || isSafeHttpUrlOrEmpty(data.artworkUrl))
         && (!('streamUrl' in data) || data.streamUrl == null || isSafeHttpUrlOrEmpty(data.streamUrl))
+        && (!('downloadUrl' in data) || data.downloadUrl == null || isSafeHttpUrlOrEmpty(data.downloadUrl))
+        && (!('isDownloadAllowed' in data) || data.isDownloadAllowed is bool)
         && (!('releaseYear' in data) || data.releaseYear == null || (data.releaseYear is int && data.releaseYear >= 1900 && data.releaseYear <= 2100))
         && (!('channelId' in data) || data.channelId == null || (data.channelId is string && data.channelId.size() <= 128))
         && (!('channelTrustTier' in data) || data.channelTrustTier == null || (data.channelTrustTier is string && data.channelTrustTier.size() <= 32));
     }
 
+    function isValidTrackPayload(data) {
+      return data.keys().size() <= 16
+        && data.keys().hasOnly([
+          'id', 'title', 'artistName', 'albumName', 'albumId', 'durationSec',
+          'artworkUrl', 'streamUrl', 'downloadUrl', 'isDownloadAllowed',
+          'releaseYear', 'channelId', 'channelTrustTier', 'likedAt'
+        ])
+        && isValidTrackFields(data)
+        && (!('likedAt' in data) || (data.likedAt is int && data.likedAt >= 0));
+    }
+
     match /users/{userId} {
       allow read, delete: if isOwner(userId);
       allow create, update: if isOwner(userId)
-        && request.resource.data.keys().size() <= 20;
+        && request.resource.data.keys().size() <= 10
+        && request.resource.data.keys().hasOnly([
+          'displayName', 'email', 'photoUrl', 'fcmToken', 'createdAt', 'updatedAt'
+        ])
+        && (!('displayName' in request.resource.data) || (request.resource.data.displayName is string && request.resource.data.displayName.size() <= 120))
+        && (!('email' in request.resource.data) || (request.resource.data.email is string && request.resource.data.email.size() <= 254))
+        && (!('photoUrl' in request.resource.data) || request.resource.data.photoUrl == null || isSafeHttpUrlOrEmpty(request.resource.data.photoUrl))
+        && (!('fcmToken' in request.resource.data) || (request.resource.data.fcmToken is string && request.resource.data.fcmToken.size() <= 512))
+        && (!('createdAt' in request.resource.data) || (request.resource.data.createdAt is int && request.resource.data.createdAt >= 0))
+        && (!('updatedAt' in request.resource.data) || (request.resource.data.updatedAt is int && request.resource.data.updatedAt >= 0));
 
       match /liked_tracks/{trackId} {
         allow read, delete: if isOwner(userId);
@@ -59,13 +94,24 @@ service cloud.firestore {
       match /playlists/{playlistId} {
         allow read, delete: if isOwner(userId);
         allow create, update: if isOwner(userId)
+          && request.resource.data.keys().hasOnly([
+            'id', 'name', 'description', 'artworkUrl', 'tracks', 'trackCount', 'updatedAt'
+          ])
           && isValidPlaylistPayload(request.resource.data);
       }
 
       match /affinities/{trackId} {
         allow read, delete: if isOwner(userId);
         allow create, update: if isOwner(userId)
-          && request.resource.data.keys().size() <= 32
+          && request.resource.data.keys().size() <= 24
+          && request.resource.data.keys().hasOnly([
+            'id', 'title', 'artistName', 'albumName', 'albumId', 'durationSec',
+            'artworkUrl', 'streamUrl', 'downloadUrl', 'isDownloadAllowed',
+            'releaseYear', 'channelId', 'channelTrustTier',
+            'positivePlayCount', 'earlySkipCount', 'totalListenMs', 'lastPlayedAt',
+            'morningListenMs', 'afternoonListenMs', 'eveningListenMs', 'lateNightListenMs'
+          ])
+          && isValidTrackFields(request.resource.data)
           && (!('positivePlayCount' in request.resource.data) || (request.resource.data.positivePlayCount is int && request.resource.data.positivePlayCount >= 0))
           && (!('earlySkipCount' in request.resource.data) || (request.resource.data.earlySkipCount is int && request.resource.data.earlySkipCount >= 0))
           && (!('morningListenMs' in request.resource.data) || (request.resource.data.morningListenMs is int && request.resource.data.morningListenMs >= 0))
@@ -79,14 +125,23 @@ service cloud.firestore {
       match /playback_state/{docId} {
         allow read, delete: if isOwner(userId);
         allow create, update: if isOwner(userId)
-          && request.resource.data.positionMs is number
+          && request.resource.data.keys().size() <= 6
+          && request.resource.data.keys().hasOnly(['track', 'positionMs', 'updatedAt', 'deviceName'])
+          && request.resource.data.positionMs is int
           && request.resource.data.positionMs >= 0
-          && request.resource.data.track is map;
+          && request.resource.data.track is map
+          && isValidTrackPayload(request.resource.data.track)
+          && (!('updatedAt' in request.resource.data) || (request.resource.data.updatedAt is int && request.resource.data.updatedAt >= 0))
+          && (!('deviceName' in request.resource.data) || (request.resource.data.deviceName is string && request.resource.data.deviceName.size() <= 120));
       }
 
       match /notifications/{notificationId} {
-        allow read, update, delete: if isOwner(userId);
+        allow read, delete: if isOwner(userId);
         allow create: if false;
+        allow update: if isOwner(userId)
+          && request.resource.data.diff(resource.data).affectedKeys().hasOnly(['read', 'readAt'])
+          && request.resource.data.read is bool
+          && (!('readAt' in request.resource.data) || request.resource.data.readAt is int);
       }
     }
 
@@ -98,10 +153,12 @@ service cloud.firestore {
       allow create: if isSignedIn()
         && shareId.size() >= 6
         && shareId.size() <= 64
+        && (!('id' in request.resource.data) || request.resource.data.id == shareId)
         && isValidSharedPlaylistPayload(request.resource.data);
       allow update: if isSignedIn()
         && resource.data.ownerUid == request.auth.uid
         && request.resource.data.ownerUid == resource.data.ownerUid
+        && (!('id' in request.resource.data) || request.resource.data.id == shareId)
         && isValidSharedPlaylistPayload(request.resource.data);
       allow delete: if isSignedIn()
         && resource.data.ownerUid == request.auth.uid;

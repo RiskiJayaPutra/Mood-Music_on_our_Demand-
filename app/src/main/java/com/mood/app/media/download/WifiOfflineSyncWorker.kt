@@ -11,6 +11,7 @@ import com.mood.app.domain.repository.AuthRepository
 import com.mood.app.domain.repository.DownloadRepository
 import com.mood.app.domain.repository.LibraryRepository
 import com.mood.app.domain.repository.SettingsRepository
+import com.mood.app.media.cache.MediaCacheProvider
 import dagger.hilt.EntryPoint
 import dagger.hilt.InstallIn
 import dagger.hilt.android.EntryPointAccessors
@@ -37,6 +38,7 @@ class WifiOfflineSyncWorker(
         fun libraryRepository(): LibraryRepository
         fun downloadRepository(): DownloadRepository
         fun diagnosticLogger(): AppDiagnosticLogger
+        fun mediaCacheProvider(): MediaCacheProvider
     }
 
     override suspend fun doWork(): Result = withContext(Dispatchers.IO) {
@@ -62,7 +64,7 @@ class WifiOfflineSyncWorker(
             val downloadStates = deps.downloadRepository().observeDownloadStates(user.uid).first()
             val autoSyncedIds = deps.downloadRepository().observeAutoSyncedTrackIds(user.uid).first()
             val availableBytes = runCatching {
-                StatFs(applicationContext.filesDir.path).availableBytes
+                StatFs(deps.mediaCacheProvider().downloadsDir.path).availableBytes
             }.getOrDefault(Long.MAX_VALUE)
 
             val plan = WifiOfflineSyncPlanner.plan(
@@ -116,12 +118,13 @@ class WifiOfflineSyncWorker(
                 TAG,
                 "Auto-sync Wi-Fi gagal: ${t.message ?: "unknown"}",
             )
-            Result.retry()
+            if (runAttemptCount < MAX_RETRY_ATTEMPTS) Result.retry() else Result.failure()
         }
     }
 
     companion object {
         const val TAG = "WifiOfflineSync"
         const val KEY_MANUAL_TRIGGER = "manual_trigger"
+        private const val MAX_RETRY_ATTEMPTS = 3
     }
 }

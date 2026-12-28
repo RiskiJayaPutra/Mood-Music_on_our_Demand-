@@ -149,19 +149,31 @@ internal class YouTubeResolvingDataSource(
 
     internal fun refreshActiveWatchUri(failedUri: Uri? = null): Uri? {
         val rawWatchUrl = lastRawWatchUrl ?: return null
+        val failedUrl = failedUri?.toString()
+        if (!failedUrl.isNullOrBlank()) {
+            streamResolver.markStreamUrlFailed(rawWatchUrl, failedUrl)
+        }
         streamResolver.invalidate(rawWatchUrl)
         return try {
-            val freshUrl = streamResolver.resolveAudioUrlBlocking(rawWatchUrl)
-            if (failedUri != null && freshUrl == failedUri.toString()) {
-                // If YouTube returned an identical URL, keep it only as last resort.
-                Uri.parse(freshUrl)
+            val candidates = streamResolver.resolveAudioCandidateUrlsBlocking(rawWatchUrl)
+                .filter { it.isNotBlank() }
+                .distinct()
+            if (candidates.isEmpty()) return null
+            val failedItag = failedUrl?.let(::extractItag)
+            val selectedUrl = if (failedItag != null) {
+                val matching = candidates.filter { extractItag(it) == failedItag }
+                matching.firstOrNull { it != failedUrl } ?: matching.firstOrNull() ?: return null
             } else {
-                Uri.parse(freshUrl)
+                candidates.firstOrNull { it != failedUrl } ?: candidates.first()
             }
+            Uri.parse(selectedUrl)
         } catch (_: Exception) {
             null
         }
     }
+
+    private fun extractItag(url: String): String? =
+        ITAG_PARAM_REGEX.find(url)?.groupValues?.getOrNull(1)
 
     private fun resolveCandidateUrlsWithExtractionRetry(rawUri: String): List<String> =
         try {
@@ -200,7 +212,7 @@ internal class YouTubeResolvingDataSource(
     ) {
         val logger = diagnosticLogger ?: return
         val videoId = YouTubeMapper.extractYouTubeVideoId(rawUri) ?: "unknown"
-        val itag = ITAG_PARAM_REGEX.find(candidateUrl)?.groupValues?.getOrNull(1) ?: "?"
+        val itag = extractItag(candidateUrl) ?: "?"
         logger.record(
             severity = severity,
             tag = "StreamResolver",

@@ -15,6 +15,7 @@ import java.io.IOException
 import java.net.SocketTimeoutException
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
+import org.junit.Assert.assertNull
 import org.junit.Assert.assertTrue
 import org.junit.Test
 import org.junit.runner.RunWith
@@ -232,5 +233,53 @@ class SourceErrorResilienceTest {
         val friendlyGeneric = PlayerControllerManager.formatUserFriendlyPlaybackError(genericSourceEx)
         assertFalse(friendlyGeneric.equals("Source error", ignoreCase = true))
         assertTrue(friendlyGeneric.contains("Gagal memuat sumber audio", ignoreCase = true))
+    }
+
+    @Test
+    fun resolvingDataSource_refreshActiveWatchUriPreservesMatchingItagAndReturnsNullWhenMissing() {
+        val watchUrl = "https://www.youtube.com/watch?v=2MyjWg7P00A"
+        val stale251 = "https://rr1---sn-stale.googlevideo.com/videoplayback?itag=251&expire=100"
+        val fresh250 = "https://rr2---sn-fresh.googlevideo.com/videoplayback?itag=250&expire=999"
+        val fresh251 = "https://rr2---sn-fresh.googlevideo.com/videoplayback?itag=251&expire=999"
+        val fresh140 = "https://rr2---sn-fresh.googlevideo.com/videoplayback?itag=140&expire=999"
+
+        val failedMarked = mutableListOf<String>()
+        var invalidations = 0
+        var nextCandidates = listOf(stale251)
+
+        val resolver = object : YouTubeAudioStreamResolver {
+            override suspend fun resolveAudioUrl(watchUrl: String) = nextCandidates.first()
+            override fun resolveAudioUrlBlocking(watchUrl: String) = nextCandidates.first()
+            override fun resolveAudioCandidateUrlsBlocking(watchUrl: String) = nextCandidates
+            override fun markStreamUrlFailed(watchUrl: String, failedUrl: String) {
+                failedMarked.add(failedUrl)
+            }
+            override fun invalidate(watchUrl: String) {
+                invalidations++
+            }
+        }
+
+        val upstream = object : BaseDataSource(true) {
+            override fun open(dataSpec: DataSpec): Long = 2_000_000L
+            override fun read(buffer: ByteArray, offset: Int, length: Int) = -1
+            override fun getUri(): Uri? = null
+            override fun close() = Unit
+        }
+
+        val resolving = YouTubeResolvingDataSource(upstream = upstream, streamResolver = resolver)
+        resolving.open(DataSpec(Uri.parse(watchUrl)))
+
+        // Matching itag=251 must be picked even when itag=250 appears first in fresh candidates.
+        nextCandidates = listOf(fresh250, fresh251)
+        val refreshedMatching = resolving.refreshActiveWatchUri(Uri.parse(stale251))
+        assertEquals(Uri.parse(fresh251), refreshedMatching)
+        assertEquals(listOf(stale251), failedMarked)
+        assertEquals(1, invalidations)
+
+        // When no candidate matches failed itag=251, refresh must return null instead of splicing codecs.
+        nextCandidates = listOf(fresh140, fresh250)
+        val refreshedMissing = resolving.refreshActiveWatchUri(Uri.parse(stale251))
+        assertNull(refreshedMissing)
+        assertEquals(2, invalidations)
     }
 }

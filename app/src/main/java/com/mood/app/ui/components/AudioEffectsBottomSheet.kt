@@ -35,7 +35,6 @@ import androidx.compose.ui.unit.dp
 import com.mood.app.domain.model.EqualizerPreset
 import com.mood.app.domain.model.EqualizerSettings
 import com.mood.app.domain.model.UserSettings
-import com.mood.app.ui.theme.MoodColors
 import java.util.Locale
 import kotlin.math.abs
 
@@ -62,10 +61,10 @@ fun AudioEffectsBottomSheet(
     val highContrastSliderColors = SliderDefaults.colors(
         thumbColor = accentColor,
         activeTrackColor = accentColor,
-        inactiveTrackColor = Color.White.copy(alpha = 0.24f),
-        disabledThumbColor = Color(0xFF8C97AB),
+        inactiveTrackColor = MaterialTheme.colorScheme.onSurface.copy(alpha = 0.24f),
+        disabledThumbColor = MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.55f),
         disabledActiveTrackColor = accentColor.copy(alpha = 0.36f),
-        disabledInactiveTrackColor = Color.White.copy(alpha = 0.12f),
+        disabledInactiveTrackColor = MaterialTheme.colorScheme.onSurface.copy(alpha = 0.12f),
     )
     MoodModalBottomSheet(onDismiss = onDismiss) { _ ->
         Column(
@@ -84,7 +83,7 @@ fun AudioEffectsBottomSheet(
                         text = "Equalizer & Tempo",
                         style = MaterialTheme.typography.titleMedium,
                         fontWeight = FontWeight.SemiBold,
-                        color = MoodColors.TextPrimary,
+                        color = MaterialTheme.colorScheme.onSurface,
                     )
                     Text(
                         text = if (equalizer.enabled) {
@@ -93,7 +92,7 @@ fun AudioEffectsBottomSheet(
                             "Equalizer nonaktif · ${formatSpeed(playbackSpeed)}"
                         },
                         style = MaterialTheme.typography.bodySmall,
-                        color = MoodColors.TextSecondary,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant,
                     )
                 }
                 TextButton(
@@ -115,7 +114,11 @@ fun AudioEffectsBottomSheet(
                 horizontalArrangement = Arrangement.spacedBy(8.dp),
                 contentPadding = PaddingValues(vertical = 2.dp),
             ) {
-                items(EqualizerPreset.entries) { preset ->
+                items(
+                    items = EqualizerPreset.entries,
+                    key = { preset -> preset.name },
+                    contentType = { "eq_preset" },
+                ) { preset ->
                     val selected = equalizer.preset == preset && equalizer.enabled
                     FilterChip(
                         selected = selected,
@@ -123,7 +126,7 @@ fun AudioEffectsBottomSheet(
                         label = { Text(preset.displayTitle) },
                         colors = FilterChipDefaults.filterChipColors(
                             selectedContainerColor = accentColor.copy(alpha = 0.24f),
-                            selectedLabelColor = MoodColors.TextPrimary,
+                            selectedLabelColor = MaterialTheme.colorScheme.onSurface,
                         ),
                     )
                 }
@@ -133,7 +136,7 @@ fun AudioEffectsBottomSheet(
 
             Surface(
                 shape = RoundedCornerShape(14.dp),
-                color = MoodColors.SurfaceVariant.copy(alpha = 0.7f),
+                color = MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.7f),
                 modifier = Modifier.fillMaxWidth(),
             ) {
                 Column(modifier = Modifier.padding(horizontal = 14.dp, vertical = 10.dp)) {
@@ -145,12 +148,12 @@ fun AudioEffectsBottomSheet(
                         Text(
                             text = "Bass Boost (85 Hz)",
                             style = MaterialTheme.typography.labelLarge,
-                            color = if (equalizer.enabled) MoodColors.TextPrimary else MoodColors.TextSecondary,
+                            color = if (equalizer.enabled) MaterialTheme.colorScheme.onSurface else MaterialTheme.colorScheme.onSurfaceVariant,
                         )
                         Text(
                             text = "+${formatDb(equalizer.bassBoostDb)}",
                             style = MaterialTheme.typography.labelMedium,
-                            color = if (equalizer.enabled) accentColor else MoodColors.TextSecondary,
+                            color = if (equalizer.enabled) accentColor else MaterialTheme.colorScheme.onSurfaceVariant,
                         )
                     }
                     Slider(
@@ -170,7 +173,7 @@ fun AudioEffectsBottomSheet(
                             Text(
                                 text = label,
                                 style = MaterialTheme.typography.labelMedium,
-                                color = MoodColors.TextSecondary,
+                                color = MaterialTheme.colorScheme.onSurfaceVariant,
                                 modifier = Modifier.width(56.dp),
                             )
                             Slider(
@@ -184,7 +187,7 @@ fun AudioEffectsBottomSheet(
                             Text(
                                 text = formatSignedDb(gain),
                                 style = MaterialTheme.typography.labelSmall,
-                                color = if (equalizer.enabled) MoodColors.TextPrimary else MoodColors.TextSecondary,
+                                color = if (equalizer.enabled) MaterialTheme.colorScheme.onSurface else MaterialTheme.colorScheme.onSurfaceVariant,
                                 textAlign = TextAlign.End,
                                 modifier = Modifier.width(56.dp),
                             )
@@ -194,7 +197,7 @@ fun AudioEffectsBottomSheet(
             }
 
             Spacer(modifier = Modifier.height(14.dp))
-            HorizontalDivider(color = MoodColors.SurfaceVariant.copy(alpha = 0.7f))
+            HorizontalDivider(color = MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.7f))
             Spacer(modifier = Modifier.height(14.dp))
 
             Row(
@@ -205,7 +208,7 @@ fun AudioEffectsBottomSheet(
                 Text(
                     text = "Kecepatan Putar (Speed)",
                     style = MaterialTheme.typography.titleSmall,
-                    color = MoodColors.TextPrimary,
+                    color = MaterialTheme.colorScheme.onSurface,
                 )
                 Text(
                     text = formatSpeed(playbackSpeed),
@@ -217,7 +220,11 @@ fun AudioEffectsBottomSheet(
             LazyRow(
                 horizontalArrangement = Arrangement.spacedBy(8.dp),
             ) {
-                items(UserSettings.SPEED_PRESETS) { presetSpeed ->
+                items(
+                    items = UserSettings.SPEED_PRESETS,
+                    key = { presetSpeed -> presetSpeed },
+                    contentType = { "speed_preset" },
+                ) { presetSpeed ->
                     val selected = abs(playbackSpeed - presetSpeed) < 0.02f
                     FilterChip(
                         selected = selected,
@@ -225,7 +232,7 @@ fun AudioEffectsBottomSheet(
                         label = { Text(formatSpeed(presetSpeed)) },
                         colors = FilterChipDefaults.filterChipColors(
                             selectedContainerColor = accentColor.copy(alpha = 0.24f),
-                            selectedLabelColor = MoodColors.TextPrimary,
+                            selectedLabelColor = MaterialTheme.colorScheme.onSurface,
                         ),
                     )
                 }
@@ -245,7 +252,7 @@ fun AudioEffectsBottomSheet(
                 Text(
                     text = "Pitch Audio",
                     style = MaterialTheme.typography.titleSmall,
-                    color = MoodColors.TextPrimary,
+                    color = MaterialTheme.colorScheme.onSurface,
                 )
                 Row(verticalAlignment = Alignment.CenterVertically) {
                     Text(
@@ -255,7 +262,7 @@ fun AudioEffectsBottomSheet(
                     )
                     if (abs(playbackPitch - 1.0f) >= 0.02f) {
                         TextButton(onClick = { onPitchChange(1.0f) }) {
-                            Text("1.0x", color = MoodColors.TextSecondary)
+                            Text("1.0x", color = MaterialTheme.colorScheme.onSurfaceVariant)
                         }
                     }
                 }

@@ -7,6 +7,7 @@ import com.mood.app.domain.model.EqualizerPreset
 import com.mood.app.domain.repository.LibraryRepository
 import com.mood.app.domain.repository.SettingsRepository
 import java.util.Locale
+import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.flow.first
 
 /**
@@ -31,15 +32,21 @@ class LibraryBackupUseCase(
             )
         }
 
-    suspend fun exportBackupJson(userId: String): Result<String> = runCatching {
+    suspend fun exportBackupJson(userId: String): Result<String> = try {
         val likedTracks = libraryRepository.observeLikedTracks(userId).first()
         val playlists = libraryRepository.observePlaylists(userId).first()
         val settings = settingsRepository.settings.first()
-        MoodBackupCodec.encode(
-            likedTracks = likedTracks,
-            playlists = playlists,
-            settings = settings,
+        Result.success(
+            MoodBackupCodec.encode(
+                likedTracks = likedTracks,
+                playlists = playlists,
+                settings = settings,
+            ),
         )
+    } catch (ce: CancellationException) {
+        throw ce
+    } catch (t: Throwable) {
+        Result.failure(t)
     }
 
     suspend fun importBackupJson(
@@ -47,9 +54,13 @@ class LibraryBackupUseCase(
         rawJson: String,
     ): Result<BackupRestoreSummary> {
         val decoded = MoodBackupCodec.decode(rawJson).getOrElse { return Result.failure(it) }
-        val existingLikedIds = runCatching {
+        val existingLikedIds = try {
             libraryRepository.observeLikedTrackIds(userId).first()
-        }.getOrDefault(emptySet())
+        } catch (ce: CancellationException) {
+            throw ce
+        } catch (_: Throwable) {
+            emptySet()
+        }
 
         var likedAdded = 0
         var failedOperations = 0
@@ -64,10 +75,13 @@ class LibraryBackupUseCase(
             }
         }
 
-        val existingPlaylistsByName = runCatching {
+        val existingPlaylistsByName = try {
             libraryRepository.observePlaylists(userId).first()
-        }.getOrDefault(emptyList())
-            .associateBy { it.name.trim().lowercase(Locale.ROOT) }
+        } catch (ce: CancellationException) {
+            throw ce
+        } catch (_: Throwable) {
+            emptyList()
+        }.associateBy { it.name.trim().lowercase(Locale.ROOT) }
 
         var playlistsImported = 0
         var playlistsMerged = 0
@@ -121,6 +135,12 @@ class LibraryBackupUseCase(
             settingsRepository.setPlaybackSpeed(restored.playbackSpeed)
             settingsRepository.setPlaybackPitch(restored.playbackPitch)
             settingsRepository.setCrossDeviceResumeEnabled(restored.crossDeviceResumeEnabled)
+            settingsRepository.setThemeMode(restored.themeMode)
+            settingsRepository.setLyricTimingOffsetMs(restored.lyricTimingOffsetMs)
+            settingsRepository.setStreamCacheMaxMb(restored.streamCacheMaxMb)
+            settingsRepository.setWifiAutoSyncEnabled(restored.wifiAutoSyncEnabled)
+            settingsRepository.setWifiAutoSyncMaxTracks(restored.wifiAutoSyncMaxTracks)
+            settingsRepository.setDefaultLyricDisplayMode(restored.defaultLyricDisplayMode)
             if (restored.equalizer.preset == EqualizerPreset.CUSTOM) {
                 restored.equalizer.bandGainsDb.forEachIndexed { idx, gain ->
                     settingsRepository.setEqualizerBandGain(idx, gain)

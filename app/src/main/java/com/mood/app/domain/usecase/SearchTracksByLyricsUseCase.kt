@@ -1,12 +1,11 @@
 package com.mood.app.domain.usecase
 
-import com.mood.app.data.local.db.CachedLyricsEntity
-import com.mood.app.data.local.db.LyricsDao
-import com.mood.app.data.remote.lyrics.LrcLibClient
 import com.mood.app.domain.lyrics.LyricSnippetMatcher
+import com.mood.app.domain.model.CachedLyricText
 import com.mood.app.domain.model.LyricSearchMatch
 import com.mood.app.domain.model.Track
 import com.mood.app.domain.policy.CoreSongTitleDeduplicator
+import com.mood.app.domain.repository.LyricsRepository
 import com.mood.app.domain.repository.MusicRepository
 import java.util.Locale
 import java.util.concurrent.ConcurrentHashMap
@@ -19,14 +18,13 @@ import kotlinx.coroutines.withTimeoutOrNull
 
 /**
  * 3-stage lyric-to-song search orchestrator:
- * 1. Instant local Room cached lyrics lookup (SQLite LIKE with explicit backslash escaping).
+ * 1. Instant local cached lyrics lookup via [LyricsRepository] (SQLite LIKE with backslash escaping).
  * 2. Remote YouTube Music / YouTube lyric search with Official-First resolution.
- * 3. Parallel LRCLIB + Room snippet confirmation on the top 4 unconfirmed Official candidates.
+ * 3. Parallel write-through lyrics confirmation on the top 4 unconfirmed Official candidates.
  */
 class SearchTracksByLyricsUseCase @Inject constructor(
     private val musicRepository: MusicRepository,
-    private val lrcLibClient: LrcLibClient,
-    private val lyricsDao: LyricsDao,
+    private val lyricsRepository: LyricsRepository,
 ) {
 
     suspend operator fun invoke(
@@ -38,10 +36,10 @@ class SearchTracksByLyricsUseCase @Inject constructor(
         if (cleaned.isBlank()) return Result.success(emptyList())
         val safeLimit = limit.coerceAtLeast(1)
 
-        // Stage 1: Instant local Room cached lyrics lookup
+        // Stage 1: Instant local cached lyrics lookup via domain repository
         val escapedLower = LyricSnippetMatcher.escapeSqlLike(cleaned.lowercase(Locale.ROOT))
-        val localCachedEntities = runCatching {
-            lyricsDao.searchByLyricSnippet(
+        val localCachedLyrics = runCatching {
+            lyricsRepository.searchCachedLyricsBySnippet(
                 escapedLowerQuery = escapedLower,
                 limit = LOCAL_CACHE_LIMIT,
             )
@@ -49,17 +47,17 @@ class SearchTracksByLyricsUseCase @Inject constructor(
             if (throwable is CancellationException) throw throwable
         }.getOrDefault(emptyList())
 
-        val cachedEntityByTrackId = HashMap<String, CachedLyricsEntity>(localCachedEntities.size)
+        val cachedLyricsByTrackId = HashMap<String, CachedLyricText>(localCachedLyrics.size)
         val stage1ConfirmedTracks = ArrayList<Track>()
         val confirmedSnippetsByTrackId = ConcurrentHashMap<String, String>()
 
-        for (entity in localCachedEntities) {
-            cachedEntityByTrackId[entity.trackId] = entity
-            val track = cachedTracksById[entity.trackId] ?: continue
+        for (entry in localCachedLyrics) {
+            cachedLyricsByTrackId[entry.trackId] = entry
+            val track = cachedTracksById[entry.trackId] ?: continue
             val snippet = LyricSnippetMatcher.findMatchingSnippet(
                 query = cleaned,
-                plainLyrics = entity.plainLyrics,
-                syncedLrc = entity.syncedLrc,
+                plainLyrics = entry.plainLyrics,
+                syncedLrc = entry.syncedLrc,
             )
             if (snippet != null) {
                 stage1ConfirmedTracks.add(track)
@@ -81,16 +79,17 @@ class SearchTracksByLyricsUseCase @Inject constructor(
         }
         val remoteTracks = remoteResult.getOrDefault(emptyList())
 
-        // Merge Stage 1 + Stage 2 deduplicating by core song title (preferring Official, then confirmed).
+        // Merge Stage 1 + Stage 2 deduplicating by artist-aware key while collapsing fan uploads
+        // into matching Official versions and carrying over any confirmed snippet.
         val mergedCandidates = deduplicateCandidates(
             tracks = stage1ConfirmedTracks + remoteTracks,
-            confirmedTrackIds = confirmedSnippetsByTrackId.keys,
+            confirmedSnippetsByTrackId = confirmedSnippetsByTrackId,
         )
         if (mergedCandidates.isEmpty()) {
             return Result.success(emptyList())
         }
 
-        // Stage 3: Parallel LRCLIB snippet confirmation on top 4 unconfirmed Official candidates.
+        // Stage 3: Parallel repository snippet confirmation on top 4 unconfirmed Official candidates.
         val candidatesToConfirm = mergedCandidates
             .filter { it.isOfficialMusic && !confirmedSnippetsByTrackId.containsKey(it.id) }
             .take(MAX_LRCLIB_CONFIRMATION_CANDIDATES)
@@ -100,25 +99,16 @@ class SearchTracksByLyricsUseCase @Inject constructor(
                 coroutineScope {
                     candidatesToConfirm.map { candidate ->
                         async {
-                            val cached = cachedEntityByTrackId[candidate.id]
-                                ?: runCatching { lyricsDao.getLyrics(candidate.id) }
+                            val cached = cachedLyricsByTrackId[candidate.id]
+                                ?.takeIf { !it.plainLyrics.isNullOrBlank() || !it.syncedLrc.isNullOrBlank() }
+                                ?: runCatching { lyricsRepository.getOrFetchRawLyrics(candidate) }
                                     .onFailure { if (it is CancellationException) throw it }
                                     .getOrNull()
 
-                            val (plain, synced) = if (
-                                cached != null &&
-                                (!cached.plainLyrics.isNullOrBlank() || !cached.syncedLrc.isNullOrBlank())
-                            ) {
+                            val (plain, synced) = if (cached != null && !cached.isInstrumental) {
                                 cached.plainLyrics to cached.syncedLrc
                             } else {
-                                val remoteLyrics = runCatching { lrcLibClient.fetchLyrics(candidate) }
-                                    .onFailure { if (it is CancellationException) throw it }
-                                    .getOrNull()
-                                if (remoteLyrics != null && !remoteLyrics.isInstrumental) {
-                                    remoteLyrics.plainLyrics to remoteLyrics.syncedLrc
-                                } else {
-                                    null to null
-                                }
+                                null to null
                             }
 
                             val snippet = LyricSnippetMatcher.findMatchingSnippet(
@@ -159,32 +149,81 @@ class SearchTracksByLyricsUseCase @Inject constructor(
 
     private fun deduplicateCandidates(
         tracks: List<Track>,
-        confirmedTrackIds: Set<String>,
+        confirmedSnippetsByTrackId: MutableMap<String, String>,
     ): List<Track> {
         val chosen = ArrayList<Track>(tracks.size)
-        val indexByCoreKey = HashMap<String, Int>(tracks.size)
+        val indexBySearchKey = HashMap<String, Int>(tracks.size)
         val seenIds = HashSet<String>(tracks.size)
 
         for (track in tracks) {
             if (!seenIds.add(track.id)) continue
-            val coreKey = coreDedupKey(track)
-            val existingIndex = indexByCoreKey[coreKey]
+            val searchKey = coreDedupKey(track)
+            val existingIndex = indexBySearchKey[searchKey]
             if (existingIndex == null) {
-                indexByCoreKey[coreKey] = chosen.size
+                indexBySearchKey[searchKey] = chosen.size
                 chosen.add(track)
             } else {
                 val existing = chosen[existingIndex]
                 val incomingBetter = isPreferredCandidate(
                     incoming = track,
                     existing = existing,
-                    confirmedTrackIds = confirmedTrackIds,
+                    confirmedTrackIds = confirmedSnippetsByTrackId.keys,
                 )
                 if (incomingBetter) {
+                    carryOverConfirmedSnippet(
+                        fromTrackId = existing.id,
+                        toTrackId = track.id,
+                        confirmedSnippetsByTrackId = confirmedSnippetsByTrackId,
+                    )
                     chosen[existingIndex] = track
+                } else {
+                    carryOverConfirmedSnippet(
+                        fromTrackId = track.id,
+                        toTrackId = existing.id,
+                        confirmedSnippetsByTrackId = confirmedSnippetsByTrackId,
+                    )
                 }
             }
         }
-        return chosen
+
+        // Collapse non-official fan/lyric uploads whenever an Official version of the same core
+        // song title is present, while keeping distinct Official artists' homonymous songs intact.
+        val officialByCompactTitle = HashMap<String, Track>()
+        for (track in chosen) {
+            if (!track.isOfficialMusic) continue
+            val compactTitle = compactTitleKey(track)
+            if (compactTitle.isNotBlank()) {
+                officialByCompactTitle.putIfAbsent(compactTitle, track)
+            }
+        }
+        if (officialByCompactTitle.isEmpty()) return chosen
+
+        val collapsed = ArrayList<Track>(chosen.size)
+        for (track in chosen) {
+            if (!track.isOfficialMusic) {
+                val official = officialByCompactTitle[compactTitleKey(track)]
+                if (official != null) {
+                    carryOverConfirmedSnippet(
+                        fromTrackId = track.id,
+                        toTrackId = official.id,
+                        confirmedSnippetsByTrackId = confirmedSnippetsByTrackId,
+                    )
+                    continue
+                }
+            }
+            collapsed.add(track)
+        }
+        return collapsed
+    }
+
+    private fun carryOverConfirmedSnippet(
+        fromTrackId: String,
+        toTrackId: String,
+        confirmedSnippetsByTrackId: MutableMap<String, String>,
+    ) {
+        if (fromTrackId == toTrackId) return
+        val existingSnippet = confirmedSnippetsByTrackId[fromTrackId] ?: return
+        confirmedSnippetsByTrackId.putIfAbsent(toTrackId, existingSnippet)
     }
 
     private fun isPreferredCandidate(
@@ -203,9 +242,12 @@ class SearchTracksByLyricsUseCase @Inject constructor(
         return incomingConfirmed && !existingConfirmed
     }
 
-    private fun coreDedupKey(track: Track): String {
+    private fun coreDedupKey(track: Track): String =
+        CoreSongTitleDeduplicator.searchDedupKey(track).ifBlank { track.id }
+
+    private fun compactTitleKey(track: Track): String {
         val core = CoreSongTitleDeduplicator.extractCoreSongTitle(track)
-        return CoreSongTitleDeduplicator.compactCoreKey(core).ifBlank { track.id }
+        return CoreSongTitleDeduplicator.compactCoreKey(core)
     }
 
     private companion object {

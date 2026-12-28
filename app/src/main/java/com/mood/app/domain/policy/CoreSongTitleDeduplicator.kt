@@ -2,7 +2,6 @@ package com.mood.app.domain.policy
 
 import com.mood.app.domain.model.Track
 import java.util.Locale
-import kotlin.math.abs
 
 /**
  * Extracts canonical core song titles so the same song uploaded by different channels,
@@ -55,8 +54,7 @@ object CoreSongTitleDeduplicator {
         "remaster", "unplugged", "stripped", "piano", "guitar", "fingerstyle", "tiktok", "viral",
         "full", "album", "ost", "soundtrack", "topic", "vevo",
     )
-    private val TOPIC_OR_VEVO_SUFFIX = Regex("(\\s*-\\s*topic$|vevo$)", RegexOption.IGNORE_CASE)
-    private val NON_ALNUM_REGEX = Regex("[^\\p{L}\\p{N}]+")
+    private val SPACED_DASH_SEPARATOR_REGEX = Regex("\\s+[-–—]\\s+")
     private val DASH_SEPARATOR_REGEX = Regex("\\s+[-–—]\\s+|\\s*[–—]\\s*")
     private const val FUZZY_JACCARD_THRESHOLD = 0.80
     private const val FUZZY_LEVENSHTEIN_MIN_COMPACT_LENGTH = 9
@@ -84,7 +82,7 @@ object CoreSongTitleDeduplicator {
 
         // 2. Handle "Artist - Song" or "Song - Artist" / "Song - Official Video" separators
         val dashParts = working
-            .split(Regex("\\s+[-–—]\\s+"))
+            .split(SPACED_DASH_SEPARATOR_REGEX)
             .map { it.trim() }
             .filter { it.isNotBlank() }
 
@@ -152,7 +150,47 @@ object CoreSongTitleDeduplicator {
      */
     fun compactCoreKey(text: String): String = text
         .lowercase(Locale.ROOT)
-        .replace(NON_ALNUM_REGEX, "")
+        .replace(DomainTextNormalizer.NON_ALNUM_REGEX, "")
+
+    /**
+     * Pre-indexed mutable core-title matcher with an O(1) compact-key [HashSet] fast path
+     * and a precomputed signature list for fuzzy Jaccard / edit-distance checks, avoiding
+     * per-candidate re-tokenization in hot recommendation and shuffle loops.
+     */
+    class MutableCoreTitleIndex(initialTitles: Collection<String> = emptyList()) {
+        private val compactKeys = HashSet<String>()
+        private val signatures = ArrayList<CoreTitleSignature>()
+
+        init {
+            initialTitles.forEach(::addCoreTitle)
+        }
+
+        val isEmpty: Boolean get() = signatures.isEmpty()
+
+        fun addCoreTitle(rawTitle: String): Boolean {
+            val signature = buildCoreTitleSignature(rawTitle) ?: return false
+            if (!compactKeys.add(signature.compact)) return false
+            signatures.add(signature)
+            return true
+        }
+
+        fun addTrack(track: Track): Boolean = addCoreTitle(extractCoreSongTitle(track))
+
+        fun matches(candidate: Track): Boolean {
+            if (signatures.isEmpty()) return false
+            val candidateForms = buildCandidateTitleSignatures(candidate)
+            if (candidateForms.isEmpty()) return false
+            for (candSig in candidateForms) {
+                if (candSig.compact in compactKeys) return true
+            }
+            for (candSig in candidateForms) {
+                for (exSig in signatures) {
+                    if (isSameCoreTitle(candSig, exSig)) return true
+                }
+            }
+            return false
+        }
+    }
 
     /**
      * Returns `true` when [candidate] represents the same core song as any title in [excludedCoreTitles]
@@ -161,21 +199,7 @@ object CoreSongTitleDeduplicator {
      */
     fun matchesAnyCoreTitle(candidate: Track, excludedCoreTitles: Set<String>): Boolean {
         if (excludedCoreTitles.isEmpty()) return false
-
-        val excludedEntries = excludedCoreTitles.mapNotNull { raw ->
-            val tokens = tokenize(raw)
-            val normalized = tokens.joinToString(" ")
-            val compact = compactCoreKey(normalized)
-            if (compact.length < 2) null else CoreTitleSignature(normalized, compact, tokens)
-        }
-        if (excludedEntries.isEmpty()) return false
-
-        val candidateForms = buildCandidateTitleSignatures(candidate)
-        if (candidateForms.isEmpty()) return false
-
-        return candidateForms.any { candSig ->
-            excludedEntries.any { exSig -> isSameCoreTitle(candSig, exSig) }
-        }
+        return MutableCoreTitleIndex(excludedCoreTitles).matches(candidate)
     }
 
     /**
@@ -195,12 +219,6 @@ object CoreSongTitleDeduplicator {
             else -> TrackVersionBucket.STUDIO
         }
     }
-
-    /**
-     * Returns the canonical core-song deduplication key for [track], falling back to [Track.id].
-     */
-    fun canonicalKey(track: Track): String =
-        extractCoreSongTitle(track).ifBlank { track.id }
 
     /**
      * Deduplication key for explicit Search results: keeps distinct artist covers separate
@@ -239,7 +257,7 @@ object CoreSongTitleDeduplicator {
         val dashParts = track.title
             .replace(TRAILING_PIPE_OR_SLASH_REGEX, "")
             .replace(BRACKET_CONTENT_REGEX, " ")
-            .split(Regex("\\s+[-–—]\\s+"))
+            .split(SPACED_DASH_SEPARATOR_REGEX)
             .map { normalizeBasic(it) }
             .filter { it.isNotBlank() }
         if (dashParts.size >= 2) {
@@ -250,19 +268,22 @@ object CoreSongTitleDeduplicator {
         return cleanChannelArtist
     }
 
-    fun normalizeArtist(artist: String): String = artist
-        .lowercase(Locale.ROOT)
-        .replace(TOPIC_OR_VEVO_SUFFIX, "")
-        .replace(NON_ALNUM_REGEX, " ")
-        .trim()
+    fun normalizeArtist(artist: String): String =
+        DomainTextNormalizer.normalizeArtist(artist)
 
-    private fun normalizeBasic(raw: String): String = raw
-        .lowercase(Locale.ROOT)
-        .replace(NON_ALNUM_REGEX, " ")
-        .trim()
+    private fun normalizeBasic(raw: String): String =
+        DomainTextNormalizer.normalizeBasic(raw)
 
     private fun tokenize(raw: String): List<String> =
         normalizeBasic(raw).split(" ").filter { it.isNotBlank() }
+
+    private fun buildCoreTitleSignature(raw: String): CoreTitleSignature? {
+        val tokens = tokenize(raw)
+        if (tokens.isEmpty()) return null
+        val normalized = tokens.joinToString(" ")
+        val compact = compactCoreKey(normalized)
+        return if (compact.length < 2) null else CoreTitleSignature(normalized, compact, tokens)
+    }
 
     private fun stripEdgeNoise(tokens: List<String>): String {
         val list = tokens.toMutableList()
@@ -357,7 +378,7 @@ object CoreSongTitleDeduplicator {
         }
         if (candidate.compact.length >= FUZZY_LEVENSHTEIN_MIN_COMPACT_LENGTH &&
             excluded.compact.length >= FUZZY_LEVENSHTEIN_MIN_COMPACT_LENGTH &&
-            isWithinEditDistanceOne(candidate.compact, excluded.compact)
+            DomainTextNormalizer.isWithinEditDistanceOne(candidate.compact, excluded.compact)
         ) {
             return true
         }
@@ -369,32 +390,5 @@ object CoreSongTitleDeduplicator {
         val intersection = aTokens.count { it in bTokens }
         val union = aTokens.size + bTokens.size - intersection
         return if (union == 0) 0.0 else intersection.toDouble() / union.toDouble()
-    }
-
-    private fun isWithinEditDistanceOne(a: String, b: String): Boolean {
-        if (a == b) return true
-        if (abs(a.length - b.length) > 1) return false
-        var i = 0
-        var j = 0
-        var edits = 0
-        while (i < a.length && j < b.length) {
-            if (a[i] == b[j]) {
-                i++
-                j++
-            } else {
-                edits++
-                if (edits > 1) return false
-                when {
-                    a.length > b.length -> i++
-                    b.length > a.length -> j++
-                    else -> {
-                        i++
-                        j++
-                    }
-                }
-            }
-        }
-        if (i < a.length || j < b.length) edits++
-        return edits <= 1
     }
 }

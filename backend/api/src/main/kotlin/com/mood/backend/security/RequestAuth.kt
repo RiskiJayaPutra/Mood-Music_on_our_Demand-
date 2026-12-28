@@ -3,6 +3,8 @@ package com.mood.backend.security
 import com.mood.backend.model.ApiException
 import io.ktor.server.application.ApplicationCall
 import io.ktor.server.request.header
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.withContext
 import kotlinx.serialization.json.Json
 import kotlinx.serialization.json.JsonArray
 import kotlinx.serialization.json.JsonObject
@@ -12,6 +14,8 @@ import kotlinx.serialization.json.jsonArray
 import kotlinx.serialization.json.jsonObject
 import kotlinx.serialization.json.jsonPrimitive
 import kotlinx.serialization.json.longOrNull
+import java.io.ByteArrayOutputStream
+import java.io.InputStream
 import java.math.BigInteger
 import java.net.URI
 import java.net.http.HttpClient
@@ -26,6 +30,16 @@ import java.security.spec.RSAPublicKeySpec
 import java.time.Duration
 import java.util.Base64
 import java.util.concurrent.atomic.AtomicReference
+
+/**
+ * Constant-time comparison for the shared Cloudflare Edge -> Cloud Run origin secret.
+ */
+fun verifyEdgeSecret(expectedSecret: String?, providedSecret: String?): Boolean {
+    if (expectedSecret.isNullOrBlank() || providedSecret.isNullOrBlank()) return false
+    val expectedBytes = expectedSecret.toByteArray(StandardCharsets.UTF_8)
+    val providedBytes = providedSecret.toByteArray(StandardCharsets.UTF_8)
+    return MessageDigest.isEqual(expectedBytes, providedBytes)
+}
 
 data class AuthenticatedUser(
     val uid: String,
@@ -47,13 +61,21 @@ interface RsaPublicKeyProvider {
 }
 
 /**
- * Fetches Firebase Secure Token JWKS public RSA keys with in-memory TTL caching.
+ * Fetches Firebase Secure Token JWKS public RSA keys with in-memory TTL caching,
+ * single-flight refresh locking, bounded 64 KB response reads, and a 30s cooldown
+ * preventing unknown-`kid` amplification DoS.
  */
 class FirebaseJwksKeyProvider(
     private val jwksUrl: String =
         "https://www.googleapis.com/service_accounts/v1/jwk/securetoken@system.gserviceaccount.com",
     private val ttlMs: Long = 10 * 60 * 1000L,
-    private val clock: () -> Long = System::currentTimeMillis
+    private val minRefreshIntervalMs: Long = MIN_REFRESH_INTERVAL_MS,
+    private val clock: () -> Long = System::currentTimeMillis,
+    private val httpClient: HttpClient = HttpClient.newBuilder()
+        .connectTimeout(Duration.ofSeconds(5))
+        .followRedirects(HttpClient.Redirect.NEVER)
+        .build(),
+    private val rawJwksFetcher: (() -> String?)? = null
 ) : RsaPublicKeyProvider {
 
     private data class CachedKeys(
@@ -61,9 +83,10 @@ class FirebaseJwksKeyProvider(
         val expiresAtMs: Long
     )
 
-    private val httpClient: HttpClient = HttpClient.newBuilder()
-        .connectTimeout(Duration.ofSeconds(5))
-        .build()
+    private val refreshLock = Any()
+
+    @Volatile
+    private var lastRefreshAttemptMs: Long = Long.MIN_VALUE
 
     private val cache = AtomicReference<CachedKeys?>(null)
     private val json = Json { ignoreUnknownKeys = true }
@@ -73,23 +96,55 @@ class FirebaseJwksKeyProvider(
         val existing = cache.get()
         if (existing != null && existing.expiresAtMs > now) {
             existing.keys[kid]?.let { return it }
+            val lastAttempt = lastRefreshAttemptMs
+            if (lastAttempt != Long.MIN_VALUE && (now - lastAttempt) < minRefreshIntervalMs) {
+                return null
+            }
         }
-        val refreshed = refreshKeys(now)
-        return refreshed[kid]
+
+        synchronized(refreshLock) {
+            val lockedNow = clock()
+            val current = cache.get()
+            if (current != null && current.expiresAtMs > lockedNow) {
+                current.keys[kid]?.let { return it }
+            }
+            val lastAttempt = lastRefreshAttemptMs
+            if (lastAttempt != Long.MIN_VALUE && (lockedNow - lastAttempt) < minRefreshIntervalMs) {
+                return current?.takeIf { it.expiresAtMs > lockedNow }?.keys?.get(kid)
+            }
+            lastRefreshAttemptMs = lockedNow
+            val refreshed = refreshKeys(lockedNow)
+            return refreshed[kid]
+        }
     }
 
     private fun refreshKeys(nowMs: Long): Map<String, RSAPublicKey> {
         return try {
-            val request = HttpRequest.newBuilder()
-                .uri(URI.create(jwksUrl))
-                .timeout(Duration.ofSeconds(5))
-                .GET()
-                .build()
-            val response = httpClient.send(request, HttpResponse.BodyHandlers.ofString())
-            if (response.statusCode() !in 200..299) {
-                return cache.get()?.keys ?: emptyMap()
+            val rawJson = if (rawJwksFetcher != null) {
+                val fetched = rawJwksFetcher.invoke() ?: return cache.get()?.keys ?: emptyMap()
+                if (fetched.toByteArray(StandardCharsets.UTF_8).size > MAX_JWKS_BODY_BYTES) {
+                    return cache.get()?.keys ?: emptyMap()
+                }
+                fetched
+            } else {
+                val request = HttpRequest.newBuilder()
+                    .uri(URI.create(jwksUrl))
+                    .timeout(Duration.ofSeconds(5))
+                    .GET()
+                    .build()
+                val response = httpClient.send(request, HttpResponse.BodyHandlers.ofInputStream())
+                response.body().use { input ->
+                    if (response.statusCode() !in 200..299) {
+                        return cache.get()?.keys ?: emptyMap()
+                    }
+                    val contentLength = response.headers().firstValueAsLong("Content-Length")
+                    if (contentLength.isPresent && contentLength.asLong > MAX_JWKS_BODY_BYTES) {
+                        return cache.get()?.keys ?: emptyMap()
+                    }
+                    readBoundedUtf8(input, MAX_JWKS_BODY_BYTES) ?: return cache.get()?.keys ?: emptyMap()
+                }
             }
-            val parsed = parseJwks(response.body())
+            val parsed = parseJwks(rawJson)
             cache.set(CachedKeys(parsed, nowMs + ttlMs))
             parsed
         } catch (_: Exception) {
@@ -119,6 +174,27 @@ class FirebaseJwksKeyProvider(
         }
         return result
     }
+
+    companion object {
+        const val MIN_REFRESH_INTERVAL_MS: Long = 30_000L
+        const val MAX_JWKS_BODY_BYTES: Int = 64 * 1024
+
+        internal fun readBoundedUtf8(input: InputStream, maxBytes: Int): String? {
+            val out = ByteArrayOutputStream()
+            val buffer = ByteArray(4096)
+            var total = 0
+            while (true) {
+                val read = input.read(buffer)
+                if (read == -1) break
+                total += read
+                if (total > maxBytes) {
+                    return null
+                }
+                out.write(buffer, 0, read)
+            }
+            return out.toString(StandardCharsets.UTF_8)
+        }
+    }
 }
 
 /**
@@ -133,7 +209,8 @@ class MoodRequestAuthVerifier(
     private val edgeSharedSecret: String? = null,
     private val rsaKeyProvider: RsaPublicKeyProvider = FirebaseJwksKeyProvider(),
     private val staticBearerTokens: Map<String, String> = emptyMap(),
-    private val clock: () -> Long = System::currentTimeMillis
+    private val clock: () -> Long = System::currentTimeMillis,
+    private val requireEdgeSecret: Boolean = false
 ) : RequestAuthVerifier {
 
     private val json = Json { ignoreUnknownKeys = true }
@@ -145,21 +222,22 @@ class MoodRequestAuthVerifier(
         edgeSecretHeader: String?,
         appCheckVerifiedHeader: String?
     ): AuthenticatedUser? {
+        val edgeSecretValid = verifyEdgeSecret(edgeSharedSecret, edgeSecretHeader)
+
+        if (requireEdgeSecret && !edgeSecretValid) {
+            return null
+        }
+
         // 1. Trusted Cloudflare Edge Worker hop (constant-time secret verification)
-        if (!edgeSharedSecret.isNullOrBlank() && !edgeSecretHeader.isNullOrBlank()) {
-            val expectedBytes = edgeSharedSecret.toByteArray(StandardCharsets.UTF_8)
-            val providedBytes = edgeSecretHeader.toByteArray(StandardCharsets.UTF_8)
-            if (MessageDigest.isEqual(expectedBytes, providedBytes)) {
-                val edgeUid = edgeUserIdHeader?.trim()
-                if (!edgeUid.isNullOrEmpty() && edgeUid.length <= 128) {
-                    return AuthenticatedUser(
-                        uid = edgeUid,
-                        appCheckVerified = appCheckVerifiedHeader.equals("true", ignoreCase = true),
-                        authSource = "cloudflare-edge"
-                    )
-                }
+        if (edgeSecretValid) {
+            val edgeUid = edgeUserIdHeader?.trim()
+            if (!edgeUid.isNullOrEmpty() && edgeUid.length <= 128) {
+                return AuthenticatedUser(
+                    uid = edgeUid,
+                    appCheckVerified = appCheckVerifiedHeader.equals("true", ignoreCase = true),
+                    authSource = "cloudflare-edge"
+                )
             }
-            // Secret mismatch: never trust spoofed edge headers; fall through to Bearer verification
         }
 
         // 2. Direct Bearer token verification
@@ -230,13 +308,19 @@ class MoodRequestAuthVerifier(
     }
 }
 
-fun ApplicationCall.requireAuthenticatedUser(verifier: RequestAuthVerifier): AuthenticatedUser {
-    return verifier.verify(
-        authHeader = request.header("Authorization"),
-        edgeUserIdHeader = request.header("X-Mood-User-Id"),
-        edgeSecretHeader = request.header("X-Mood-Edge-Secret"),
-        appCheckVerifiedHeader = request.header("X-Mood-App-Check-Verified")
-    ) ?: throw ApiException(
+suspend fun ApplicationCall.requireAuthenticatedUser(verifier: RequestAuthVerifier): AuthenticatedUser {
+    val authHeader = request.header("Authorization")
+    val edgeUserIdHeader = request.header("X-Mood-User-Id")
+    val edgeSecretHeader = request.header("X-Mood-Edge-Secret")
+    val appCheckVerifiedHeader = request.header("X-Mood-App-Check-Verified")
+    return withContext(Dispatchers.IO) {
+        verifier.verify(
+            authHeader = authHeader,
+            edgeUserIdHeader = edgeUserIdHeader,
+            edgeSecretHeader = edgeSecretHeader,
+            appCheckVerifiedHeader = appCheckVerifiedHeader
+        )
+    } ?: throw ApiException(
         statusCode = 401,
         code = "UNAUTHORIZED",
         message = "Authentication required"

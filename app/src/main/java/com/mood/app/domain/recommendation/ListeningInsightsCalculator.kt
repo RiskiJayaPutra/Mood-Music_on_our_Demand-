@@ -1,8 +1,10 @@
 package com.mood.app.domain.recommendation
 
 import com.mood.app.domain.model.TrackAffinity
+import com.mood.app.domain.policy.DomainTextNormalizer
 import java.time.Instant
 import java.time.ZoneId
+import java.util.Locale
 import kotlin.math.roundToLong
 
 data class ArtistInsight(
@@ -75,10 +77,12 @@ class ListeningInsightsCalculator(
 
         meaningful.forEach { affinity ->
             val cleanArtist = affinity.track.artistName
-                .replace(TOPIC_SUFFIX_REGEX, "")
+                .trim()
+                .replace(DomainTextNormalizer.TOPIC_VEVO_SUFFIX_REGEX, "")
                 .trim()
                 .ifBlank { affinity.track.artistName }
-            val key = cleanArtist.lowercase()
+            val key = DomainTextNormalizer.normalizeArtist(affinity.track.artistName)
+                .ifEmpty { cleanArtist.lowercase(Locale.ROOT) }
             val agg = artistAggregates.getOrPut(key) {
                 ArtistMutable(displayName = cleanArtist, artworkUrl = affinity.track.artworkUrl)
             }
@@ -171,6 +175,5 @@ class ListeningInsightsCalculator(
     private companion object {
         const val TOP_TRACKS_LIMIT = 5
         const val TOP_ARTISTS_LIMIT = 5
-        val TOPIC_SUFFIX_REGEX = Regex("\\s*-\\s*topic$", RegexOption.IGNORE_CASE)
     }
 }

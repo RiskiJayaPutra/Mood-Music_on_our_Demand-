@@ -53,6 +53,7 @@ class WifiOfflineSyncScheduler @Inject constructor(
         val constraints = Constraints.Builder()
             .setRequiredNetworkType(NetworkType.UNMETERED)
             .setRequiresBatteryNotLow(true)
+            .setRequiresStorageNotLow(true)
             .build()
 
         val request = PeriodicWorkRequestBuilder<WifiOfflineSyncWorker>(

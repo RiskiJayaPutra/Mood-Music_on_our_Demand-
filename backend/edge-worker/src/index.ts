@@ -25,6 +25,7 @@ interface JwksDocument {
 interface CachedJwks {
   keys: Map<string, CryptoKey>;
   expiresAtMs: number;
+  lastRefreshAttemptMs: number;
 }
 
 interface JwtHeader {
@@ -48,7 +49,11 @@ const FIREBASE_APP_CHECK_JWKS_URL =
   "https://firebaseappcheck.googleapis.com/v1/jwks";
 
 const jwksCache = new Map<string, CachedJwks>();
+const jwksInFlight = new Map<string, Promise<Map<string, CryptoKey>>>();
 const JWKS_TTL_MS = 10 * 60 * 1000;
+const JWKS_MIN_REFRESH_INTERVAL_MS = 30 * 1000;
+const MAX_JWKS_BODY_BYTES = 64 * 1024;
+const LYRICS_TRANSLATION_PATH_REGEX = /^\/v1\/lyrics\/[A-Za-z0-9_:-]{4,64}\/translation$/;
 
 const CACHEABLE_PUBLIC_GET_PREFIXES = [
   "/v1/app/release",
@@ -76,6 +81,36 @@ function isPublicRoute(method: string, pathname: string): boolean {
 function isEdgeCacheable(method: string, pathname: string): boolean {
   if (method !== "GET") return false;
   return CACHEABLE_PUBLIC_GET_PREFIXES.some((prefix) => pathname.startsWith(prefix));
+}
+
+function buildCanonicalCacheKey(url: URL): Request {
+  const canonical = new URL(url.origin + url.pathname);
+  if (url.pathname === "/v1/catalog/registry/delta") {
+    const since = url.searchParams.get("since");
+    const limit = url.searchParams.get("limit");
+    if (since !== null) canonical.searchParams.set("since", since);
+    if (limit !== null) canonical.searchParams.set("limit", limit);
+  } else if (LYRICS_TRANSLATION_PATH_REGEX.test(url.pathname)) {
+    const lang = url.searchParams.get("lang");
+    if (lang !== null) canonical.searchParams.set("lang", lang.trim().toLowerCase());
+  }
+  return new Request(canonical.toString(), { method: "GET" });
+}
+
+function stripNonCacheableHeaders(headers: Headers): void {
+  headers.delete("Vary");
+  headers.delete("Set-Cookie");
+  headers.delete("X-RateLimit-Remaining");
+  headers.delete("X-Mood-Edge-Cache");
+  const keysToDelete: string[] = [];
+  headers.forEach((_value, key) => {
+    if (key.toLowerCase().startsWith("access-control-")) {
+      keysToDelete.push(key);
+    }
+  });
+  for (const key of keysToDelete) {
+    headers.delete(key);
+  }
 }
 
 function parseAllowedOrigins(raw: string | undefined): Set<string> {
@@ -166,6 +201,41 @@ function decodeJwtJson<T>(segment: string): T {
   return JSON.parse(decoded) as T;
 }
 
+async function readBoundedText(response: Response, maxBytes: number): Promise<string> {
+  const contentLength = Number.parseInt(response.headers.get("Content-Length") ?? "", 10);
+  if (Number.isFinite(contentLength) && contentLength > maxBytes) {
+    throw new Error(`Response body exceeds ${maxBytes} byte limit`);
+  }
+  if (!response.body) {
+    return "";
+  }
+  const reader = response.body.getReader();
+  const chunks: Uint8Array[] = [];
+  let totalBytes = 0;
+  try {
+    while (true) {
+      const { done, value } = await reader.read();
+      if (done) break;
+      if (!value) continue;
+      totalBytes += value.byteLength;
+      if (totalBytes > maxBytes) {
+        await reader.cancel();
+        throw new Error(`Response body exceeds ${maxBytes} byte limit`);
+      }
+      chunks.push(value);
+    }
+  } finally {
+    reader.releaseLock();
+  }
+  const combined = new Uint8Array(totalBytes);
+  let offset = 0;
+  for (const chunk of chunks) {
+    combined.set(chunk, offset);
+    offset += chunk.byteLength;
+  }
+  return new TextDecoder().decode(combined);
+}
+
 async function getJwksKeys(jwksUrl: string, forceRefresh = false): Promise<Map<string, CryptoKey>> {
   const now = Date.now();
   const cached = jwksCache.get(jwksUrl);
@@ -173,29 +243,58 @@ async function getJwksKeys(jwksUrl: string, forceRefresh = false): Promise<Map<s
     return cached.keys;
   }
 
-  const response = await fetch(jwksUrl, {
-    cf: { cacheTtl: 600, cacheEverything: true },
+  // Cooldown guard prevents unknown-kid amplification DoS against JWKS endpoints
+  if (cached && now - cached.lastRefreshAttemptMs < JWKS_MIN_REFRESH_INTERVAL_MS) {
+    return cached.keys;
+  }
+
+  const existingInFlight = jwksInFlight.get(jwksUrl);
+  if (existingInFlight) {
+    return existingInFlight;
+  }
+
+  const fetchPromise = (async (): Promise<Map<string, CryptoKey>> => {
+    const attemptMs = Date.now();
+    jwksCache.set(jwksUrl, {
+      keys: cached?.keys ?? new Map<string, CryptoKey>(),
+      expiresAtMs: cached?.expiresAtMs ?? 0,
+      lastRefreshAttemptMs: attemptMs,
+    });
+
+    const response = await fetch(jwksUrl, {
+      cf: { cacheTtl: 600, cacheEverything: true },
+    });
+    if (!response.ok) {
+      throw new Error(`JWKS fetch failed (${response.status})`);
+    }
+
+    const rawText = await readBoundedText(response, MAX_JWKS_BODY_BYTES);
+    const doc = JSON.parse(rawText) as JwksDocument;
+    const keys = new Map<string, CryptoKey>();
+    for (const jwk of doc.keys ?? []) {
+      if (!jwk.kid || jwk.kty !== "RSA") continue;
+      const cryptoKey = await crypto.subtle.importKey(
+        "jwk",
+        jwk,
+        { name: "RSASSA-PKCS1-v1_5", hash: "SHA-256" },
+        false,
+        ["verify"]
+      );
+      keys.set(jwk.kid, cryptoKey);
+    }
+
+    jwksCache.set(jwksUrl, {
+      keys,
+      expiresAtMs: attemptMs + JWKS_TTL_MS,
+      lastRefreshAttemptMs: attemptMs,
+    });
+    return keys;
+  })().finally(() => {
+    jwksInFlight.delete(jwksUrl);
   });
-  if (!response.ok) {
-    throw new Error(`JWKS fetch failed (${response.status})`);
-  }
 
-  const doc = (await response.json()) as JwksDocument;
-  const keys = new Map<string, CryptoKey>();
-  for (const jwk of doc.keys ?? []) {
-    if (!jwk.kid || jwk.kty !== "RSA") continue;
-    const cryptoKey = await crypto.subtle.importKey(
-      "jwk",
-      jwk,
-      { name: "RSASSA-PKCS1-v1_5", hash: "SHA-256" },
-      false,
-      ["verify"]
-    );
-    keys.set(jwk.kid, cryptoKey);
-  }
-
-  jwksCache.set(jwksUrl, { keys, expiresAtMs: now + JWKS_TTL_MS });
-  return keys;
+  jwksInFlight.set(jwksUrl, fetchPromise);
+  return fetchPromise;
 }
 
 async function verifyRs256Jwt(
@@ -360,6 +459,21 @@ export default {
     }
 
     const publicRoute = isPublicRoute(request.method, url.pathname);
+
+    // Pre-auth IP sliding-window rate limit runs BEFORE JWT/JWKS verification to stop auth floods
+    const clientIp = request.headers.get("CF-Connecting-IP") ?? "unknown";
+    let rateLimit = await checkSlidingWindowRateLimit(env, `ip:${clientIp}`);
+    if (!rateLimit.allowed) {
+      return apiErrorResponse(
+        429,
+        "RATE_LIMITED",
+        "Too many requests. Please retry shortly.",
+        origin,
+        allowedOrigins,
+        { "Retry-After": String(rateLimit.retryAfterSec) }
+      );
+    }
+
     let verifiedUid: string | null = null;
     let appCheckVerified = false;
 
@@ -389,11 +503,22 @@ export default {
         );
       }
 
-      const enforceAppCheck = (env.FIREBASE_APP_CHECK_ENFORCE ?? "true").toLowerCase() === "true";
+      const enforceAppCheck = (env.FIREBASE_APP_CHECK_ENFORCE ?? "false").toLowerCase() === "true";
+      const appCheckProjectNumber = env.FIREBASE_PROJECT_NUMBER?.trim() ?? "";
+      const hasValidProjectNumber = /^\d+$/.test(appCheckProjectNumber);
+
+      if (enforceAppCheck && !hasValidProjectNumber) {
+        return apiErrorResponse(
+          500,
+          "SERVER_MISCONFIGURED",
+          "App Check enforcement requires a numeric FIREBASE_PROJECT_NUMBER",
+          origin,
+          allowedOrigins
+        );
+      }
+
       const appCheckToken = request.headers.get("X-Firebase-AppCheck");
-      const appCheckProjectNumber =
-        env.FIREBASE_PROJECT_NUMBER?.trim() || env.FIREBASE_PROJECT_ID;
-      if (appCheckToken) {
+      if (appCheckToken && hasValidProjectNumber) {
         try {
           appCheckVerified = await verifyAppCheckToken(appCheckToken, appCheckProjectNumber);
         } catch {
@@ -410,29 +535,31 @@ export default {
           allowedOrigins
         );
       }
+
+      const uidRateLimit = await checkSlidingWindowRateLimit(env, `uid:${verifiedUid}`);
+      if (!uidRateLimit.allowed) {
+        return apiErrorResponse(
+          429,
+          "RATE_LIMITED",
+          "Too many requests. Please retry shortly.",
+          origin,
+          allowedOrigins,
+          { "Retry-After": String(uidRateLimit.retryAfterSec) }
+        );
+      }
+      rateLimit = {
+        allowed: true,
+        retryAfterSec: 0,
+        remaining: Math.min(rateLimit.remaining, uidRateLimit.remaining),
+      };
     }
 
-    // Sliding-window rate limiting via Upstash Redis REST
-    const clientIp = request.headers.get("CF-Connecting-IP") ?? "unknown";
-    const rateSubject = verifiedUid ? `uid:${verifiedUid}` : `ip:${clientIp}`;
-    const rateLimit = await checkSlidingWindowRateLimit(env, rateSubject);
-    if (!rateLimit.allowed) {
-      return apiErrorResponse(
-        429,
-        "RATE_LIMITED",
-        "Too many requests. Please retry shortly.",
-        origin,
-        allowedOrigins,
-        { "Retry-After": String(rateLimit.retryAfterSec) }
-      );
-    }
-
-    // Edge cache check for public cacheable GET routes + If-None-Match 304 support
-    const cacheable = isEdgeCacheable(request.method, url.pathname);
+    // Edge cache check strictly gated on public cacheable GET routes + canonical cacheKey
+    const cacheable = publicRoute && isEdgeCacheable(request.method, url.pathname);
     const cache = caches.default;
-    const cacheKey = new Request(url.toString(), { method: "GET" });
+    const cacheKey = cacheable ? buildCanonicalCacheKey(url) : null;
 
-    if (cacheable) {
+    if (cacheable && cacheKey) {
       const cachedResponse = await cache.match(cacheKey);
       if (cachedResponse) {
         const cachedEtag = cachedResponse.headers.get("ETag");
@@ -441,13 +568,15 @@ export default {
           if (cachedEtag) notModifiedHeaders.set("ETag", cachedEtag);
           const cc = cachedResponse.headers.get("Cache-Control");
           if (cc) notModifiedHeaders.set("Cache-Control", cc);
+          notModifiedHeaders.set("X-RateLimit-Remaining", String(rateLimit.remaining));
+          notModifiedHeaders.set("X-Mood-Edge-Cache", "HIT");
           applySecurityAndCorsHeaders(notModifiedHeaders, origin, allowedOrigins);
           return new Response(null, { status: 304, headers: notModifiedHeaders });
         }
 
         const hitHeaders = new Headers(cachedResponse.headers);
-        hitHeaders.delete("Access-Control-Allow-Origin");
-        hitHeaders.delete("Access-Control-Allow-Credentials");
+        stripNonCacheableHeaders(hitHeaders);
+        hitHeaders.set("X-RateLimit-Remaining", String(rateLimit.remaining));
         hitHeaders.set("X-Mood-Edge-Cache", "HIT");
         applySecurityAndCorsHeaders(hitHeaders, origin, allowedOrigins);
         return new Response(cachedResponse.body, {
@@ -465,10 +594,17 @@ export default {
     upstreamHeaders.delete("X-Mood-App-Check-Verified");
     upstreamHeaders.delete("Host");
 
-    if (verifiedUid && env.EDGE_SHARED_SECRET) {
-      upstreamHeaders.set("X-Mood-User-Id", verifiedUid);
+    if (publicRoute) {
+      upstreamHeaders.delete("Authorization");
+      upstreamHeaders.delete("Cookie");
+    }
+
+    if (env.EDGE_SHARED_SECRET) {
       upstreamHeaders.set("X-Mood-Edge-Secret", env.EDGE_SHARED_SECRET);
-      upstreamHeaders.set("X-Mood-App-Check-Verified", String(appCheckVerified));
+      if (verifiedUid) {
+        upstreamHeaders.set("X-Mood-User-Id", verifiedUid);
+        upstreamHeaders.set("X-Mood-App-Check-Verified", String(appCheckVerified));
+      }
     }
 
     const upstreamRequest = new Request(upstreamUrl.toString(), {
@@ -491,6 +627,14 @@ export default {
       );
     }
 
+    const upstreamCacheControl = upstreamResponse.headers.get("Cache-Control")?.toLowerCase() ?? "";
+    const shouldStoreInEdgeCache =
+      cacheable &&
+      cacheKey !== null &&
+      upstreamResponse.status === 200 &&
+      !upstreamCacheControl.includes("private") &&
+      !upstreamCacheControl.includes("no-store");
+
     const responseHeaders = new Headers(upstreamResponse.headers);
     responseHeaders.set("X-RateLimit-Remaining", String(rateLimit.remaining));
     if (cacheable) {
@@ -503,12 +647,11 @@ export default {
       headers: responseHeaders,
     });
 
-    if (cacheable && upstreamResponse.status === 200) {
-      const cacheHeaders = new Headers(clientResponse.headers);
-      cacheHeaders.delete("Access-Control-Allow-Origin");
-      cacheHeaders.delete("Access-Control-Allow-Credentials");
+    if (shouldStoreInEdgeCache && cacheKey) {
+      const cacheHeaders = new Headers(upstreamResponse.headers);
+      stripNonCacheableHeaders(cacheHeaders);
       const toCache = new Response(clientResponse.clone().body, {
-        status: clientResponse.status,
+        status: upstreamResponse.status,
         headers: cacheHeaders,
       });
       ctx.waitUntil(cache.put(cacheKey, toCache));

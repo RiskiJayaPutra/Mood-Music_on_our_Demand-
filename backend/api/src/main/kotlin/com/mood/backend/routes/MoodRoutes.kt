@@ -22,7 +22,10 @@ import io.ktor.server.routing.get
 import io.ktor.server.routing.post
 import io.ktor.server.routing.put
 import io.ktor.server.routing.route
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.withContext
 import java.time.Instant
+import java.util.Locale
 
 fun Route.registerMoodV1Routes(
     services: MoodBackendServices,
@@ -43,7 +46,7 @@ fun Route.registerMoodV1Routes(
 
         // 1b. Public Dynamic App Release & Stream Itag Config (ETag + 304)
         get("/app/release") {
-            val release = services.getActiveAppRelease()
+            val release = withContext(Dispatchers.IO) { services.getActiveAppRelease() }
             val etag = services.activeReleaseEtag(release)
             call.response.header(HttpHeaders.ETag, etag)
             call.response.header(HttpHeaders.CacheControl, "public, max-age=180, stale-while-revalidate=600")
@@ -141,7 +144,9 @@ fun Route.registerMoodV1Routes(
                     details = mapOf("quality" to "Allowed values: AUTO, HIGH, DATA_SAVER")
                 )
             }
-            val stream = services.resolveFallbackStream(videoId = videoId, quality = quality)
+            val stream = withContext(Dispatchers.IO) {
+                services.resolveFallbackStream(videoId = videoId, quality = quality)
+            }
             call.response.header(HttpHeaders.CacheControl, "private, no-store")
             call.respond(HttpStatusCode.OK, stream)
         }
@@ -183,36 +188,63 @@ fun Route.registerMoodV1Routes(
         // 7c. Public Shared Lyric Translation & Romanization Lookup
         get("/lyrics/{trackId}/translation") {
             val trackId = ApiValidation.requireValidTrackId(call.parameters["trackId"])
-            val lang = call.request.queryParameters["lang"]?.trim()?.lowercase()?.ifBlank { "id" } ?: "id"
-            if (lang.length !in 2..10 || !lang.all { it in 'a'..'z' || it == '-' }) {
+            val lang = call.request.queryParameters["lang"]?.trim()?.lowercase(Locale.ROOT)?.ifBlank { "id" } ?: "id"
+            if (!ApiValidation.TARGET_LANGUAGE_REGEX.matches(lang)) {
                 throw ApiException(
                     statusCode = 422,
                     code = "VALIDATION_ERROR",
                     message = "Invalid language code '$lang'",
-                    details = mapOf("lang" to "Must be a 2-10 char lowercase language code"),
+                    details = mapOf("lang" to "Must match ^[a-z]{2,3}(-[a-z0-9]{2,4})?$"),
                 )
             }
-            val translation = services.getSharedLyricTranslation(trackId, lang)
-                ?: throw ApiException(
-                    statusCode = 404,
-                    code = "NOT_FOUND",
-                    message = "Shared lyric translation not found for trackId '$trackId' ($lang)",
-                )
+            val translation = withContext(Dispatchers.IO) {
+                services.getSharedLyricTranslation(trackId, lang)
+            } ?: throw ApiException(
+                statusCode = 404,
+                code = "NOT_FOUND",
+                message = "Shared lyric translation not found for trackId '$trackId' ($lang)",
+            )
             call.response.header(HttpHeaders.CacheControl, "public, max-age=3600")
             call.respond(HttpStatusCode.OK, translation)
         }
 
         // 7d. Authenticated Shared Lyric Translation Upsert
         put("/lyrics/{trackId}/translation") {
-            call.requireAuthenticatedUser(authVerifier)
+            val user = call.requireAuthenticatedUser(authVerifier)
             val trackId = ApiValidation.requireValidTrackId(call.parameters["trackId"])
             val body = call.receive<SharedLyricTranslationUpsertRequest>()
+            val normalizedTargetLang = body.targetLang.trim().lowercase(Locale.ROOT)
+            val normalizedSourceLang = body.sourceLang.trim().lowercase(Locale.ROOT)
+            if (!ApiValidation.TARGET_LANGUAGE_REGEX.matches(normalizedTargetLang)) {
+                throw ApiException(
+                    statusCode = 422,
+                    code = "VALIDATION_ERROR",
+                    message = "Invalid targetLang '$normalizedTargetLang'",
+                    details = mapOf("targetLang" to "Must match ^[a-z]{2,3}(-[a-z0-9]{2,4})?$"),
+                )
+            }
+            if (!ApiValidation.SOURCE_LANGUAGE_REGEX.matches(normalizedSourceLang)) {
+                throw ApiException(
+                    statusCode = 422,
+                    code = "VALIDATION_ERROR",
+                    message = "Invalid sourceLang '$normalizedSourceLang'",
+                    details = mapOf("sourceLang" to "Must match ^[a-z]{2,3}(-[a-z0-9]{2,4})?$|^auto$"),
+                )
+            }
             if (body.translatedLines.isEmpty() || body.translatedLines.size > 500) {
                 throw ApiException(
                     statusCode = 422,
                     code = "VALIDATION_ERROR",
                     message = "translatedLines must contain between 1 and 500 lines",
                     details = mapOf("translatedLines" to "Must have size in 1..500"),
+                )
+            }
+            if (body.translatedLines.none { it.isNotBlank() }) {
+                throw ApiException(
+                    statusCode = 422,
+                    code = "VALIDATION_ERROR",
+                    message = "translatedLines must contain at least one non-blank line",
+                    details = mapOf("translatedLines" to "Blank overwrites are rejected"),
                 )
             }
             if (body.romanizedLines.isNotEmpty() && body.romanizedLines.size != body.translatedLines.size) {
@@ -223,7 +255,35 @@ fun Route.registerMoodV1Routes(
                     details = mapOf("romanizedLines" to "Length mismatch"),
                 )
             }
-            val saved = services.upsertSharedLyricTranslation(trackId = trackId, request = body)
+            if (body.translatedLines.any { it.length > ApiValidation.MAX_LYRIC_TRANSLATION_LINE_CHARS } ||
+                body.romanizedLines.any { it.length > ApiValidation.MAX_LYRIC_TRANSLATION_LINE_CHARS }
+            ) {
+                throw ApiException(
+                    statusCode = 422,
+                    code = "VALIDATION_ERROR",
+                    message = "Each translation line must be <= ${ApiValidation.MAX_LYRIC_TRANSLATION_LINE_CHARS} characters",
+                    details = mapOf("translatedLines" to "Max ${ApiValidation.MAX_LYRIC_TRANSLATION_LINE_CHARS} chars per line"),
+                )
+            }
+            val totalChars = body.translatedLines.sumOf { it.length } + body.romanizedLines.sumOf { it.length }
+            if (totalChars > ApiValidation.MAX_LYRIC_TRANSLATION_TOTAL_CHARS) {
+                throw ApiException(
+                    statusCode = 422,
+                    code = "VALIDATION_ERROR",
+                    message = "Total translation payload exceeds ${ApiValidation.MAX_LYRIC_TRANSLATION_TOTAL_CHARS} characters",
+                    details = mapOf("translatedLines" to "Total chars must be <= ${ApiValidation.MAX_LYRIC_TRANSLATION_TOTAL_CHARS}"),
+                )
+            }
+            val saved = withContext(Dispatchers.IO) {
+                services.upsertSharedLyricTranslation(
+                    trackId = trackId,
+                    request = body.copy(
+                        targetLang = normalizedTargetLang,
+                        sourceLang = normalizedSourceLang,
+                    ),
+                    updatedBy = user.uid,
+                )
+            }
             call.respond(HttpStatusCode.OK, saved)
         }
 
@@ -250,11 +310,13 @@ fun Route.registerMoodV1Routes(
             val body = call.receive<PlaybackEventBatchRequest>()
             validatePlaybackBatch(body, services.clientConfig.telemetryBatchMaxSize)
 
-            val (statusCode, result) = services.ingestPlaybackBatch(
-                userId = user.uid,
-                idempotencyKey = idempotencyKey,
-                request = body
-            )
+            val (statusCode, result) = withContext(Dispatchers.IO) {
+                services.ingestPlaybackBatch(
+                    userId = user.uid,
+                    idempotencyKey = idempotencyKey,
+                    request = body
+                )
+            }
             call.respond(HttpStatusCode.fromValue(statusCode), result)
         }
 
@@ -270,7 +332,9 @@ fun Route.registerMoodV1Routes(
                     details = mapOf("window" to "Allowed values: 30d, 365d, all")
                 )
             }
-            val summary = services.getInsightsSummary(userId = user.uid, window = window)
+            val summary = withContext(Dispatchers.IO) {
+                services.getInsightsSummary(userId = user.uid, window = window)
+            }
             call.response.header(HttpHeaders.CacheControl, "private, no-store")
             call.respond(HttpStatusCode.OK, summary)
         }

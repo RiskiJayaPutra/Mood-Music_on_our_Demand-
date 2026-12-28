@@ -10,6 +10,9 @@ import com.mood.backend.service.TitleNormalizer
 import com.zaxxer.hikari.HikariConfig
 import com.zaxxer.hikari.HikariDataSource
 import java.io.Closeable
+import java.net.URI
+import java.net.URLDecoder
+import java.nio.charset.StandardCharsets
 import java.sql.Timestamp
 import java.time.Instant
 import kotlinx.serialization.builtins.ListSerializer
@@ -31,15 +34,17 @@ class PostgresMoodPersistenceStore(
 
     private val stringListSerializer = ListSerializer(String.serializer())
 
-    override fun loadTrustEntries(): List<ChannelTrustEntryDto> {
+    override fun loadTrustEntries(limit: Int): List<ChannelTrustEntryDto> {
         val sql = """
             SELECT channel_id, channel_name, trust_tier, is_verified, deleted, updated_at_ms
             FROM public.channel_trust_registry
             ORDER BY updated_at_ms ASC, channel_id ASC
+            LIMIT ?
         """.trimIndent()
         val result = mutableListOf<ChannelTrustEntryDto>()
         dataSource.connection.use { conn ->
             conn.prepareStatement(sql).use { ps ->
+                ps.setInt(1, limit.coerceIn(1, 50_000))
                 ps.executeQuery().use { rs ->
                     while (rs.next()) {
                         result += ChannelTrustEntryDto(
@@ -105,29 +110,39 @@ class PostgresMoodPersistenceStore(
                 updated_at = now()
         """.trimIndent()
         dataSource.connection.use { conn ->
-            conn.prepareStatement(ensureChannelSql).use { ps ->
-                ps.setString(1, track.channelId)
-                ps.setString(2, indexedTrack.channelName.ifBlank { track.artistName })
-                ps.setString(3, track.trustTier)
-                ps.setBoolean(4, track.trustTier != "NON_OFFICIAL")
-                ps.setLong(5, System.currentTimeMillis())
-                ps.executeUpdate()
-            }
-            conn.prepareStatement(upsertTrackSql).use { ps ->
-                ps.setString(1, track.primaryVideoId)
-                ps.setString(2, track.isrc)
-                ps.setString(3, track.title)
-                ps.setString(4, TitleNormalizer.coreTitle(track.title))
-                ps.setString(5, track.artistName)
-                ps.setString(6, track.channelId)
-                ps.setString(7, track.trustTier)
-                if (track.releaseYear != null) ps.setInt(8, track.releaseYear) else ps.setNull(8, java.sql.Types.SMALLINT)
-                ps.setInt(9, track.durationSec.coerceAtLeast(1))
-                if (track.loudnessLufs != null) ps.setDouble(10, track.loudnessLufs) else ps.setNull(10, java.sql.Types.DOUBLE)
-                if (track.bpm != null) ps.setDouble(11, track.bpm) else ps.setNull(11, java.sql.Types.DOUBLE)
-                if (track.energy != null) ps.setDouble(12, track.energy) else ps.setNull(12, java.sql.Types.DOUBLE)
-                if (track.valence != null) ps.setDouble(13, track.valence) else ps.setNull(13, java.sql.Types.DOUBLE)
-                ps.executeUpdate()
+            val previousAutoCommit = conn.autoCommit
+            conn.autoCommit = false
+            try {
+                conn.prepareStatement(ensureChannelSql).use { ps ->
+                    ps.setString(1, track.channelId)
+                    ps.setString(2, indexedTrack.channelName.ifBlank { track.artistName })
+                    ps.setString(3, track.trustTier)
+                    ps.setBoolean(4, track.trustTier != "NON_OFFICIAL")
+                    ps.setLong(5, System.currentTimeMillis())
+                    ps.executeUpdate()
+                }
+                conn.prepareStatement(upsertTrackSql).use { ps ->
+                    ps.setString(1, track.primaryVideoId)
+                    ps.setString(2, track.isrc)
+                    ps.setString(3, track.title)
+                    ps.setString(4, TitleNormalizer.coreTitle(track.title))
+                    ps.setString(5, track.artistName)
+                    ps.setString(6, track.channelId)
+                    ps.setString(7, track.trustTier)
+                    if (track.releaseYear != null) ps.setInt(8, track.releaseYear) else ps.setNull(8, java.sql.Types.SMALLINT)
+                    ps.setInt(9, track.durationSec.coerceAtLeast(1))
+                    if (track.loudnessLufs != null) ps.setDouble(10, track.loudnessLufs) else ps.setNull(10, java.sql.Types.DOUBLE)
+                    if (track.bpm != null) ps.setDouble(11, track.bpm) else ps.setNull(11, java.sql.Types.DOUBLE)
+                    if (track.energy != null) ps.setDouble(12, track.energy) else ps.setNull(12, java.sql.Types.DOUBLE)
+                    if (track.valence != null) ps.setDouble(13, track.valence) else ps.setNull(13, java.sql.Types.DOUBLE)
+                    ps.executeUpdate()
+                }
+                conn.commit()
+            } catch (ex: Throwable) {
+                runCatching { conn.rollback() }
+                throw ex
+            } finally {
+                runCatching { conn.autoCommit = previousAutoCommit }
             }
         }
     }
@@ -159,16 +174,17 @@ class PostgresMoodPersistenceStore(
         }
     }
 
-    override fun upsertSharedLyricTranslation(translation: SharedLyricTranslationDto) {
+    override fun upsertSharedLyricTranslation(translation: SharedLyricTranslationDto, updatedBy: String?) {
         val sql = """
             INSERT INTO public.shared_lyric_translations
-                (track_id, target_lang, source_lang, line_count, translated_lines, romanized_lines, updated_at)
-            VALUES (?, ?, ?, ?, ?::jsonb, ?::jsonb, now())
+                (track_id, target_lang, source_lang, line_count, translated_lines, romanized_lines, updated_by, updated_at)
+            VALUES (?, ?, ?, ?, ?::jsonb, ?::jsonb, ?, now())
             ON CONFLICT (track_id, target_lang) DO UPDATE SET
                 source_lang = EXCLUDED.source_lang,
                 line_count = EXCLUDED.line_count,
                 translated_lines = EXCLUDED.translated_lines,
                 romanized_lines = EXCLUDED.romanized_lines,
+                updated_by = EXCLUDED.updated_by,
                 updated_at = now()
         """.trimIndent()
         dataSource.connection.use { conn ->
@@ -179,6 +195,11 @@ class PostgresMoodPersistenceStore(
                 ps.setInt(4, translation.translatedLines.size)
                 ps.setString(5, json.encodeToString(stringListSerializer, translation.translatedLines))
                 ps.setString(6, json.encodeToString(stringListSerializer, translation.romanizedLines))
+                if (updatedBy != null) {
+                    ps.setString(7, updatedBy)
+                } else {
+                    ps.setNull(7, java.sql.Types.VARCHAR)
+                }
                 ps.executeUpdate()
             }
         }
@@ -228,8 +249,9 @@ class PostgresMoodPersistenceStore(
         val sql = """
             INSERT INTO public.app_releases
                 (version_code, version_name, min_required_version_code, mandatory, title, message,
-                 release_notes, download_url, apk_url, sha256, active, published_at)
-            VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, true, now())
+                 release_notes, download_url, apk_url, sha256, data_saver_itags, high_quality_itags,
+                 active, published_at)
+            VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, true, now())
             ON CONFLICT (version_code) DO UPDATE SET
                 version_name = EXCLUDED.version_name,
                 min_required_version_code = EXCLUDED.min_required_version_code,
@@ -240,21 +262,32 @@ class PostgresMoodPersistenceStore(
                 download_url = EXCLUDED.download_url,
                 apk_url = EXCLUDED.apk_url,
                 sha256 = EXCLUDED.sha256,
+                data_saver_itags = EXCLUDED.data_saver_itags,
+                high_quality_itags = EXCLUDED.high_quality_itags,
                 active = true
         """.trimIndent()
         dataSource.connection.use { conn ->
-            conn.prepareStatement(sql).use { ps ->
-                ps.setInt(1, release.versionCode)
-                ps.setString(2, release.versionName)
-                ps.setInt(3, release.minRequiredVersionCode)
-                ps.setBoolean(4, release.mandatory)
-                ps.setString(5, release.title)
-                ps.setString(6, release.message)
-                ps.setString(7, release.releaseNotes)
-                ps.setString(8, release.downloadUrl)
-                ps.setString(9, release.apkUrl)
-                ps.setString(10, release.sha256)
-                ps.executeUpdate()
+            val dataSaverArray = conn.createArrayOf("int4", release.streamConfig.dataSaverItags.toTypedArray())
+            val highQualityArray = conn.createArrayOf("int4", release.streamConfig.highQualityItags.toTypedArray())
+            try {
+                conn.prepareStatement(sql).use { ps ->
+                    ps.setInt(1, release.versionCode)
+                    ps.setString(2, release.versionName)
+                    ps.setInt(3, release.minRequiredVersionCode)
+                    ps.setBoolean(4, release.mandatory)
+                    ps.setString(5, release.title)
+                    ps.setString(6, release.message)
+                    ps.setString(7, release.releaseNotes)
+                    ps.setString(8, release.downloadUrl)
+                    ps.setString(9, release.apkUrl)
+                    ps.setString(10, release.sha256)
+                    ps.setArray(11, dataSaverArray)
+                    ps.setArray(12, highQualityArray)
+                    ps.executeUpdate()
+                }
+            } finally {
+                runCatching { dataSaverArray.free() }
+                runCatching { highQualityArray.free() }
             }
         }
     }
@@ -324,33 +357,113 @@ class PostgresMoodPersistenceStore(
         dataSource.close()
     }
 
+    internal data class ParsedJdbcConfig(
+        val jdbcUrl: String,
+        val username: String?,
+        val password: String?,
+    )
+
     companion object {
         private val logger = LoggerFactory.getLogger(PostgresMoodPersistenceStore::class.java)
 
-        /**
-         * Creates a [PostgresMoodPersistenceStore] when `DATABASE_URL` (JDBC or `postgresql://`)
-         * is configured in the environment, or returns `null` for standalone in-memory mode.
-         */
-        fun fromEnvironmentOrNull(): PostgresMoodPersistenceStore? {
-            val rawUrl = System.getenv("DATABASE_URL")?.trim().orEmpty()
-            if (rawUrl.isEmpty()) return null
-            val jdbcUrl = if (rawUrl.startsWith("jdbc:")) rawUrl else "jdbc:$rawUrl"
-            val config = HikariConfig().apply {
-                this.jdbcUrl = jdbcUrl
-                System.getenv("DATABASE_USER")?.takeIf { it.isNotBlank() }?.let { username = it }
-                System.getenv("DATABASE_PASSWORD")?.takeIf { it.isNotBlank() }?.let { password = it }
-                maximumPoolSize = (System.getenv("DATABASE_MAX_POOL")?.toIntOrNull() ?: 8).coerceIn(2, 20)
-                connectionTimeout = 5_000L
-                idleTimeout = 60_000L
-                // Required for Supabase PgBouncer Transaction Pooler (:6543)
-                addDataSourceProperty("prepareThreshold", "0")
-                addDataSourceProperty("sslmode", "require")
+        internal fun parseDatabaseUrl(
+            rawUrl: String,
+            envUser: String? = null,
+            envPassword: String? = null,
+        ): ParsedJdbcConfig {
+            val trimmed = rawUrl.trim()
+            val normalizedForUri = when {
+                trimmed.startsWith("jdbc:postgresql://", ignoreCase = true) ->
+                    "postgresql://" + trimmed.substring("jdbc:postgresql://".length)
+                trimmed.startsWith("postgresql://", ignoreCase = true) ->
+                    "postgresql://" + trimmed.substring("postgresql://".length)
+                trimmed.startsWith("postgres://", ignoreCase = true) ->
+                    "postgresql://" + trimmed.substring("postgres://".length)
+                else -> throw IllegalArgumentException(
+                    "Unsupported DATABASE_URL scheme; expected jdbc:postgresql://, postgresql://, or postgres://"
+                )
             }
-            return runCatching {
+
+            val uri = URI(normalizedForUri)
+            val host = uri.host?.takeIf { it.isNotBlank() }
+                ?: throw IllegalArgumentException("DATABASE_URL is missing a valid host")
+
+            var uriUser: String? = null
+            var uriPassword: String? = null
+            val rawUserInfo = uri.rawUserInfo
+            if (!rawUserInfo.isNullOrEmpty()) {
+                val colonIdx = rawUserInfo.indexOf(':')
+                if (colonIdx >= 0) {
+                    uriUser = URLDecoder.decode(rawUserInfo.substring(0, colonIdx), StandardCharsets.UTF_8)
+                    uriPassword = URLDecoder.decode(rawUserInfo.substring(colonIdx + 1), StandardCharsets.UTF_8)
+                } else {
+                    uriUser = URLDecoder.decode(rawUserInfo, StandardCharsets.UTF_8)
+                }
+            }
+
+            val portPart = if (uri.port > 0) ":${uri.port}" else ""
+            val pathPart = uri.rawPath.orEmpty().ifBlank { "/postgres" }
+            val queryPart = uri.rawQuery?.takeIf { it.isNotBlank() }?.let { "?$it" }.orEmpty()
+            val cleanJdbcUrl = "jdbc:postgresql://$host$portPart$pathPart$queryPart"
+
+            val resolvedUser = envUser?.trim()?.takeIf { it.isNotEmpty() } ?: uriUser?.takeIf { it.isNotEmpty() }
+            val resolvedPassword = envPassword?.takeIf { it.isNotEmpty() } ?: uriPassword?.takeIf { it.isNotEmpty() }
+
+            return ParsedJdbcConfig(
+                jdbcUrl = cleanJdbcUrl,
+                username = resolvedUser,
+                password = resolvedPassword,
+            )
+        }
+
+        /**
+         * Creates a [PostgresMoodPersistenceStore] when `DATABASE_URL` (JDBC, `postgresql://`, or `postgres://`)
+         * is configured in the environment, or returns `null` for standalone in-memory mode when unset.
+         *
+         * Fails fast when `DATABASE_URL` is configured but invalid/unreachable unless
+         * `ALLOW_IN_MEMORY_FALLBACK=true` is explicitly set.
+         */
+        fun fromEnvironmentOrNull(env: (String) -> String? = System::getenv): PostgresMoodPersistenceStore? {
+            val rawUrl = env("DATABASE_URL")?.trim().orEmpty()
+            if (rawUrl.isEmpty()) return null
+
+            val allowFallback = env("ALLOW_IN_MEMORY_FALLBACK").equals("true", ignoreCase = true)
+            return try {
+                val parsed = parseDatabaseUrl(
+                    rawUrl = rawUrl,
+                    envUser = env("DATABASE_USER"),
+                    envPassword = env("DATABASE_PASSWORD"),
+                )
+                val config = HikariConfig().apply {
+                    jdbcUrl = parsed.jdbcUrl
+                    parsed.username?.let { username = it }
+                    parsed.password?.let { password = it }
+                    maximumPoolSize = (env("DATABASE_MAX_POOL")?.toIntOrNull() ?: 8).coerceIn(2, 20)
+                    connectionTimeout = 5_000L
+                    idleTimeout = 60_000L
+                    maxLifetime = 900_000L
+                    // Required for Supabase PgBouncer Transaction Pooler (:6543)
+                    addDataSourceProperty("prepareThreshold", "0")
+                    if (!parsed.jdbcUrl.contains("sslmode=", ignoreCase = true)) {
+                        addDataSourceProperty("sslmode", "require")
+                    }
+                }
                 PostgresMoodPersistenceStore(HikariDataSource(config))
-            }.onFailure { err ->
-                logger.error("Failed to initialize PostgreSQL store, falling back to in-memory: ${err.message}")
-            }.getOrNull()
+            } catch (err: Exception) {
+                if (allowFallback) {
+                    logger.error(
+                        "Failed to initialize PostgreSQL store; falling back to in-memory (ALLOW_IN_MEMORY_FALLBACK=true): {}",
+                        err.message
+                    )
+                    null
+                } else {
+                    logger.error("Failed to initialize PostgreSQL store from DATABASE_URL: {}", err.message)
+                    throw IllegalStateException(
+                        "PostgreSQL persistence initialization failed (set ALLOW_IN_MEMORY_FALLBACK=true to allow fallback)",
+                        err
+                    )
+                }
+            }
         }
     }
 }

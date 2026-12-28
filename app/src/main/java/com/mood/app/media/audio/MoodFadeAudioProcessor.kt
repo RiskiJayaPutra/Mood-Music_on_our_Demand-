@@ -189,8 +189,7 @@ class MoodFadeAudioProcessor(
 
     private fun copyPassThrough(src: ByteBuffer, dst: ByteBuffer, size: Int) {
         if (src === dst) {
-            dst.position(0)
-            dst.limit(size)
+            dst.position(size)
             return
         }
         dst.put(src)

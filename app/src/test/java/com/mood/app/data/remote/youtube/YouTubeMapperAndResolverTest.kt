@@ -8,16 +8,14 @@ import io.mockk.every
 import io.mockk.mockk
 import io.mockk.slot
 import org.junit.Assert.assertEquals
+import org.junit.Assert.assertFalse
 import org.junit.Assert.assertNull
 import org.junit.Assert.assertTrue
 import org.junit.Test
 import org.junit.runner.RunWith
 import org.robolectric.RobolectricTestRunner
 import org.schabi.newpipe.extractor.Image
-import org.schabi.newpipe.extractor.MediaFormat
 import org.schabi.newpipe.extractor.playlist.PlaylistInfoItem
-import org.schabi.newpipe.extractor.stream.AudioStream
-import org.schabi.newpipe.extractor.stream.DeliveryMethod
 import org.schabi.newpipe.extractor.stream.StreamInfoItem
 import org.schabi.newpipe.extractor.stream.StreamType
 
@@ -105,59 +103,13 @@ class YouTubeMapperAndResolverTest {
     }
 
     @Test
-    fun selectBestAudioStream_prefersProgressiveM4aAndIgnoresDash() {
-        val dashStream = mockk<AudioStream> {
-            every { isUrl } returns true
-            every { deliveryMethod } returns DeliveryMethod.DASH
-            every { content } returns "https://dash.example/manifest.mpd"
-            every { format } returns MediaFormat.M4A
-            every { averageBitrate } returns 320
-            every { bitrate } returns 320_000
-        }
-        val opusStream = mockk<AudioStream> {
-            every { isUrl } returns true
-            every { deliveryMethod } returns DeliveryMethod.PROGRESSIVE_HTTP
-            every { content } returns "https://cdn.example/opus.webm"
-            every { format } returns MediaFormat.WEBMA_OPUS
-            every { averageBitrate } returns 160
-            every { bitrate } returns 160_000
-        }
-        val m4aStream = mockk<AudioStream> {
-            every { isUrl } returns true
-            every { deliveryMethod } returns DeliveryMethod.PROGRESSIVE_HTTP
-            every { content } returns "https://cdn.example/aac.m4a"
-            every { format } returns MediaFormat.M4A
-            every { averageBitrate } returns 128
-            every { bitrate } returns 128_000
-        }
-
-        val chosen = YouTubeMapper.selectBestAudioStream(listOf(dashStream, opusStream, m4aStream))
-        assertEquals("https://cdn.example/aac.m4a", chosen?.content)
-    }
-
-    @Test
-    fun selectBestAudioStream_whenPreferLowBitrate_picksSmallestProgressiveM4a() {
-        val lowM4a = mockk<AudioStream> {
-            every { isUrl } returns true
-            every { deliveryMethod } returns DeliveryMethod.PROGRESSIVE_HTTP
-            every { content } returns "https://cdn.example/aac-low.m4a"
-            every { format } returns MediaFormat.M4A
-            every { averageBitrate } returns 48
-            every { bitrate } returns 48_000
-        }
-        val highM4a = mockk<AudioStream> {
-            every { isUrl } returns true
-            every { deliveryMethod } returns DeliveryMethod.PROGRESSIVE_HTTP
-            every { content } returns "https://cdn.example/aac-high.m4a"
-            every { format } returns MediaFormat.M4A
-            every { averageBitrate } returns 256
-            every { bitrate } returns 256_000
-        }
-
-        val saver = YouTubeMapper.selectBestAudioStream(listOf(highM4a, lowM4a), preferLowBitrate = true)
-        val high = YouTubeMapper.selectBestAudioStream(listOf(highM4a, lowM4a), preferLowBitrate = false)
-        assertEquals("https://cdn.example/aac-low.m4a", saver?.content)
-        assertEquals("https://cdn.example/aac-high.m4a", high?.content)
+    fun isYouTubeWatchUrl_requiresHttpOrHttpsSchemeAndTrustedHost() {
+        assertTrue(YouTubeMapper.isYouTubeWatchUrl("https://www.youtube.com/watch?v=ZaI2IlHwmgQ"))
+        assertTrue(YouTubeMapper.isYouTubeWatchUrl("http://music.youtube.com/watch?v=ZaI2IlHwmgQ"))
+        assertTrue(YouTubeMapper.isYouTubeWatchUrl("https://youtu.be/ZaI2IlHwmgQ"))
+        assertFalse(YouTubeMapper.isYouTubeWatchUrl("javascript://youtube.com/watch?v=ZaI2IlHwmgQ"))
+        assertFalse(YouTubeMapper.isYouTubeWatchUrl("file://youtube.com/watch?v=ZaI2IlHwmgQ"))
+        assertFalse(YouTubeMapper.isYouTubeWatchUrl("https://evil-youtube.com/watch?v=ZaI2IlHwmgQ"))
     }
 
     @Test

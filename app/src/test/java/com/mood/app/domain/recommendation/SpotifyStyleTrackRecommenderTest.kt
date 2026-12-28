@@ -187,6 +187,142 @@ class SpotifyStyleTrackRecommenderTest {
         assertEquals("fresh-discovery", homeDiscovery.first().id)
     }
 
+    @Test
+    fun recommendNext_aggregatedPersistedArtistSkipsDoNotBlacklistFavoriteArtist() {
+        val now = 10_000_000_000L
+        val oldPlayedMs = now - (72L * 60L * 60L * 1000L)
+        val seed = sampleTrack(id = "seed", title = "Interaksi", artist = "Tulus", durationSec = 210)
+        val favPlayed = sampleTrack(id = "mahalini-hit", title = "Sial", artist = "Mahalini", durationSec = 210)
+        val favSkipped = sampleTrack(id = "mahalini-skip", title = "Lagu Lain", artist = "Mahalini", durationSec = 210)
+        val favCandidate = sampleTrack(id = "mahalini-new", title = "Jejak Dua", artist = "Mahalini", durationSec = 210)
+        val neutralCandidate = sampleTrack(id = "lyodra-new", title = "Jejak Satu", artist = "Lyodra", durationSec = 210)
+
+        val recommended = recommender.recommendNext(
+            context = RecommendationContext(
+                seedTrack = seed,
+                persistedAffinities = listOf(
+                    TrackAffinity(
+                        track = favPlayed,
+                        positivePlayCount = 8,
+                        earlySkipCount = 0,
+                        totalListenMs = 1_500_000L,
+                        lastPlayedAt = oldPlayedMs,
+                    ),
+                    TrackAffinity(
+                        track = favSkipped,
+                        positivePlayCount = 0,
+                        earlySkipCount = 1,
+                        totalListenMs = 5_000L,
+                        lastPlayedAt = oldPlayedMs,
+                    ),
+                ),
+                nowMs = now,
+                limit = 3,
+                diversityTemperature = 0.0,
+            ),
+            candidates = listOf(neutralCandidate, favCandidate, favSkipped),
+        )
+
+        assertFalse("Skipped track itself remains excluded", recommended.any { it.id == favSkipped.id })
+        assertEquals(
+            "Skipping 1 song must not blacklist a favorite artist with net positive plays",
+            favCandidate.id,
+            recommended.first().id,
+        )
+    }
+
+    @Test
+    fun recommendNext_recentArtistTailDeduplicatesQueueAndSessionRecentTracks() {
+        val seed = sampleTrack(id = "seed", title = "Intro", artist = "Seed Artist", durationSec = 210)
+        val prevQ = sampleTrack(id = "prev-q", title = "Prev Q", artist = "Artist Q", durationSec = 210)
+        val prevR = sampleTrack(id = "prev-r", title = "Prev R", artist = "Artist R", durationSec = 210)
+        val candQ = sampleTrack(id = "cand-q", title = "Track Alpha", artist = "Artist Q", durationSec = 210)
+        val candR = sampleTrack(id = "cand-r", title = "Track Beta", artist = "Artist R", durationSec = 210)
+
+        // prevQ is present in BOTH session recentTracks and queueTracks; prevR only in queueTracks.
+        recommender.recordTrackImpression(prevQ)
+
+        val recommended = recommender.recommendNext(
+            context = RecommendationContext(
+                seedTrack = seed,
+                queueTracks = listOf(seed, prevQ, prevR),
+                limit = 2,
+                diversityTemperature = 0.0,
+            ),
+            candidates = listOf(candQ, candR),
+        )
+
+        assertEquals(
+            "Track present in both queue and recent session tracks must not be double-counted",
+            candQ.id,
+            recommended.first().id,
+        )
+    }
+
+    @Test
+    fun recommendNext_discoveryPacingPreservesCollidingReserveAndRespectsArtistCap() {
+        val now = 10_000_000_000L
+        val oldPlayedMs = now - (72L * 60L * 60L * 1000L)
+        val seed = sampleTrack(id = "seed", title = "Seed Song", artist = "Seed Artist", durationSec = 210)
+        val played = listOf(
+            sampleTrack(id = "p1", title = "Played One", artist = "Artist A", durationSec = 210).copy(viewCount = 50_000_000L),
+            sampleTrack(id = "p2", title = "Played Two", artist = "Artist B", durationSec = 210).copy(viewCount = 50_000_000L),
+            sampleTrack(id = "p3", title = "Played Three", artist = "Artist C", durationSec = 210).copy(viewCount = 50_000_000L),
+            sampleTrack(id = "p4", title = "Played Four", artist = "Artist D", durationSec = 210).copy(viewCount = 50_000_000L),
+            sampleTrack(id = "p5", title = "Played Five", artist = "Artist E", durationSec = 210).copy(viewCount = 50_000_000L),
+        )
+        // reserve1 collides with Artist D (prevArtist of slot 4) and must NOT be discarded when skipped at slot 4.
+        val reserve1 = sampleTrack(id = "u1", title = "Fresh Hit D", artist = "Artist D", durationSec = 210).copy(viewCount = 10_000_000L)
+        val reserve2 = sampleTrack(id = "u2", title = "Fresh Hit F", artist = "Artist F", durationSec = 210).copy(viewCount = 10_000_000L)
+
+        val affinities = played.map { track ->
+            TrackAffinity(
+                track = track,
+                positivePlayCount = 2,
+                earlySkipCount = 0,
+                totalListenMs = 420_000L,
+                lastPlayedAt = oldPlayedMs,
+            )
+        }
+        val provenance = buildMap {
+            played.forEach { put(it.id, CandidateProvenance.RADIO_MIX) }
+            put(reserve1.id, CandidateProvenance.CONTEXTUAL_SEARCH)
+            put(reserve2.id, CandidateProvenance.CONTEXTUAL_SEARCH)
+        }
+        val sourceRanks = buildMap {
+            played.forEachIndexed { idx, track -> put(track.id, idx) }
+            put(reserve1.id, 10)
+            put(reserve2.id, 11)
+        }
+
+        val recommended = recommender.recommendNext(
+            context = RecommendationContext(
+                seedTrack = seed,
+                likedTracks = played,
+                historyTracks = played,
+                persistedAffinities = affinities,
+                nowMs = now,
+                limit = 5,
+                diversityTemperature = 0.0,
+                candidateProvenance = provenance,
+                candidateSourceRank = sourceRanks,
+            ),
+            candidates = played + listOf(reserve1, reserve2),
+        )
+
+        assertEquals(5, recommended.size)
+        val unplayedPlaced = recommended.count { it.id == reserve1.id || it.id == reserve2.id }
+        assertEquals("Both unplayed reserves must be placed without discarding colliding reserve", 2, unplayedPlaced)
+        for (i in 1 until recommended.size) {
+            assertTrue(
+                "Adjacent slots must remain artist-spaced",
+                recommended[i].artistName != recommended[i - 1].artistName,
+            )
+        }
+        val maxArtistCount = recommended.groupingBy { it.artistName }.eachCount().values.maxOrNull() ?: 0
+        assertTrue(maxArtistCount <= SpotifyStyleTrackRecommender.MAX_PER_ARTIST_IN_BATCH)
+    }
+
     private fun sampleTrack(
         id: String,
         title: String,

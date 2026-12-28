@@ -49,6 +49,9 @@ import com.mood.app.media.controller.extractLoudnessDbFromExtras
 import dagger.hilt.android.AndroidEntryPoint
 import java.util.LinkedHashMap
 import javax.inject.Inject
+import kotlin.coroutines.CoroutineContext
+import kotlin.coroutines.EmptyCoroutineContext
+import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
@@ -254,20 +257,15 @@ class MoodPlaybackService : MediaLibraryService() {
                 return Futures.immediateFuture(LibraryResult.ofItemList(categories, params))
             }
 
-            val future = SettableFuture.create<LibraryResult<ImmutableList<MediaItem>>>()
-            serviceScope.launch(Dispatchers.IO) {
-                val result = runCatching {
-                    val items = loadBrowseChildren(parentId)
-                    LibraryResult.ofItemList(
-                        MoodMediaBrowseTree.paginate(items, page, pageSize),
-                        params,
-                    )
-                }.getOrElse {
-                    LibraryResult.ofError(LibraryResult.RESULT_ERROR_UNKNOWN)
-                }
-                future.set(result)
+            return launchFutureResult(
+                onError = { LibraryResult.ofError(LibraryResult.RESULT_ERROR_UNKNOWN) },
+            ) {
+                val items = loadBrowseChildren(parentId)
+                LibraryResult.ofItemList(
+                    MoodMediaBrowseTree.paginate(items, page, pageSize),
+                    params,
+                )
             }
-            return future
         }
 
         override fun onGetItem(
@@ -282,16 +280,16 @@ class MoodPlaybackService : MediaLibraryService() {
                 .firstOrNull { it.mediaId == mediaId }
                 ?.let { return Futures.immediateFuture(LibraryResult.ofItem(it, null)) }
 
-            val future = SettableFuture.create<LibraryResult<MediaItem>>()
-            serviceScope.launch(Dispatchers.IO) {
+            return launchFutureResult(
+                onError = { LibraryResult.ofError(LibraryResult.RESULT_ERROR_UNKNOWN) },
+            ) {
                 val item = resolveBrowseItem(mediaId)
                 if (item != null) {
-                    future.set(LibraryResult.ofItem(item, null))
+                    LibraryResult.ofItem(item, null)
                 } else {
-                    future.set(LibraryResult.ofError(LibraryResult.RESULT_ERROR_BAD_VALUE))
+                    LibraryResult.ofError(LibraryResult.RESULT_ERROR_BAD_VALUE)
                 }
             }
-            return future
         }
 
         override fun onSearch(
@@ -304,19 +302,15 @@ class MoodPlaybackService : MediaLibraryService() {
             if (trimmed.isEmpty()) {
                 return Futures.immediateFuture(LibraryResult.ofError(LibraryResult.RESULT_ERROR_BAD_VALUE))
             }
-            val future = SettableFuture.create<LibraryResult<Void>>()
-            serviceScope.launch {
-                val result = runCatching {
-                    val items = withContext(Dispatchers.IO) { searchPlayableItems(trimmed) }
-                    cacheSearchResults(trimmed, items)
-                    session.notifySearchResultChanged(browser, query, items.size, params)
-                    LibraryResult.ofVoid(params)
-                }.getOrElse {
-                    LibraryResult.ofError(LibraryResult.RESULT_ERROR_UNKNOWN)
-                }
-                future.set(result)
+            return launchFutureResult(
+                context = EmptyCoroutineContext,
+                onError = { LibraryResult.ofError(LibraryResult.RESULT_ERROR_UNKNOWN) },
+            ) {
+                val items = withContext(Dispatchers.IO) { searchPlayableItems(trimmed) }
+                cacheSearchResults(trimmed, items)
+                session.notifySearchResultChanged(browser, query, items.size, params)
+                LibraryResult.ofVoid(params)
             }
-            return future
         }
 
         override fun onGetSearchResult(
@@ -339,21 +333,16 @@ class MoodPlaybackService : MediaLibraryService() {
                     ),
                 )
             }
-            val future = SettableFuture.create<LibraryResult<ImmutableList<MediaItem>>>()
-            serviceScope.launch(Dispatchers.IO) {
-                val result = runCatching {
-                    val items = searchPlayableItems(trimmed)
-                    cacheSearchResults(trimmed, items)
-                    LibraryResult.ofItemList(
-                        MoodMediaBrowseTree.paginate(items, page, pageSize),
-                        params,
-                    )
-                }.getOrElse {
-                    LibraryResult.ofError(LibraryResult.RESULT_ERROR_UNKNOWN)
-                }
-                future.set(result)
+            return launchFutureResult(
+                onError = { LibraryResult.ofError(LibraryResult.RESULT_ERROR_UNKNOWN) },
+            ) {
+                val items = searchPlayableItems(trimmed)
+                cacheSearchResults(trimmed, items)
+                LibraryResult.ofItemList(
+                    MoodMediaBrowseTree.paginate(items, page, pageSize),
+                    params,
+                )
             }
-            return future
         }
 
         @Deprecated("Deprecated in MediaLibrarySession.Callback")
@@ -367,19 +356,9 @@ class MoodPlaybackService : MediaLibraryService() {
             mediaSession: MediaSession,
             controller: MediaSession.ControllerInfo,
             isForPlayback: Boolean,
-        ): ListenableFuture<MediaSession.MediaItemsWithStartPosition> {
-            val future = SettableFuture.create<MediaSession.MediaItemsWithStartPosition>()
-            serviceScope.launch(Dispatchers.IO) {
-                val resumption = runCatching { buildPlaybackResumptionItems(isForPlayback) }.getOrNull()
-                if (resumption != null) {
-                    future.set(resumption)
-                } else {
-                    future.setException(
-                        UnsupportedOperationException("No recent playback items available for resumption"),
-                    )
-                }
-            }
-            return future
+        ): ListenableFuture<MediaSession.MediaItemsWithStartPosition> = launchFutureResult {
+            buildPlaybackResumptionItems(isForPlayback)
+                ?: throw UnsupportedOperationException("No recent playback items available for resumption")
         }
 
         override fun onAddMediaItems(
@@ -392,8 +371,7 @@ class MoodPlaybackService : MediaLibraryService() {
             }
             // External clients (Android Auto / Assistant) may enqueue tracks, voice search queries,
             // cached search results, or playable browse folders resolved from the user's library.
-            val future = SettableFuture.create<MutableList<MediaItem>>()
-            serviceScope.launch(Dispatchers.IO) {
+            return launchFutureResult {
                 val resolved = mutableListOf<MediaItem>()
                 for (requested in mediaItems) {
                     val requestedId = requested.mediaId
@@ -415,9 +393,8 @@ class MoodPlaybackService : MediaLibraryService() {
                         }
                     }
                 }
-                future.set(resolved)
+                resolved
             }
-            return future
         }
     }
 
@@ -444,6 +421,21 @@ class MoodPlaybackService : MediaLibraryService() {
         override fun onTimelineChanged(timeline: androidx.media3.common.Timeline, reason: Int) {
             if (!isCrossfading) {
                 clearPreloadState()
+            }
+        }
+
+        override fun onRepeatModeChanged(repeatMode: Int) {
+            spareSlot?.takeIf { !it.released }?.player?.repeatMode = repeatMode
+            if (!isCrossfading) {
+                clearPreloadState()
+            }
+        }
+
+        override fun onShuffleModeEnabledChanged(shuffleModeEnabled: Boolean) {
+            if (!isCrossfading) {
+                clearPreloadState()
+            } else {
+                spareSlot?.takeIf { !it.released }?.player?.shuffleModeEnabled = shuffleModeEnabled
             }
         }
 
@@ -907,7 +899,9 @@ class MoodPlaybackService : MediaLibraryService() {
             readySpare.player.playbackState == Player.STATE_READY &&
             readySpare.player.currentMediaItem?.mediaId == nextId
         ) {
-            startCrossfadeTransition(fadeMs = fadeMs, targetMediaId = nextId)
+            val effectiveFadeMs = minOf(fadeMs, remainingWallMs)
+            if (effectiveFadeMs < MIN_EFFECTIVE_CROSSFADE_MS) return
+            startCrossfadeTransition(fadeMs = effectiveFadeMs, targetMediaId = nextId)
         }
     }
 
@@ -957,6 +951,8 @@ class MoodPlaybackService : MediaLibraryService() {
         isCrossfading = true
         crossfadeTargetMediaId = targetMediaId
 
+        incoming.player.repeatMode = outgoing.player.repeatMode
+        incoming.player.playbackParameters = outgoing.player.playbackParameters
         incoming.player.volume = 0f
         incoming.player.play()
         applyLoudnessToSlot(incoming)
@@ -1034,7 +1030,26 @@ class MoodPlaybackService : MediaLibraryService() {
     private fun clearPreloadState() {
         preloadedForNextIndex = C.INDEX_UNSET
         preloadedForNextId = null
+        if (!isCrossfading) {
+            spareSlot?.takeIf { !it.released }?.player?.run {
+                runCatching {
+                    stop()
+                    clearMediaItems()
+                }
+            }
+        }
     }
+
+    private fun <T> launchFutureResult(
+        context: CoroutineContext = Dispatchers.IO,
+        onError: ((Throwable) -> T)? = null,
+        block: suspend () -> T,
+    ): ListenableFuture<T> = Companion.launchFutureResult(
+        scope = serviceScope,
+        context = context,
+        onError = onError,
+        block = block,
+    )
 
     private fun createMainActivityPendingIntent(): PendingIntent {
         val intent = Intent(this, MainActivity::class.java).apply {
@@ -1053,6 +1068,7 @@ class MoodPlaybackService : MediaLibraryService() {
         private const val CROSSFADE_POLL_INTERVAL_MS = 200L
         private const val CROSSFADE_RAMP_STEP_MS = 25L
         private const val PRELOAD_HEADROOM_MS = 5_000L
+        private const val MIN_EFFECTIVE_CROSSFADE_MS = 500L
         private const val AUDIO_FOCUS_DUCK_GAIN = 0.25f
         private const val MAX_AUTO_SEARCH_RESULTS = 20
         private const val MAX_CACHED_SEARCH_QUERIES = 16
@@ -1062,6 +1078,41 @@ class MoodPlaybackService : MediaLibraryService() {
         private const val STREAM_BUFFER_FOR_PLAYBACK_MS = 1_500
         private const val STREAM_BUFFER_FOR_PLAYBACK_AFTER_REBUFFER_MS = 3_000
         const val EXTRA_LOUDNESS_DB = "com.mood.app.EXTRA_LOUDNESS_DB"
+
+        internal fun <T> launchFutureResult(
+            scope: CoroutineScope,
+            context: CoroutineContext = Dispatchers.IO,
+            onError: ((Throwable) -> T)? = null,
+            block: suspend () -> T,
+        ): ListenableFuture<T> {
+            val future = SettableFuture.create<T>()
+            val job = scope.launch(context) {
+                try {
+                    future.set(block())
+                } catch (ce: CancellationException) {
+                    future.cancel(false)
+                    throw ce
+                } catch (t: Throwable) {
+                    if (onError != null) {
+                        future.set(onError(t))
+                    } else {
+                        future.setException(t)
+                    }
+                }
+            }
+            job.invokeOnCompletion { cause ->
+                if (!future.isDone) {
+                    if (cause is CancellationException) {
+                        future.cancel(false)
+                    } else {
+                        future.setException(
+                            cause ?: IllegalStateException("Async MediaLibrarySession callback failed without result"),
+                        )
+                    }
+                }
+            }
+            return future
+        }
 
         internal fun performTaskRemovedShutdown(
             activePlayer: Player?,

@@ -92,6 +92,7 @@ import com.mood.app.domain.recommendation.SmartAutoPlaylist
 import com.mood.app.ui.components.AddToPlaylistSheet
 import com.mood.app.ui.components.BulkActionBar
 import com.mood.app.ui.components.BulkActionSpec
+import com.mood.app.ui.components.CollectUiEvents
 import com.mood.app.ui.components.ContextualSelectionTopBar
 import com.mood.app.ui.components.MoodConfirmDialog
 import com.mood.app.ui.components.MoodEmptyState
@@ -164,11 +165,10 @@ fun LibraryScreen(
         onPauseOrDispose {}
     }
 
-    LaunchedEffect(viewModel) {
-        viewModel.events.collect { message ->
-            onShowMessage(message)
-        }
-    }
+    CollectUiEvents(
+        events = viewModel.events,
+        onEvent = onShowMessage,
+    )
 
     val listBottomPadding = contentPadding.calculateBottomPadding() + if (selection.isActive) 92.dp else 24.dp
 

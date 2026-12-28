@@ -8,11 +8,16 @@ import com.mood.backend.repository.PostgresMoodPersistenceStore
 import com.mood.backend.routes.registerMoodV1Routes
 import com.mood.backend.security.MoodRequestAuthVerifier
 import com.mood.backend.security.RequestAuthVerifier
+import com.mood.backend.security.verifyEdgeSecret
 import com.mood.backend.service.MoodBackendServices
 import com.mood.backend.service.PipedHttpStreamFallbackResolver
+import io.ktor.http.HttpHeaders
 import io.ktor.http.HttpStatusCode
 import io.ktor.serialization.kotlinx.json.json
 import io.ktor.server.application.Application
+import io.ktor.server.application.ApplicationCallPipeline
+import io.ktor.server.application.ApplicationStopping
+import io.ktor.server.application.call
 import io.ktor.server.application.install
 import io.ktor.server.engine.embeddedServer
 import io.ktor.server.netty.Netty
@@ -21,6 +26,8 @@ import io.ktor.server.plugins.calllogging.CallLogging
 import io.ktor.server.plugins.contentnegotiation.ContentNegotiation
 import io.ktor.server.plugins.defaultheaders.DefaultHeaders
 import io.ktor.server.plugins.statuspages.StatusPages
+import io.ktor.server.request.header
+import io.ktor.server.request.path
 import io.ktor.server.response.respond
 import io.ktor.server.routing.routing
 import kotlinx.serialization.json.Json
@@ -29,26 +36,52 @@ import org.slf4j.event.Level
 
 private val appLogger = LoggerFactory.getLogger("com.mood.backend.Application")
 
+const val MAX_REQUEST_BODY_BYTES: Long = 262_144L
+
 fun main() {
     val port = System.getenv("PORT")?.toIntOrNull() ?: 8080
     val firebaseProjectId = System.getenv("FIREBASE_PROJECT_ID") ?: "mood-prod-placeholder"
     val edgeSharedSecret = System.getenv("EDGE_SHARED_SECRET")
+    val requireEdgeSecret = System.getenv("REQUIRE_EDGE_SECRET").equals("true", ignoreCase = true)
+    if (requireEdgeSecret && edgeSharedSecret.isNullOrBlank()) {
+        throw IllegalStateException("REQUIRE_EDGE_SECRET=true requires a non-blank EDGE_SHARED_SECRET")
+    }
+
+    val streamFallbackEnabled = System.getenv("STREAM_FALLBACK_ENABLED")
+        ?.trim()
+        ?.takeIf { it.isNotEmpty() }
+        ?.equals("true", ignoreCase = true)
+        ?: true
 
     val persistenceStore = PostgresMoodPersistenceStore.fromEnvironmentOrNull()
         ?: InMemoryMoodPersistenceStore()
-    appLogger.info("Starting MOOD Cloud API v5.2.0 with persistence={}", persistenceStore.backendKind)
+    appLogger.info(
+        "Starting MOOD Cloud API v5.4.0 with persistence={} requireEdgeSecret={} streamFallbackEnabled={}",
+        persistenceStore.backendKind,
+        requireEdgeSecret,
+        streamFallbackEnabled
+    )
 
     val services = MoodBackendServices(
+        clientConfig = MoodBackendServices.defaultClientConfig().copy(
+            streamFallbackEnabled = streamFallbackEnabled
+        ),
         streamFallbackResolver = PipedHttpStreamFallbackResolver.fromEnvironment(),
         persistenceStore = persistenceStore,
     )
     val authVerifier = MoodRequestAuthVerifier(
         firebaseProjectId = firebaseProjectId,
-        edgeSharedSecret = edgeSharedSecret
+        edgeSharedSecret = edgeSharedSecret,
+        requireEdgeSecret = requireEdgeSecret,
     )
 
     embeddedServer(Netty, port = port, host = "0.0.0.0") {
-        moodModule(services = services, authVerifier = authVerifier)
+        moodModule(
+            services = services,
+            authVerifier = authVerifier,
+            requireEdgeSecret = requireEdgeSecret,
+            edgeSharedSecret = edgeSharedSecret,
+        )
     }.start(wait = true)
 }
 
@@ -57,8 +90,15 @@ fun Application.moodModule(
     authVerifier: RequestAuthVerifier = MoodRequestAuthVerifier(
         firebaseProjectId = System.getenv("FIREBASE_PROJECT_ID") ?: "mood-prod-placeholder",
         edgeSharedSecret = System.getenv("EDGE_SHARED_SECRET")
-    )
+    ),
+    requireEdgeSecret: Boolean = false,
+    edgeSharedSecret: String? = null,
 ) {
+    monitor.subscribe(ApplicationStopping) {
+        runCatching { services.close() }
+            .onFailure { err -> appLogger.warn("Error closing persistence store on shutdown: {}", err.message) }
+    }
+
     install(DefaultHeaders) {
         header("X-Content-Type-Options", "nosniff")
         header("X-Frame-Options", "DENY")
@@ -115,6 +155,56 @@ fun Application.moodModule(
                     )
                 )
             )
+        }
+    }
+
+    intercept(ApplicationCallPipeline.Plugins) {
+        val rawContentLength = call.request.header(HttpHeaders.ContentLength)?.trim()
+        if (rawContentLength != null) {
+            val parsedLength = rawContentLength.toLongOrNull()
+            if (parsedLength == null || parsedLength < 0L) {
+                call.respond(
+                    HttpStatusCode.BadRequest,
+                    APIError(
+                        error = ErrorDetail(
+                            code = "BAD_REQUEST",
+                            message = "Invalid Content-Length header"
+                        )
+                    )
+                )
+                finish()
+                return@intercept
+            }
+            if (parsedLength > MAX_REQUEST_BODY_BYTES) {
+                call.respond(
+                    HttpStatusCode.PayloadTooLarge,
+                    APIError(
+                        error = ErrorDetail(
+                            code = "PAYLOAD_TOO_LARGE",
+                            message = "Request payload exceeds maximum allowed size of $MAX_REQUEST_BODY_BYTES bytes"
+                        )
+                    )
+                )
+                finish()
+                return@intercept
+            }
+        }
+
+        if (requireEdgeSecret && call.request.path() != "/v1/health") {
+            val providedSecret = call.request.header("X-Mood-Edge-Secret")
+            if (!verifyEdgeSecret(edgeSharedSecret, providedSecret)) {
+                call.respond(
+                    HttpStatusCode.Forbidden,
+                    APIError(
+                        error = ErrorDetail(
+                            code = "EDGE_SECRET_REQUIRED",
+                            message = "Direct origin access requires a valid edge secret"
+                        )
+                    )
+                )
+                finish()
+                return@intercept
+            }
         }
     }
 

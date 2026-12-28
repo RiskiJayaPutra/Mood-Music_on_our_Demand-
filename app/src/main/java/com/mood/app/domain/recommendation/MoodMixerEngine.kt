@@ -3,7 +3,7 @@ package com.mood.app.domain.recommendation
 import com.mood.app.domain.model.MoodCategory
 import com.mood.app.domain.model.Track
 import com.mood.app.domain.model.TrackAffinity
-import java.util.Locale
+import com.mood.app.domain.policy.DomainTextNormalizer
 import kotlin.math.abs
 
 /**
@@ -37,9 +37,6 @@ data class MoodMixSpec(
  */
 object MoodMixerEngine {
 
-    private val NON_ALNUM_REGEX = Regex("[^\\p{L}\\p{N}]+")
-    private val TOPIC_SUFFIX_REGEX = Regex("\\s*-\\s*topic$", RegexOption.IGNORE_CASE)
-
     private val CALM_ENERGY_TOKENS = setOf(
         "acoustic", "lofi", "ambient", "piano", "sleep", "slow", "ballad",
         "chill", "soft", "calm", "rain", "study", "lullaby", "unplugged", "stripped",
@@ -65,9 +62,8 @@ object MoodMixerEngine {
      * the entire `0.0..1.0` range with zero dead-zone.
      */
     fun estimateTrackEnergy(track: Track, sourceMoodEnergy: Float): Float {
-        val tokens = "${track.title} ${track.albumName}"
-            .lowercase(Locale.ROOT)
-            .split(NON_ALNUM_REGEX)
+        val tokens = DomainTextNormalizer.normalizeBasic("${track.title} ${track.albumName}")
+            .split(" ")
             .filter { it.isNotBlank() }
         var delta = 0f
         if (tokens.any { it in HIGH_ENERGY_TOKENS }) delta += 0.28f
@@ -191,14 +187,11 @@ object MoodMixerEngine {
         return result
     }
 
-    private fun normalizeArtist(raw: String): String = raw
-        .replace(TOPIC_SUFFIX_REGEX, "")
-        .lowercase(Locale.ROOT)
-        .replace(NON_ALNUM_REGEX, " ")
-        .trim()
+    private fun normalizeArtist(raw: String): String =
+        DomainTextNormalizer.normalizeArtist(raw)
 
     private fun normalizeSignature(track: Track): String {
-        val cleanTitle = track.title.lowercase(Locale.ROOT).replace(NON_ALNUM_REGEX, " ").trim()
+        val cleanTitle = DomainTextNormalizer.normalizeBasic(track.title)
         val cleanArtist = normalizeArtist(track.artistName)
         return if (cleanTitle.isEmpty()) track.id else "$cleanTitle|$cleanArtist"
     }

@@ -11,13 +11,10 @@ import java.net.URI
 import java.net.URLDecoder
 import java.nio.charset.StandardCharsets
 import org.schabi.newpipe.extractor.Image
-import org.schabi.newpipe.extractor.MediaFormat
 import org.schabi.newpipe.extractor.channel.ChannelInfoItem
 import org.schabi.newpipe.extractor.playlist.PlaylistInfo
 import org.schabi.newpipe.extractor.playlist.PlaylistInfoItem
-import org.schabi.newpipe.extractor.stream.AudioStream
 import org.schabi.newpipe.extractor.stream.ContentAvailability
-import org.schabi.newpipe.extractor.stream.DeliveryMethod
 import org.schabi.newpipe.extractor.stream.StreamInfo
 import org.schabi.newpipe.extractor.stream.StreamInfoItem
 import org.schabi.newpipe.extractor.stream.StreamType
@@ -55,7 +52,10 @@ object YouTubeMapper {
     }
 
     fun isYouTubeWatchUrl(url: String): Boolean {
-        val host = runCatching { URI(url).host?.lowercase() }.getOrNull().orEmpty()
+        val uri = runCatching { URI(url.trim()) }.getOrNull() ?: return false
+        val scheme = uri.scheme?.lowercase() ?: return false
+        if (scheme != "https" && scheme != "http") return false
+        val host = uri.host?.lowercase().orEmpty()
         return host == "youtube.com" ||
             host.endsWith(".youtube.com") ||
             host == "youtu.be"
@@ -131,35 +131,6 @@ object YouTubeMapper {
         } else {
             0L
         }
-
-    fun selectBestAudioStream(
-        audioStreams: List<AudioStream>,
-        preferLowBitrate: Boolean = false,
-    ): AudioStream? {
-        val candidates = audioStreams.filter { stream ->
-            stream.isUrl &&
-                stream.deliveryMethod == DeliveryMethod.PROGRESSIVE_HTTP &&
-                stream.content.isNotBlank()
-        }
-        if (candidates.isEmpty()) return null
-
-        val m4a = candidates.filter { it.format == MediaFormat.M4A }
-        val pool = m4a.ifEmpty { candidates }
-        return if (preferLowBitrate) {
-            pool.minWithOrNull(
-                compareBy<AudioStream> {
-                    it.averageBitrate.takeIf { b -> b > 0 }
-                        ?: it.bitrate.takeIf { b -> b > 0 }
-                        ?: Int.MAX_VALUE
-                },
-            )
-        } else {
-            pool.maxWithOrNull(
-                compareBy<AudioStream> { it.averageBitrate.coerceAtLeast(0) }
-                    .thenBy { it.bitrate.coerceAtLeast(0) },
-            )
-        }
-    }
 
     private val TOPIC_SUFFIX_REGEX = Regex("\\s*-\\s*topic$", RegexOption.IGNORE_CASE)
     private val OFFICIAL_UPLOADER_SUFFIX_REGEX = Regex(

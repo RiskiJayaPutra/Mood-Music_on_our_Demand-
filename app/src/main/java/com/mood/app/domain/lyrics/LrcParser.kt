@@ -1,6 +1,8 @@
 package com.mood.app.domain.lyrics
 
 import com.mood.app.domain.model.LyricLine
+import com.mood.app.domain.policy.DomainTextNormalizer
+import com.mood.app.domain.policy.OfficialChannelClassifier
 import java.util.Locale
 
 /**
@@ -27,35 +29,15 @@ object LrcParser {
     )
     private val DASH_SEPARATOR_REGEX = Regex("\\s+[-–—]\\s+")
     private val TOPIC_VEVO_REGEX = Regex("\\s*-\\s*topic$|(?<=\\S)vevo$|\\s+official$", RegexOption.IGNORE_CASE)
-    private val NON_ALNUM_REGEX = Regex("[^\\p{L}\\p{N}]+")
-    private val WHITESPACE_REGEX = Regex("\\s+")
+    private val TRAILING_OFFICIAL_REGEX = Regex("\\s+official$", RegexOption.IGNORE_CASE)
 
-    private val LABEL_UPLOADER_NAMES = setOf(
-        "musica studio s",
-        "musica studios",
-        "trinity optima",
-        "trinity optima production",
-        "hits records",
-        "aquarius musikindo",
-        "nagaswara",
-        "nagaswara official video",
-        "warner music indonesia",
-        "sony music entertainment indonesia",
-        "sony music indonesia",
-        "universal music indonesia",
-        "1thek",
-        "hybe labels",
-        "smtown",
-        "jyp entertainment",
-        "yg entertainment",
-        "starship",
+    /** LRC-specific performance/lyrics aggregator channels beyond [OfficialChannelClassifier]. */
+    private val LRC_AGGREGATOR_UPLOADER_NAMES = setOf(
+        "the first take",
+        "genius",
         "starshiptv",
         "stone music",
-        "stone music entertainment",
-        "the first take",
-        "vevo",
-        "colors",
-        "genius",
+        "trinity optima",
     )
 
     /**
@@ -84,7 +66,7 @@ object LrcParser {
             val text = line
                 .replace(TIMESTAMP_REGEX, "")
                 .replace(ENHANCED_LRC_WORD_TAG_REGEX, "")
-                .replace(WHITESPACE_REGEX, " ")
+                .replace(DomainTextNormalizer.WHITESPACE_REGEX, " ")
                 .trim()
             if (text.isBlank()) return@forEach
 
@@ -124,7 +106,7 @@ object LrcParser {
                 line
                     .replace(TIMESTAMP_REGEX, "")
                     .replace(ENHANCED_LRC_WORD_TAG_REGEX, "")
-                    .replace(WHITESPACE_REGEX, " ")
+                    .replace(DomainTextNormalizer.WHITESPACE_REGEX, " ")
                     .trim()
             }
             .filter { it.isNotBlank() }
@@ -159,13 +141,17 @@ object LrcParser {
      * (e.g., `"Musica Studio's"`, `"Trinity Optima"`, `"1theK"`, `"HYBE LABELS"`, `"VEVO"`).
      */
     fun isLabelUploader(uploaderName: String): Boolean {
-        val normalized = uploaderName
-            .lowercase(Locale.ROOT)
-            .replace(NON_ALNUM_REGEX, " ")
-            .trim()
+        val trimmed = uploaderName.trim()
+        if (trimmed.isEmpty()) return false
+        if (OfficialChannelClassifier.isTrustedLabelChannel(trimmed)) return true
+        val withoutOfficial = trimmed.replace(TRAILING_OFFICIAL_REGEX, "").trim()
+        if (withoutOfficial != trimmed && OfficialChannelClassifier.isTrustedLabelChannel(withoutOfficial)) {
+            return true
+        }
+        val normalized = DomainTextNormalizer.normalizeBasic(trimmed)
         if (normalized.isEmpty()) return false
-        return normalized in LABEL_UPLOADER_NAMES ||
-            LABEL_UPLOADER_NAMES.any { label ->
+        return normalized in LRC_AGGREGATOR_UPLOADER_NAMES ||
+            LRC_AGGREGATOR_UPLOADER_NAMES.any { label ->
                 label.length >= 6 && (normalized.startsWith("$label ") || normalized.endsWith(" $label"))
             }
     }
@@ -181,13 +167,13 @@ object LrcParser {
 
         var cleanArtist = rawArtist
             .replace(TOPIC_VEVO_REGEX, "")
-            .replace(WHITESPACE_REGEX, " ")
+            .replace(DomainTextNormalizer.WHITESPACE_REGEX, " ")
             .trim()
 
         var cleanTitle = title
             .replace(TRAILING_PIPE_OR_OST_REGEX, "")
             .replace(BRACKETED_YOUTUBE_NOISE_REGEX, " ")
-            .replace(WHITESPACE_REGEX, " ")
+            .replace(DomainTextNormalizer.WHITESPACE_REGEX, " ")
             .trim()
 
         val dashParts = cleanTitle
@@ -212,7 +198,7 @@ object LrcParser {
 
         cleanTitle = cleanTitle
             .replace(FEAT_TAIL_REGEX, "")
-            .replace(WHITESPACE_REGEX, " ")
+            .replace(DomainTextNormalizer.WHITESPACE_REGEX, " ")
             .trim()
 
         return cleanTitle.ifBlank { title.trim() } to cleanArtist.ifBlank { rawArtist }

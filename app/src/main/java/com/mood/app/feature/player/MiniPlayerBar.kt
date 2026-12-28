@@ -38,6 +38,7 @@ import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.derivedStateOf
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableFloatStateOf
 import androidx.compose.runtime.mutableStateOf
@@ -59,7 +60,6 @@ import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.IntOffset
 import androidx.compose.ui.unit.dp
 import com.mood.app.ui.components.TrackArtwork
-import com.mood.app.ui.theme.MoodColors
 import kotlin.math.abs
 import kotlin.math.roundToInt
 import kotlinx.coroutines.launch
@@ -100,9 +100,21 @@ fun MiniPlayerBar(
         offsetY.snapTo(0f)
     }
 
-    val revealSkipHint = containerWidthPx > 0f &&
-        abs(offsetX.value) >= containerWidthPx * PlayerGesturePolicy.MINI_PLAYER_SKIP_REVEAL_FRACTION
-    val revealDismissHint = onDismiss != null && offsetY.value >= dismissThresholdPx * 0.45f
+    val hasDismiss = onDismiss != null
+    val revealSkipHint by remember {
+        derivedStateOf {
+            containerWidthPx > 0f &&
+                abs(offsetX.value) >= containerWidthPx * PlayerGesturePolicy.MINI_PLAYER_SKIP_REVEAL_FRACTION
+        }
+    }
+    val revealDismissHint by remember(hasDismiss, dismissThresholdPx) {
+        derivedStateOf {
+            hasDismiss && offsetY.value >= dismissThresholdPx * 0.45f
+        }
+    }
+    val isSkipNext by remember {
+        derivedStateOf { offsetX.value < 0f }
+    }
 
     Box(
         modifier = modifier
@@ -118,7 +130,7 @@ fun MiniPlayerBar(
             exit = fadeOut(tween(120)),
             modifier = Modifier.matchParentSize(),
         ) {
-            val isNext = offsetX.value < 0f
+            val isNext = isSkipNext
             Row(
                 modifier = Modifier
                     .fillMaxWidth()
@@ -298,7 +310,7 @@ fun MiniPlayerBar(
                     )
                 },
             shape = RoundedCornerShape(14.dp),
-            color = MoodColors.ElevatedSurface,
+            color = MaterialTheme.colorScheme.surface,
             tonalElevation = 4.dp,
             shadowElevation = 6.dp,
         ) {
@@ -390,8 +402,8 @@ fun MiniPlayerBar(
                 )
                 HorizontalDivider(
                     thickness = 0.5.dp,
-                    color = MoodColors.OutlineSubtle.copy(alpha = 0.5f),
-                    modifier = Modifier.background(MoodColors.ElevatedSurface),
+                    color = MaterialTheme.colorScheme.outline.copy(alpha = 0.5f),
+                    modifier = Modifier.background(MaterialTheme.colorScheme.surface),
                 )
             }
         }

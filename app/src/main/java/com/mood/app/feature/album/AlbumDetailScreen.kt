@@ -32,7 +32,6 @@ import androidx.compose.material3.Text
 import androidx.compose.material3.TopAppBar
 import androidx.compose.material3.TopAppBarDefaults
 import androidx.compose.runtime.Composable
-import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
@@ -50,6 +49,7 @@ import com.mood.app.domain.model.AlbumDetail
 import com.mood.app.domain.model.DownloadState
 import com.mood.app.domain.model.Track
 import com.mood.app.ui.components.AddToPlaylistSheet
+import com.mood.app.ui.components.CollectUiEvents
 import com.mood.app.ui.components.MoodEmptyState
 import com.mood.app.ui.components.MoodErrorState
 import com.mood.app.ui.components.TrackArtwork
@@ -72,11 +72,10 @@ fun AlbumDetailScreen(
     val uiState by viewModel.uiState.collectAsStateWithLifecycle()
     var playlistTargetTrack by remember { mutableStateOf<Track?>(null) }
 
-    LaunchedEffect(viewModel) {
-        viewModel.events.collect { message ->
-            onShowMessage(message)
-        }
-    }
+    CollectUiEvents(
+        events = viewModel.events,
+        onEvent = onShowMessage,
+    )
 
     Column(
         modifier = Modifier
@@ -169,6 +168,7 @@ fun AlbumDetailScreen(
                             itemsIndexed(
                                 items = detail.tracks,
                                 key = { index, track -> "album_track_${index}_${track.id}" },
+                                contentType = { _, _ -> "album_track" },
                             ) { index, track ->
                                 Row(
                                     modifier = Modifier.fillMaxWidth(),

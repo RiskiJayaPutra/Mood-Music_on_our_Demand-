@@ -2,8 +2,6 @@ package com.mood.app.domain.policy
 
 import com.mood.app.domain.model.ChannelTrustTier
 import com.mood.app.domain.model.Track
-import java.util.Locale
-import kotlin.math.abs
 
 /**
  * Central visibility & ranking policy for MOOD v4.1.0:
@@ -27,25 +25,6 @@ import kotlin.math.abs
  */
 object TrackVisibilityPolicy {
 
-    private val NON_ALNUM_REGEX = Regex("[^\\p{L}\\p{N}]+")
-    private val WHITESPACE_REGEX = Regex("\\s+")
-    private val INDONESIAN_REDUPLICATION_REGEX = Regex("(?<![a-z0-9])([a-z]{2,})2\\b")
-    private val NON_REDUPLICATION_PREFIXES = setOf(
-        "part", "vol", "ver", "cd", "ps", "mp", "track", "side", "disc", "pt", "act", "no", "ep",
-    )
-    private val INDONESIAN_COLLOQUIAL_TOKENS = mapOf(
-        "yg" to "yang",
-        "gak" to "tidak",
-        "ga" to "tidak",
-        "nggak" to "tidak",
-        "ngga" to "tidak",
-        "dgn" to "dengan",
-        "utk" to "untuk",
-        "sm" to "sama",
-        "dijalan" to "di jalan",
-        "disini" to "di sini",
-        "disana" to "di sana",
-    )
     private val LEADING_REMOTE_LYRIC_REGEX = Regex(
         pattern = "^(?:(?:lirik\\s+lagu|lagu\\s+lirik|lirik|lyrics?|lyric\\s+video)\\b\\s*)+",
         option = RegexOption.IGNORE_CASE,
@@ -76,36 +55,15 @@ object TrackVisibilityPolicy {
      * `yg` -> `yang`, `gak`/`ga`/`nggak`/`ngga` -> `tidak`, etc.) while keeping words like
      * `dirimu` intact.
      */
-    fun normalizeIndonesianQuery(rawQuery: String): String {
-        val lowered = rawQuery
-            .lowercase(Locale.ROOT)
-            .replace(NON_ALNUM_REGEX, " ")
-            .trim()
-        if (lowered.isEmpty()) return ""
-
-        val expandedReduplication = INDONESIAN_REDUPLICATION_REGEX.replace(lowered) { match ->
-            val word = match.groupValues[1]
-            if (word in NON_REDUPLICATION_PREFIXES) {
-                match.value
-            } else {
-                "$word $word"
-            }
-        }
-
-        return expandedReduplication
-            .split(" ")
-            .filter { it.isNotBlank() }
-            .joinToString(" ") { token -> INDONESIAN_COLLOQUIAL_TOKENS[token] ?: token }
-            .replace(WHITESPACE_REGEX, " ")
-            .trim()
-    }
+    fun normalizeIndonesianQuery(rawQuery: String): String =
+        DomainTextNormalizer.normalizeIndonesianQuery(rawQuery)
 
     /**
      * Strips leading/trailing `"lirik"`, `"lyrics"`, `"lirik lagu"` when other query tokens remain
      * so remote YouTube Music search returns official tracks rather than fan lyric videos.
      */
     fun sanitizeSearchQueryForRemote(rawQuery: String): String {
-        val trimmed = rawQuery.replace(WHITESPACE_REGEX, " ").trim()
+        val trimmed = rawQuery.replace(DomainTextNormalizer.WHITESPACE_REGEX, " ").trim()
         if (trimmed.isEmpty()) return ""
 
         var cleaned = trimmed
@@ -113,7 +71,7 @@ object TrackVisibilityPolicy {
             cleaned = cleaned
                 .replace(LEADING_REMOTE_LYRIC_REGEX, "")
                 .replace(TRAILING_REMOTE_LYRIC_REGEX, "")
-                .replace(WHITESPACE_REGEX, " ")
+                .replace(DomainTextNormalizer.WHITESPACE_REGEX, " ")
                 .trim()
         }
         return cleaned.ifBlank { trimmed }
@@ -154,7 +112,8 @@ object TrackVisibilityPolicy {
     /**
      * Filters and ranks tracks for discovery surfaces (Home feeds, pre-search recommendations,
      * curated playlists): strictly official + liked non-official only, deduplicated by core song
-     * title preferring the highest [ChannelTrustTier].
+     * title + performer ([CoreSongTitleDeduplicator.searchDedupKey]) preferring the highest
+     * [ChannelTrustTier].
      */
     fun filterAndRankForDiscovery(
         tracks: List<Track>,
@@ -167,9 +126,7 @@ object TrackVisibilityPolicy {
             deduplicatePreferringOfficial(
                 tracks = visible,
                 likedTrackIds = likedTrackIds,
-                keySelector = { track ->
-                    CoreSongTitleDeduplicator.extractCoreSongTitle(track).ifBlank { track.id }
-                },
+                keySelector = CoreSongTitleDeduplicator::searchDedupKey,
             )
         } else {
             visible.distinctBy { it.id }
@@ -313,7 +270,7 @@ object TrackVisibilityPolicy {
                 (token.length >= 3 && haystackTokens.any { ht -> ht.startsWith(token) }) ||
                 (token.length >= 4 && haystack.contains(token)) ||
                 (token.length >= 4 && haystackCompact.contains(token)) ||
-                (token.length >= 4 && haystackTokens.any { ht -> ht.length >= 4 && isWithinEditDistanceOne(token, ht) })
+                (token.length >= 4 && haystackTokens.any { ht -> ht.length >= 4 && DomainTextNormalizer.isWithinEditDistanceOne(token, ht) })
         }
         val ratio = matched.toDouble() / queryTokens.size.toDouble()
         return when {
@@ -335,35 +292,6 @@ object TrackVisibilityPolicy {
             CoreSongTitleDeduplicator.TrackVersionBucket.REMIX -> if (track.isOfficialMusic) 0 else 1
             else -> 0
         }
-    }
-
-    private fun isWithinEditDistanceOne(a: String, b: String): Boolean {
-        val lenA = a.length
-        val lenB = b.length
-        if (abs(lenA - lenB) > 1) return false
-        if (a == b) return true
-        var i = 0
-        var j = 0
-        var edits = 0
-        while (i < lenA && j < lenB) {
-            if (a[i] == b[j]) {
-                i++
-                j++
-            } else {
-                edits++
-                if (edits > 1) return false
-                when {
-                    lenA > lenB -> i++
-                    lenB > lenA -> j++
-                    else -> {
-                        i++
-                        j++
-                    }
-                }
-            }
-        }
-        if (i < lenA || j < lenB) edits++
-        return edits <= 1
     }
 
     private fun hasLongFormQueryIntent(query: String): Boolean {

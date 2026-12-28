@@ -9,10 +9,12 @@ import com.mood.app.domain.repository.AuthRepository
 import com.mood.app.domain.repository.DownloadRepository
 import com.mood.app.domain.repository.LibraryRepository
 import com.mood.app.domain.repository.MusicRepository
+import com.mood.app.domain.repository.PlayerRepository
 import io.mockk.coEvery
 import io.mockk.coVerify
 import io.mockk.every
 import io.mockk.mockk
+import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.test.runTest
 import org.junit.Assert.assertEquals
@@ -192,6 +194,52 @@ class CoreUseCasesTest {
         assertEquals(0, result.failedCount)
         coVerify(exactly = 1) { downloadRepository.enqueueDownload("user-42", pendingA) }
         coVerify(exactly = 1) { downloadRepository.enqueueDownload("user-42", pendingB) }
+    }
+
+    @Test
+    fun signOutUseCase_rethrowsCancellationExceptionAndContinuesOnNonCancellationErrors() = runTest {
+        val playerRepository = mockk<PlayerRepository>(relaxed = true)
+        coEvery { authRepository.signOut() } returns Unit
+
+        // Cancellation from pauseDownloads must propagate without signing out
+        val cancelOnPause = SignOutUseCase(
+            playerRepository = playerRepository,
+            authRepository = authRepository,
+            pauseDownloads = { throw CancellationException("cancelled") },
+        )
+        var cancelledFromPause = false
+        try {
+            cancelOnPause()
+        } catch (_: CancellationException) {
+            cancelledFromPause = true
+        }
+        assertTrue(cancelledFromPause)
+        coVerify(exactly = 0) { authRepository.signOut() }
+
+        // Cancellation from player teardown must propagate without signing out
+        coEvery { playerRepository.stopAndClearOnLogout() } throws CancellationException("teardown cancelled")
+        val cancelOnStop = SignOutUseCase(
+            playerRepository = playerRepository,
+            authRepository = authRepository,
+        )
+        var cancelledFromStop = false
+        try {
+            cancelOnStop()
+        } catch (_: CancellationException) {
+            cancelledFromStop = true
+        }
+        assertTrue(cancelledFromStop)
+        coVerify(exactly = 0) { authRepository.signOut() }
+
+        // Non-cancellation error in pauseDownloads still completes player stop + auth sign-out
+        coEvery { playerRepository.stopAndClearOnLogout() } returns Unit
+        val resilientSignOut = SignOutUseCase(
+            playerRepository = playerRepository,
+            authRepository = authRepository,
+            pauseDownloads = { throw IllegalStateException("pause failed") },
+        )
+        resilientSignOut()
+        coVerify(exactly = 1) { authRepository.signOut() }
     }
 
     private fun sampleTrack(

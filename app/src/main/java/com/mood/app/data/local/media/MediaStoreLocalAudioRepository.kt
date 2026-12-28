@@ -5,13 +5,11 @@ import android.content.ContentUris
 import android.content.Context
 import android.content.pm.PackageManager
 import android.database.ContentObserver
-import android.graphics.Bitmap
 import android.net.Uri
 import android.os.Build
 import android.os.Handler
 import android.os.Looper
 import android.provider.MediaStore
-import android.util.Size
 import androidx.core.content.ContextCompat
 import com.mood.app.di.ApplicationScope
 import com.mood.app.domain.diagnostics.AppDiagnosticLogger
@@ -26,6 +24,7 @@ import java.util.Locale
 import java.util.concurrent.atomic.AtomicBoolean
 import javax.inject.Inject
 import javax.inject.Singleton
+import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
@@ -321,20 +320,6 @@ class MediaStoreLocalAudioRepository private constructor(
         }
     }
 
-    /**
-     * Loads embedded album artwork using Android 10+ [android.content.ContentResolver.loadThumbnail]
-     * when available, returning `null` safely if the file has no cover or permission is absent.
-     */
-    suspend fun loadCoverThumbnail(contentUriString: String, sizePx: Int = 256): Bitmap? =
-        withContext(Dispatchers.IO) {
-            if (Build.VERSION.SDK_INT < Build.VERSION_CODES.Q) return@withContext null
-            if (!hasReadAudioPermission()) return@withContext null
-            val uri = runCatching { Uri.parse(contentUriString) }.getOrNull() ?: return@withContext null
-            runCatching {
-                context.contentResolver.loadThumbnail(uri, Size(sizePx, sizePx), null)
-            }.getOrNull()
-        }
-
     @Suppress("DEPRECATION")
     override suspend fun refreshLocalTracks(): Result<List<Track>> = withContext(Dispatchers.IO) {
         if (!hasReadAudioPermission()) {
@@ -405,6 +390,8 @@ class MediaStoreLocalAudioRepository private constructor(
             }
             _localTracks.value = scanned
             Result.success(scanned)
+        } catch (ce: CancellationException) {
+            throw ce
         } catch (se: SecurityException) {
             _localTracks.value = emptyList()
             diagnosticLogger.record(

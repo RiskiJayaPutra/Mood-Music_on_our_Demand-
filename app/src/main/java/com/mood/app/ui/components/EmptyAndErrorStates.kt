@@ -192,7 +192,11 @@ fun PlaylistCarouselSkeleton(
         contentPadding = PaddingValues(horizontal = 16.dp),
         horizontalArrangement = Arrangement.spacedBy(12.dp),
     ) {
-        items(count = itemCount, key = { index -> "playlist-skeleton-$index" }) {
+        items(
+            count = itemCount,
+            key = { index -> "playlist-skeleton-$index" },
+            contentType = { "playlist_skeleton" },
+        ) {
             Column(
                 modifier = Modifier.width(152.dp),
                 verticalArrangement = Arrangement.spacedBy(8.dp),

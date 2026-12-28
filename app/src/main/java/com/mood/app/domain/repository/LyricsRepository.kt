@@ -1,5 +1,6 @@
 package com.mood.app.domain.repository
 
+import com.mood.app.domain.model.CachedLyricText
 import com.mood.app.domain.model.LyricTranslationResult
 import com.mood.app.domain.model.LyricsState
 import com.mood.app.domain.model.Track
@@ -10,6 +11,13 @@ import kotlinx.coroutines.flow.Flow
  */
 interface LyricsRepository {
     fun observeLyrics(track: Track): Flow<LyricsState>
+
+    suspend fun searchCachedLyricsBySnippet(
+        escapedLowerQuery: String,
+        limit: Int,
+    ): List<CachedLyricText> = emptyList()
+
+    suspend fun getOrFetchRawLyrics(track: Track): CachedLyricText? = null
 
     suspend fun getOrFetchTranslation(
         trackId: String,

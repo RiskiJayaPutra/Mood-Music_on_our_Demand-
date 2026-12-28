@@ -69,7 +69,6 @@ import com.mood.app.ui.motion.AnimatedEqualizerIndicator
 import com.mood.app.ui.motion.pressScale
 import com.mood.app.ui.motion.rememberDeterministicArtworkPainter
 import com.mood.app.ui.theme.LocalMoodSemanticColors
-import com.mood.app.ui.theme.MoodColors
 import java.util.Locale
 
 /**
@@ -359,14 +358,14 @@ private fun TrackActionBottomSheet(
                 Text(
                     text = track.title,
                     style = MaterialTheme.typography.titleMedium,
-                    color = MoodColors.TextPrimary,
+                    color = MaterialTheme.colorScheme.onSurface,
                     maxLines = 1,
                     overflow = TextOverflow.Ellipsis,
                 )
                 Text(
                     text = "${track.artistName} • ${formatDuration(track.durationSec)}",
                     style = MaterialTheme.typography.bodySmall,
-                    color = MoodColors.TextSecondary,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant,
                     maxLines = 1,
                     overflow = TextOverflow.Ellipsis,
                 )
@@ -375,13 +374,13 @@ private fun TrackActionBottomSheet(
 
         HorizontalDivider(
             modifier = Modifier.padding(horizontal = 20.dp, vertical = 4.dp),
-            color = MoodColors.OutlineSubtle.copy(alpha = 0.5f),
+            color = MaterialTheme.colorScheme.outline.copy(alpha = 0.5f),
         )
 
         TrackSheetActionRow(
             icon = if (isLiked) Icons.Rounded.Favorite else Icons.Rounded.FavoriteBorder,
             label = if (isLiked) "Hapus dari Lagu Disukai" else "Tambahkan ke Lagu Disukai",
-            iconTint = if (isLiked) semanticColors.likedHeart else MoodColors.TextPrimary,
+            iconTint = if (isLiked) semanticColors.likedHeart else MaterialTheme.colorScheme.onSurface,
             onClick = { hideThen(onToggleLike) },
         )
 
@@ -434,14 +433,14 @@ private fun TrackActionBottomSheet(
                 else -> Triple(
                     Icons.Rounded.Download,
                     "Unduh untuk Offline",
-                    MoodColors.TextPrimary,
+                    MaterialTheme.colorScheme.onSurface,
                 )
             }
             TrackSheetActionRow(
                 icon = dlIcon,
                 label = dlLabel,
                 iconTint = dlTint,
-                textColor = if (dlTint == MaterialTheme.colorScheme.error) dlTint else MoodColors.TextPrimary,
+                textColor = if (dlTint == MaterialTheme.colorScheme.error) dlTint else MaterialTheme.colorScheme.onSurface,
                 onClick = { hideThen(onDownloadAction) },
             )
         }
@@ -464,8 +463,8 @@ private fun TrackActionBottomSheet(
 private fun TrackSheetActionRow(
     icon: ImageVector,
     label: String,
-    iconTint: Color = MoodColors.TextPrimary,
-    textColor: Color = MoodColors.TextPrimary,
+    iconTint: Color = MaterialTheme.colorScheme.onSurface,
+    textColor: Color = MaterialTheme.colorScheme.onSurface,
     onClick: () -> Unit,
 ) {
     Row(

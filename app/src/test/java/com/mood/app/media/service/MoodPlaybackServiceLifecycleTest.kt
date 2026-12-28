@@ -6,8 +6,16 @@ import io.mockk.every
 import io.mockk.mockk
 import io.mockk.verify
 import io.mockk.verifyOrder
+import java.util.concurrent.ExecutionException
+import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.SupervisorJob
+import kotlinx.coroutines.cancel
 import org.junit.Assert.assertEquals
+import org.junit.Assert.assertFalse
 import org.junit.Assert.assertTrue
+import org.junit.Assert.fail
 import org.junit.Test
 import org.junit.runner.RunWith
 import org.robolectric.Robolectric
@@ -210,5 +218,60 @@ class MoodPlaybackServiceLifecycleTest {
         assertTrue(shadowService.isForegroundStopped)
         assertTrue(shadowService.notificationShouldRemoved)
         assertTrue(shadowService.isStoppedBySelf)
+    }
+
+    @Test
+    fun `launchFutureResult completes on success maps errors handles cancellation and never hangs on cancelled scope`() {
+        val activeScope = CoroutineScope(SupervisorJob() + Dispatchers.Unconfined)
+        try {
+            val okFuture = MoodPlaybackService.launchFutureResult(
+                scope = activeScope,
+                context = Dispatchers.Unconfined,
+            ) { "ok" }
+            assertEquals("ok", okFuture.get())
+
+            val mappedErrorFuture = MoodPlaybackService.launchFutureResult(
+                scope = activeScope,
+                context = Dispatchers.Unconfined,
+                onError = { "fallback:${it.message}" },
+            ) {
+                throw IllegalStateException("io-boom")
+            }
+            assertEquals("fallback:io-boom", mappedErrorFuture.get())
+
+            val unmappedErrorFuture = MoodPlaybackService.launchFutureResult<String>(
+                scope = activeScope,
+                context = Dispatchers.Unconfined,
+            ) {
+                throw IllegalStateException("fatal-boom")
+            }
+            assertTrue(unmappedErrorFuture.isDone)
+            assertFalse(unmappedErrorFuture.isCancelled)
+            try {
+                unmappedErrorFuture.get()
+                fail("Expected ExecutionException")
+            } catch (expected: ExecutionException) {
+                assertTrue(expected.cause is IllegalStateException)
+                assertEquals("fatal-boom", expected.cause?.message)
+            }
+
+            val cancelledFuture = MoodPlaybackService.launchFutureResult<String>(
+                scope = activeScope,
+                context = Dispatchers.Unconfined,
+            ) {
+                throw CancellationException("cancelled")
+            }
+            assertTrue(cancelledFuture.isDone)
+            assertTrue(cancelledFuture.isCancelled)
+        } finally {
+            activeScope.cancel()
+        }
+
+        val cancelledScopeFuture = MoodPlaybackService.launchFutureResult(
+            scope = activeScope,
+            context = Dispatchers.Unconfined,
+        ) { "never-runs" }
+        assertTrue(cancelledScopeFuture.isDone)
+        assertTrue(cancelledScopeFuture.isCancelled)
     }
 }

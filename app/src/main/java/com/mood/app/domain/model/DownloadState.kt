@@ -28,9 +28,13 @@ sealed interface DownloadState {
         val waitingForWifi: Boolean = false,
     ) : DownloadState {
         override fun equals(other: Any?): Boolean =
-            this === other || (other is Queued && progress.compareTo(other.progress) == 0)
+            this === other || (
+                other is Queued &&
+                    progress.compareTo(other.progress) == 0 &&
+                    waitingForWifi == other.waitingForWifi
+                )
 
-        override fun hashCode(): Int = progress.hashCode()
+        override fun hashCode(): Int = 31 * progress.hashCode() + waitingForWifi.hashCode()
     }
 
     data class Downloading(

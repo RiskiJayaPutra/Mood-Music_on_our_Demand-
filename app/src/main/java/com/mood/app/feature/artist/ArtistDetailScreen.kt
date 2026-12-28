@@ -38,7 +38,6 @@ import androidx.compose.material3.Text
 import androidx.compose.material3.TopAppBar
 import androidx.compose.material3.TopAppBarDefaults
 import androidx.compose.runtime.Composable
-import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
@@ -63,6 +62,7 @@ import com.mood.app.domain.model.ArtistDetail
 import com.mood.app.domain.model.DownloadState
 import com.mood.app.domain.model.Track
 import com.mood.app.ui.components.AddToPlaylistSheet
+import com.mood.app.ui.components.CollectUiEvents
 import com.mood.app.ui.components.MoodEmptyState
 import com.mood.app.ui.components.MoodErrorState
 import com.mood.app.ui.components.TrackArtwork
@@ -86,11 +86,10 @@ fun ArtistDetailScreen(
     val uiState by viewModel.uiState.collectAsStateWithLifecycle()
     var playlistTargetTrack by remember { mutableStateOf<Track?>(null) }
 
-    LaunchedEffect(viewModel) {
-        viewModel.events.collect { message ->
-            onShowMessage(message)
-        }
-    }
+    CollectUiEvents(
+        events = viewModel.events,
+        onEvent = onShowMessage,
+    )
 
     Column(
         modifier = Modifier
@@ -176,6 +175,7 @@ fun ArtistDetailScreen(
                             itemsIndexed(
                                 items = detail.topTracks,
                                 key = { _, track -> "artist_track_${track.id}" },
+                                contentType = { _, _ -> "artist_track" },
                             ) { index, track ->
                                 TrackRow(
                                     track = track,
@@ -220,6 +220,7 @@ fun ArtistDetailScreen(
                                     items(
                                         items = detail.albums,
                                         key = { album -> album.albumId },
+                                        contentType = { "artist_album" },
                                     ) { album ->
                                         ArtistAlbumCard(
                                             album = album,

@@ -123,16 +123,22 @@ class FirestoreLibraryDataSource @Inject constructor(
             .collection(COLLECTION_PLAYLISTS)
             .document(playlist.id)
 
-        val cloudTracks = playlist.tracks.filterNot { it.isLocalDeviceTrack }
+        val cloudTracks = playlist.tracks
+            .filterNot { it.isLocalDeviceTrack }
+            .take(MAX_CLOUD_PLAYLIST_TRACKS)
+        val safeArtworkUrl = playlist.artworkUrl
+            ?.takeIf { !it.startsWith("content://", ignoreCase = true) && TrackUrlSanitizer.isSafeRemoteHttpsUrl(it) }
+            ?: cloudTracks.firstOrNull { TrackUrlSanitizer.isSafeRemoteHttpsUrl(it.artworkUrl) }?.artworkUrl
+        val safeName = playlist.name.trim().take(MAX_PLAYLIST_NAME_LENGTH).ifBlank { "Playlist" }
+        val safeDescription = playlist.description.trim().take(MAX_PLAYLIST_DESCRIPTION_LENGTH)
         val payload = mapOf(
-            FIELD_ID to playlist.id,
-            FIELD_NAME to playlist.name,
-            FIELD_DESCRIPTION to playlist.description,
-            FIELD_ARTWORK_URL to (playlist.artworkUrl?.takeIf { !it.startsWith("content://") }
-                ?: cloudTracks.firstOrNull { it.artworkUrl.isNotBlank() }?.artworkUrl),
+            FIELD_ID to playlist.id.take(MAX_ID_LENGTH),
+            FIELD_NAME to safeName,
+            FIELD_DESCRIPTION to safeDescription,
+            FIELD_ARTWORK_URL to safeArtworkUrl,
             FIELD_TRACKS to cloudTracks.map { it.toFirestoreMap() },
             FIELD_TRACK_COUNT to cloudTracks.size,
-            FIELD_UPDATED_AT to updatedAt,
+            FIELD_UPDATED_AT to updatedAt.coerceAtLeast(0L),
         )
         withTimeoutOrNull(REMOTE_WRITE_ACK_TIMEOUT_MS) { docRef.set(payload).await() }
     }
@@ -223,16 +229,26 @@ class FirestoreLibraryDataSource @Inject constructor(
             .collection(COLLECTION_SHARED_PLAYLISTS)
             .document(shareId)
 
+        val cloudTracks = playlist.tracks
+            .filterNot { it.isLocalDeviceTrack }
+            .take(MAX_CLOUD_PLAYLIST_TRACKS)
+        val safeArtworkUrl = playlist.artworkUrl
+            ?.takeIf { !it.startsWith("content://", ignoreCase = true) && TrackUrlSanitizer.isSafeRemoteHttpsUrl(it) }
+            ?: cloudTracks.firstOrNull { TrackUrlSanitizer.isSafeRemoteHttpsUrl(it.artworkUrl) }?.artworkUrl
+        val safeName = playlist.name.trim().take(MAX_PLAYLIST_NAME_LENGTH).ifBlank { "Shared Playlist" }
+        val safeDescription = playlist.description.trim().take(MAX_PLAYLIST_DESCRIPTION_LENGTH)
+        val safeOwnerName = ownerName?.trim()?.take(MAX_OWNER_NAME_LENGTH).orEmpty()
+
         val payload = mapOf(
-            FIELD_ID to shareId,
+            FIELD_ID to shareId.take(MAX_ID_LENGTH),
             FIELD_OWNER_UID to ownerUid,
-            FIELD_OWNER_NAME to ownerName.orEmpty(),
-            FIELD_NAME to playlist.name,
-            FIELD_DESCRIPTION to playlist.description,
-            FIELD_ARTWORK_URL to playlist.artworkUrl,
-            FIELD_TRACKS to playlist.tracks.map { it.toFirestoreMap() },
-            FIELD_TRACK_COUNT to playlist.tracks.size,
-            FIELD_UPDATED_AT to sharedAt,
+            FIELD_OWNER_NAME to safeOwnerName,
+            FIELD_NAME to safeName,
+            FIELD_DESCRIPTION to safeDescription,
+            FIELD_ARTWORK_URL to safeArtworkUrl,
+            FIELD_TRACKS to cloudTracks.map { it.toFirestoreMap() },
+            FIELD_TRACK_COUNT to cloudTracks.size,
+            FIELD_UPDATED_AT to sharedAt.coerceAtLeast(0L),
         )
         docRef.set(payload).await()
     }
@@ -288,10 +304,10 @@ class FirestoreLibraryDataSource @Inject constructor(
         val payload = mapOf(
             FIELD_TRACK to session.track.toFirestoreMap(),
             FIELD_POSITION_MS to session.positionMs.coerceAtLeast(0L),
-            FIELD_UPDATED_AT to session.updatedAtMs,
-            FIELD_DEVICE_NAME to session.deviceName,
+            FIELD_UPDATED_AT to session.updatedAtMs.coerceAtLeast(0L),
+            FIELD_DEVICE_NAME to session.deviceName.trim().take(MAX_DEVICE_NAME_LENGTH),
         )
-        docRef.set(payload)
+        withTimeoutOrNull(REMOTE_WRITE_ACK_TIMEOUT_MS) { docRef.set(payload).await() }
     }
 
     override suspend fun fetchRemotePlaybackSession(userId: String): RemotePlaybackSession? {
@@ -319,6 +335,14 @@ class FirestoreLibraryDataSource @Inject constructor(
     private companion object {
         const val REMOTE_WRITE_ACK_TIMEOUT_MS = 3_000L
         const val MAX_WRITE_BATCH_OPS = 400
+        const val MAX_CLOUD_PLAYLIST_TRACKS = 300
+        const val MAX_PLAYLIST_NAME_LENGTH = 120
+        const val MAX_PLAYLIST_DESCRIPTION_LENGTH = 500
+        const val MAX_OWNER_NAME_LENGTH = 80
+        const val MAX_DEVICE_NAME_LENGTH = 120
+        const val MAX_ID_LENGTH = 128
+        const val MAX_TRACK_TEXT_LENGTH = 240
+        const val MAX_URL_LENGTH = 1024
         const val COLLECTION_USERS = "users"
         const val COLLECTION_LIKED_TRACKS = "liked_tracks"
         const val COLLECTION_PLAYLISTS = "playlists"
@@ -377,18 +401,23 @@ class FirestoreLibraryDataSource @Inject constructor(
             )
 
         fun Track.toFirestoreMap(): Map<String, Any?> = mapOf(
-            FIELD_ID to id,
-            FIELD_TITLE to title,
-            FIELD_ARTIST_NAME to artistName,
-            FIELD_ALBUM_NAME to albumName,
-            FIELD_ALBUM_ID to albumId,
-            FIELD_DURATION_SEC to durationSec,
-            FIELD_ARTWORK_URL to artworkUrl,
-            FIELD_STREAM_URL to streamUrl,
-            FIELD_DOWNLOAD_URL to downloadUrl,
+            FIELD_ID to id.take(MAX_ID_LENGTH),
+            FIELD_TITLE to title.take(MAX_TRACK_TEXT_LENGTH),
+            FIELD_ARTIST_NAME to artistName.take(MAX_TRACK_TEXT_LENGTH),
+            FIELD_ALBUM_NAME to albumName.take(MAX_TRACK_TEXT_LENGTH),
+            FIELD_ALBUM_ID to albumId.take(MAX_ID_LENGTH),
+            FIELD_DURATION_SEC to durationSec.coerceIn(0, 86_400),
+            FIELD_ARTWORK_URL to artworkUrl.trim()
+                .takeIf { it.length <= MAX_URL_LENGTH && TrackUrlSanitizer.isSafeRemoteHttpsUrl(it) }
+                .orEmpty(),
+            FIELD_STREAM_URL to streamUrl.trim()
+                .takeIf { it.length <= MAX_URL_LENGTH && TrackUrlSanitizer.isSafeRemoteHttpsUrl(it) }
+                .orEmpty(),
+            FIELD_DOWNLOAD_URL to downloadUrl?.trim()
+                ?.takeIf { it.length <= MAX_URL_LENGTH && TrackUrlSanitizer.isSafeRemoteHttpsUrl(it) },
             FIELD_IS_DOWNLOAD_ALLOWED to isDownloadAllowed,
-            FIELD_RELEASE_YEAR to releaseYear,
-            FIELD_CHANNEL_ID to channelId,
+            FIELD_RELEASE_YEAR to releaseYear?.takeIf { it in 1900..2100 },
+            FIELD_CHANNEL_ID to channelId?.take(MAX_ID_LENGTH),
             FIELD_CHANNEL_TRUST_TIER to channelTrustTier.name,
         )
 

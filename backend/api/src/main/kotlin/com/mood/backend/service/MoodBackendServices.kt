@@ -25,8 +25,6 @@ import com.mood.backend.repository.InMemoryMoodPersistenceStore
 import com.mood.backend.repository.MoodPersistenceStore
 import kotlinx.serialization.encodeToString
 import kotlinx.serialization.json.Json
-import java.net.InetAddress
-import java.net.URI
 import java.nio.charset.StandardCharsets
 import java.security.MessageDigest
 import java.util.Locale
@@ -202,6 +200,15 @@ class StreamCircuitBreaker(
             }
             result
         } catch (ex: ApiException) {
+            if (ex.statusCode == 502) {
+                synchronized(this) {
+                    consecutiveFailures += 1
+                    if (consecutiveFailures >= failureThreshold || state == State.HALF_OPEN) {
+                        state = State.OPEN
+                        openedAtMs = clock()
+                    }
+                }
+            }
             throw ex
         } catch (_: Exception) {
             synchronized(this) {
@@ -244,14 +251,12 @@ class MoodBackendServices(
     val clientConfig: ClientConfigResponse = defaultClientConfig(),
     private val streamFallbackResolver: StreamFallbackResolver = DefaultStreamFallbackResolver(),
     private val circuitBreaker: StreamCircuitBreaker = StreamCircuitBreaker(),
-    private val allowedStreamHostSuffixes: Set<String> = setOf(
-        "googlevideo.com",
-        "mood-music.example.com"
-    ),
+    private val allowedStreamHostSuffixes: Set<String> = DEFAULT_ALLOWED_STREAM_HOST_SUFFIXES,
     internal val idempotencyStore: ConcurrentHashMap<String, IdempotencyRecord> = ConcurrentHashMap(),
     private val persistenceStore: MoodPersistenceStore = InMemoryMoodPersistenceStore(),
-    private val clock: () -> Long = System::currentTimeMillis
-) {
+    private val clock: () -> Long = System::currentTimeMillis,
+    private val seedDefaults: Boolean = (persistenceStore.backendKind == "in-memory")
+) : AutoCloseable {
     val persistenceBackendKind: String
         get() = persistenceStore.backendKind
     private val canonicalJson = Json {
@@ -269,13 +274,19 @@ class MoodBackendServices(
     private val seenUserEventIds = ConcurrentHashMap.newKeySet<String>()
 
     init {
-        seedDefaultCatalog()
+        if (seedDefaults) {
+            seedDefaultCatalog()
+        }
         // Hydrate any persisted trust entries from Postgres on startup
         runCatching {
             persistenceStore.loadTrustEntries().forEach { entry ->
                 trustEntries[entry.channelId] = entry
             }
         }
+    }
+
+    override fun close() {
+        (persistenceStore as? AutoCloseable)?.close()
     }
 
     // --- 2. Client Config ---
@@ -291,20 +302,25 @@ class MoodBackendServices(
             .sortedWith(compareBy<ChannelTrustEntryDto> { it.updatedAtMs }.thenBy { it.channelId })
             .take(limit)
 
-        val fingerprintSource = buildString {
-            append(sinceMs).append(':').append(limit).append(':')
-            for (e in filtered) {
-                append(e.channelId).append('|')
-                    .append(e.trustTier).append('|')
-                    .append(e.isVerified).append('|')
-                    .append(e.deleted).append('|')
-                    .append(e.updatedAtMs).append(';')
+        val fingerprintSource = if (filtered.isEmpty()) {
+            "empty"
+        } else {
+            buildString {
+                append(sinceMs).append(':').append(limit).append(':')
+                for (e in filtered) {
+                    append(e.channelId).append('|')
+                        .append(e.trustTier).append('|')
+                        .append(e.isVerified).append('|')
+                        .append(e.deleted).append('|')
+                        .append(e.updatedAtMs).append(';')
+                }
             }
         }
         val etag = "\"reg-${Hashing.sha256Hex(fingerprintSource).take(16)}\""
+        val serverTimeMs = filtered.maxOfOrNull { it.updatedAtMs } ?: sinceMs
         return TrustRegistryDeltaResponse(
             etag = etag,
-            serverTimeMs = clock(),
+            serverTimeMs = serverTimeMs,
             entries = filtered
         )
     }
@@ -338,6 +354,7 @@ class MoodBackendServices(
     fun upsertSharedLyricTranslation(
         trackId: String,
         request: SharedLyricTranslationUpsertRequest,
+        updatedBy: String? = null,
     ): SharedLyricTranslationDto {
         val normalizedLang = request.targetLang.trim().lowercase(Locale.ROOT).ifBlank { "id" }
         val dto = SharedLyricTranslationDto(
@@ -347,7 +364,7 @@ class MoodBackendServices(
             translatedLines = request.translatedLines,
             romanizedLines = request.romanizedLines,
         )
-        persistenceStore.upsertSharedLyricTranslation(dto)
+        persistenceStore.upsertSharedLyricTranslation(dto, updatedBy = updatedBy)
         return dto
     }
 
@@ -366,13 +383,14 @@ class MoodBackendServices(
     }
 
     private fun defaultActiveRelease(): AppReleaseResponse = AppReleaseResponse(
-        versionCode = 21,
-        versionName = "5.2.0",
+        versionCode = 25,
+        versionName = "5.5.0",
         minRequiredVersionCode = 13,
         mandatory = false,
-        title = "Pembaruan MOOD v5.2.0",
-        message = "Integrasi Cloud Backend v5.2 (Supabase PostgreSQL, Shared Lyric Translation Cache, dan Stream Fallback).",
+        title = "Pembaruan MOOD v5.5.0",
+        message = "Full-Stack Audit & Hardening v5.5.0: perbaikan tema Light/AMOLED, performa Compose & Media3/DSP, keamanan Firestore/Updater/Ktor/Edge Worker, serta sinkronisasi PostgreSQL.",
         downloadUrl = "https://github.com/RiskiJayaPutra/Mood-Music_on_our_Demand-/releases/latest",
+        apkUrl = "https://github.com/RiskiJayaPutra/Mood-Music_on_our_Demand-/releases/download/v5.5.0/MOOD-v5.5.0.apk",
     )
 
     // --- 5. Hybrid Recommender ---
@@ -517,40 +535,20 @@ class MoodBackendServices(
                 message = "Stream fallback is currently disabled"
             )
         }
-        val resolved = circuitBreaker.execute {
-            streamFallbackResolver.resolve(videoId, quality, clock())
+        return circuitBreaker.execute {
+            val resolved = streamFallbackResolver.resolve(videoId, quality, clock())
+            validateSafeStreamUrl(resolved.streamUrl)
+            resolved
         }
-        validateSafeStreamUrl(resolved.streamUrl)
-        return resolved
     }
 
     private fun validateSafeStreamUrl(rawUrl: String) {
-        val uri = try {
-            URI(rawUrl)
-        } catch (_: Exception) {
-            throw ApiException(502, "UNSAFE_STREAM_URL", "Upstream returned malformed stream URL")
-        }
-        if (!uri.scheme.equals("https", ignoreCase = true)) {
-            throw ApiException(502, "UNSAFE_STREAM_URL", "Stream URL must use HTTPS")
-        }
-        val host = uri.host?.lowercase(Locale.ROOT)
-            ?: throw ApiException(502, "UNSAFE_STREAM_URL", "Stream URL missing host")
-        if (host == "localhost" || host == "169.254.169.254" || host.endsWith(".local") || host.endsWith(".internal")) {
-            throw ApiException(502, "UNSAFE_STREAM_URL", "Disallowed stream host")
-        }
-        val allowlisted = allowedStreamHostSuffixes.any { suffix ->
-            host == suffix || host.endsWith(".$suffix")
-        }
-        if (!allowlisted) {
-            throw ApiException(502, "UNSAFE_STREAM_URL", "Stream host is not in allowlist")
-        }
-        // Also reject raw IP literals targeting loopback/private/link-local ranges
-        val isIpLiteral = host.all { it.isDigit() || it == '.' } || host.contains(':')
-        if (isIpLiteral) {
-            val addr = InetAddress.getByName(host)
-            if (addr.isAnyLocalAddress || addr.isLoopbackAddress || addr.isLinkLocalAddress || addr.isSiteLocalAddress) {
-                throw ApiException(502, "UNSAFE_STREAM_URL", "Private IP stream host rejected")
-            }
+        val violation = PipedHttpStreamFallbackResolver.validateStreamUrlReason(
+            rawUrl = rawUrl,
+            allowedHostSuffixes = allowedStreamHostSuffixes,
+        )
+        if (violation != null) {
+            throw ApiException(502, "UNSAFE_STREAM_URL", violation)
         }
     }
 
@@ -631,11 +629,23 @@ class MoodBackendServices(
             val bucket = userEvents.computeIfAbsent(userId) { CopyOnWriteArrayList() }
             var accepted = 0
             var duplicateSkipped = 0
+            val useExternalStore = persistenceStore.backendKind != "in-memory"
             for (event in request.events) {
                 val eventComposite = "$userId:${event.eventId}"
-                if (seenUserEventIds.add(eventComposite)) {
+                val inserted = if (useExternalStore) {
+                    // Propagate persistence errors so the idempotency claim is released for safe client retry
+                    persistenceStore.appendPlaybackEvent(userId, event)
+                } else {
+                    if (seenUserEventIds.add(eventComposite)) {
+                        persistenceStore.appendPlaybackEvent(userId, event)
+                        true
+                    } else {
+                        false
+                    }
+                }
+                if (inserted) {
                     bucket.add(event)
-                    runCatching { persistenceStore.appendPlaybackEvent(userId, event) }
+                    seenUserEventIds.add(eventComposite)
                     lazyIngestTrackFromEvent(event)
                     accepted += 1
                 } else {
@@ -693,7 +703,11 @@ class MoodBackendServices(
             else -> Long.MIN_VALUE
         }
 
-        val events = userEvents[userId].orEmpty().filter { it.playedAtMs >= cutoffMs }
+        val events = if (persistenceStore.backendKind != "in-memory") {
+            persistenceStore.loadPlaybackEvents(userId, cutoffMs.coerceAtLeast(0L))
+        } else {
+            userEvents[userId].orEmpty().filter { it.playedAtMs >= cutoffMs }
+        }
         val totalPlayedMs = events.sumOf { it.playedMs }
         val totalListeningMinutes = totalPlayedMs / 60_000L
         val totalPlays = events.size
@@ -732,7 +746,7 @@ class MoodBackendServices(
 
         val topTracks = events.groupBy { it.videoId }
             .map { (videoId, list) ->
-                val latest = list.last()
+                val latest = list.maxBy { it.playedAtMs }
                 CloudTrackStatDto(
                     videoId = videoId,
                     title = latest.title,
@@ -928,7 +942,13 @@ class MoodBackendServices(
                 embedding = doubleArrayOf(0.86, 0.44, 0.89, 0.10, 0.96, 0.68, 0.86, 0.81)
             )
         )
-        tracks.forEach { registerCatalogTrack(it) }
+        tracks.forEach { indexedTrack ->
+            catalogByVideoId[indexedTrack.track.primaryVideoId] = IndexedCatalogTrack(
+                track = indexedTrack.track,
+                channelName = indexedTrack.channelName,
+                embedding = VectorMath.normalize(indexedTrack.embedding)
+            )
+        }
 
         lyricsStore["fHI8X4OXluQ"] = CloudLyricsResponse(
             trackId = "fHI8X4OXluQ",
@@ -942,6 +962,8 @@ class MoodBackendServices(
 
     companion object {
         const val EMBEDDING_DIM = 8
+
+        val DEFAULT_ALLOWED_STREAM_HOST_SUFFIXES: Set<String> = setOf("googlevideo.com")
 
         fun defaultClientConfig(): ClientConfigResponse = ClientConfigResponse(
             minClientVersionCode = 12,

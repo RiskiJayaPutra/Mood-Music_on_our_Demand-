@@ -65,6 +65,69 @@ class TimeOfDayAndShareTest {
     }
 
     @Test
+    fun timeOfDayRecommender_scoresPersistedPerBucketMsAndNormalizesTopicArtists() {
+        val jakarta = ZoneId.of("Asia/Jakarta")
+        val nightInstant = ZonedDateTime.of(2026, 12, 3, 23, 30, 0, 0, jakarta).toInstant().toEpochMilli()
+        val morningRecommender = TimeOfDayRecommender(
+            zoneId = jakarta,
+            hourProvider = { 8 },
+        )
+
+        val morningHabitPlayedOnceAtNight = sampleTrack("morn-habit", artist = "Tulus - Topic")
+        val nightOnlyTrack = sampleTrack("night-only", artist = "Night Artist")
+        val secondTulus = sampleTrack("tulus-2", artist = "Tulus")
+        val thirdTulus = sampleTrack("tulus-3", artist = "TulusVEVO")
+
+        val mix = morningRecommender.buildMix(
+            affinities = listOf(
+                TrackAffinity(
+                    track = nightOnlyTrack,
+                    positivePlayCount = 5,
+                    earlySkipCount = 0,
+                    totalListenMs = 1_000_000L,
+                    lastPlayedAt = nightInstant,
+                    lateNightListenMs = 1_000_000L,
+                ),
+                TrackAffinity(
+                    track = morningHabitPlayedOnceAtNight,
+                    positivePlayCount = 5,
+                    earlySkipCount = 0,
+                    totalListenMs = 1_000_000L,
+                    lastPlayedAt = nightInstant,
+                    morningListenMs = 900_000L,
+                    lateNightListenMs = 100_000L,
+                ),
+                TrackAffinity(
+                    track = secondTulus,
+                    positivePlayCount = 4,
+                    earlySkipCount = 0,
+                    totalListenMs = 800_000L,
+                    lastPlayedAt = nightInstant,
+                    morningListenMs = 800_000L,
+                ),
+                TrackAffinity(
+                    track = thirdTulus,
+                    positivePlayCount = 3,
+                    earlySkipCount = 0,
+                    totalListenMs = 600_000L,
+                    lastPlayedAt = nightInstant,
+                    morningListenMs = 600_000L,
+                ),
+            ),
+            likedTracks = emptyList(),
+            fallbackTracks = emptyList(),
+            limit = 3,
+        )
+
+        assertEquals("morn-habit", mix.tracks.first().id)
+        assertEquals(
+            "Tulus - Topic, Tulus, and TulusVEVO must share the same normalized artist cap of 2",
+            listOf("morn-habit", "tulus-2", "night-only"),
+            mix.tracks.map { it.id },
+        )
+    }
+
+    @Test
     fun trackShareHelper_formatsLinksAndValidatesSafeDeepLinkUrisOnly() {
         val track = sampleTrack("dQw4w9WgXcQ", artist = "Rick")
         val sharedText = TrackShareHelper.formatShareText(track)

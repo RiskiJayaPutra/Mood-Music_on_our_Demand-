@@ -1,8 +1,10 @@
 package com.mood.app.domain.backup
 
+import com.mood.app.domain.model.AppThemeMode
 import com.mood.app.domain.model.AudioQualityPreference
 import com.mood.app.domain.model.EqualizerPreset
 import com.mood.app.domain.model.EqualizerSettings
+import com.mood.app.domain.model.LyricDisplayMode
 import com.mood.app.domain.model.Playlist
 import com.mood.app.domain.model.PlaylistSource
 import com.mood.app.domain.model.StorageUsageSummary
@@ -11,9 +13,11 @@ import com.mood.app.domain.model.UserSettings
 import com.mood.app.domain.repository.LibraryRepository
 import com.mood.app.domain.repository.SettingsRepository
 import com.mood.app.domain.usecase.LibraryBackupUseCase
+import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.asStateFlow
+import kotlinx.coroutines.flow.flow
 import kotlinx.coroutines.flow.flowOf
 import kotlinx.coroutines.flow.map
 import kotlinx.coroutines.test.runTest
@@ -170,6 +174,103 @@ class MoodBackupCodecAndUseCaseTest {
         assertFalse(destSettings.settings.value.crossDeviceResumeEnabled)
     }
 
+    @Test
+    fun `encode decode and import restore extended UserSettings and sanitize legacy backups`() = runTest {
+        val richSettings = UserSettings(
+            audioQuality = AudioQualityPreference.AUTO,
+            themeMode = AppThemeMode.AMOLED,
+            lyricTimingOffsetMs = 500,
+            streamCacheMaxMb = 500,
+            wifiAutoSyncEnabled = true,
+            wifiAutoSyncMaxTracks = 50,
+            defaultLyricDisplayMode = LyricDisplayMode.BOTH,
+        )
+        val encoded = MoodBackupCodec.encode(
+            likedTracks = listOf(cloudTrack1),
+            playlists = emptyList(),
+            settings = richSettings,
+            exportedAtMs = 1_733_300_000_000L,
+        )
+        val decoded = MoodBackupCodec.decode(encoded).getOrThrow().settings!!
+        assertEquals(AudioQualityPreference.AUTO, decoded.audioQuality)
+        assertEquals(AppThemeMode.AMOLED, decoded.themeMode)
+        assertEquals(500, decoded.lyricTimingOffsetMs)
+        assertEquals(500, decoded.streamCacheMaxMb)
+        assertTrue(decoded.wifiAutoSyncEnabled)
+        assertEquals(50, decoded.wifiAutoSyncMaxTracks)
+        assertEquals(LyricDisplayMode.BOTH, decoded.defaultLyricDisplayMode)
+
+        // Import restores all 6 extended fields onto SettingsRepository
+        val destLibrary = FakeBackupLibraryRepository()
+        val destSettings = FakeBackupSettingsRepository(UserSettings())
+        val useCase = LibraryBackupUseCase(destLibrary, destSettings)
+        val summary = useCase.importBackupJson("user-c", encoded).getOrThrow()
+        assertTrue(summary.settingsRestored)
+        assertEquals(AppThemeMode.AMOLED, destSettings.settings.value.themeMode)
+        assertEquals(500, destSettings.settings.value.lyricTimingOffsetMs)
+        assertEquals(500, destSettings.settings.value.streamCacheMaxMb)
+        assertTrue(destSettings.settings.value.wifiAutoSyncEnabled)
+        assertEquals(50, destSettings.settings.value.wifiAutoSyncMaxTracks)
+        assertEquals(LyricDisplayMode.BOTH, destSettings.settings.value.defaultLyricDisplayMode)
+
+        // Legacy backup omitting new fields & containing invalid values falls back safely to UserSettings defaults
+        val legacyJson = """
+            {
+              "schemaVersion": 1,
+              "settings": {
+                "autoplayEnabled": true,
+                "lyricTimingOffsetMs": 9999,
+                "streamCacheMaxMb": 9999,
+                "wifiAutoSyncMaxTracks": 999
+              }
+            }
+        """.trimIndent()
+        val legacyDecoded = MoodBackupCodec.decode(legacyJson).getOrThrow().settings!!
+        assertEquals(AudioQualityPreference.AUTO, legacyDecoded.audioQuality)
+        assertEquals(AppThemeMode.DARK, legacyDecoded.themeMode)
+        assertEquals(UserSettings.MAX_LYRIC_OFFSET_MS, legacyDecoded.lyricTimingOffsetMs)
+        assertEquals(UserSettings.DEFAULT_STREAM_CACHE_MAX_MB, legacyDecoded.streamCacheMaxMb)
+        assertFalse(legacyDecoded.wifiAutoSyncEnabled)
+        assertEquals(UserSettings.DEFAULT_WIFI_AUTO_SYNC_MAX_TRACKS, legacyDecoded.wifiAutoSyncMaxTracks)
+        assertEquals(LyricDisplayMode.ORIGINAL, legacyDecoded.defaultLyricDisplayMode)
+    }
+
+    @Test
+    fun `LibraryBackupUseCase rethrows CancellationException during export and import`() = runTest {
+        val cancellingLibrary = object : LibraryRepository by FakeBackupLibraryRepository() {
+            override fun observeLikedTracks(userId: String): Flow<List<Track>> = flow {
+                throw CancellationException("export cancelled")
+            }
+
+            override fun observeLikedTrackIds(userId: String): Flow<Set<String>> = flow {
+                throw CancellationException("import cancelled")
+            }
+        }
+        val settingsRepo = FakeBackupSettingsRepository(UserSettings())
+        val useCase = LibraryBackupUseCase(cancellingLibrary, settingsRepo)
+
+        var exportCancelled = false
+        try {
+            useCase.exportBackupJson("user-a")
+        } catch (_: CancellationException) {
+            exportCancelled = true
+        }
+        assertTrue("exportBackupJson must rethrow CancellationException", exportCancelled)
+
+        val validJson = MoodBackupCodec.encode(
+            likedTracks = listOf(cloudTrack1),
+            playlists = emptyList(),
+            settings = UserSettings(),
+        )
+        var importCancelled = false
+        try {
+            useCase.importBackupJson("user-a", validJson)
+        } catch (_: CancellationException) {
+            importCancelled = true
+        }
+        assertTrue("importBackupJson must rethrow CancellationException", importCancelled)
+    }
+
     private class FakeBackupLibraryRepository(
         initialLiked: List<Track> = emptyList(),
         initialPlaylists: List<Playlist> = emptyList(),
@@ -264,6 +365,24 @@ class MoodBackupCodecAndUseCaseTest {
         }
         override suspend fun setCrossDeviceResumeEnabled(enabled: Boolean) {
             state.value = state.value.copy(crossDeviceResumeEnabled = enabled)
+        }
+        override suspend fun setThemeMode(mode: AppThemeMode) {
+            state.value = state.value.copy(themeMode = mode)
+        }
+        override suspend fun setLyricTimingOffsetMs(offsetMs: Int) {
+            state.value = state.value.copy(lyricTimingOffsetMs = offsetMs)
+        }
+        override suspend fun setStreamCacheMaxMb(maxMb: Int) {
+            state.value = state.value.copy(streamCacheMaxMb = maxMb)
+        }
+        override suspend fun setWifiAutoSyncEnabled(enabled: Boolean) {
+            state.value = state.value.copy(wifiAutoSyncEnabled = enabled)
+        }
+        override suspend fun setWifiAutoSyncMaxTracks(maxTracks: Int) {
+            state.value = state.value.copy(wifiAutoSyncMaxTracks = maxTracks)
+        }
+        override suspend fun setDefaultLyricDisplayMode(mode: LyricDisplayMode) {
+            state.value = state.value.copy(defaultLyricDisplayMode = mode)
         }
         override suspend fun getStorageUsage(): StorageUsageSummary = StorageUsageSummary()
         override suspend fun clearStreamCache(): StorageUsageSummary = StorageUsageSummary()

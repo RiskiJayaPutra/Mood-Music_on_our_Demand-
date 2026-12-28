@@ -4,6 +4,7 @@ import com.mood.app.domain.model.MoodCategory
 import com.mood.app.domain.model.Track
 import com.mood.app.domain.model.TrackAffinity
 import com.mood.app.domain.policy.CoreSongTitleDeduplicator
+import com.mood.app.domain.policy.DomainTextNormalizer
 import com.mood.app.domain.policy.TrackVisibilityPolicy
 import java.time.Instant
 import java.time.LocalTime
@@ -94,13 +95,7 @@ class TimeOfDayRecommender(
             val netPlays = (affinity.positivePlayCount - affinity.earlySkipCount).coerceAtLeast(0)
             if (netPlays == 0 && affinity.positivePlayCount == 0) return@forEach
             val baseScore = 1.0 + ln((netPlays + 1).toDouble())
-            val bucketBoost = if (affinity.lastPlayedAt > 0L &&
-                bucketForTimestamp(affinity.lastPlayedAt) == activeBucket
-            ) {
-                2.5
-            } else {
-                0.8
-            }
+            val bucketBoost = computeBucketBoost(affinity, activeBucket)
             val officialBoost = if (affinity.track.isOfficialMusic) 0.4 else 0.0
             val score = baseScore * bucketBoost + officialBoost
             val existing = scoredCandidates[affinity.track.id]
@@ -139,7 +134,7 @@ class TimeOfDayRecommender(
         val selected = ArrayList<Track>(safeLimit)
         val deferred = ArrayList<Track>()
         sorted.forEach { track ->
-            val artistKey = track.artistName.trim().lowercase()
+            val artistKey = DomainTextNormalizer.normalizeArtist(track.artistName)
             val count = artistCounts[artistKey] ?: 0
             if (count < MAX_PER_ARTIST) {
                 artistCounts[artistKey] = count + 1
@@ -157,8 +152,42 @@ class TimeOfDayRecommender(
         return TimeOfDayMix(bucket = activeBucket, tracks = selected)
     }
 
+    private fun computeBucketBoost(
+        affinity: TrackAffinity,
+        activeBucket: TimeOfDayBucket,
+    ): Double {
+        val perBucketSum = affinity.morningListenMs.coerceAtLeast(0L) +
+            affinity.afternoonListenMs.coerceAtLeast(0L) +
+            affinity.eveningListenMs.coerceAtLeast(0L) +
+            affinity.lateNightListenMs.coerceAtLeast(0L)
+        if (perBucketSum > 0L) {
+            val activeBucketMs = when (activeBucket) {
+                TimeOfDayBucket.MORNING -> affinity.morningListenMs
+                TimeOfDayBucket.AFTERNOON -> affinity.afternoonListenMs
+                TimeOfDayBucket.EVENING -> affinity.eveningListenMs
+                TimeOfDayBucket.LATE_NIGHT -> affinity.lateNightListenMs
+            }.coerceAtLeast(0L)
+            val share = activeBucketMs.toDouble() / perBucketSum.toDouble()
+            return if (share >= BUCKET_DOMINANCE_SHARE) {
+                ACTIVE_BUCKET_BOOST
+            } else {
+                INACTIVE_BUCKET_BOOST + share * ACTIVE_BUCKET_BOOST
+            }
+        }
+        return if (affinity.lastPlayedAt > 0L &&
+            bucketForTimestamp(affinity.lastPlayedAt) == activeBucket
+        ) {
+            ACTIVE_BUCKET_BOOST
+        } else {
+            INACTIVE_BUCKET_BOOST
+        }
+    }
+
     private companion object {
         const val DEFAULT_LIMIT = 12
         const val MAX_PER_ARTIST = 2
+        const val BUCKET_DOMINANCE_SHARE = 0.35
+        const val ACTIVE_BUCKET_BOOST = 2.5
+        const val INACTIVE_BUCKET_BOOST = 0.8
     }
 }

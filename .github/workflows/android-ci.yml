@@ -1,5 +1,8 @@
 name: MOOD CI
 
+permissions:
+  contents: read
+
 on:
   push:
     branches: [main]
@@ -80,12 +83,9 @@ jobs:
           if-no-files-found: ignore
 
   backend-quality:
-    name: Ktor Cloud API Tests
+    name: Ktor Cloud API Tests & Edge Worker Typecheck
     runs-on: ubuntu-latest
     timeout-minutes: 15
-    defaults:
-      run:
-        working-directory: backend
 
     steps:
       - name: Checkout repository
@@ -101,4 +101,16 @@ jobs:
         uses: gradle/actions/setup-gradle@v4
 
       - name: Run Ktor backend tests
-        run: ./gradlew :cloud-api:test --no-daemon
+        run: ./gradlew -p backend/api test --no-daemon
+
+      - name: Set up Node.js
+        uses: actions/setup-node@v4
+        with:
+          node-version: '22'
+          cache: 'npm'
+          cache-dependency-path: backend/edge-worker/package-lock.json
+
+      - name: Edge Worker Typecheck
+        id: edge-worker-typecheck
+        working-directory: backend/edge-worker
+        run: npm ci && npm run typecheck

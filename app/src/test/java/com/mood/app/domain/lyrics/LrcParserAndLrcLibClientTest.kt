@@ -7,7 +7,9 @@ import io.mockk.mockk
 import kotlinx.serialization.json.Json
 import okhttp3.OkHttpClient
 import org.junit.Assert.assertEquals
+import org.junit.Assert.assertFalse
 import org.junit.Assert.assertNull
+import org.junit.Assert.assertTrue
 import org.junit.Test
 
 class LrcParserAndLrcLibClientTest {
@@ -88,6 +90,41 @@ class LrcParserAndLrcLibClientTest {
 
         assertEquals(4L, chosen?.id)
         assertNull(client.selectBestSearchMatch(listOf(emptyCandidate), targetDurationSec = 200))
+    }
+
+    @Test
+    fun isLabelUploader_delegatesToOfficialChannelClassifierAndLrcAggregators() {
+        assertTrue(LrcParser.isLabelUploader("Musica Studio's"))
+        assertTrue(LrcParser.isLabelUploader("HITS Records and Mahalini"))
+        assertTrue(LrcParser.isLabelUploader("88rising"))
+        assertTrue(LrcParser.isLabelUploader("THE FIRST TAKE"))
+        assertTrue(LrcParser.isLabelUploader("Genius"))
+        assertTrue(LrcParser.isLabelUploader("starshipTV"))
+        assertTrue(LrcParser.isLabelUploader("Stone Music Entertainment"))
+        assertTrue(LrcParser.isLabelUploader("Trinity Optima"))
+        assertFalse(LrcParser.isLabelUploader("Tulus"))
+    }
+
+    @Test
+    fun lyricSnippetMatcher_matchesIndonesianColloquialismsInSecondaryPass() {
+        val plain = """
+            Hati-hati di jalan menuju pulang
+            Aku tidak tau yang ada di sini
+            Rasanya sedih banget malam ini
+        """.trimIndent()
+
+        assertEquals(
+            "Hati-hati di jalan menuju pulang",
+            LyricSnippetMatcher.findMatchingSnippet("hati2 dijalan", plain, null),
+        )
+        assertEquals(
+            "Aku tidak tau yang ada di sini",
+            LyricSnippetMatcher.findMatchingSnippet("aku gak tau yg ada disini", plain, null),
+        )
+        assertEquals(
+            "Rasanya sedih banget malam ini",
+            LyricSnippetMatcher.findMatchingSnippet("sedih bgt", plain, null),
+        )
     }
 }
 

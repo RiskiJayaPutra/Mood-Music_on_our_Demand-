@@ -1,10 +1,7 @@
 package com.mood.app.feature.search
 
-import com.mood.app.data.local.db.CachedLyricsEntity
-import com.mood.app.data.local.db.LyricsDao
-import com.mood.app.data.remote.lyrics.LrcLibClient
-import com.mood.app.data.remote.lyrics.LrcLibResponse
 import com.mood.app.domain.lyrics.LyricSnippetMatcher
+import com.mood.app.domain.model.CachedLyricText
 import com.mood.app.domain.model.ChannelTrustTier
 import com.mood.app.domain.model.PlaybackState
 import com.mood.app.domain.model.SearchFilterType
@@ -13,6 +10,7 @@ import com.mood.app.domain.model.UserProfile
 import com.mood.app.domain.repository.AuthRepository
 import com.mood.app.domain.repository.DownloadRepository
 import com.mood.app.domain.repository.LibraryRepository
+import com.mood.app.domain.repository.LyricsRepository
 import com.mood.app.domain.repository.MusicRepository
 import com.mood.app.domain.repository.PlayerRepository
 import com.mood.app.domain.usecase.DownloadTrackUseCase
@@ -178,39 +176,36 @@ class SearchByLyricsTest {
         val officialRemote = track("off-1", "Hati-Hati di Jalan", "Tulus", ChannelTrustTier.OFFICIAL_ART_TRACK)
         val unconfirmedRemote = track("off-2", "Monokrom", "Tulus", ChannelTrustTier.OFFICIAL_ART_TRACK)
 
-        val lyricsDao = mockk<LyricsDao>()
-        coEvery { lyricsDao.searchByLyricSnippet(any(), any()) } returns listOf(
-            CachedLyricsEntity(
+        val lyricsRepository = mockk<LyricsRepository>()
+        coEvery { lyricsRepository.searchCachedLyricsBySnippet(any(), any()) } returns listOf(
+            CachedLyricText(
                 trackId = localTrack.id,
-                syncedLrc = null,
                 plainLyrics = "Sudah di kepala dua\nHarus mulai dari mana?",
+                syncedLrc = null,
                 isInstrumental = false,
-                fetchedAt = 1_000L,
             ),
         )
-        coEvery { lyricsDao.getLyrics(any()) } returns null
+        coEvery { lyricsRepository.getOrFetchRawLyrics(officialRemote) } returns CachedLyricText(
+            trackId = officialRemote.id,
+            plainLyrics = "Sudah di kepala dua\nHati-hati di jalan",
+            syncedLrc = null,
+            isInstrumental = false,
+        )
+        coEvery { lyricsRepository.getOrFetchRawLyrics(unconfirmedRemote) } returns CachedLyricText(
+            trackId = unconfirmedRemote.id,
+            plainLyrics = "Lembaran foto hitam putih",
+            syncedLrc = null,
+            isInstrumental = false,
+        )
 
         val musicRepo = mockk<MusicRepository>()
         coEvery { musicRepo.searchTracksByLyrics("sudah di kepala dua", any()) } returns Result.success(
             listOf(unconfirmedRemote, fanDuplicate, officialRemote),
         )
 
-        val lrcLibClient = mockk<LrcLibClient>()
-        coEvery { lrcLibClient.fetchLyrics(officialRemote) } returns LrcLibResponse(
-            syncedLrc = null,
-            plainLyrics = "Sudah di kepala dua\nHati-hati di jalan",
-            isInstrumental = false,
-        )
-        coEvery { lrcLibClient.fetchLyrics(unconfirmedRemote) } returns LrcLibResponse(
-            syncedLrc = null,
-            plainLyrics = "Lembaran foto hitam putih",
-            isInstrumental = false,
-        )
-
         val useCase = SearchTracksByLyricsUseCase(
             musicRepository = musicRepo,
-            lrcLibClient = lrcLibClient,
-            lyricsDao = lyricsDao,
+            lyricsRepository = lyricsRepository,
         )
 
         val result = useCase(
@@ -239,21 +234,19 @@ class SearchByLyricsTest {
     @Test
     fun useCase_returnsLocalCacheResultsEvenWhenRemoteFails() = runTest {
         val localTrack = track("local-1", "Takut", "Idgitaf")
-        val lyricsDao = mockk<LyricsDao>()
-        coEvery { lyricsDao.searchByLyricSnippet(any(), any()) } returns listOf(
-            CachedLyricsEntity(
+        val lyricsRepository = mockk<LyricsRepository>(relaxed = true)
+        coEvery { lyricsRepository.searchCachedLyricsBySnippet(any(), any()) } returns listOf(
+            CachedLyricText(
                 trackId = localTrack.id,
-                syncedLrc = "[00:10.00] Sudah di kepala dua",
                 plainLyrics = null,
+                syncedLrc = "[00:10.00] Sudah di kepala dua",
                 isInstrumental = false,
-                fetchedAt = 1_000L,
             ),
         )
         val musicRepo = mockk<MusicRepository>()
         coEvery { musicRepo.searchTracksByLyrics(any(), any()) } returns Result.failure(RuntimeException("Offline"))
-        val lrcLibClient = mockk<LrcLibClient>(relaxed = true)
 
-        val useCase = SearchTracksByLyricsUseCase(musicRepo, lrcLibClient, lyricsDao)
+        val useCase = SearchTracksByLyricsUseCase(musicRepo, lyricsRepository)
         val result = useCase(
             rawQuery = "sudah di kepala dua",
             cachedTracksById = mapOf(localTrack.id to localTrack),
@@ -267,14 +260,53 @@ class SearchByLyricsTest {
         assertTrue(matches.first().isConfirmedByLyrics)
     }
 
+    @Test
+    fun useCase_preservesDistinctArtistsHomonymousSongsAndCarriesOverConfirmedSnippet() = runTest {
+        val adeleHello = track("a-hello", "Hello", "Adele", ChannelTrustTier.OFFICIAL_ART_TRACK)
+        val lionelHello = track("l-hello", "Hello", "Lionel Richie", ChannelTrustTier.OFFICIAL_ART_TRACK)
+        val confirmedFan = track("fan-takut", "Takut (Lirik)", "Channel Lirik", ChannelTrustTier.NON_OFFICIAL)
+        val officialTakut = track("off-takut", "Takut", "Idgitaf", ChannelTrustTier.OFFICIAL_ART_TRACK)
+
+        val lyricsRepository = mockk<LyricsRepository>()
+        coEvery { lyricsRepository.searchCachedLyricsBySnippet(any(), any()) } returns listOf(
+            CachedLyricText(
+                trackId = confirmedFan.id,
+                plainLyrics = "Hello from the other side",
+                syncedLrc = null,
+                isInstrumental = false,
+            ),
+        )
+        coEvery { lyricsRepository.getOrFetchRawLyrics(any()) } returns null
+
+        val musicRepo = mockk<MusicRepository>()
+        coEvery { musicRepo.searchTracksByLyrics(any(), any()) } returns Result.success(
+            listOf(officialTakut, adeleHello, lionelHello),
+        )
+
+        val useCase = SearchTracksByLyricsUseCase(musicRepo, lyricsRepository)
+        val matches = useCase(
+            rawQuery = "hello from the other side",
+            cachedTracksById = mapOf(confirmedFan.id to confirmedFan),
+            limit = 10,
+        ).getOrThrow()
+
+        // Distinct artists' homonymous Official tracks are both preserved
+        assertTrue(matches.any { it.track.id == adeleHello.id })
+        assertTrue(matches.any { it.track.id == lionelHello.id })
+        // Fan upload collapses into Official track while carrying over its confirmed snippet
+        assertFalse(matches.any { it.track.id == confirmedFan.id })
+        val takutMatch = matches.first { it.track.id == officialTakut.id }
+        assertTrue(takutMatch.isConfirmedByLyrics)
+        assertEquals("Hello from the other side", takutMatch.matchedSnippet)
+    }
+
     // -------------------------------------------------------------------------
     // SearchViewModel integration tests (LYRICS tab + SONGS auto-detection)
     // -------------------------------------------------------------------------
 
     private fun createSearchViewModel(
         musicRepo: MusicRepository,
-        lyricsDao: LyricsDao,
-        lrcLibClient: LrcLibClient,
+        lyricsRepository: LyricsRepository,
         playerRepo: PlayerRepository = mockk(relaxed = true),
     ): SearchViewModel {
         val authRepo = mockk<AuthRepository>()
@@ -294,7 +326,7 @@ class SearchByLyricsTest {
         every { playerRepo.playbackState } returns MutableStateFlow(PlaybackState())
 
         val searchTracksUseCase = SearchTracksUseCase(musicRepo)
-        val searchByLyricsUseCase = SearchTracksByLyricsUseCase(musicRepo, lrcLibClient, lyricsDao)
+        val searchByLyricsUseCase = SearchTracksByLyricsUseCase(musicRepo, lyricsRepository)
 
         return SearchViewModel(
             searchTracksUseCase = searchTracksUseCase,
@@ -318,19 +350,17 @@ class SearchByLyricsTest {
         coEvery { musicRepo.getTrendingTracks(any(), any()) } returns Result.success(emptyList())
         coEvery { musicRepo.searchTracksByLyrics("sudah di kepala dua", any()) } returns Result.success(listOf(takut))
 
-        val lyricsDao = mockk<LyricsDao>()
-        coEvery { lyricsDao.searchByLyricSnippet(any(), any()) } returns emptyList()
-        coEvery { lyricsDao.getLyrics(takut.id) } returns null
-
-        val lrcLibClient = mockk<LrcLibClient>()
-        coEvery { lrcLibClient.fetchLyrics(takut) } returns LrcLibResponse(
-            syncedLrc = null,
+        val lyricsRepository = mockk<LyricsRepository>()
+        coEvery { lyricsRepository.searchCachedLyricsBySnippet(any(), any()) } returns emptyList()
+        coEvery { lyricsRepository.getOrFetchRawLyrics(takut) } returns CachedLyricText(
+            trackId = takut.id,
             plainLyrics = "Sudah di kepala dua\nHarus mulai dari mana?",
+            syncedLrc = null,
             isInstrumental = false,
         )
 
         val playerRepo = mockk<PlayerRepository>(relaxed = true)
-        val vm = createSearchViewModel(musicRepo, lyricsDao, lrcLibClient, playerRepo)
+        val vm = createSearchViewModel(musicRepo, lyricsRepository, playerRepo)
         advanceUntilIdle()
 
         vm.onFilterSelected(SearchFilterType.LYRICS)
@@ -364,18 +394,16 @@ class SearchByLyricsTest {
             musicRepo.searchTracksByLyrics("sudah di kepala dua harus mulai dari mana", any())
         } returns Result.success(listOf(takut))
 
-        val lyricsDao = mockk<LyricsDao>()
-        coEvery { lyricsDao.searchByLyricSnippet(any(), any()) } returns emptyList()
-        coEvery { lyricsDao.getLyrics(takut.id) } returns null
-
-        val lrcLibClient = mockk<LrcLibClient>()
-        coEvery { lrcLibClient.fetchLyrics(takut) } returns LrcLibResponse(
-            syncedLrc = null,
+        val lyricsRepository = mockk<LyricsRepository>()
+        coEvery { lyricsRepository.searchCachedLyricsBySnippet(any(), any()) } returns emptyList()
+        coEvery { lyricsRepository.getOrFetchRawLyrics(takut) } returns CachedLyricText(
+            trackId = takut.id,
             plainLyrics = "Sudah di kepala dua\nHarus mulai dari mana?",
+            syncedLrc = null,
             isInstrumental = false,
         )
 
-        val vm = createSearchViewModel(musicRepo, lyricsDao, lrcLibClient)
+        val vm = createSearchViewModel(musicRepo, lyricsRepository)
         advanceUntilIdle()
 
         vm.onQueryChange("sudah di kepala dua harus mulai dari mana")
@@ -398,10 +426,9 @@ class SearchByLyricsTest {
             musicRepo.searchTracks("Tulus", null, 0, any())
         } returns Result.success(listOf(tulusTrack))
 
-        val lyricsDao = mockk<LyricsDao>(relaxed = true)
-        val lrcLibClient = mockk<LrcLibClient>(relaxed = true)
+        val lyricsRepository = mockk<LyricsRepository>(relaxed = true)
 
-        val vm = createSearchViewModel(musicRepo, lyricsDao, lrcLibClient)
+        val vm = createSearchViewModel(musicRepo, lyricsRepository)
         advanceUntilIdle()
 
         vm.onQueryChange("Tulus")

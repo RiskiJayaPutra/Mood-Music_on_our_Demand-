@@ -2,7 +2,6 @@ package com.mood.app.feature.library
 
 import android.content.Intent
 import androidx.activity.compose.BackHandler
-import androidx.compose.animation.core.Animatable
 import androidx.compose.animation.core.animateFloatAsState
 import androidx.compose.animation.core.tween
 import androidx.compose.foundation.BorderStroke
@@ -23,8 +22,6 @@ import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.lazy.LazyColumn
-import androidx.compose.foundation.lazy.LazyListItemInfo
-import androidx.compose.foundation.lazy.LazyListState
 import androidx.compose.foundation.lazy.itemsIndexed
 import androidx.compose.foundation.lazy.rememberLazyListState
 import androidx.compose.foundation.shape.CircleShape
@@ -60,8 +57,6 @@ import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.derivedStateOf
 import androidx.compose.runtime.getValue
-import androidx.compose.runtime.mutableFloatStateOf
-import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateListOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
@@ -84,6 +79,7 @@ import com.mood.app.domain.model.Track
 import com.mood.app.ui.components.AddToPlaylistSheet
 import com.mood.app.ui.components.BulkActionBar
 import com.mood.app.ui.components.BulkActionSpec
+import com.mood.app.ui.components.CollectUiEvents
 import com.mood.app.ui.components.ContextualSelectionTopBar
 import com.mood.app.ui.components.MoodConfirmDialog
 import com.mood.app.ui.components.MoodEmptyState
@@ -92,9 +88,8 @@ import com.mood.app.ui.components.TrackArtwork
 import com.mood.app.ui.components.TrackListSkeleton
 import com.mood.app.ui.components.TrackRow
 import com.mood.app.ui.components.formatDuration
+import com.mood.app.ui.components.rememberLazyListDragDropState
 import com.mood.app.ui.components.rememberSelectionModeState
-import com.mood.app.ui.theme.MoodColors
-import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.launch
 
@@ -139,11 +134,10 @@ fun PlaylistDetailScreen(
         }
     }
 
-    LaunchedEffect(viewModel) {
-        viewModel.events.collect { message ->
-            onShowMessage(message)
-        }
-    }
+    CollectUiEvents(
+        events = viewModel.events,
+        onEvent = onShowMessage,
+    )
 
     LaunchedEffect(uiState.pendingShareText) {
         val shareText = uiState.pendingShareText ?: return@LaunchedEffect
@@ -475,6 +469,7 @@ fun PlaylistDetailScreen(
                             itemsIndexed(
                                 items = playlist.tracks,
                                 key = { _, track -> track.id },
+                                contentType = { _, _ -> "playlist_track" },
                             ) { index, track ->
                                 TrackRow(
                                     track = track,
@@ -655,27 +650,25 @@ private fun PlaylistReorderList(
     val reorderTracks = remember { mutableStateListOf<Track>() }
     var overscrollJob by remember { mutableStateOf<Job?>(null) }
 
-    val dragDropState = remember(listState, scope) {
-        PlaylistDragDropState(
-            state = listState,
-            scope = scope,
-            maxDraggableIndex = { reorderTracks.lastIndex },
-            onVisualMove = { from, to ->
-                if (from in reorderTracks.indices && to in reorderTracks.indices && from != to) {
-                    val moved = reorderTracks.removeAt(from)
-                    reorderTracks.add(to, moved)
-                    haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
-                }
-            },
-            onCommitMove = { startIndex, endIndex ->
-                onMoveTrack(startIndex, endIndex)
-            },
-            onCancelReset = {
-                reorderTracks.clear()
-                reorderTracks.addAll(tracks)
-            },
-        )
-    }
+    val dragDropState = rememberLazyListDragDropState(
+        lazyListState = listState,
+        scope = scope,
+        maxDraggableIndex = { reorderTracks.lastIndex },
+        onVisualMove = { from, to ->
+            if (from in reorderTracks.indices && to in reorderTracks.indices && from != to) {
+                val moved = reorderTracks.removeAt(from)
+                reorderTracks.add(to, moved)
+                haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
+            }
+        },
+        onCommitMove = { startIndex, endIndex ->
+            onMoveTrack(startIndex, endIndex)
+        },
+        onCancelReset = {
+            reorderTracks.clear()
+            reorderTracks.addAll(tracks)
+        },
+    )
 
     LaunchedEffect(tracks, dragDropState.currentIndexOfDraggedItem) {
         if (dragDropState.currentIndexOfDraggedItem == null) {
@@ -731,6 +724,7 @@ private fun PlaylistReorderList(
             itemsIndexed(
                 items = reorderTracks,
                 key = { _, track -> track.id },
+                contentType = { _, _ -> "reorder_track" },
             ) { index, track ->
                 val isDragging = index == dragDropState.currentIndexOfDraggedItem
                 val isSettling = index == dragDropState.previouslyDraggedIndex
@@ -745,7 +739,7 @@ private fun PlaylistReorderList(
                 }
                 Surface(
                     shape = RoundedCornerShape(12.dp),
-                    color = if (isDragging) MoodColors.ElevatedSurface else MaterialTheme.colorScheme.surface,
+                    color = if (isDragging) MaterialTheme.colorScheme.surfaceVariant else MaterialTheme.colorScheme.surface,
                     tonalElevation = if (isDragging) 6.dp else 0.dp,
                     modifier = rowModifier.fillMaxWidth(),
                 ) {
@@ -758,7 +752,7 @@ private fun PlaylistReorderList(
                         Icon(
                             imageVector = Icons.Rounded.DragHandle,
                             contentDescription = "Geser ${track.title}",
-                            tint = MoodColors.TextSecondary,
+                            tint = MaterialTheme.colorScheme.onSurfaceVariant,
                             modifier = Modifier.size(22.dp),
                         )
                         Spacer(modifier = Modifier.width(10.dp))
@@ -774,14 +768,14 @@ private fun PlaylistReorderList(
                             Text(
                                 text = track.title,
                                 style = MaterialTheme.typography.titleMedium,
-                                color = MoodColors.TextPrimary,
+                                color = MaterialTheme.colorScheme.onSurface,
                                 maxLines = 1,
                                 overflow = TextOverflow.Ellipsis,
                             )
                             Text(
                                 text = "${track.artistName} • ${formatDuration(track.durationSec)}",
                                 style = MaterialTheme.typography.bodyMedium,
-                                color = MoodColors.TextSecondary,
+                                color = MaterialTheme.colorScheme.onSurfaceVariant,
                                 maxLines = 1,
                                 overflow = TextOverflow.Ellipsis,
                             )
@@ -789,105 +783,6 @@ private fun PlaylistReorderList(
                     }
                 }
             }
-        }
-    }
-}
-
-private class PlaylistDragDropState(
-    private val state: LazyListState,
-    private val scope: CoroutineScope,
-    private val maxDraggableIndex: () -> Int,
-    private val onVisualMove: (from: Int, to: Int) -> Unit,
-    private val onCommitMove: (startIndex: Int, endIndex: Int) -> Unit,
-    private val onCancelReset: () -> Unit,
-) {
-    var currentIndexOfDraggedItem by mutableStateOf<Int?>(null)
-        private set
-    var previouslyDraggedIndex by mutableStateOf<Int?>(null)
-        private set
-    val settlingOffset = Animatable(0f)
-
-    private var draggedDistance by mutableFloatStateOf(0f)
-    private var initialOffset by mutableIntStateOf(0)
-    private var initialStartIndex by mutableIntStateOf(-1)
-    private var initialElementSize by mutableIntStateOf(0)
-
-    private val currentElement: LazyListItemInfo?
-        get() = currentIndexOfDraggedItem?.let { target ->
-            state.layoutInfo.visibleItemsInfo.firstOrNull { it.index == target }
-        }
-
-    val draggingItemOffset: Float
-        get() = currentElement?.let { item ->
-            initialOffset + draggedDistance - item.offset
-        } ?: 0f
-
-    fun onDragStart(pointerY: Float) {
-        val maxIdx = maxDraggableIndex()
-        state.layoutInfo.visibleItemsInfo
-            .firstOrNull { item ->
-                item.index in 0..maxIdx &&
-                    pointerY.toInt() in item.offset..(item.offset + item.size)
-            }
-            ?.let { item ->
-                currentIndexOfDraggedItem = item.index
-                initialStartIndex = item.index
-                initialOffset = item.offset
-                initialElementSize = item.size
-                draggedDistance = 0f
-            }
-    }
-
-    fun onDrag(deltaY: Float) {
-        draggedDistance += deltaY
-        val currentIdx = currentIndexOfDraggedItem ?: return
-        val maxIdx = maxDraggableIndex()
-        val draggedCenter = initialOffset + draggedDistance + (initialElementSize / 2f)
-
-        val target = state.layoutInfo.visibleItemsInfo.firstOrNull { item ->
-            item.index in 0..maxIdx &&
-                item.index != currentIdx &&
-                draggedCenter.toInt() in item.offset..(item.offset + item.size)
-        } ?: return
-
-        onVisualMove(currentIdx, target.index)
-        currentIndexOfDraggedItem = target.index
-    }
-
-    fun checkForOverScroll(): Float {
-        if (currentIndexOfDraggedItem == null) return 0f
-        val viewportStart = state.layoutInfo.viewportStartOffset.toFloat()
-        val viewportEnd = state.layoutInfo.viewportEndOffset.toFloat()
-        val draggedTop = initialOffset + draggedDistance
-        val draggedBottom = draggedTop + initialElementSize
-        return when {
-            draggedBottom > viewportEnd - 64f -> (draggedBottom - (viewportEnd - 64f)).coerceAtMost(48f)
-            draggedTop < viewportStart + 64f -> (draggedTop - (viewportStart + 64f)).coerceAtLeast(-48f)
-            else -> 0f
-        }
-    }
-
-    fun onDragInterrupted(end: Boolean) {
-        val droppedAt = currentIndexOfDraggedItem
-        val startIdx = initialStartIndex
-        val leftover = draggingItemOffset
-
-        currentIndexOfDraggedItem = null
-        draggedDistance = 0f
-        initialOffset = 0
-        initialStartIndex = -1
-        initialElementSize = 0
-
-        if (end && droppedAt != null && startIdx >= 0 && droppedAt != startIdx) {
-            previouslyDraggedIndex = droppedAt
-            scope.launch {
-                settlingOffset.snapTo(leftover)
-                settlingOffset.animateTo(0f, tween(160))
-                previouslyDraggedIndex = null
-            }
-            onCommitMove(startIdx, droppedAt)
-        } else if (!end) {
-            onCancelReset()
         }
     }
 }

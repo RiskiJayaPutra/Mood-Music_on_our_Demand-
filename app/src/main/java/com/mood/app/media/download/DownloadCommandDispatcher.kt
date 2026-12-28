@@ -1,6 +1,9 @@
 package com.mood.app.media.download
 
 import android.content.Context
+import android.os.Handler
+import android.os.Looper
+import android.util.Log
 import androidx.annotation.OptIn
 import androidx.media3.common.util.UnstableApi
 import androidx.media3.exoplayer.offline.DownloadManager
@@ -35,22 +38,38 @@ class Media3DownloadCommandDispatcher @Inject constructor(
     private val downloadManager: DownloadManager,
 ) : DownloadCommandDispatcher {
 
+    private val mainHandler: Handler by lazy { Handler(Looper.getMainLooper()) }
+
     override fun enqueueDownload(request: DownloadRequest) {
-        DownloadService.sendAddDownload(
-            context,
-            MoodDownloadService::class.java,
-            request,
-            false,
-        )
+        try {
+            DownloadService.sendAddDownload(
+                context,
+                MoodDownloadService::class.java,
+                request,
+                false,
+            )
+        } catch (e: RuntimeException) {
+            Log.w(TAG, "DownloadService.sendAddDownload failed in background; falling back to DownloadManager", e)
+            mainHandler.post {
+                runCatching { downloadManager.addDownload(request) }
+            }
+        }
     }
 
     override fun removeDownload(trackId: String) {
-        DownloadService.sendRemoveDownload(
-            context,
-            MoodDownloadService::class.java,
-            trackId,
-            false,
-        )
+        try {
+            DownloadService.sendRemoveDownload(
+                context,
+                MoodDownloadService::class.java,
+                trackId,
+                false,
+            )
+        } catch (e: RuntimeException) {
+            Log.w(TAG, "DownloadService.sendRemoveDownload failed in background; falling back to DownloadManager", e)
+            mainHandler.post {
+                runCatching { downloadManager.removeDownload(trackId) }
+            }
+        }
     }
 
     override fun updateWifiOnlyRequirement(wifiOnly: Boolean) {
@@ -86,5 +105,9 @@ class Media3DownloadCommandDispatcher @Inject constructor(
                 false,
             )
         }
+    }
+
+    private companion object {
+        const val TAG = "DownloadCmdDispatcher"
     }
 }

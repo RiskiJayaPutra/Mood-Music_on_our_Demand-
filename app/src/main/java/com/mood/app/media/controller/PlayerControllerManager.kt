@@ -20,7 +20,6 @@ import com.mood.app.data.remote.youtube.YouTubeMapper
 import com.mood.app.di.ApplicationScope
 import com.mood.app.domain.diagnostics.AppDiagnosticLogger
 import com.mood.app.domain.diagnostics.DiagnosticSeverity
-import com.mood.app.domain.model.LyricsState
 import com.mood.app.domain.model.PlaybackState
 import com.mood.app.domain.model.RemotePlaybackSession
 import com.mood.app.domain.model.RepeatMode
@@ -28,16 +27,12 @@ import com.mood.app.domain.model.ShuffleMode
 import com.mood.app.domain.model.SleepTimerState
 import com.mood.app.domain.model.Track
 import com.mood.app.domain.model.TrackAffinity
-import com.mood.app.domain.policy.CoreSongTitleDeduplicator
-import com.mood.app.domain.recommendation.RecommendationContext
 import com.mood.app.domain.recommendation.SmartShuffleEngine
 import com.mood.app.domain.recommendation.SpotifyStyleTrackRecommender
-import com.mood.app.domain.recommendation.TrackContextExtractor
 import com.mood.app.domain.repository.AuthRepository
 import com.mood.app.domain.repository.LibraryRepository
 import com.mood.app.domain.repository.LyricsRepository
 import com.mood.app.domain.repository.MusicRepository
-import com.mood.app.domain.repository.RelatedTrackBundle
 import com.mood.app.domain.repository.SettingsRepository
 import com.mood.app.media.audio.PlaybackAudioCoordinator
 import com.mood.app.media.cache.MediaCacheProvider
@@ -49,19 +44,16 @@ import javax.inject.Inject
 import javax.inject.Singleton
 import kotlin.coroutines.resume
 import kotlin.coroutines.resumeWithException
-import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CoroutineDispatcher
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Deferred
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
-import kotlinx.coroutines.async
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.flow.first
-import kotlinx.coroutines.flow.firstOrNull
 import kotlinx.coroutines.flow.launchIn
 import kotlinx.coroutines.flow.onEach
 import kotlinx.coroutines.isActive
@@ -212,8 +204,9 @@ class PlayerControllerManager internal constructor(
             commandMutex.withLock {
                 val player = activeConnectedPlayerOrNull()
                 if (player != null) {
+                    val wasActive = player.playWhenReady || player.isPlaying
                     player.pause()
-                    true
+                    wasActive
                 } else {
                     false
                 }
@@ -391,6 +384,7 @@ class PlayerControllerManager internal constructor(
                 lastRecoveredErrorTrackId != failingTrack.id
             ) {
                 lastRecoveredErrorTrackId = failingTrack.id
+                val capturedEpoch = sessionEpoch
                 val resumePositionMs = player.currentPosition
                     .coerceAtLeast(currentState.positionMs)
                     .coerceAtLeast(0L)
@@ -402,11 +396,23 @@ class PlayerControllerManager internal constructor(
                     tag = "Player",
                     message = "Auto-recovering ${failingTrack.id} at ${resumePositionMs}ms after ${error.errorCodeName} ($causeSummary)",
                 )
-                onEvictStreamCache?.invoke(failingTrack.id)
-                audioStreamResolver?.invalidate(failingTrack.streamUrl)
-                player.seekTo(resumeIndex, resumePositionMs)
-                player.prepare()
-                player.play()
+                scope.launch(Dispatchers.IO) {
+                    runCatching { onEvictStreamCache?.invoke(failingTrack.id) }
+                    runCatching { audioStreamResolver?.invalidate(failingTrack.streamUrl) }
+                    withContext(mainDispatcher) {
+                        commandMutex.withLock {
+                            if (sessionEpoch != capturedEpoch) return@withLock
+                            if (_playbackState.value.currentTrack?.id != failingTrack.id) return@withLock
+                            val livePlayer = activeConnectedPlayerOrNull() ?: return@withLock
+                            val targetIndex = activeQueue.indexOfFirst { it.id == failingTrack.id }
+                                .takeIf { it >= 0 }
+                                ?: resumeIndex
+                            livePlayer.seekTo(targetIndex, resumePositionMs)
+                            livePlayer.prepare()
+                            livePlayer.play()
+                        }
+                    }
+                }
                 return
             }
 
@@ -426,7 +432,9 @@ class PlayerControllerManager internal constructor(
         val requestedIndex = startIndex.coerceIn(0, tracks.lastIndex)
         val requestedTrack = tracks[requestedIndex]
         val (playableTracks, safeIndex) = if (isOfflineModeCurrentlyEnabled()) {
-            val offlinePlayable = tracks.filter { isTrackPlayableOffline(it) }
+            val offlinePlayable = withContext(Dispatchers.IO) {
+                tracks.filter { isTrackPlayableOffline(it) }
+            }
             if (offlinePlayable.isEmpty()) {
                 withContext(mainDispatcher) {
                     _playbackState.value = _playbackState.value.copy(
@@ -1341,6 +1349,7 @@ class PlayerControllerManager internal constructor(
                         isBuffering = false,
                     )
                 }
+                runCatching { controller.release() }
             }
         }
     }
@@ -1432,6 +1441,12 @@ class PlayerControllerManager internal constructor(
                             isPositivePlay = outcome.isPositivePlay,
                             isEarlySkip = outcome.isEarlySkip,
                         )
+                        if (outcome.isPositivePlay) {
+                            nextTrackPreResolver.preCacheLyricsInBackground(
+                                track = activeTrack,
+                                isOfflineMode = isOfflineModeCurrentlyEnabled(),
+                            )
+                        }
                     }
                 }
                 val remainingMs = updatedDuration - pos
@@ -1778,6 +1793,7 @@ class PlayerControllerManager internal constructor(
     private suspend fun advanceWithRecommendations(wasManualSkip: Boolean) {
         var expectedEpoch = 0L
         var expectedUserId: String? = null
+        var startTrackId: String? = null
         var deferred: Deferred<List<Track>>? = null
 
         commandMutex.withLock {
@@ -1816,6 +1832,7 @@ class PlayerControllerManager internal constructor(
 
             expectedEpoch = sessionEpoch
             expectedUserId = activeUserId ?: authRepository.currentUser.value?.uid
+            startTrackId = currentOrSeed.id
             val seedTrack = currentOrSeed
             deferred = getOrCreateRecommendationDeferredLocked(
                 expectedEpoch = expectedEpoch,
@@ -1862,6 +1879,8 @@ class PlayerControllerManager internal constructor(
         commandMutex.withLock {
             if (sessionEpoch != expectedEpoch || activeUserId != expectedUserId) return@withLock
             val player = activeConnectedPlayerOrNull() ?: return@withLock
+            val liveTrackId = _playbackState.value.currentTrack?.id ?: activeQueue.lastOrNull()?.id
+            if (startTrackId != null && liveTrackId != startTrackId) return@withLock
             val currentIndex = _playbackState.value.currentIndex
             val hasNextLinearTrack = currentIndex >= 0 && currentIndex + 1 in activeQueue.indices
             if (hasNextLinearTrack) {
@@ -2097,7 +2116,6 @@ class PlayerControllerManager internal constructor(
         private const val PREPARING_NEXT_FEEDBACK_DELAY_MS = 1_000L
         private const val NEXT_TRACK_PRERESOLVE_WINDOW_MS = 15_000L
         private const val MAX_TASTE_SEEDS = 2
-        private const val DEFAULT_PLAYBACK_ERROR = "Gagal memutar lagu. Coba putar ulang."
         private const val NEXT_TRACK_UNAVAILABLE_ERROR =
             "Tidak dapat memuat lagu berikutnya. Periksa koneksi internet."
         private const val OFFLINE_MODE_TRACK_UNAVAILABLE_ERROR =

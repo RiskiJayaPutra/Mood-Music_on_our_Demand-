@@ -61,7 +61,6 @@ import androidx.compose.material3.TextButton
 import androidx.compose.material3.TopAppBar
 import androidx.compose.material3.TopAppBarDefaults
 import androidx.compose.runtime.Composable
-import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
@@ -79,6 +78,7 @@ import com.mood.app.domain.model.AppThemeMode
 import com.mood.app.domain.model.AudioQualityPreference
 import com.mood.app.domain.model.UserSettings
 import com.mood.app.ui.components.AudioEffectsBottomSheet
+import com.mood.app.ui.components.CollectUiEvents
 import com.mood.app.ui.components.MoodConfirmDialog
 import com.mood.app.ui.components.OptionalUpdateDialog
 import com.mood.app.ui.components.MoodSwitch
@@ -142,12 +142,10 @@ fun SettingsScreen(
         onPauseOrDispose {}
     }
 
-    LaunchedEffect(viewModel) {
-        viewModel.refreshStorageUsage()
-        viewModel.events.collect { message ->
-            onShowMessage(message)
-        }
-    }
+    CollectUiEvents(
+        events = viewModel.events,
+        onEvent = onShowMessage,
+    )
 
     Column(modifier = Modifier.fillMaxSize()) {
         TopAppBar(
@@ -618,6 +616,7 @@ fun SettingsScreen(
                             items(
                                 items = UserSettings.STREAM_CACHE_OPTIONS_MB,
                                 key = { it },
+                                contentType = { "stream_cache_option" },
                             ) { capMb ->
                                 val selected = capMb == uiState.settings.streamCacheMaxMb
                                 FilterChip(
@@ -1058,6 +1057,7 @@ private fun CrossfadeSelectorRow(
             items(
                 items = UserSettings.CROSSFADE_OPTIONS_SEC,
                 key = { it },
+                contentType = { "crossfade_option" },
             ) { seconds ->
                 val selected = seconds == selectedSeconds
                 val label = if (seconds == 0) "Mati" else "${seconds}d"

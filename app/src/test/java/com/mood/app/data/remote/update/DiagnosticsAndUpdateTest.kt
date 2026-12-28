@@ -156,6 +156,42 @@ class DiagnosticsAndUpdateTest {
     }
 
     @Test
+    fun updateChecker_clearsApkUrlWhenSha256IsNonBlankAndInvalid() = runTest {
+        server.enqueue(
+            MockResponse().setBody(
+                """
+                {
+                  "versionCode": 6,
+                  "versionName": "3.2.0",
+                  "downloadUrl": "https://github.com/mood/releases/latest",
+                  "apkUrl": "https://github.com/mood/releases/download/v3.2.0/mood.apk",
+                  "sha256": "corrupted-short-hash",
+                  "releaseNotes": "Corrupted manifest checksum"
+                }
+                """.trimIndent(),
+            ),
+        )
+        val logger = InMemoryDiagnosticLogger()
+        val checker = OkHttpAppUpdateChecker(
+            okHttpClient = okHttpClient,
+            json = json,
+            manifestUrl = server.url("/version.json").toString(),
+            currentVersionCode = 3,
+            currentVersionName = "3.0.0",
+            diagnosticLogger = logger,
+            allowCleartextForTesting = true,
+        )
+
+        val status = checker.checkForUpdate()
+        assertTrue(status is AppUpdateStatus.UpdateAvailable)
+        status as AppUpdateStatus.UpdateAvailable
+        assertEquals("", status.apkUrl)
+        assertEquals("", status.sha256)
+        assertEquals("https://github.com/mood/releases/latest", status.downloadUrl)
+        assertTrue(logger.entriesSnapshot().isNotEmpty())
+    }
+
+    @Test
     fun settingsViewModel_checksUpdatesAndBuildsDiagnosticReport() = runTest {
         val settingsRepository = mockk<SettingsRepository>(relaxed = true)
         every { settingsRepository.settings } returns MutableStateFlow(UserSettings())

@@ -9,12 +9,14 @@ import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.WindowInsets
+import androidx.compose.foundation.layout.WindowInsetsSides
 import androidx.compose.foundation.layout.displayCutout
 import androidx.compose.foundation.layout.fillMaxHeight
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.navigationBarsPadding
+import androidx.compose.foundation.layout.only
 import androidx.compose.foundation.layout.systemBars
 import androidx.compose.foundation.layout.union
 import androidx.compose.material.icons.Icons
@@ -37,6 +39,8 @@ import androidx.compose.material3.SnackbarHost
 import androidx.compose.material3.SnackbarHostState
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.movableContentOf
+import androidx.compose.runtime.remember
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.unit.dp
@@ -87,6 +91,11 @@ fun MainScaffold(
     miniPlayerContent: @Composable () -> Unit = {},
     content: @Composable (PaddingValues) -> Unit,
 ) {
+    val movableContent = remember(content) {
+        movableContentOf(content)
+    }
+    val baseInsets = WindowInsets.systemBars.union(WindowInsets.displayCutout)
+
     BoxWithConstraints(
         modifier = Modifier
             .fillMaxSize()
@@ -95,13 +104,18 @@ fun MainScaffold(
         val useNavigationRail = maxWidth >= WIDE_SCREEN_BREAKPOINT
 
         if (useNavigationRail) {
+            val wideScaffoldInsets = if (showBottomBar) {
+                baseInsets.only(WindowInsetsSides.Vertical + WindowInsetsSides.End)
+            } else {
+                baseInsets
+            }
             Row(modifier = Modifier.fillMaxSize()) {
                 AnimatedVisibility(visible = showBottomBar) {
                     NavigationRail(
                         modifier = Modifier.fillMaxHeight(),
                         containerColor = MaterialTheme.colorScheme.surface,
                         contentColor = MaterialTheme.colorScheme.onSurface,
-                        windowInsets = WindowInsets.systemBars.union(WindowInsets.displayCutout),
+                        windowInsets = baseInsets,
                     ) {
                         Spacer(modifier = Modifier.height(12.dp))
                         BottomNavTab.entries.forEach { tab ->
@@ -131,7 +145,7 @@ fun MainScaffold(
                 Scaffold(
                     modifier = Modifier.weight(1f),
                     containerColor = MaterialTheme.colorScheme.background,
-                    contentWindowInsets = WindowInsets.systemBars.union(WindowInsets.displayCutout),
+                    contentWindowInsets = wideScaffoldInsets,
                     snackbarHost = { SnackbarHost(hostState = snackbarHostState) },
                     bottomBar = {
                         AnimatedVisibility(
@@ -148,13 +162,13 @@ fun MainScaffold(
                             }
                         }
                     },
-                    content = content,
+                    content = movableContent,
                 )
             }
         } else {
             Scaffold(
                 containerColor = MaterialTheme.colorScheme.background,
-                contentWindowInsets = WindowInsets.systemBars.union(WindowInsets.displayCutout),
+                contentWindowInsets = baseInsets,
                 snackbarHost = { SnackbarHost(hostState = snackbarHostState) },
                 bottomBar = {
                     Column(modifier = Modifier.fillMaxWidth()) {
@@ -205,7 +219,7 @@ fun MainScaffold(
                         }
                     }
                 },
-                content = content,
+                content = movableContent,
             )
         }
     }

@@ -62,6 +62,7 @@ import com.mood.app.ui.theme.MoodColors
 import kotlin.math.abs
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.distinctUntilChanged
+import kotlinx.coroutines.launch
 
 /**
  * Queue-backed [HorizontalPager] for Now Playing artwork with feedback-loop prevention
@@ -91,10 +92,10 @@ internal fun NowPlayingArtworkPager(
         pageCount = { effectiveQueue.size },
     )
     var isAnimatingFromPlayer by remember { mutableStateOf(false) }
+    var isUserDraggingActive by remember { mutableStateOf(false) }
 
     val latestCurrentIndex by rememberUpdatedState(safeIndex)
     val latestOnNext by rememberUpdatedState(onSwipeNext)
-    val latestOnPrevious by rememberUpdatedState(onSwipePrevious)
     val latestOnJump by rememberUpdatedState(onJumpToQueueIndex)
     val latestPositionMsProvider by rememberUpdatedState(positionMsProvider)
     val latestDurationMs by rememberUpdatedState(durationMs)
@@ -112,10 +113,10 @@ internal fun NowPlayingArtworkPager(
         }
     }
 
-    // Player -> Pager sync (guarded so programmatic scroll never loops back into player seeks)
+    // Player -> Pager sync (guarded so programmatic scroll never fights user drag or loops back)
     LaunchedEffect(safeIndex, effectiveQueue.size) {
         val clamped = safeIndex.coerceIn(0, (pagerState.pageCount - 1).coerceAtLeast(0))
-        if (pagerState.currentPage != clamped) {
+        if (!isUserDraggingActive && pagerState.currentPage != clamped) {
             isAnimatingFromPlayer = true
             try {
                 if (abs(pagerState.currentPage - clamped) <= 3) {
@@ -129,28 +130,39 @@ internal fun NowPlayingArtworkPager(
         }
     }
 
-    // Pager -> Player sync (dispatches only on settledPage to avoid mid-drag chatter)
+    // Track user drag state + Pager -> Player sync (dispatches only on settledPage)
     LaunchedEffect(pagerState) {
-        snapshotFlow { pagerState.settledPage }
-            .distinctUntilChanged()
-            .collect { settledPage ->
-                if (isAnimatingFromPlayer) return@collect
-                when (PlayerGesturePolicy.computePagerSeekAction(settledPage, latestCurrentIndex)) {
-                    PagerSeekAction.NO_OP -> Unit
-                    PagerSeekAction.NEXT -> {
-                        haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
-                        latestOnNext()
-                    }
-                    PagerSeekAction.PREVIOUS -> {
-                        haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
-                        latestOnPrevious()
-                    }
-                    PagerSeekAction.JUMP -> {
-                        haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
-                        latestOnJump(settledPage)
+        launch {
+            snapshotFlow { pagerState.isScrollInProgress to isAnimatingFromPlayer }
+                .distinctUntilChanged()
+                .collect { (scrolling, animating) ->
+                    isUserDraggingActive = scrolling && !animating
+                }
+        }
+        launch {
+            snapshotFlow { pagerState.settledPage }
+                .distinctUntilChanged()
+                .collect { settledPage ->
+                    if (isAnimatingFromPlayer) return@collect
+                    when (PlayerGesturePolicy.computePagerSeekAction(settledPage, latestCurrentIndex)) {
+                        PagerSeekAction.NO_OP -> Unit
+                        PagerSeekAction.NEXT -> {
+                            haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
+                            latestOnNext()
+                        }
+                        PagerSeekAction.PREVIOUS -> {
+                            // Route backward swipe to exact settled page so swiping past 3s changes
+                            // track instead of restarting the current one and bouncing the pager back.
+                            haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
+                            latestOnJump(settledPage)
+                        }
+                        PagerSeekAction.JUMP -> {
+                            haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
+                            latestOnJump(settledPage)
+                        }
                     }
                 }
-            }
+        }
     }
 
     Box(
@@ -169,15 +181,15 @@ internal fun NowPlayingArtworkPager(
             modifier = Modifier.fillMaxSize(),
         ) { page ->
             val pageTrack = effectiveQueue.getOrNull(page) ?: fallbackTrack
-            val pageOffset = ((pagerState.currentPage - page) + pagerState.currentPageOffsetFraction)
-                .coerceIn(-1f, 1f)
-            val absOffset = abs(pageOffset)
 
             ArtworkCard(
                 track = pageTrack,
                 modifier = Modifier
                     .fillMaxSize()
                     .graphicsLayer {
+                        val pageOffset = ((pagerState.currentPage - page) + pagerState.currentPageOffsetFraction)
+                            .coerceIn(-1f, 1f)
+                        val absOffset = abs(pageOffset)
                         val scale = 1f - (absOffset * 0.08f)
                         scaleX = scale
                         scaleY = scale

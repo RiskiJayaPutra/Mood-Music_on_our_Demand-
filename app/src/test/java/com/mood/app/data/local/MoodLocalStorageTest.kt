@@ -9,6 +9,7 @@ import androidx.datastore.preferences.core.longPreferencesKey
 import androidx.datastore.preferences.core.stringPreferencesKey
 import androidx.room.Room
 import androidx.test.core.app.ApplicationProvider
+import com.mood.app.data.local.db.CachedLyricTranslationEntity
 import com.mood.app.data.local.db.CachedLyricsEntity
 import com.mood.app.data.local.db.DownloadOwnershipDao
 import com.mood.app.data.local.db.HistoryEntity
@@ -438,6 +439,43 @@ class MoodLocalStorageTest {
         val unbounded = libraryDao.observeAllTrackAffinities("user-unbounded").first()
         assertEquals(100, capped.size)
         assertEquals(105, unbounded.size)
+    }
+
+    @Test
+    fun lyricsDao_trimTranslations_trimsCompositePkRowsAccuratelyByRowid() = runTest {
+        lyricsDao.upsertTranslation(
+            CachedLyricTranslationEntity("track-1", "en", "ja", "[]", "[]", fetchedAt = 100L),
+        )
+        lyricsDao.upsertTranslation(
+            CachedLyricTranslationEntity("track-1", "id", "ja", "[]", "[]", fetchedAt = 300L),
+        )
+        lyricsDao.upsertTranslation(
+            CachedLyricTranslationEntity("track-2", "id", "ko", "[]", "[]", fetchedAt = 200L),
+        )
+
+        lyricsDao.trimTranslations(maxRows = 2)
+
+        assertNull(lyricsDao.getTranslation("track-1", "en"))
+        assertEquals(300L, lyricsDao.getTranslation("track-1", "id")?.fetchedAt)
+        assertEquals(200L, lyricsDao.getTranslation("track-2", "id")?.fetchedAt)
+    }
+
+    @Test
+    fun libraryDao_getLikedTrackAndRecordHistoryAndTrim_workAtomically() = runTest {
+        val track1 = sampleTrack("h-1", "One")
+        val track2 = sampleTrack("h-2", "Two")
+        val track3 = sampleTrack("h-3", "Three")
+
+        libraryDao.upsertLikedTrack(LikedTrackEntity("u1", track1.id, track1.toSnapshotJson(json), 100L))
+        assertEquals(track1.id, libraryDao.getLikedTrack("u1", track1.id)?.trackId)
+        assertNull(libraryDao.getLikedTrack("u1", track2.id))
+
+        libraryDao.recordHistoryAndTrim(HistoryEntity("u1", track1.id, track1.toSnapshotJson(json), 100L), maxRows = 2)
+        libraryDao.recordHistoryAndTrim(HistoryEntity("u1", track2.id, track2.toSnapshotJson(json), 200L), maxRows = 2)
+        libraryDao.recordHistoryAndTrim(HistoryEntity("u1", track3.id, track3.toSnapshotJson(json), 300L), maxRows = 2)
+
+        val historyIds = libraryDao.observeHistory("u1", limit = 10).first().map { it.trackId }
+        assertEquals(listOf(track3.id, track2.id), historyIds)
     }
 
     private fun sampleTrack(id: String, title: String) = Track(

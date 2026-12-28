@@ -1,11 +1,13 @@
 package com.mood.app.data.remote.lyrics
 
+import com.mood.app.data.remote.awaitCancellableResponse
 import com.mood.app.di.MediaOkHttpClient
 import com.mood.app.domain.lyrics.LrcParser
 import com.mood.app.domain.model.Track
 import com.mood.app.domain.model.TrackLyrics
 import java.io.IOException
 import java.util.Locale
+import java.util.concurrent.TimeUnit
 import javax.inject.Inject
 import javax.inject.Singleton
 import kotlin.math.abs
@@ -61,6 +63,12 @@ class OkHttpLrcLibClient @Inject constructor(
     private val json: Json,
 ) : LrcLibClient {
 
+    private val lrcHttpClient: OkHttpClient by lazy {
+        okHttpClient.newBuilder()
+            .callTimeout(LRCLIB_CALL_TIMEOUT_SEC, TimeUnit.SECONDS)
+            .build()
+    }
+
     override suspend fun fetchLyrics(track: Track): LrcLibResponse? = withContext(Dispatchers.IO) {
         val (cleanTitle, cleanArtist) = LrcParser.cleanTrackQuery(track.title, track.artistName)
         if (cleanTitle.isBlank()) return@withContext null
@@ -99,7 +107,7 @@ class OkHttpLrcLibClient @Inject constructor(
         null
     }
 
-    private fun requestExact(
+    private suspend fun requestExact(
         title: String,
         artist: String,
         durationSec: Int,
@@ -116,7 +124,7 @@ class OkHttpLrcLibClient @Inject constructor(
             .get()
             .build()
 
-        okHttpClient.newCall(request).execute().use { response ->
+        lrcHttpClient.newCall(request).awaitCancellableResponse().use { response ->
             if (response.code == 404) return null
             if (!response.isSuccessful) {
                 throw IOException("LRCLIB exact lookup failed with HTTP ${response.code}")
@@ -127,7 +135,7 @@ class OkHttpLrcLibClient @Inject constructor(
         }
     }
 
-    private fun requestSearch(title: String, artist: String): List<LrcLibTrackDto> {
+    private suspend fun requestSearch(title: String, artist: String): List<LrcLibTrackDto> {
         val query = listOf(title, artist).filter { it.isNotBlank() }.joinToString(" ")
         val url = "${BASE_URL}search".toHttpUrl().newBuilder()
             .addQueryParameter("q", query)
@@ -138,7 +146,7 @@ class OkHttpLrcLibClient @Inject constructor(
             .get()
             .build()
 
-        okHttpClient.newCall(request).execute().use { response ->
+        lrcHttpClient.newCall(request).awaitCancellableResponse().use { response ->
             if (!response.isSuccessful) {
                 throw IOException("LRCLIB search failed with HTTP ${response.code}")
             }
@@ -267,6 +275,7 @@ class OkHttpLrcLibClient @Inject constructor(
 
     companion object {
         private const val BASE_URL = "https://lrclib.net/api/"
+        private const val LRCLIB_CALL_TIMEOUT_SEC = 10L
         private const val USER_AGENT =
             "MOOD-Android/1.0 (https://github.com/RiskiJayaPutra/Mood-Music_on_our_Demand-)"
         private const val MIN_TITLE_SIMILARITY = 0.50

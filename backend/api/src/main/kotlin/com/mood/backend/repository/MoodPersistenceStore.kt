@@ -17,13 +17,13 @@ import java.util.concurrent.CopyOnWriteArrayList
 interface MoodPersistenceStore {
     val backendKind: String
 
-    fun loadTrustEntries(): List<ChannelTrustEntryDto>
+    fun loadTrustEntries(limit: Int = 10_000): List<ChannelTrustEntryDto>
     fun upsertTrustEntry(entry: ChannelTrustEntryDto)
 
     fun upsertCanonicalTrack(indexedTrack: IndexedCatalogTrack)
 
     fun getSharedLyricTranslation(trackId: String, targetLang: String): SharedLyricTranslationDto?
-    fun upsertSharedLyricTranslation(translation: SharedLyricTranslationDto)
+    fun upsertSharedLyricTranslation(translation: SharedLyricTranslationDto, updatedBy: String? = null)
 
     fun getActiveRelease(): AppReleaseResponse?
     fun upsertRelease(release: AppReleaseResponse)
@@ -41,7 +41,10 @@ class InMemoryMoodPersistenceStore : MoodPersistenceStore {
     private val userEvents = ConcurrentHashMap<String, CopyOnWriteArrayList<PlaybackEventDto>>()
     private val seenEventKeys = ConcurrentHashMap.newKeySet<String>()
 
-    override fun loadTrustEntries(): List<ChannelTrustEntryDto> = trustEntries.values.toList()
+    override fun loadTrustEntries(limit: Int): List<ChannelTrustEntryDto> =
+        trustEntries.values
+            .sortedWith(compareBy<ChannelTrustEntryDto> { it.updatedAtMs }.thenBy { it.channelId })
+            .take(limit.coerceAtLeast(1))
 
     override fun upsertTrustEntry(entry: ChannelTrustEntryDto) {
         trustEntries[entry.channelId] = entry
@@ -54,7 +57,7 @@ class InMemoryMoodPersistenceStore : MoodPersistenceStore {
     override fun getSharedLyricTranslation(trackId: String, targetLang: String): SharedLyricTranslationDto? =
         translations["$trackId|$targetLang"]
 
-    override fun upsertSharedLyricTranslation(translation: SharedLyricTranslationDto) {
+    override fun upsertSharedLyricTranslation(translation: SharedLyricTranslationDto, updatedBy: String?) {
         translations["${translation.trackId}|${translation.targetLang}"] = translation
     }
 

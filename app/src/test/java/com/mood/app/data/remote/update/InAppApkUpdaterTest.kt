@@ -192,4 +192,74 @@ class InAppApkUpdaterTest {
             ),
         )
     }
+
+    @Test
+    fun supportsInAppDownload_andDownloadAndVerify_failClosedWhenSha256MissingOrInvalid() = runTest {
+        val updater = InAppApkUpdater(
+            okHttpClient = OkHttpClient(),
+            updatesDir = tempDir,
+            canInstallProvider = { true },
+            launchInstallerAction = { true },
+            openUnknownSourcesAction = { true },
+            allowCleartextForTesting = true,
+        )
+
+        val missingSha = sampleUpdate(server.url("/MOOD-v5.0.0.apk").toString(), "")
+        val invalidSha = sampleUpdate(server.url("/MOOD-v5.0.0.apk").toString(), "not-a-valid-sha256")
+
+        assertFalse(updater.supportsInAppDownload(missingSha))
+        assertFalse(updater.supportsInAppDownload(invalidSha))
+        assertTrue(updater.downloadAndVerify(missingSha) is AppUpdateDownloadState.Error)
+        assertTrue(updater.downloadAndVerify(invalidSha) is AppUpdateDownloadState.Error)
+        assertEquals(0, server.requestCount)
+    }
+
+    @Test
+    fun downloadAndVerify_reusesVerifiedCachedApkWithoutRedownloading() = runTest {
+        val bytes = sampleApkBytes()
+        val expectedSha = sha256Hex(bytes)
+        File(tempDir, "mood-update-v18.apk").writeBytes(bytes)
+
+        val updater = InAppApkUpdater(
+            okHttpClient = OkHttpClient(),
+            updatesDir = tempDir,
+            canInstallProvider = { true },
+            launchInstallerAction = { true },
+            openUnknownSourcesAction = { true },
+            allowCleartextForTesting = true,
+        )
+
+        val state = updater.downloadAndVerify(
+            sampleUpdate(server.url("/MOOD-v5.0.0.apk").toString(), expectedSha),
+        )
+        assertTrue("Expected cached ReadyToInstall but got $state", state is AppUpdateDownloadState.ReadyToInstall)
+        assertEquals(expectedSha, (state as AppUpdateDownloadState.ReadyToInstall).verifiedSha256)
+        assertEquals(0, server.requestCount)
+    }
+
+    @Test
+    fun downloadAndVerify_rejectsRedirectToUntrustedHostBeforeFollowing() = runTest {
+        val bytes = sampleApkBytes()
+        val expectedSha = sha256Hex(bytes)
+        server.enqueue(
+            MockResponse()
+                .setResponseCode(302)
+                .addHeader("Location", "https://evil-mirror.example.com/MOOD-v5.0.0.apk"),
+        )
+
+        val updater = InAppApkUpdater(
+            okHttpClient = OkHttpClient(),
+            updatesDir = tempDir,
+            canInstallProvider = { true },
+            launchInstallerAction = { true },
+            openUnknownSourcesAction = { true },
+            allowCleartextForTesting = true,
+        )
+
+        val state = updater.downloadAndVerify(
+            sampleUpdate(server.url("/MOOD-v5.0.0.apk").toString(), expectedSha),
+        )
+        assertTrue("Expected Error on untrusted redirect but got $state", state is AppUpdateDownloadState.Error)
+        assertEquals(1, server.requestCount)
+    }
 }

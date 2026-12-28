@@ -5,6 +5,7 @@ import com.mood.app.data.local.db.CachedLyricsEntity
 import com.mood.app.data.local.db.LyricsDao
 import com.mood.app.data.remote.lyrics.LrcLibClient
 import com.mood.app.data.remote.lyrics.LrcLibResponse
+import com.mood.app.domain.model.CachedLyricText
 import com.mood.app.domain.model.LyricLine
 import com.mood.app.domain.model.LyricsState
 import com.mood.app.domain.model.Track
@@ -120,5 +121,53 @@ class LyricsRepositoryImplTest {
             assertTrue(awaitItem() is LyricsState.Error)
             awaitComplete()
         }
+    }
+
+    @Test
+    fun searchCachedLyricsBySnippet_mapsRoomEntitiesToDomainModel() = runTest {
+        coEvery { lyricsDao.searchByLyricSnippet("night drive", 8) } returns listOf(
+            CachedLyricsEntity(
+                trackId = "yt_abc",
+                syncedLrc = "[00:05.00] Night drive",
+                plainLyrics = "Night drive",
+                isInstrumental = false,
+                fetchedAt = 1_000L,
+            ),
+        )
+
+        val result = repository.searchCachedLyricsBySnippet("night drive", 8)
+        assertEquals(
+            listOf(
+                CachedLyricText(
+                    trackId = "yt_abc",
+                    plainLyrics = "Night drive",
+                    syncedLrc = "[00:05.00] Night drive",
+                    isInstrumental = false,
+                ),
+            ),
+            result,
+        )
+    }
+
+    @Test
+    fun getOrFetchRawLyrics_fetchesRemoteAndWritesThroughToRoomOnCacheMiss() = runTest {
+        coEvery { lyricsDao.getLyrics("yt_abc") } returns null
+        coEvery { lrcLibClient.fetchLyrics(track) } returns LrcLibResponse(
+            syncedLrc = "[00:10.00] Remote line",
+            plainLyrics = "Remote line",
+            isInstrumental = false,
+        )
+
+        val fetched = repository.getOrFetchRawLyrics(track)
+        assertEquals(
+            CachedLyricText(
+                trackId = "yt_abc",
+                plainLyrics = "Remote line",
+                syncedLrc = "[00:10.00] Remote line",
+                isInstrumental = false,
+            ),
+            fetched,
+        )
+        coVerify(exactly = 1) { lyricsDao.upsertLyrics(match { it.trackId == "yt_abc" }) }
     }
 }

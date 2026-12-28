@@ -100,6 +100,7 @@ fun AddToPlaylistSheet(
                     items(
                         items = playlists,
                         key = { playlist -> playlist.id },
+                        contentType = { "playlist_option" },
                     ) { playlist ->
                         Row(
                             modifier = Modifier
@@ -132,7 +133,7 @@ fun AddToPlaylistSheet(
                             }
                         }
                     }
-                    item(key = "playlist-sheet-end-spacer") {
+                    item(key = "playlist-sheet-end-spacer", contentType = "bottom_inset") {
                         EndOfModalBottomSheet()
                     }
                 }

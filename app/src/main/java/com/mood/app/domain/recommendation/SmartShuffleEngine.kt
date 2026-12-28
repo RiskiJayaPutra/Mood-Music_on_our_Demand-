@@ -4,7 +4,7 @@ import com.mood.app.domain.model.ShuffleMode
 import com.mood.app.domain.model.Track
 import com.mood.app.domain.model.TrackAffinity
 import com.mood.app.domain.policy.CoreSongTitleDeduplicator
-import java.util.Locale
+import com.mood.app.domain.policy.DomainTextNormalizer
 import kotlin.random.Random
 
 /**
@@ -26,8 +26,6 @@ object SmartShuffleEngine {
     private const val VIBE_CONTINUITY_WEIGHT = 0.28
     private const val MAX_VIBE_CONTINUITY_BONUS = 0.35
     private const val MAX_VIBE_CONTINUITY_PENALTY = -0.30
-    private val TOPIC_SUFFIX_REGEX = Regex("\\s*-\\s*topic$", RegexOption.IGNORE_CASE)
-    private val NON_ALNUM_REGEX = Regex("[^\\p{L}\\p{N}]+")
 
     fun nextShuffleMode(current: ShuffleMode): ShuffleMode = when (current) {
         ShuffleMode.OFF -> ShuffleMode.BALANCED
@@ -156,17 +154,9 @@ object SmartShuffleEngine {
             baseUpcoming.forEach { add(it.id) }
             existingTracks.forEach { add(it.id) }
         }
-        val seenCoreTitles = HashSet<String>().apply {
-            baseUpcoming.forEach { track ->
-                CoreSongTitleDeduplicator.extractCoreSongTitle(track)
-                    .takeIf { it.length >= 2 }
-                    ?.let(::add)
-            }
-            existingTracks.forEach { track ->
-                CoreSongTitleDeduplicator.extractCoreSongTitle(track)
-                    .takeIf { it.length >= 2 }
-                    ?.let(::add)
-            }
+        val seenCoreTitleIndex = CoreSongTitleDeduplicator.MutableCoreTitleIndex().apply {
+            baseUpcoming.forEach(::addTrack)
+            existingTracks.forEach(::addTrack)
         }
 
         val freshRecs = ArrayDeque<Track>()
@@ -174,9 +164,8 @@ object SmartShuffleEngine {
         for (rec in recommendations) {
             if (freshRecs.size >= targetMax) break
             if (!blockedIds.add(rec.id)) continue
-            if (CoreSongTitleDeduplicator.matchesAnyCoreTitle(rec, seenCoreTitles)) continue
-            val coreTitle = CoreSongTitleDeduplicator.extractCoreSongTitle(rec)
-            if (coreTitle.length >= 2 && !seenCoreTitles.add(coreTitle)) continue
+            if (seenCoreTitleIndex.matches(rec)) continue
+            seenCoreTitleIndex.addTrack(rec)
             freshRecs.addLast(rec)
         }
         if (freshRecs.isEmpty()) return baseUpcoming to emptySet()
@@ -267,8 +256,5 @@ object SmartShuffleEngine {
     )
 
     private fun normalizeArtist(artist: String): String =
-        artist.lowercase(Locale.ROOT)
-            .replace(TOPIC_SUFFIX_REGEX, "")
-            .replace(NON_ALNUM_REGEX, " ")
-            .trim()
+        DomainTextNormalizer.normalizeArtist(artist)
 }

@@ -20,6 +20,17 @@ data class TrackLyrics(
 )
 
 /**
+ * Raw cached or fetched lyric text bundle used for snippet search and confirmation across the
+ * domain/data boundary without leaking Room entities into domain use cases.
+ */
+data class CachedLyricText(
+    val trackId: String,
+    val plainLyrics: String?,
+    val syncedLrc: String?,
+    val isInstrumental: Boolean = false,
+)
+
+/**
  * Cached or freshly fetched romanization + Indonesian translation aligned 1:1 with lyric lines.
  */
 data class LyricTranslationResult(
@@ -29,9 +40,6 @@ data class LyricTranslationResult(
     val translatedLines: List<String>,
     val romanizedLines: List<String>,
 ) {
-    val isAlreadyTargetLanguage: Boolean
-        get() = sourceLang.equals(targetLang, ignoreCase = true)
-
     companion object {
         const val DEFAULT_TARGET_LANG = "id"
     }

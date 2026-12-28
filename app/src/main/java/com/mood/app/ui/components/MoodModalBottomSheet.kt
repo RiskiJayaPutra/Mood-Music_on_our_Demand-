@@ -16,6 +16,7 @@ import androidx.compose.foundation.verticalScroll
 import androidx.compose.material3.Card
 import androidx.compose.material3.CardDefaults
 import androidx.compose.material3.ExperimentalMaterial3Api
+import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.ModalBottomSheet
 import androidx.compose.material3.Surface
 import androidx.compose.material3.rememberModalBottomSheetState
@@ -25,12 +26,11 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.unit.dp
-import com.mood.app.ui.theme.MoodColors
 import kotlinx.coroutines.launch
 
 /**
- * Unified dark-mode Material 3 modal bottom sheet wrapper for MOOD:
- * - Transparent outer host with 24dp rounded inner surface (`MoodColors.ElevatedSurface`)
+ * Unified theme-adaptive Material 3 modal bottom sheet wrapper for MOOD:
+ * - Transparent outer host with 24dp rounded inner surface (`MaterialTheme.colorScheme.surface`)
  * - Consistent pill drag handle
  * - Optional vertical scrolling for action/form sheets (`scrollable = false` for `LazyColumn` sheets)
  * - Explicit bottom navigation-bar inset spacer
@@ -58,7 +58,7 @@ fun MoodModalBottomSheet(
         onDismissRequest = onDismiss,
         sheetState = sheetState,
         containerColor = Color.Transparent,
-        contentColor = MoodColors.TextPrimary,
+        contentColor = MaterialTheme.colorScheme.onSurface,
         dragHandle = null,
         scrimColor = Color.Black.copy(alpha = 0.56f),
         contentWindowInsets = { WindowInsets(0, 0, 0, 0) },
@@ -66,8 +66,8 @@ fun MoodModalBottomSheet(
         Surface(
             modifier = Modifier.fillMaxWidth(),
             shape = RoundedCornerShape(topStart = 24.dp, topEnd = 24.dp),
-            color = MoodColors.ElevatedSurface,
-            contentColor = MoodColors.TextPrimary,
+            color = MaterialTheme.colorScheme.surface,
+            contentColor = MaterialTheme.colorScheme.onSurface,
             tonalElevation = 2.dp,
         ) {
             val innerModifier = if (scrollable) {
@@ -86,7 +86,7 @@ fun MoodModalBottomSheet(
                         .align(Alignment.CenterHorizontally),
                     shape = RoundedCornerShape(50),
                     colors = CardDefaults.cardColors(
-                        containerColor = MoodColors.OutlineSubtle.copy(alpha = 0.9f),
+                        containerColor = MaterialTheme.colorScheme.outline.copy(alpha = 0.9f),
                     ),
                 ) {}
                 Spacer(modifier = Modifier.height(6.dp))

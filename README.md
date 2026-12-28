@@ -6,12 +6,12 @@
 
 **Native Android music streaming, local audio playback, real-time DSP, and hybrid cloud recommendation platform built with Kotlin, Jetpack Compose, AndroidX Media3, and Ktor.**
 
-[![Version](https://img.shields.io/badge/version-5.4.0-111111?style=flat-square)](app/build.gradle.kts)
+[![Version](https://img.shields.io/badge/version-5.5.0-111111?style=flat-square)](app/build.gradle.kts)
 [![Kotlin](https://img.shields.io/badge/Kotlin-2.3.20-111111?style=flat-square)](gradle/libs.versions.toml)
 [![Jetpack Compose](https://img.shields.io/badge/Compose%20BOM-2026.03.01-111111?style=flat-square)](gradle/libs.versions.toml)
 [![Media3](https://img.shields.io/badge/Media3-1.10.1-111111?style=flat-square)](gradle/libs.versions.toml)
 [![Android API](https://img.shields.io/badge/API-26%2B%20(Target%2035)-111111?style=flat-square)](app/build.gradle.kts)
-[![Test Suite](https://img.shields.io/badge/Tests-381%20Passing-111111?style=flat-square)](app/src/test)
+[![Test Suite](https://img.shields.io/badge/Tests-414%20Passing-111111?style=flat-square)](app/src/test)
 
 [Download APK](#download) | [Overview](#overview) | [Key Capabilities](#key-capabilities) | [Architecture](#architecture) | [Tech Stack](#tech-stack) | [Repository Layout](#repository-layout) | [Security Model](#security-model) | [Local Setup](#local-setup) | [Build & Verification](#build-and-verification) | [Release History](#release-history)
 
@@ -23,10 +23,10 @@
 
 | Release | Version Code | Minimum Android | Size | Release Package |
 | :---: | :---: | :---: | :---: | :--- |
-| **`v5.4.0`** | `24` | Android 8.0 (API 26) | `6.27 MB` | [Download via GitHub Releases](https://github.com/RiskiJayaPutra/Mood-Music_on_our_Demand-/releases/latest) |
+| **`v5.5.0`** | `25` | Android 8.0 (API 26) | `6.29 MB` | [Download via GitHub Releases](https://github.com/RiskiJayaPutra/Mood-Music_on_our_Demand-/releases/latest) |
 
-- **SHA-256 (`MOOD-v5.4.0.apk`)**: `0F1E853BE21C41B90C7E7CD831736D321D8BA8B1F21F350E1EF6E1AE0493FE18`
-- **Installation**: Download `MOOD-v5.4.0.apk` from the latest GitHub Release (or update directly inside MOOD via the SHA-256 verified In-App Updater), allow installation from unknown sources if prompted, and install directly over any previous MOOD version. Release binaries are distributed via GitHub Releases rather than committed into the Git source tree.
+- **SHA-256 (`MOOD-v5.5.0.apk`)**: `D5CF898B3EA8505196AFF0DD8348B29E01D44FD412C910B44C75E70B024B2A08`
+- **Installation**: Download `MOOD-v5.5.0.apk` from the latest GitHub Release (or update directly inside MOOD via the SHA-256 verified In-App Updater), allow installation from unknown sources if prompted, and install directly over any previous MOOD version. Release binaries are distributed via GitHub Releases rather than committed into the Git source tree.
 
 ---
 
@@ -226,10 +226,10 @@ For full backend API contracts, PostgreSQL schema details, and deployment instru
 Run the following commands from the repository root (PowerShell on Windows):
 
 ```powershell
-# Run all 368 Android unit & Robolectric tests (63 suites)
+# Run all 393 Android unit & Robolectric tests (63 suites)
 .\gradlew.bat :app:testDebugUnitTest
 
-# Run all 13 Ktor Cloud Backend HTTP integration tests (2 suites)
+# Run all 21 Ktor Cloud Backend HTTP & security tests (3 suites)
 .\gradlew.bat -p backend\api test
 
 # Assemble Debug APK
@@ -257,6 +257,7 @@ adb shell am start -n com.mood.app/.MainActivity
 
 | Version | Highlights |
 | :---: | :--- |
+| **`v5.5.0`** | Full-Stack Audit & Hardening: Fixed Light & AMOLED theme token leakage across screens/sheets/bars, backward artwork swipe desync in `NowPlayingArtworkPager`, `Modifier.Node` migration (`pressScale`/`entranceReveal`), `drawWithCache` & Glance IPC throttling, shared `CollectUiEvents` & `LazyListDragDropState`, `ForceDarkContent` + 48dp touch targets, and removed ~545 LOC of dead UI code; hardened Media3 with `launchFutureResult` on all 6 session callbacks, background `DownloadManager` fallback for API 26+ `WifiOfflineSyncWorker`, zero main-thread SQLite/`runBlocking` ANR risks, dual-player crossfade & `DownloadTracker` battery-drain + `waitingForWifi` `StateFlow` conflation fixes, re-enabled 30s background lyric pre-caching, and `itag`-preserving mid-stream retries; hardened `firestore.rules`, fail-closed SHA-256 + hop-by-hop redirect validation in `InAppApkUpdater`, D2D Firebase Auth backup exclusions, composite-PK `trimTranslations`, Mood pagination off-by-one, cancellable OkHttp extensions, and pure domain `SearchTracksByLyricsUseCase`; unified `DomainTextNormalizer` + O(1) `MutableCoreTitleIndex`, fixed 3 recommender scoring/pacing bugs & `TimeOfDayRecommender` bucket scoring, and completed `UserSettings` backup coverage; and hardened Cloud Backend / Edge Worker / Supabase (fixed `android-ci.yml` + strict Edge Worker `tsconfig.json`, 30s JWKS cooldown & pre-auth IP rate limiting, Cloudflare cache & header hygiene, PostgreSQL insights/URI/transaction fixes, SQL migration `0003`, SSRF/413/edge-secret guards, and 8 new backend security tests). |
 | **`v5.4.0`** | Spotify-Grade Discovery & Smart Search Overhaul: Resolved two live-QA P0 regressions by classifying curated `RDAMVM` AutoMix items via `TrackCatalogSource.YOUTUBE_RADIO_MIX` (preserving strict unofficial channel/title blocks while preventing official `RDAMVM` tracks from dropping as `NON_OFFICIAL`) and replacing raw truncation in `YouTubeRadioService.sliceRelatedBundle` with stratified official-first provenance interleaving; extracted real performing artists on official record-label uploads (`HITS Records`, `Musica Studios`, etc.) in `YouTubeMapper`; added Multi-Artist Taste-Intersection signature hit discovery (`discoverTasteIntersectionHits` + `getArtistTopHits` with real global `externalPopularityRank` and peer rotation), 5-slot anti-boring unplayed discovery pacing, and True Skip-Pivot tail replacement in `PlayerControllerManager`; and upgraded Search to skip unnecessary `VIDEOS` blending when official studio matches exist, collapse reverse-order fan lyric uploads, rank artist queries by real streaming popularity, filter non-music autocomplete junk, and power Pre-Search recommendations through `SpotifyStyleTrackRecommender`. |
 | **`v5.3.0`** | Next-Track Intelligence Upgrade: Added zero-API-key `HybridMusicGraphEnricher` running iTunes Search (`primaryGenreName` + exact `releaseYear`) and Deezer Public Artist Graph (`/artist/{id}/related`) in parallel with `RDAMVM` behind strict timeouts and bounded LRU caches; added `RELATED_ARTIST_GRAPH` hybrid fusion in `YouTubeRadioService` pulling official songs from up to 3 collaborative peer artists; introduced `GenreFamily` taxonomy and `genreAffinityScore` in `TrackContextExtractor`; activated Session Trajectory Window (last 2-3 `>=30s` listens), Room `morning/afternoon/evening/lateNightListenMs` Time-of-Day personal & contextual scoring, and `seedLanguage == UNKNOWN` match fix in `SpotifyStyleTrackRecommender`; and hardened `AutoplayRadioCoordinator.selectCompatibleTasteSeeds` to reject genre/vibe-clashing likes. |
 | **`v5.2.1`** | Single-Artist Monopoly Prevention on Next / Autoplay: Capped seed-artist dominance in `YouTubeRadioService` (`MAX_SAME_ARTIST_IN_RADIO_BUNDLE = 4`) and gated StreamInfo related, contextual non-seed discovery search, and 2-hop expansion on `nonSeedOfficialCount` so artist-heavy `RDAMVM` mixes cannot starve other artists; enforced per-artist pre-capping before `SAMPLING_TOP_K` temperature sampling plus cross-batch 6-track recent artist penalties in `SpotifyStyleTrackRecommender` (preserving up to 2-3 spaced hits per artist without adjacent repeats or infinite artist loops); and updated `AutoplayRadioCoordinator` emergency fallback to search `"<artist> similar songs"` first. |

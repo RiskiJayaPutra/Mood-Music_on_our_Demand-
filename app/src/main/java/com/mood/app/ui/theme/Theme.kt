@@ -4,7 +4,9 @@ import android.provider.Settings
 import androidx.compose.animation.animateColorAsState
 import androidx.compose.animation.core.tween
 import androidx.compose.material.ripple.RippleAlpha
+import androidx.compose.material3.ColorScheme
 import androidx.compose.material3.ExperimentalMaterial3Api
+import androidx.compose.material3.LocalContentColor
 import androidx.compose.material3.LocalRippleConfiguration
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.RippleConfiguration
@@ -21,6 +23,29 @@ import com.mood.app.domain.model.AppThemeMode
 import com.mood.app.ui.motion.LocalReducedMotion
 
 val LocalMoodSemanticColors = staticCompositionLocalOf { MoodSemanticColors() }
+val LocalForcedDarkColorScheme = staticCompositionLocalOf<ColorScheme?> { null }
+private val LocalForcedDarkSemanticColors = staticCompositionLocalOf { MoodSemanticColors() }
+
+/**
+ * Forces dark Material 3 color tokens and semantic colors for immersive dark subtrees
+ * (such as [com.mood.app.feature.player.NowPlayingScreen] and [com.mood.app.feature.auth.AuthScreen])
+ * even when the rest of the app is rendered in [AppThemeMode.LIGHT].
+ */
+@Composable
+fun ForceDarkContent(content: @Composable () -> Unit) {
+    val darkScheme = LocalForcedDarkColorScheme.current ?: MaterialTheme.colorScheme
+    val darkSemantic = LocalForcedDarkSemanticColors.current
+    MaterialTheme(
+        colorScheme = darkScheme,
+        typography = MoodTypography,
+    ) {
+        CompositionLocalProvider(
+            LocalMoodSemanticColors provides darkSemantic,
+            LocalContentColor provides darkScheme.onSurface,
+            content = content,
+        )
+    }
+}
 
 @OptIn(ExperimentalMaterial3Api::class)
 private val SoftMoodRippleConfiguration = RippleConfiguration(
@@ -60,27 +85,29 @@ fun MoodTheme(
         label = "MoodAccentColor",
     ).value
 
+    val darkFallbackScheme = run {
+        val adaptivePrimaryContainer = lerp(MoodColors.SurfaceVariant, animatedAccent, 0.24f)
+        darkColorScheme(
+            primary = animatedAccent,
+            onPrimary = MoodColors.OnAccent,
+            primaryContainer = adaptivePrimaryContainer,
+            onPrimaryContainer = MoodColors.TextPrimary,
+            secondary = animatedAccent.copy(alpha = 0.85f),
+            onSecondary = MoodColors.OnAccent,
+            background = MoodColors.Background,
+            onBackground = MoodColors.TextPrimary,
+            surface = MoodColors.ElevatedSurface,
+            onSurface = MoodColors.TextPrimary,
+            surfaceVariant = MoodColors.SurfaceVariant,
+            onSurfaceVariant = MoodColors.TextSecondary,
+            outline = MoodColors.OutlineSubtle,
+            error = MoodColors.Error,
+            onError = MoodColors.OnError,
+        )
+    }
+
     val colorScheme = when (themeMode) {
-        AppThemeMode.DARK -> {
-            val adaptivePrimaryContainer = lerp(MoodColors.SurfaceVariant, animatedAccent, 0.24f)
-            darkColorScheme(
-                primary = animatedAccent,
-                onPrimary = MoodColors.OnAccent,
-                primaryContainer = adaptivePrimaryContainer,
-                onPrimaryContainer = MoodColors.TextPrimary,
-                secondary = animatedAccent.copy(alpha = 0.85f),
-                onSecondary = MoodColors.OnAccent,
-                background = MoodColors.Background,
-                onBackground = MoodColors.TextPrimary,
-                surface = MoodColors.ElevatedSurface,
-                onSurface = MoodColors.TextPrimary,
-                surfaceVariant = MoodColors.SurfaceVariant,
-                onSurfaceVariant = MoodColors.TextSecondary,
-                outline = MoodColors.OutlineSubtle,
-                error = MoodColors.Error,
-                onError = MoodColors.OnError,
-            )
-        }
+        AppThemeMode.DARK -> darkFallbackScheme
 
         AppThemeMode.AMOLED -> {
             val adaptivePrimaryContainer = lerp(MoodColors.AmoledSurfaceVariant, animatedAccent, 0.24f)
@@ -127,6 +154,11 @@ fun MoodTheme(
         }
     }
 
+    val forcedDarkScheme = when (themeMode) {
+        AppThemeMode.DARK, AppThemeMode.AMOLED -> colorScheme
+        AppThemeMode.LIGHT -> darkFallbackScheme
+    }
+
     val semanticColors = when (themeMode) {
         AppThemeMode.DARK -> MoodSemanticColors()
         AppThemeMode.AMOLED -> MoodSemanticColors(
@@ -143,8 +175,15 @@ fun MoodTheme(
         )
     }
 
+    val forcedDarkSemanticColors = when (themeMode) {
+        AppThemeMode.AMOLED -> semanticColors
+        AppThemeMode.DARK, AppThemeMode.LIGHT -> MoodSemanticColors()
+    }
+
     CompositionLocalProvider(
         LocalMoodSemanticColors provides semanticColors,
+        LocalForcedDarkColorScheme provides forcedDarkScheme,
+        LocalForcedDarkSemanticColors provides forcedDarkSemanticColors,
         LocalRippleConfiguration provides SoftMoodRippleConfiguration,
         LocalReducedMotion provides reducedMotion,
     ) {

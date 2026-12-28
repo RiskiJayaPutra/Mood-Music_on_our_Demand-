@@ -7,6 +7,8 @@ import androidx.annotation.DrawableRes
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.DpSize
@@ -59,6 +61,7 @@ import dagger.hilt.EntryPoint
 import dagger.hilt.InstallIn
 import dagger.hilt.android.EntryPointAccessors
 import dagger.hilt.components.SingletonComponent
+import kotlinx.coroutines.flow.distinctUntilChanged
 import kotlinx.coroutines.flow.firstOrNull
 
 @EntryPoint
@@ -119,10 +122,22 @@ class MoodPlaybackWidget : GlanceAppWidget() {
         }
 
         provideContent {
-            val playbackState by playerRepository.playbackState.collectAsState()
-            val likedIdsFlow = currentUser?.uid?.let { libraryRepository.observeLikedTrackIds(it) }
+            val throttledPlaybackFlow = remember(playerRepository) {
+                playerRepository.playbackState.distinctUntilChanged { old, new ->
+                    old.currentTrack?.id == new.currentTrack?.id &&
+                        old.currentTrack?.artworkUrl == new.currentTrack?.artworkUrl &&
+                        old.isPlaying == new.isPlaying &&
+                        old.isBuffering == new.isBuffering
+                }
+            }
+            val playbackState by throttledPlaybackFlow.collectAsState(
+                initial = playerRepository.playbackState.value,
+            )
+            val likedIdsFlow = remember(libraryRepository, currentUser?.uid) {
+                currentUser?.uid?.let { libraryRepository.observeLikedTrackIds(it) }
+            }
             val likedIds by (likedIdsFlow?.collectAsState(initial = if (initialLiked && initialTrackId != null) setOf(initialTrackId) else emptySet())
-                ?: androidx.compose.runtime.remember { androidx.compose.runtime.mutableStateOf(emptySet()) })
+                ?: remember { mutableStateOf(emptySet()) })
             val activeTrackId = playbackState.currentTrack?.id ?: cachedSnapshot?.trackId
             val isLiked = activeTrackId != null && activeTrackId in likedIds
 

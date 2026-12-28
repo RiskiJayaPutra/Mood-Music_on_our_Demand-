@@ -41,8 +41,6 @@ data class BatchDownloadResult(
     val requiresSignIn: Boolean = false,
     val localSkippedCount: Int = 0,
 ) {
-    val totalEligiblePending: Int get() = enqueuedCount + failedCount
-
     fun formatSummaryMessage(targetLabel: String = "lagu"): String {
         if (requiresSignIn) return "Silakan login untuk mengunduh $targetLabel."
         val notes = buildList {

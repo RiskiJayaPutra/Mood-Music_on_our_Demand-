@@ -118,6 +118,7 @@ import com.mood.app.domain.model.PlaylistSource
 import com.mood.app.domain.model.SearchFilterType
 import com.mood.app.domain.model.Track
 import com.mood.app.ui.components.AddToPlaylistSheet
+import com.mood.app.ui.components.CollectUiEvents
 import com.mood.app.ui.components.MoodChipRow
 import com.mood.app.ui.components.MoodConfirmDialog
 import com.mood.app.ui.components.MoodEmptyState
@@ -128,7 +129,6 @@ import com.mood.app.ui.components.TrackRow
 import com.mood.app.ui.motion.MoodMotion
 import com.mood.app.ui.motion.pressScale
 import com.mood.app.ui.motion.rememberDeterministicArtworkPainter
-import com.mood.app.ui.theme.MoodColors
 import com.mood.app.ui.theme.accentColor
 import kotlinx.coroutines.flow.first
 
@@ -196,11 +196,10 @@ fun SearchScreen(
         viewModel.onLocalAudioPermissionResult(granted)
     }
 
-    LaunchedEffect(viewModel) {
-        viewModel.events.collect { message ->
-            onShowMessage(message)
-        }
-    }
+    CollectUiEvents(
+        events = viewModel.events,
+        onEvent = onShowMessage,
+    )
 
     val activeResultCount = when (uiState.selectedFilter) {
         SearchFilterType.SONGS -> uiState.results.size
@@ -226,7 +225,7 @@ fun SearchScreen(
     SharedTransitionLayout(
         modifier = Modifier
             .fillMaxSize()
-            .background(MoodColors.Background),
+            .background(MaterialTheme.colorScheme.background),
     ) {
         AnimatedContent(
             targetState = isSearchActive,
@@ -377,8 +376,8 @@ private fun SearchBrowseModeContent(
                                 onClick = onOpenSearch,
                             ),
                         shape = pillShape,
-                        color = MoodColors.ElevatedSurface,
-                        border = BorderStroke(1.dp, MoodColors.OutlineSubtle),
+                        color = MaterialTheme.colorScheme.surface,
+                        border = BorderStroke(1.dp, MaterialTheme.colorScheme.outline),
                     ) {
                         Row(
                             modifier = Modifier
@@ -496,8 +495,8 @@ private fun MoodBrowseTile(
     val shape = RoundedCornerShape(14.dp)
     val interactionSource = remember { MutableInteractionSource() }
     val accent = mood.accentColor()
-    val startColor = lerp(MoodColors.ElevatedSurface, accent, 0.34f)
-    val endColor = lerp(MoodColors.SurfaceVariant, accent, 0.14f)
+    val startColor = lerp(MaterialTheme.colorScheme.surface, accent, 0.34f)
+    val endColor = lerp(MaterialTheme.colorScheme.surfaceVariant, accent, 0.14f)
     val icon = moodTileIcon(mood)
 
     Box(
@@ -528,7 +527,7 @@ private fun MoodBrowseTile(
         Text(
             text = mood.label,
             style = MaterialTheme.typography.titleSmall,
-            color = MoodColors.TextPrimary,
+            color = MaterialTheme.colorScheme.onSurface,
             maxLines = 1,
             overflow = TextOverflow.Ellipsis,
             modifier = Modifier
@@ -613,7 +612,7 @@ private fun SearchActiveModeContent(
                         resizeMode = SharedTransitionScope.ResizeMode.RemeasureToBounds,
                     ),
                 shape = pillShape,
-                color = MoodColors.ElevatedSurface,
+                color = MaterialTheme.colorScheme.surface,
                 border = BorderStroke(1.dp, MaterialTheme.colorScheme.primary.copy(alpha = 0.55f)),
             ) {
                 Row(
@@ -643,7 +642,7 @@ private fun SearchActiveModeContent(
                             singleLine = true,
                             maxLines = 1,
                             textStyle = MaterialTheme.typography.bodyMedium.copy(
-                                color = MoodColors.TextPrimary,
+                                color = MaterialTheme.colorScheme.onSurface,
                             ),
                             cursorBrush = SolidColor(MaterialTheme.colorScheme.primary),
                             keyboardOptions = KeyboardOptions(imeAction = ImeAction.Search),
@@ -1010,7 +1009,7 @@ private fun LiveAutocompleteSuggestionsSection(
                     .fillMaxWidth()
                     .height(2.dp),
                 color = MaterialTheme.colorScheme.primary,
-                trackColor = MoodColors.ElevatedSurface,
+                trackColor = MaterialTheme.colorScheme.surface,
             )
         }
         LazyColumn(
@@ -1092,7 +1091,7 @@ private fun LiveSuggestionChipStrip(
                     )
                 },
                 colors = SuggestionChipDefaults.suggestionChipColors(
-                    containerColor = MoodColors.ElevatedSurface,
+                    containerColor = MaterialTheme.colorScheme.surface,
                     labelColor = MaterialTheme.colorScheme.onSurface,
                     iconContentColor = MaterialTheme.colorScheme.onSurfaceVariant,
                 ),

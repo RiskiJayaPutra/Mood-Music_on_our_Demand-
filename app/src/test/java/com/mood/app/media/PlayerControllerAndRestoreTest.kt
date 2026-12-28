@@ -468,8 +468,9 @@ class PlayerControllerAndRestoreTest {
             verify { freshController.prepare() }
             verify { freshController.seekTo(12_000L) }
 
-            // Also verify onControllerDisconnected clears activePlayer and stops playing state.
+            // Also verify onControllerDisconnected clears activePlayer, releases controller, and stops playing state.
             controllerManager.onControllerDisconnected(freshController)
+            verify { freshController.release() }
             assertFalse(repository.playbackState.value.isPlaying)
             assertFalse(repository.playbackState.value.isBuffering)
 

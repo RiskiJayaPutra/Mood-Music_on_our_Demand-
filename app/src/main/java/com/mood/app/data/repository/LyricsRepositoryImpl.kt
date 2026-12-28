@@ -9,7 +9,9 @@ import com.mood.app.data.remote.cloud.CloudSharedLyricTranslationRequest
 import com.mood.app.data.remote.cloud.MoodCloudApiClient
 import com.mood.app.data.remote.lyrics.LrcLibClient
 import com.mood.app.data.remote.lyrics.LyricTranslationClient
+import com.mood.app.data.remote.runNonCancellingCatching
 import com.mood.app.domain.lyrics.LrcParser
+import com.mood.app.domain.model.CachedLyricText
 import com.mood.app.domain.model.LyricTranslationResult
 import com.mood.app.domain.model.LyricsState
 import com.mood.app.domain.model.Track
@@ -88,6 +90,87 @@ class LyricsRepositoryImpl internal constructor(
         negativeCache.clear()
     }
 
+    override suspend fun searchCachedLyricsBySnippet(
+        escapedLowerQuery: String,
+        limit: Int,
+    ): List<CachedLyricText> = withContext(Dispatchers.IO) {
+        runNonCancellingCatching {
+            lyricsDao.searchByLyricSnippet(
+                escapedLowerQuery = escapedLowerQuery,
+                limit = limit,
+            ).map { entity ->
+                CachedLyricText(
+                    trackId = entity.trackId,
+                    plainLyrics = entity.plainLyrics,
+                    syncedLrc = entity.syncedLrc,
+                    isInstrumental = entity.isInstrumental,
+                )
+            }
+        }.getOrDefault(emptyList())
+    }
+
+    override suspend fun getOrFetchRawLyrics(track: Track): CachedLyricText? = withContext(Dispatchers.IO) {
+        val now = nowMs()
+        val cached = runNonCancellingCatching { lyricsDao.getLyrics(track.id) }.getOrNull()
+        if (cached != null &&
+            (cached.isInstrumental || !cached.plainLyrics.isNullOrBlank() || !cached.syncedLrc.isNullOrBlank())
+        ) {
+            return@withContext CachedLyricText(
+                trackId = cached.trackId,
+                plainLyrics = cached.plainLyrics,
+                syncedLrc = cached.syncedLrc,
+                isInstrumental = cached.isInstrumental,
+            )
+        }
+
+        val missedAt = negativeCache[track.id]
+        if (missedAt != null) {
+            if ((now - missedAt) in 0L..NEGATIVE_CACHE_TTL_MS) {
+                return@withContext null
+            } else {
+                negativeCache.remove(track.id, missedAt)
+            }
+        }
+
+        val remote = try {
+            lrcLibClient.fetchLyrics(track)
+        } catch (ce: CancellationException) {
+            throw ce
+        } catch (_: Throwable) {
+            return@withContext null
+        }
+
+        if (remote == null ||
+            (!remote.isInstrumental && remote.syncedLrc.isNullOrBlank() && remote.plainLyrics.isNullOrBlank())
+        ) {
+            recordNegativeCache(track.id, nowMs())
+            return@withContext null
+        }
+
+        negativeCache.remove(track.id)
+        runNonCancellingCatching {
+            val writeNow = nowMs()
+            lyricsDao.upsertLyrics(
+                CachedLyricsEntity(
+                    trackId = track.id,
+                    syncedLrc = remote.syncedLrc,
+                    plainLyrics = remote.plainLyrics,
+                    isInstrumental = remote.isInstrumental,
+                    fetchedAt = writeNow,
+                ),
+            )
+            lyricsDao.deleteExpiredLyrics(writeNow - LYRICS_CACHE_TTL_MS)
+            lyricsDao.trimLyrics(MAX_CACHED_LYRICS_ROWS)
+        }
+
+        CachedLyricText(
+            trackId = track.id,
+            plainLyrics = remote.plainLyrics,
+            syncedLrc = remote.syncedLrc,
+            isInstrumental = remote.isInstrumental,
+        )
+    }
+
     override fun observeLyrics(track: Track): Flow<LyricsState> =
         observeLyrics(track = track, forceRefresh = false)
 
@@ -98,7 +181,7 @@ class LyricsRepositoryImpl internal constructor(
 
         // 1. Local device tracks check sibling `.lrc` sidecar first before touching cache/network.
         if (track.isLocalDeviceTrack) {
-            val sidecarRaw = runCatching { localLrcReader(track) }.getOrNull()?.takeIf { it.isNotBlank() }
+            val sidecarRaw = runNonCancellingCatching { localLrcReader(track) }.getOrNull()?.takeIf { it.isNotBlank() }
             if (sidecarRaw != null) {
                 val synced = LrcParser.parseSyncedLyrics(sidecarRaw)
                 val plain = if (synced.isEmpty()) sidecarRaw.trim() else null
@@ -117,7 +200,7 @@ class LyricsRepositoryImpl internal constructor(
         }
 
         val now = nowMs()
-        val cached = runCatching { lyricsDao.getLyrics(track.id) }.getOrNull()
+        val cached = runNonCancellingCatching { lyricsDao.getLyrics(track.id) }.getOrNull()
         val cachedDomain = cached?.let { entity ->
             TrackLyrics(
                 trackId = entity.trackId,
@@ -175,7 +258,7 @@ class LyricsRepositoryImpl internal constructor(
             }
             negativeCache.remove(track.id)
             emit(LyricsState.Available(domain))
-            runCatching {
+            runNonCancellingCatching {
                 val writeNow = nowMs()
                 lyricsDao.upsertLyrics(
                     CachedLyricsEntity(
@@ -216,7 +299,7 @@ class LyricsRepositoryImpl internal constructor(
         }
 
         val listSerializer = ListSerializer(String.serializer())
-        val cached = runCatching { lyricsDao.getTranslation(trackId, targetLang) }.getOrNull()
+        val cached = runNonCancellingCatching { lyricsDao.getTranslation(trackId, targetLang) }.getOrNull()
         val now = nowMs()
         if (cached != null && (now - cached.fetchedAt) in 0L..LYRICS_CACHE_TTL_MS) {
             val cachedTranslated = runCatching {
@@ -243,7 +326,7 @@ class LyricsRepositoryImpl internal constructor(
         // Step 2: Check shared MOOD Cloud lyric translation cache before hitting Google Translate.
         val cloud = cloudApiClient?.takeIf { it.isEnabled }
         if (cloud != null) {
-            val shared = runCatching {
+            val shared = runNonCancellingCatching {
                 cloud.fetchSharedLyricTranslation(trackId = trackId, targetLang = targetLang)
             }.getOrNull()
             if (shared != null &&
@@ -262,7 +345,7 @@ class LyricsRepositoryImpl internal constructor(
                     translatedLines = shared.translatedLines,
                     romanizedLines = alignedRomanized,
                 )
-                runCatching {
+                runNonCancellingCatching {
                     lyricsDao.upsertTranslation(
                         CachedLyricTranslationEntity(
                             trackId = trackId,
@@ -288,7 +371,7 @@ class LyricsRepositoryImpl internal constructor(
             targetLang = targetLang,
         )
         remoteResult.onSuccess { fetched ->
-            runCatching {
+            runNonCancellingCatching {
                 lyricsDao.upsertTranslation(
                     CachedLyricTranslationEntity(
                         trackId = trackId,
@@ -302,7 +385,7 @@ class LyricsRepositoryImpl internal constructor(
                 lyricsDao.trimTranslations(MAX_CACHED_LYRICS_ROWS)
             }
             if (cloud != null && fetched.translatedLines.isNotEmpty()) {
-                runCatching {
+                runNonCancellingCatching {
                     cloud.publishSharedLyricTranslation(
                         trackId = trackId,
                         payload = CloudSharedLyricTranslationRequest(

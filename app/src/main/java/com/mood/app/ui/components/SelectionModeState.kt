@@ -22,7 +22,6 @@ import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.Stable
 import androidx.compose.runtime.getValue
-import androidx.compose.runtime.mutableStateListOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
@@ -31,7 +30,6 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
-import com.mood.app.ui.theme.MoodColors
 
 /**
  * Reusable `@Stable` multi-select state holder keyed by stable item IDs (never list indices).
@@ -44,12 +42,12 @@ class SelectionModeState(
     var isActive by mutableStateOf(false)
         private set
 
-    private val _selected = mutableStateListOf<String>()
-    val selectedIds: List<String> get() = _selected
+    private var _selected by mutableStateOf<Set<String>>(emptySet())
+    val selectedIds: List<String> get() = _selected.toList()
     val count: Int get() = _selected.size
     val isFull: Boolean get() = _selected.size >= maxSelection
 
-    fun isSelected(id: String): Boolean = _selected.contains(id)
+    fun isSelected(id: String): Boolean = id in _selected
 
     /**
      * Enters selection mode with [id] selected. Returns `false` if [maxSelection] cap was hit.
@@ -66,8 +64,8 @@ class SelectionModeState(
      */
     fun toggle(id: String): Boolean {
         if (!isActive) return start(id)
-        if (_selected.contains(id)) {
-            _selected.remove(id)
+        if (id in _selected) {
+            _selected = _selected - id
             if (_selected.isEmpty()) {
                 exit()
             }
@@ -85,9 +83,9 @@ class SelectionModeState(
         if (candidates.isEmpty()) return true
         isActive = true
         val reachable = candidates.take(maxSelection)
-        val everythingReachablePicked = reachable.all { _selected.contains(it) }
+        val everythingReachablePicked = reachable.all { it in _selected }
         if (everythingReachablePicked) {
-            _selected.clear()
+            _selected = emptySet()
             return true
         }
         for (id in candidates) {
@@ -99,22 +97,25 @@ class SelectionModeState(
     /** Removes any selected IDs that no longer exist in the backing list. */
     fun pruneMissing(validIds: Set<String>) {
         if (!isActive) return
-        _selected.retainAll { it in validIds }
+        val retained = _selected.filterTo(LinkedHashSet()) { it in validIds }
+        if (retained.size != _selected.size) {
+            _selected = retained
+        }
         if (_selected.isEmpty()) {
             exit()
         }
     }
 
     fun exit() {
-        _selected.clear()
+        _selected = emptySet()
         isActive = false
     }
 
     /** Single private choke-point for all insertions so [maxSelection] always holds. */
     private fun add(id: String): Boolean {
-        if (id.isBlank() || _selected.contains(id)) return true
+        if (id.isBlank() || id in _selected) return true
         if (isFull) return false
-        _selected.add(id)
+        _selected = _selected + id
         return true
     }
 
@@ -146,7 +147,7 @@ fun ContextualSelectionTopBar(
 ) {
     Surface(
         shape = RoundedCornerShape(16.dp),
-        color = MoodColors.ElevatedSurface,
+        color = MaterialTheme.colorScheme.surface,
         tonalElevation = 4.dp,
         modifier = modifier.fillMaxWidth(),
     ) {
@@ -189,7 +190,7 @@ fun BulkActionBar(
 ) {
     Surface(
         shape = RoundedCornerShape(16.dp),
-        color = MoodColors.ElevatedSurface,
+        color = MaterialTheme.colorScheme.surface,
         tonalElevation = 6.dp,
         shadowElevation = 6.dp,
         modifier = modifier.fillMaxWidth(),

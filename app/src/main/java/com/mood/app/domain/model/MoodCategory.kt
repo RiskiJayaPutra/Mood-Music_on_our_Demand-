@@ -1,16 +1,15 @@
 package com.mood.app.domain.model
 
 /**
- * Curated mood categories mapped to Jamendo discovery tags.
+ * Curated mood categories used across discovery feeds and mood mixing.
  */
 enum class MoodCategory(
-    val jamendoTag: String,
     val label: String,
 ) {
-    CHILL("chill", "Chill"),
-    FOCUS("focus", "Focus"),
-    HAPPY("happy", "Happy"),
-    SAD("sad", "Sad"),
-    ENERGETIC("energetic", "Energetic"),
-    ROMANTIC("romantic", "Romantic"),
+    CHILL("Chill"),
+    FOCUS("Focus"),
+    HAPPY("Happy"),
+    SAD("Sad"),
+    ENERGETIC("Energetic"),
+    ROMANTIC("Romantic"),
 }

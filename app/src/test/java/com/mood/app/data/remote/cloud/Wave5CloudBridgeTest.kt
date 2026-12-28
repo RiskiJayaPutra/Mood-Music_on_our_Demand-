@@ -564,6 +564,46 @@ class Wave5CloudBridgeTest {
         assertEquals(42L, insights?.timeDistribution?.get("EVENING"))
     }
 
+    @Test
+    fun cloudApiClient_disablesRedirectsAndEnforcesHttpsOnStreamFallbackByDefault() = runBlocking {
+        val redirectTargetHits = AtomicInteger(0)
+        server.createContext("/v1/config/client") { exchange ->
+            exchange.responseHeaders.add("Location", "$baseUrl/leaked-auth-target")
+            exchange.sendResponseHeaders(302, -1)
+            exchange.close()
+        }
+        server.createContext("/leaked-auth-target") { exchange ->
+            redirectTargetHits.incrementAndGet()
+            exchange.sendJson(200, """{"minClientVersionCode": 1}""")
+        }
+        server.createContext("/v1/streams/fallback/vid-cleartext") { exchange ->
+            exchange.sendJson(
+                200,
+                """
+                {
+                  "videoId": "vid-cleartext",
+                  "streamUrl": "http://127.0.0.1:8080/internal-audio.m4a",
+                  "mimeType": "audio/mp4",
+                  "bitrateKbps": 128,
+                  "expiresAtMs": 1700009999000
+                }
+                """.trimIndent(),
+            )
+        }
+
+        val client = MoodCloudApiClient(
+            okHttpClient = okHttpClient,
+            json = json,
+            config = MoodCloudConfig(baseUrl = baseUrl),
+            authTokenProvider = AuthTokenProvider { "secret-bearer-token" },
+            appCheckTokenProvider = AppCheckTokenProvider { null },
+        )
+
+        assertNull(client.fetchClientRemoteConfig())
+        assertEquals(0, redirectTargetHits.get())
+        assertNull(client.fetchStreamFallback("vid-cleartext", StreamFallbackQuality.AUTO))
+    }
+
     private fun HttpExchange.sendJson(statusCode: Int, jsonBody: String) {
         val bytes = jsonBody.toByteArray(Charsets.UTF_8)
         responseHeaders.add("Content-Type", "application/json; charset=utf-8")

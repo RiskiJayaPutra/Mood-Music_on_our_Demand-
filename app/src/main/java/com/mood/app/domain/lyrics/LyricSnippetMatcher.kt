@@ -1,5 +1,6 @@
 package com.mood.app.domain.lyrics
 
+import com.mood.app.domain.policy.DomainTextNormalizer
 import java.util.Locale
 
 /**
@@ -17,22 +18,6 @@ object LyricSnippetMatcher {
     private const val MIN_EXPLICIT_LYRIC_OTHER_WORDS = 2
 
     private val QUOTE_CHARS = setOf('"', '\'', '“', '”', '‘', '’', '`')
-    private val INDONESIAN_LYRIC_CONTRACTIONS = mapOf(
-        "yg" to "yang",
-        "gak" to "tidak",
-        "ga" to "tidak",
-        "nggak" to "tidak",
-        "ngga" to "tidak",
-        "dgn" to "dengan",
-        "utk" to "untuk",
-        "sm" to "sama",
-        "dijalan" to "di jalan",
-        "disini" to "di sini",
-        "disana" to "di sana",
-        "bgt" to "banget",
-    )
-    private val WHITESPACE_REGEX = Regex("\\s+")
-    private val NON_ALNUM_REGEX = Regex("[^\\p{L}\\p{N}]+")
     private val EXPLICIT_LYRIC_KEYWORD_REGEX = Regex("\\b(lirik|lyrics?)\\b", RegexOption.IGNORE_CASE)
     private val LEADING_LYRIC_NOISE_REGEX = Regex(
         "^(?:lirik\\s+lagu|lagu\\s+lirik|song\\s+lyrics?|lyrics?|lirik)(?:\\s*[:\\-–—]|\\s+|$)",
@@ -60,7 +45,7 @@ object LyricSnippetMatcher {
      * and collapses internal whitespace.
      */
     fun cleanLyricQuery(raw: String): String {
-        var current = raw.replace(WHITESPACE_REGEX, " ").trim()
+        var current = raw.replace(DomainTextNormalizer.WHITESPACE_REGEX, " ").trim()
         if (current.isEmpty()) return ""
 
         repeat(4) {
@@ -69,7 +54,7 @@ object LyricSnippetMatcher {
             current = current.replace(LEADING_LYRIC_NOISE_REGEX, "").trim()
             current = current.replace(TRAILING_LYRIC_NOISE_REGEX, "").trim()
             current = trimOuterQuotes(current)
-            current = current.replace(WHITESPACE_REGEX, " ").trim()
+            current = current.replace(DomainTextNormalizer.WHITESPACE_REGEX, " ").trim()
             if (current == before || current.isEmpty()) return@repeat
         }
         return current
@@ -81,13 +66,13 @@ object LyricSnippetMatcher {
      */
     fun expandIndonesianLyricSearchQuery(cleaned: String): String {
         if (cleaned.isBlank()) return ""
-        return cleaned.split(WHITESPACE_REGEX)
+        return cleaned.split(DomainTextNormalizer.WHITESPACE_REGEX)
             .filter { it.isNotBlank() }
             .joinToString(" ") { token ->
                 val lower = token.lowercase(Locale.ROOT)
-                INDONESIAN_LYRIC_CONTRACTIONS[lower] ?: token
+                DomainTextNormalizer.INDONESIAN_COLLOQUIAL_TOKENS[lower] ?: token
             }
-            .replace(WHITESPACE_REGEX, " ")
+            .replace(DomainTextNormalizer.WHITESPACE_REGEX, " ")
             .trim()
     }
 
@@ -97,7 +82,7 @@ object LyricSnippetMatcher {
      * - Cleaned query has `>= 4` whitespace-separated words and does NOT contain `" - "`.
      */
     fun isLikelyLyricQuery(rawQuery: String): Boolean {
-        val trimmed = rawQuery.replace(WHITESPACE_REGEX, " ").trim()
+        val trimmed = rawQuery.replace(DomainTextNormalizer.WHITESPACE_REGEX, " ").trim()
         if (trimmed.isEmpty()) return false
 
         val cleaned = cleanLyricQuery(trimmed)
@@ -120,6 +105,9 @@ object LyricSnippetMatcher {
      * 2. Space-stripped compact substring match (`"dijalan"` vs `"di jalan"`).
      * 3. High token overlap (`>= 65%` of query tokens present in a 1–2 line window, min 2 tokens).
      *
+     * Falls back to a secondary Indonesian colloquial/reduplication normalization pass (`yg`,
+     * `hati2`, `dijalan`, `bgt`, etc.) when the primary pass finds no match.
+     *
      * Returns the matched original lyric text cleanly truncated to `<= 120` chars, or `null`.
      */
     fun findMatchingSnippet(
@@ -128,11 +116,8 @@ object LyricSnippetMatcher {
         syncedLrc: String?,
     ): String? {
         val cleanedQuery = cleanLyricQuery(query)
-        val normalizedQuery = normalizeText(cleanedQuery)
+        val normalizedQuery = DomainTextNormalizer.normalizeBasic(cleanedQuery)
         if (normalizedQuery.length < MIN_NORMALIZED_QUERY_LENGTH) return null
-
-        val compactQuery = normalizedQuery.replace(" ", "")
-        val queryTokens = normalizedQuery.split(" ").filter { it.isNotBlank() }.distinct()
 
         val sourceText = when {
             !plainLyrics.isNullOrBlank() -> plainLyrics
@@ -141,12 +126,40 @@ object LyricSnippetMatcher {
         }
 
         val lines = sourceText.lineSequence()
-            .map { it.replace(WHITESPACE_REGEX, " ").trim() }
+            .map { it.replace(DomainTextNormalizer.WHITESPACE_REGEX, " ").trim() }
             .filter { it.isNotBlank() && !SECTION_HEADER_REGEX.matches(it) }
             .toList()
         if (lines.isEmpty()) return null
 
-        val normalizedLines = lines.map(::normalizeText)
+        val normalizedLines = lines.map(DomainTextNormalizer::normalizeBasic)
+        findBestSnippetForNormalized(
+            lines = lines,
+            normalizedQuery = normalizedQuery,
+            normalizedLines = normalizedLines,
+        )?.let { return it }
+
+        val indonesianQuery = DomainTextNormalizer.normalizeIndonesianQuery(cleanedQuery)
+        if (indonesianQuery.length >= MIN_NORMALIZED_QUERY_LENGTH) {
+            val indonesianLines = lines.map(DomainTextNormalizer::normalizeIndonesianQuery)
+            if (indonesianQuery != normalizedQuery || indonesianLines != normalizedLines) {
+                findBestSnippetForNormalized(
+                    lines = lines,
+                    normalizedQuery = indonesianQuery,
+                    normalizedLines = indonesianLines,
+                )?.let { return it }
+            }
+        }
+
+        return null
+    }
+
+    private fun findBestSnippetForNormalized(
+        lines: List<String>,
+        normalizedQuery: String,
+        normalizedLines: List<String>,
+    ): String? {
+        val compactQuery = normalizedQuery.replace(" ", "")
+        val queryTokens = normalizedQuery.split(" ").filter { it.isNotBlank() }.distinct()
         val compactLines = normalizedLines.map { it.replace(" ", "") }
 
         // Tier 1: Exact normalized substring (single line first, then adjacent 2-line pair)
@@ -243,12 +256,6 @@ object LyricSnippetMatcher {
         }
         return text.substring(start, end)
     }
-
-    private fun normalizeText(raw: String): String = raw
-        .lowercase(Locale.ROOT)
-        .replace(NON_ALNUM_REGEX, " ")
-        .replace(WHITESPACE_REGEX, " ")
-        .trim()
 
     private fun trimSnippetCleanly(text: String): String {
         val trimmed = text.trim()

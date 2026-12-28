@@ -51,7 +51,7 @@ internal class NextTrackPreResolver(
         val resolver = audioStreamResolver ?: return
         if (isOfflineMode) return
         val target = nextTrack ?: return
-        if (target.isLocalDeviceTrack || isPlayableOffline(target)) return
+        if (target.isLocalDeviceTrack) return
         if (!YouTubeMapper.isYouTubeWatchUrl(target.streamUrl)) return
 
         val preresolveKey = "${currentTrackId.orEmpty()}->${target.id}"
@@ -60,6 +60,7 @@ internal class NextTrackPreResolver(
 
         preresolveJob?.cancel()
         preresolveJob = scope.launch(Dispatchers.IO) {
+            if (isPlayableOffline(target)) return@launch
             runCatching { resolver.resolveAudioUrl(target.streamUrl) }
         }
     }

@@ -66,7 +66,7 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
-import androidx.compose.ui.draw.drawBehind
+import androidx.compose.ui.draw.drawWithCache
 import androidx.compose.ui.focus.FocusDirection
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.geometry.Size
@@ -89,6 +89,7 @@ import androidx.compose.ui.unit.dp
 import androidx.hilt.navigation.compose.hiltViewModel
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import com.mood.app.R
+import com.mood.app.ui.theme.ForceDarkContent
 import com.mood.app.ui.theme.MoodColors
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.launch
@@ -101,6 +102,15 @@ import kotlinx.coroutines.launch
 @Composable
 fun AuthScreen(
     viewModel: AuthViewModel = hiltViewModel(),
+) {
+    ForceDarkContent {
+        AuthScreenContent(viewModel = viewModel)
+    }
+}
+
+@Composable
+private fun AuthScreenContent(
+    viewModel: AuthViewModel,
 ) {
     val uiState by viewModel.uiState.collectAsStateWithLifecycle()
     val context = LocalContext.current
@@ -144,20 +154,25 @@ fun AuthScreen(
         modifier = Modifier
             .fillMaxSize()
             .background(backdropGradient)
-            .drawBehind {
-                drawCircle(
-                    brush = Brush.radialGradient(
-                        colors = listOf(
-                            accent.copy(alpha = 0.22f),
-                            accent.copy(alpha = 0.05f),
-                            Color.Transparent,
-                        ),
-                        center = Offset(size.width * 0.5f, size.height * 0.14f),
-                        radius = size.width * 0.85f,
+            .drawWithCache {
+                val glowCenter = Offset(size.width * 0.5f, size.height * 0.14f)
+                val glowRadius = size.width * 0.85f
+                val glowBrush = Brush.radialGradient(
+                    colors = listOf(
+                        accent.copy(alpha = 0.22f),
+                        accent.copy(alpha = 0.05f),
+                        Color.Transparent,
                     ),
-                    radius = size.width * 0.85f,
-                    center = Offset(size.width * 0.5f, size.height * 0.14f),
+                    center = glowCenter,
+                    radius = glowRadius,
                 )
+                onDrawBehind {
+                    drawCircle(
+                        brush = glowBrush,
+                        radius = glowRadius,
+                        center = glowCenter,
+                    )
+                }
             }
             .windowInsetsPadding(WindowInsets.safeDrawing),
         contentAlignment = Alignment.TopCenter,
