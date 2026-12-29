@@ -50,6 +50,7 @@ import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import com.mood.app.domain.recommendation.ArtistInsight
 import com.mood.app.domain.recommendation.ListeningInsights
 import com.mood.app.domain.recommendation.TimeBucketShare
+import com.mood.app.ui.components.ArtistAvatar
 import com.mood.app.ui.components.MoodEmptyState
 import com.mood.app.ui.components.TrackArtwork
 import com.mood.app.ui.components.share.ShareStudioContent
@@ -62,6 +63,7 @@ import kotlin.math.roundToInt
 fun InsightsScreen(
     onBack: () -> Unit,
     onOpenArtistSearch: () -> Unit,
+    onOpenArtistDetail: ((artistName: String, channelId: String?) -> Unit)? = null,
     onShowMessage: (String) -> Unit = {},
     contentPadding: PaddingValues = PaddingValues(),
     viewModel: InsightsViewModel = hiltViewModel(),
@@ -155,9 +157,14 @@ fun InsightsScreen(
                         TopArtistInsightRow(
                             rank = index + 1,
                             artist = artist,
+                            avatarUrl = uiState.artistAvatarUrls[artist.artistName],
                             onClick = {
-                                viewModel.openArtistSearch(artist.artistName)
-                                onOpenArtistSearch()
+                                if (onOpenArtistDetail != null) {
+                                    onOpenArtistDetail(artist.artistName, null)
+                                } else {
+                                    viewModel.openArtistSearch(artist.artistName)
+                                    onOpenArtistSearch()
+                                }
                             },
                         )
                     }
@@ -422,6 +429,7 @@ private fun TimeDistributionCard(shares: List<TimeBucketShare>) {
 private fun TopArtistInsightRow(
     rank: Int,
     artist: ArtistInsight,
+    avatarUrl: String?,
     onClick: () -> Unit,
 ) {
     val pct = (artist.shareFraction * 100f).roundToInt()
@@ -433,37 +441,51 @@ private fun TopArtistInsightRow(
             .clip(RoundedCornerShape(14.dp))
             .clickable(onClick = onClick),
     ) {
-        Column(
-            modifier = Modifier.padding(14.dp),
-            verticalArrangement = Arrangement.spacedBy(6.dp),
+        Row(
+            modifier = Modifier
+                .fillMaxWidth()
+                .padding(horizontal = 14.dp, vertical = 12.dp),
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.spacedBy(12.dp),
         ) {
-            Row(
-                modifier = Modifier.fillMaxWidth(),
-                verticalAlignment = Alignment.CenterVertically,
-                horizontalArrangement = Arrangement.SpaceBetween,
+            ArtistAvatar(
+                artistName = artist.artistName,
+                avatarUrl = avatarUrl,
+                secondaryFallbackUrl = artist.artworkUrl?.takeIf { it.isNotBlank() },
+                size = 44.dp,
+            )
+            Column(
+                modifier = Modifier.weight(1f),
+                verticalArrangement = Arrangement.spacedBy(6.dp),
             ) {
-                Text(
-                    text = "$rank. ${artist.artistName}",
-                    style = MaterialTheme.typography.titleSmall,
-                    color = MaterialTheme.colorScheme.onSurface,
-                    maxLines = 1,
-                    overflow = TextOverflow.Ellipsis,
-                    modifier = Modifier.weight(1f),
-                )
-                Spacer(modifier = Modifier.width(8.dp))
-                Text(
-                    text = "$pct% (${artist.positivePlayCount}x)",
-                    style = MaterialTheme.typography.labelMedium,
-                    color = MaterialTheme.colorScheme.primary,
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.SpaceBetween,
+                ) {
+                    Text(
+                        text = "$rank. ${artist.artistName}",
+                        style = MaterialTheme.typography.titleSmall,
+                        color = MaterialTheme.colorScheme.onSurface,
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis,
+                        modifier = Modifier.weight(1f),
+                    )
+                    Spacer(modifier = Modifier.width(8.dp))
+                    Text(
+                        text = "$pct% (${artist.positivePlayCount}x)",
+                        style = MaterialTheme.typography.labelMedium,
+                        color = MaterialTheme.colorScheme.primary,
+                    )
+                }
+                LinearProgressIndicator(
+                    progress = { artist.shareFraction.coerceIn(0f, 1f) },
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .height(5.dp)
+                        .clip(RoundedCornerShape(3.dp)),
                 )
             }
-            LinearProgressIndicator(
-                progress = { artist.shareFraction.coerceIn(0f, 1f) },
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .height(5.dp)
-                    .clip(RoundedCornerShape(3.dp)),
-            )
         }
     }
 }

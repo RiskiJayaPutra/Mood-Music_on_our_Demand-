@@ -13,6 +13,7 @@ import com.mood.app.domain.model.Playlist
 import com.mood.app.domain.model.SearchFilterType
 import com.mood.app.domain.model.Track
 import com.mood.app.domain.policy.CoreSongTitleDeduplicator
+import com.mood.app.domain.policy.DomainTextNormalizer
 import com.mood.app.domain.policy.TrackVisibilityPolicy
 import com.mood.app.domain.recommendation.CandidateProvenance
 import com.mood.app.domain.recommendation.SpotifyStyleTrackRecommender
@@ -57,6 +58,7 @@ import kotlinx.coroutines.flow.onEach
 import kotlinx.coroutines.flow.receiveAsFlow
 import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.withTimeoutOrNull
 
 data class SearchUiState(
     val query: String = "",
@@ -69,6 +71,7 @@ data class SearchUiState(
     val hasLocalAudioPermission: Boolean = false,
     val playlistResults: List<Playlist> = emptyList(),
     val artistResults: List<ArtistSummary> = emptyList(),
+    val topArtistResult: ArtistSummary? = null,
     val recommendedTracks: List<Track> = emptyList(),
     val isLoadingRecommendations: Boolean = false,
     val recentSearches: List<String> = emptyList(),
@@ -85,7 +88,7 @@ data class SearchUiState(
 ) {
     val hasAnyResultsForActiveFilter: Boolean
         get() = when (selectedFilter) {
-            SearchFilterType.SONGS -> results.isNotEmpty()
+            SearchFilterType.SONGS -> results.isNotEmpty() || topArtistResult != null
             SearchFilterType.LYRICS -> lyricResults.isNotEmpty()
             SearchFilterType.PLAYLISTS -> playlistResults.isNotEmpty()
             SearchFilterType.ARTISTS -> artistResults.isNotEmpty()
@@ -110,6 +113,7 @@ private sealed interface SearchDispatch {
         val result: Result<PagedResult<Track>>,
         val autoLyricMatches: List<LyricSearchMatch> = emptyList(),
         val typoCorrection: String? = null,
+        val topArtist: ArtistSummary? = null,
     ) : SearchDispatch
     data class LyricsLoaded(
         val query: String,
@@ -207,11 +211,60 @@ class SearchViewModel @Inject constructor(
     private var recommendationsLoadedOnce: Boolean = false
     private var rawRecommendedTracks: List<Track> = emptyList()
     private var rawSearchResults: List<Track> = emptyList()
+    @Volatile
+    private var userArtistAffinities: Map<String, Double> = emptyMap()
+    @Volatile
+    private var playedTrackIds: Set<String> = emptySet()
 
     init {
         observeUserScopedState()
+        observeUserPersonalization()
         observeSearchPipeline()
         observeExternalSearchRequests()
+    }
+
+    private fun observeUserPersonalization() {
+        authRepository.currentUser
+            .flatMapLatest { user ->
+                if (user == null) {
+                    flowOf(emptyMap<String, Double>() to emptySet<String>())
+                } else {
+                    combine(
+                        libraryRepository.observeTrackAffinities(user.uid),
+                        libraryRepository.observeHistory(user.uid),
+                    ) { affinities, history ->
+                        val artistScores = HashMap<String, Double>()
+                        val played = HashSet<String>(affinities.size + history.size)
+                        for (affinity in affinities) {
+                            if (affinity.positivePlayCount > 0 || affinity.totalListenMs >= 30_000L) {
+                                played += affinity.track.id
+                            }
+                            val artistKey = DomainTextNormalizer.normalizeArtist(affinity.track.artistName)
+                            if (artistKey.isNotBlank()) {
+                                val contrib = (affinity.positivePlayCount * 0.28) +
+                                    ((affinity.totalListenMs / 180_000.0) * 0.18)
+                                artistScores[artistKey] = (artistScores[artistKey] ?: 0.0) + contrib
+                            }
+                        }
+                        for (track in history) {
+                            played += track.id
+                            val artistKey = DomainTextNormalizer.normalizeArtist(track.artistName)
+                            if (artistKey.isNotBlank()) {
+                                artistScores[artistKey] = (artistScores[artistKey] ?: 0.0) + 0.15
+                            }
+                        }
+                        val normalizedAffinities = artistScores.mapValues { (_, raw) ->
+                            raw.coerceIn(0.0, 1.0)
+                        }
+                        normalizedAffinities to played
+                    }
+                }
+            }
+            .onEach { (artistAffinities, played) ->
+                userArtistAffinities = artistAffinities
+                playedTrackIds = played
+            }
+            .launchIn(viewModelScope)
     }
 
     private fun observeExternalSearchRequests() {
@@ -532,12 +585,28 @@ class SearchViewModel @Inject constructor(
                                         ),
                                     )
                                 } else {
-                                    val result = searchTracksUseCase.paged(
-                                        query = tuple.query,
-                                        mood = tuple.mood,
-                                        page = 0,
-                                        pageSize = PAGE_SIZE,
-                                    )
+                                    val shouldCheckTopArtist = tuple.mood == null &&
+                                        tuple.query.isNotBlank() &&
+                                        tuple.query.split(DomainTextNormalizer.WHITESPACE_REGEX)
+                                            .count { it.isNotBlank() } in 1..4
+                                    val (result, topArtist) = coroutineScope {
+                                        val tracksDeferred = async {
+                                            searchTracksUseCase.paged(
+                                                query = tuple.query,
+                                                mood = tuple.mood,
+                                                page = 0,
+                                                pageSize = PAGE_SIZE,
+                                            )
+                                        }
+                                        val artistDeferred = async {
+                                            if (shouldCheckTopArtist) {
+                                                resolveTopArtistIfMatching(tuple.query)
+                                            } else {
+                                                null
+                                            }
+                                        }
+                                        tracksDeferred.await() to artistDeferred.await()
+                                    }
                                     val typoCorrection = resolveTypoCorrectionIfNeeded(
                                         query = tuple.query,
                                         tracksResult = result,
@@ -548,6 +617,7 @@ class SearchViewModel @Inject constructor(
                                             query = tuple.query,
                                             result = result,
                                             typoCorrection = typoCorrection,
+                                            topArtist = topArtist,
                                         ),
                                     )
                                 }
@@ -629,6 +699,7 @@ class SearchViewModel @Inject constructor(
                                 lyricSnippetsByTrackId = emptyMap(),
                                 playlistResults = emptyList(),
                                 artistResults = emptyList(),
+                                topArtistResult = null,
                                 didYouMeanSuggestion = null,
                                 isLoading = false,
                                 isLoadingMore = false,
@@ -654,12 +725,14 @@ class SearchViewModel @Inject constructor(
                                 rawSearchResults = paged.items
                                 val likedIds = _uiState.value.likedTrackIds
                                 val standardRanked = if (dispatch.query.isNotBlank()) {
-                                    // Explicit search: 4-tier Query-Intent + Official-First
+                                    // Explicit search: 4-tier Query-Intent + Official-First + Personalization
                                     // (keeps specific cover/live/indie requests searchable!)
                                     TrackVisibilityPolicy.rankExplicitSearchResults(
                                         query = dispatch.query,
                                         tracks = paged.items,
                                         likedTrackIds = likedIds,
+                                        userArtistAffinities = userArtistAffinities,
+                                        playedTrackIds = playedTrackIds,
                                     )
                                 } else {
                                     // Pure mood-chip browse (no query typed): strict official + liked-only
@@ -680,6 +753,7 @@ class SearchViewModel @Inject constructor(
                                 _uiState.update {
                                     it.copy(
                                         results = finalRanked,
+                                        topArtistResult = dispatch.topArtist,
                                         lyricSnippetsByTrackId = lyricSnippets,
                                         didYouMeanSuggestion = dispatch.typoCorrection,
                                         isLoading = false,
@@ -847,6 +921,7 @@ class SearchViewModel @Inject constructor(
                     lyricSnippetsByTrackId = emptyMap(),
                     playlistResults = emptyList(),
                     artistResults = emptyList(),
+                    topArtistResult = null,
                     searchSuggestions = emptyList(),
                     isLoading = false,
                     isLoadingMore = false,
@@ -1103,6 +1178,7 @@ class SearchViewModel @Inject constructor(
                 lyricSnippetsByTrackId = emptyMap(),
                 playlistResults = emptyList(),
                 artistResults = emptyList(),
+                topArtistResult = null,
                 searchSuggestions = emptyList(),
                 isLoading = false,
                 isLoadingMore = false,
@@ -1164,6 +1240,8 @@ class SearchViewModel @Inject constructor(
                                     query = requestedQuery,
                                     tracks = newRawItems,
                                     likedTrackIds = likedIds,
+                                    userArtistAffinities = userArtistAffinities,
+                                    playedTrackIds = playedTrackIds,
                                 )
                             } else {
                                 TrackVisibilityPolicy.filterAndRankForDiscovery(
@@ -1347,6 +1425,24 @@ class SearchViewModel @Inject constructor(
         }
     }
 
+    private suspend fun resolveTopArtistIfMatching(query: String): ArtistSummary? {
+        val repo = musicRepository ?: return null
+        val normQuery = DomainTextNormalizer.normalizeArtist(query)
+        if (normQuery.length < 2) return null
+        val candidates = withTimeoutOrNull(TOP_ARTIST_LOOKUP_TIMEOUT_MS) {
+            runCatching { repo.searchArtists(query = query, page = 0, pageSize = 3).getOrDefault(emptyList()) }
+                .onFailure { if (it is CancellationException) throw it }
+                .getOrDefault(emptyList())
+        }.orEmpty()
+        val top = candidates.firstOrNull() ?: return null
+        val normArtist = DomainTextNormalizer.normalizeArtist(top.name)
+        if (normArtist.isBlank()) return null
+        val matchesStrongly = normArtist == normQuery ||
+            (normQuery.length >= 3 && normArtist.startsWith(normQuery)) ||
+            (normQuery.length >= 4 && DomainTextNormalizer.isWithinEditDistanceOne(normQuery, normArtist))
+        return if (matchesStrongly) top else null
+    }
+
     private suspend fun resolveTypoCorrectionIfNeeded(
         query: String,
         tracksResult: Result<PagedResult<Track>>,
@@ -1356,8 +1452,18 @@ class SearchViewModel @Inject constructor(
         if (trimmed.length < 3) return null
         if (autoLyricMatches.any { it.isConfirmedByLyrics }) return null
         val items = tracksResult.getOrNull()?.items.orEmpty()
-        if (items.isNotEmpty() && TrackVisibilityPolicy.countFullIntentMatches(trimmed, items) > 0) {
-            return null
+        if (items.isNotEmpty()) {
+            val rankedPreview = TrackVisibilityPolicy.rankExplicitSearchResults(
+                query = trimmed,
+                tracks = items,
+                likedTrackIds = _uiState.value.likedTrackIds,
+                userArtistAffinities = userArtistAffinities,
+                playedTrackIds = playedTrackIds,
+            )
+            val topTrack = rankedPreview.firstOrNull()
+            if (TrackVisibilityPolicy.hasStrictTokenMatch(trimmed, topTrack)) {
+                return null
+            }
         }
         val normalizedQuery = TrackVisibilityPolicy.normalizeIndonesianQuery(trimmed)
         val existingCandidate = _uiState.value.searchSuggestions.firstOrNull { suggestion ->
@@ -1523,6 +1629,7 @@ class SearchViewModel @Inject constructor(
         const val MAX_RECOMMENDATION_SEEDS = 2
         const val TARGET_RECOMMENDATIONS = 12
         const val MIN_RECOMMENDATIONS = 8
+        const val TOP_ARTIST_LOOKUP_TIMEOUT_MS = 900L
 
         val NO_OP_LOCAL_AUDIO_REPOSITORY = object : LocalAudioRepository {
             override val localTracks: StateFlow<List<Track>> = MutableStateFlow(emptyList())

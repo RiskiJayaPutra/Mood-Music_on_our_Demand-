@@ -31,19 +31,39 @@ internal object QueueMutationCoordinator {
         track: Track,
         autoAppendedTrackIds: MutableSet<String>,
         smartInjectedTrackIds: MutableSet<String>,
+        userQueuedTrackIds: MutableSet<String> = mutableSetOf(),
         withRebuildGuard: (() -> Unit) -> Unit,
     ): List<Track> {
+        if (activeQueue.isEmpty()) {
+            userQueuedTrackIds += track.id
+            autoAppendedTrackIds -= track.id
+            smartInjectedTrackIds -= track.id
+            withRebuildGuard {
+                player.addMediaItem(0, track.toMediaItem())
+            }
+            return listOf(track)
+        }
         val currentIndex = player.currentMediaItemIndex
             .takeIf { it in activeQueue.indices }
             ?: currentIndexFallback.coerceIn(0, activeQueue.lastIndex)
-        val insertIndex = (currentIndex + 1).coerceAtMost(activeQueue.size)
-        autoAppendedTrackIds -= track.id
-        smartInjectedTrackIds -= track.id
-        val updatedQueue = activeQueue.toMutableList().apply { add(insertIndex, track) }
+        val mutableQueue = activeQueue.toMutableList()
+        val removedAutoIndices = removeUpcomingAutoOrSmartDuplicates(
+            mutableQueue = mutableQueue,
+            currentIndex = currentIndex,
+            trackId = track.id,
+            autoAppendedTrackIds = autoAppendedTrackIds,
+            smartInjectedTrackIds = smartInjectedTrackIds,
+        )
+        val insertIndex = (currentIndex + 1).coerceAtMost(mutableQueue.size)
+        mutableQueue.add(insertIndex, track)
         withRebuildGuard {
+            removedAutoIndices.forEach { idx -> player.removeMediaItem(idx) }
             player.addMediaItem(insertIndex, track.toMediaItem())
         }
-        return updatedQueue
+        userQueuedTrackIds += track.id
+        autoAppendedTrackIds -= track.id
+        smartInjectedTrackIds -= track.id
+        return mutableQueue
     }
 
     inline fun appendTrack(
@@ -52,15 +72,43 @@ internal object QueueMutationCoordinator {
         track: Track,
         autoAppendedTrackIds: MutableSet<String>,
         smartInjectedTrackIds: MutableSet<String>,
+        currentIndexFallback: Int = 0,
+        userQueuedTrackIds: MutableSet<String> = mutableSetOf(),
         withRebuildGuard: (() -> Unit) -> Unit,
     ): List<Track> {
+        if (activeQueue.isEmpty()) {
+            userQueuedTrackIds += track.id
+            autoAppendedTrackIds -= track.id
+            smartInjectedTrackIds -= track.id
+            withRebuildGuard {
+                player.addMediaItem(0, track.toMediaItem())
+            }
+            return listOf(track)
+        }
+        val currentIndex = player.currentMediaItemIndex
+            .takeIf { it in activeQueue.indices }
+            ?: currentIndexFallback.coerceIn(0, activeQueue.lastIndex)
+        val mutableQueue = activeQueue.toMutableList()
+        val removedAutoIndices = removeUpcomingAutoOrSmartDuplicates(
+            mutableQueue = mutableQueue,
+            currentIndex = currentIndex,
+            trackId = track.id,
+            autoAppendedTrackIds = autoAppendedTrackIds,
+            smartInjectedTrackIds = smartInjectedTrackIds,
+        )
+        var insertIndex = (currentIndex + 1).coerceAtMost(mutableQueue.size)
+        while (insertIndex < mutableQueue.size && mutableQueue[insertIndex].id in userQueuedTrackIds) {
+            insertIndex++
+        }
+        mutableQueue.add(insertIndex, track)
+        withRebuildGuard {
+            removedAutoIndices.forEach { idx -> player.removeMediaItem(idx) }
+            player.addMediaItem(insertIndex, track.toMediaItem())
+        }
+        userQueuedTrackIds += track.id
         autoAppendedTrackIds -= track.id
         smartInjectedTrackIds -= track.id
-        val updatedQueue = activeQueue + track
-        withRebuildGuard {
-            player.addMediaItem(track.toMediaItem())
-        }
-        return updatedQueue
+        return mutableQueue
     }
 
     inline fun moveItem(
@@ -71,24 +119,84 @@ internal object QueueMutationCoordinator {
         oldCurrentIndex: Int,
         autoAppendedTrackIds: MutableSet<String>,
         smartInjectedTrackIds: MutableSet<String>,
+        userQueuedTrackIds: MutableSet<String> = mutableSetOf(),
         withRebuildGuard: (() -> Unit) -> Unit,
     ): MoveOutcome {
         withRebuildGuard {
             player.moveMediaItem(fromIndex, toIndex)
         }
-        val updatedQueue = activeQueue.toMutableList().apply {
-            val moved = removeAt(fromIndex)
-            autoAppendedTrackIds -= moved.id
-            smartInjectedTrackIds -= moved.id
-            add(toIndex, moved)
-        }
+        val updatedQueue = activeQueue.toMutableList()
+        val moved = updatedQueue.removeAt(fromIndex)
+        val wasUserQueued = moved.id in userQueuedTrackIds
+        autoAppendedTrackIds -= moved.id
+        smartInjectedTrackIds -= moved.id
+        updatedQueue.add(toIndex, moved)
         val newIndex = when {
             oldCurrentIndex == fromIndex -> toIndex
             fromIndex < oldCurrentIndex && toIndex >= oldCurrentIndex -> oldCurrentIndex - 1
             fromIndex > oldCurrentIndex && toIndex <= oldCurrentIndex -> oldCurrentIndex + 1
             else -> oldCurrentIndex
         }.coerceIn(0, updatedQueue.lastIndex)
+        if (toIndex <= newIndex) {
+            userQueuedTrackIds -= moved.id
+        } else {
+            val allPrecedingUpcomingAreUserQueued =
+                ((newIndex + 1) until toIndex).all { idx -> updatedQueue[idx].id in userQueuedTrackIds }
+            val hasFollowingUserQueued =
+                (toIndex + 1) in updatedQueue.indices && updatedQueue[toIndex + 1].id in userQueuedTrackIds
+            val inContiguousUserZone = allPrecedingUpcomingAreUserQueued && when {
+                toIndex == newIndex + 1 -> wasUserQueued || hasFollowingUserQueued || fromIndex > newIndex
+                else -> wasUserQueued || hasFollowingUserQueued
+            }
+            if (inContiguousUserZone) {
+                userQueuedTrackIds += moved.id
+            } else {
+                userQueuedTrackIds -= moved.id
+            }
+        }
+        pruneConsumedUserQueuedIds(
+            activeQueue = updatedQueue,
+            currentIndex = newIndex,
+            userQueuedTrackIds = userQueuedTrackIds,
+        )
         return MoveOutcome(updatedQueue = updatedQueue, newCurrentIndex = newIndex)
+    }
+
+    fun pruneConsumedUserQueuedIds(
+        activeQueue: List<Track>,
+        currentIndex: Int,
+        userQueuedTrackIds: MutableSet<String>,
+    ) {
+        if (userQueuedTrackIds.isEmpty()) return
+        if (activeQueue.isEmpty()) {
+            userQueuedTrackIds.clear()
+            return
+        }
+        val upcomingIds = activeQueue
+            .drop((currentIndex + 1).coerceAtLeast(0))
+            .mapTo(HashSet()) { it.id }
+        userQueuedTrackIds.retainAll(upcomingIds)
+    }
+
+    @PublishedApi
+    internal fun removeUpcomingAutoOrSmartDuplicates(
+        mutableQueue: MutableList<Track>,
+        currentIndex: Int,
+        trackId: String,
+        autoAppendedTrackIds: Set<String>,
+        smartInjectedTrackIds: Set<String>,
+    ): List<Int> {
+        val removedIndices = mutableListOf<Int>()
+        for (idx in mutableQueue.lastIndex downTo (currentIndex + 1)) {
+            val candidateId = mutableQueue[idx].id
+            if (candidateId == trackId &&
+                (candidateId in autoAppendedTrackIds || candidateId in smartInjectedTrackIds)
+            ) {
+                mutableQueue.removeAt(idx)
+                removedIndices += idx
+            }
+        }
+        return removedIndices
     }
 
     inline fun removeItem(

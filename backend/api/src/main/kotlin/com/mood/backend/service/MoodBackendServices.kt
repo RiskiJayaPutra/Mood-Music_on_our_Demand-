@@ -383,14 +383,14 @@ class MoodBackendServices(
     }
 
     private fun defaultActiveRelease(): AppReleaseResponse = AppReleaseResponse(
-        versionCode = 25,
-        versionName = "5.5.0",
+        versionCode = 26,
+        versionName = "5.6.0",
         minRequiredVersionCode = 13,
         mandatory = false,
-        title = "Pembaruan MOOD v5.5.0",
-        message = "Full-Stack Audit & Hardening v5.5.0: perbaikan tema Light/AMOLED, performa Compose & Media3/DSP, keamanan Firestore/Updater/Ktor/Edge Worker, serta sinkronisasi PostgreSQL.",
+        title = "Pembaruan MOOD v5.6.0",
+        message = "Antrean 3-Zona FIFO ala Spotify, foto profil (PP) asli pada Tentang Artis & Profil Artis, serta Smart Search v2 (popularitas lagu Deezer, personalisasi selera, lirik paralel + romaji, dan Top Artist Card).",
         downloadUrl = "https://github.com/RiskiJayaPutra/Mood-Music_on_our_Demand-/releases/latest",
-        apkUrl = "https://github.com/RiskiJayaPutra/Mood-Music_on_our_Demand-/releases/download/v5.5.0/MOOD-v5.5.0.apk",
+        apkUrl = "https://github.com/RiskiJayaPutra/Mood-Music_on_our_Demand-/releases/download/v5.6.0/MOOD-v5.6.0.apk",
     )
 
     // --- 5. Hybrid Recommender ---

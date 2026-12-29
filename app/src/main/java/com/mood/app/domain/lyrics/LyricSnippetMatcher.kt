@@ -14,6 +14,8 @@ object LyricSnippetMatcher {
     private const val MIN_COMPACT_QUERY_LENGTH = 4
     private const val MIN_OVERLAP_TOKENS = 2
     private const val MIN_OVERLAP_RATIO = 0.65
+    private const val MIN_ROMAJI_MATCHED_CHARS = 6
+    private const val MAX_ROMAJI_INTER_TOKEN_GAP = 6
     private const val MIN_IMPLICIT_LYRIC_WORDS = 4
     private const val MIN_EXPLICIT_LYRIC_OTHER_WORDS = 2
 
@@ -150,7 +152,115 @@ object LyricSnippetMatcher {
             }
         }
 
+        // Third pass: Romanized matching when lyrics contain CJK/Kana/Hangul and query is Latin
+        if (!LyricRomanizer.containsNonLatinScript(cleanedQuery) &&
+            LyricRomanizer.containsNonLatinScript(sourceText)
+        ) {
+            val romanizedNormalizedLines = lines.map { line ->
+                val romanized = LyricRomanizer.romanizeLine(line) ?: line
+                DomainTextNormalizer.normalizeBasic(romanized)
+            }
+            findBestSnippetForNormalized(
+                lines = lines,
+                normalizedQuery = normalizedQuery,
+                normalizedLines = romanizedNormalizedLines,
+            )?.let { return it }
+
+            findBestRomanizedOrderedSnippet(
+                lines = lines,
+                normalizedQuery = normalizedQuery,
+                normalizedRomanizedLines = romanizedNormalizedLines,
+            )?.let { return it }
+        }
+
         return null
+    }
+
+    /**
+     * Ordered compact-token matching for romanized Japanese/Korean lines where words lack spaces
+     * and isolated Kanji characters may interrupt a phrase (e.g. `"itsumo no you ni waratteta"`
+     * matching `"いつものように笑ってたんだ"` -> `"itsumonoyouni笑ttetanda"`).
+     */
+    private fun findBestRomanizedOrderedSnippet(
+        lines: List<String>,
+        normalizedQuery: String,
+        normalizedRomanizedLines: List<String>,
+    ): String? {
+        val queryTokens = normalizedQuery.split(" ").filter { it.isNotBlank() }
+        if (queryTokens.size < MIN_OVERLAP_TOKENS) return null
+        val compactLines = normalizedRomanizedLines.map { it.replace(" ", "") }
+
+        var bestText: String? = null
+        var bestRatio = 0.0
+        var bestChars = 0
+        var bestIsSingleLine = false
+
+        fun evaluateWindow(text: String, compactWindow: String, isSingleLine: Boolean) {
+            if (compactWindow.length < MIN_ROMAJI_MATCHED_CHARS) return
+            var cursor = 0
+            var matchedTokens = 0
+            var matchedChars = 0
+            var hasAnchor = false
+
+            for (token in queryTokens) {
+                val foundIdx = compactWindow.indexOf(token, startIndex = cursor)
+                if (foundIdx >= 0) {
+                    val isAnchorToken = token.length >= 4
+                    val withinTightGap = matchedTokens == 0 || (foundIdx - cursor) <= MAX_ROMAJI_INTER_TOKEN_GAP
+                    if (isAnchorToken || (hasAnchor && withinTightGap)) {
+                        cursor = foundIdx + token.length
+                        matchedTokens++
+                        matchedChars += token.length
+                        if (isAnchorToken) hasAnchor = true
+                        continue
+                    }
+                }
+                // Handle kana suffix right after a Kanji stem (e.g., "waratteta" -> "tteta")
+                if (token.length >= 6 && hasAnchor) {
+                    val suffixLen = (token.length / 2).coerceAtLeast(4)
+                    val suffix = token.substring(token.length - suffixLen)
+                    val suffixIdx = compactWindow.indexOf(suffix, startIndex = cursor)
+                    if (suffixIdx >= 0 && (suffixIdx - cursor) <= MAX_ROMAJI_INTER_TOKEN_GAP) {
+                        cursor = suffixIdx + suffix.length
+                        matchedTokens++
+                        matchedChars += suffix.length
+                    }
+                }
+            }
+
+            if (!hasAnchor || matchedTokens < MIN_OVERLAP_TOKENS || matchedChars < MIN_ROMAJI_MATCHED_CHARS) {
+                return
+            }
+            val ratio = matchedTokens.toDouble() / queryTokens.size.toDouble()
+            if (ratio < MIN_OVERLAP_RATIO) return
+
+            val isBetter = when {
+                bestText == null -> true
+                ratio > bestRatio -> true
+                ratio == bestRatio && matchedChars > bestChars -> true
+                ratio == bestRatio && matchedChars == bestChars && isSingleLine && !bestIsSingleLine -> true
+                else -> false
+            }
+            if (isBetter) {
+                bestText = text
+                bestRatio = ratio
+                bestChars = matchedChars
+                bestIsSingleLine = isSingleLine
+            }
+        }
+
+        for (i in lines.indices) {
+            evaluateWindow(lines[i], compactLines[i], isSingleLine = true)
+        }
+        for (i in 0 until lines.lastIndex) {
+            evaluateWindow(
+                text = "${lines[i]}\n${lines[i + 1]}",
+                compactWindow = compactLines[i] + compactLines[i + 1],
+                isSingleLine = false,
+            )
+        }
+
+        return bestText?.let(::trimSnippetCleanly)
     }
 
     private fun findBestSnippetForNormalized(

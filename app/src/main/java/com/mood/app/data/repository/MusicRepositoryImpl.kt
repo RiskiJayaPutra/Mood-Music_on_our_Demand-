@@ -219,6 +219,13 @@ class MusicRepositoryImpl @Inject constructor(
         youTubeMusicClient.getArtistDetail(artistName = artistName, channelId = channelId)
     }
 
+    override suspend fun getArtistAvatarUrl(
+        artistName: String,
+        channelId: String?,
+    ): Result<String?> = safeCall {
+        youTubeMusicClient.getArtistAvatarUrl(artistName = artistName, channelId = channelId)
+    }
+
     override suspend fun getAlbumDetail(
         albumId: String,
         albumTitle: String,

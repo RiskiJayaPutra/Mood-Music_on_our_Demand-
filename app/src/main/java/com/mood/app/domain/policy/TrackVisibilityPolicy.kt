@@ -154,6 +154,8 @@ object TrackVisibilityPolicy {
         query: String,
         tracks: List<Track>,
         likedTrackIds: Set<String> = emptySet(),
+        userArtistAffinities: Map<String, Double> = emptyMap(),
+        playedTrackIds: Set<String> = emptySet(),
     ): List<Track> {
         if (tracks.isEmpty()) return emptyList()
         val requestedBucket = CoreSongTitleDeduplicator.detectVersionBucket(query)
@@ -172,6 +174,21 @@ object TrackVisibilityPolicy {
             ),
             requestedBucket = requestedBucket,
         )
+        val normalizedArtistAffinities: Map<String, Double> = if (userArtistAffinities.isEmpty()) {
+            emptyMap()
+        } else {
+            buildMap<String, Double>(userArtistAffinities.size) {
+                for ((artistKey, score) in userArtistAffinities) {
+                    val norm = DomainTextNormalizer.normalizeArtist(artistKey)
+                    if (norm.isNotBlank()) {
+                        val existing = this[norm]
+                        if (existing == null || score > existing) {
+                            this[norm] = score
+                        }
+                    }
+                }
+            }
+        }
         val queryTokens = extractSearchTokens(query)
         val wantsLongForm = hasLongFormQueryIntent(query)
         if (queryTokens.isEmpty()) {
@@ -181,8 +198,16 @@ object TrackVisibilityPolicy {
                         .thenBy { unrequestedVariantPenalty(it.value, requestedBucket) }
                         .thenByDescending { it.value.isOfficialMusic }
                         .thenByDescending { it.value.channelTrustTier.priorityRank }
-                        .thenByDescending { it.value.id in likedTrackIds }
+                        .thenByDescending {
+                            userPersonalizationBucket(
+                                track = it.value,
+                                likedTrackIds = likedTrackIds,
+                                playedTrackIds = playedTrackIds,
+                                normalizedArtistAffinities = normalizedArtistAffinities,
+                            )
+                        }
                         .thenByDescending { popularityTieBreakBucket(it.value) }
+                        .thenByDescending { it.value.externalPopularityRank }
                         .thenBy { it.index },
                 )
                 .map { it.value }
@@ -199,7 +224,14 @@ object TrackVisibilityPolicy {
                     }
                     .thenByDescending { it.value.isOfficialMusic }
                     .thenByDescending { it.value.channelTrustTier.priorityRank }
-                    .thenByDescending { it.value.id in likedTrackIds }
+                    .thenByDescending {
+                        userPersonalizationBucket(
+                            track = it.value,
+                            likedTrackIds = likedTrackIds,
+                            playedTrackIds = playedTrackIds,
+                            normalizedArtistAffinities = normalizedArtistAffinities,
+                        )
+                    }
                     .thenByDescending { popularityTieBreakBucket(it.value) }
                     .thenByDescending { it.value.externalPopularityRank }
                     .thenBy { it.index },
@@ -207,21 +239,74 @@ object TrackVisibilityPolicy {
             .map { it.value }
     }
 
-    private fun popularityTieBreakBucket(track: Track): Int {
-        if (track.viewCount > 0L) {
-            return when {
-                track.viewCount >= 10_000_000L -> 3
-                track.viewCount >= 1_000_000L -> 2
-                track.viewCount >= 100_000L -> 1
-                else -> 0
-            }
-        }
+    private fun userPersonalizationBucket(
+        track: Track,
+        likedTrackIds: Set<String>,
+        playedTrackIds: Set<String>,
+        normalizedArtistAffinities: Map<String, Double>,
+    ): Int {
+        if (track.id in likedTrackIds) return 3
+        val normArtist = DomainTextNormalizer.normalizeArtist(track.artistName)
+        val affinity = normalizedArtistAffinities[normArtist] ?: 0.0
         return when {
+            track.id in playedTrackIds || affinity >= 0.5 -> 2
+            affinity > 0.0 -> 1
+            else -> 0
+        }
+    }
+
+    private fun popularityTieBreakBucket(track: Track): Int {
+        val viewBucket = when {
+            track.viewCount >= 10_000_000L -> 3
+            track.viewCount >= 1_000_000L -> 2
+            track.viewCount >= 100_000L -> 1
+            else -> 0
+        }
+        val externalBucket = when {
             track.externalPopularityRank >= 800_000 -> 4
             track.externalPopularityRank >= 600_000 -> 3
             track.externalPopularityRank >= 400_000 -> 2
             track.externalPopularityRank >= 200_000 -> 1
             else -> 0
+        }
+        return maxOf(viewBucket, externalBucket)
+    }
+
+    /**
+     * Checks whether EVERY query token strictly appears in [track]'s normalized title, artist, or
+     * channel WITHOUT edit-distance-1 forgiveness. Used by search UI to detect typos like
+     * `"mognolia"` or `"tuls hati hati"` even when YouTube fuzzy-matched the result.
+     */
+    fun hasStrictTokenMatch(query: String, track: Track?): Boolean {
+        if (track == null) return false
+        val normalizedQuery = normalizeIndonesianQuery(query)
+        if (normalizedQuery.isBlank()) return false
+        val queryTokens = extractSearchTokens(query)
+            .ifEmpty { normalizedQuery.split(" ").filter { it.isNotBlank() }.distinct() }
+        if (queryTokens.isEmpty()) return false
+
+        val rawHaystack = buildString {
+            append(track.title)
+            append(' ')
+            append(track.artistName)
+            append(' ')
+            append(track.channelName)
+        }
+        val haystack = normalizeIndonesianQuery(rawHaystack)
+        if (haystack.isBlank()) return false
+        val haystackTokens = haystack.split(" ").filter { it.isNotBlank() }.toSet()
+        val haystackCompact = haystack.replace(" ", "")
+        val queryCompact = queryTokens.joinToString("")
+
+        if (queryCompact.length >= 6 && haystackCompact.contains(queryCompact)) {
+            return true
+        }
+
+        return queryTokens.all { token ->
+            token in haystackTokens ||
+                (token.length >= 3 && haystackTokens.any { ht -> ht.startsWith(token) }) ||
+                (token.length >= 4 && haystack.contains(token)) ||
+                (token.length >= 4 && haystackCompact.contains(token))
         }
     }
 

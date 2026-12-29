@@ -62,6 +62,7 @@ import com.mood.app.domain.model.ArtistDetail
 import com.mood.app.domain.model.DownloadState
 import com.mood.app.domain.model.Track
 import com.mood.app.ui.components.AddToPlaylistSheet
+import com.mood.app.ui.components.ArtistAvatar
 import com.mood.app.ui.components.CollectUiEvents
 import com.mood.app.ui.components.MoodEmptyState
 import com.mood.app.ui.components.MoodErrorState
@@ -259,8 +260,6 @@ private fun ArtistHeroHeader(
     onPlayAll: () -> Unit,
     onShuffle: () -> Unit,
 ) {
-    val context = LocalContext.current
-    val fallbackPainter = rememberDeterministicArtworkPainter(detail.artistName)
     val heroGradient = Brush.verticalGradient(
         colors = listOf(
             MaterialTheme.colorScheme.primary.copy(alpha = 0.22f),
@@ -275,31 +274,13 @@ private fun ArtistHeroHeader(
             .padding(horizontal = 20.dp, vertical = 16.dp),
         horizontalAlignment = Alignment.CenterHorizontally,
     ) {
-        if (detail.avatarUrl.isNullOrBlank()) {
-            Image(
-                painter = fallbackPainter,
-                contentDescription = detail.artistName,
-                contentScale = ContentScale.Crop,
-                modifier = Modifier
-                    .size(124.dp)
-                    .clip(CircleShape),
-            )
-        } else {
-            AsyncImage(
-                model = ImageRequest.Builder(context)
-                    .data(detail.avatarUrl)
-                    .crossfade(true)
-                    .build(),
-                contentDescription = detail.artistName,
-                placeholder = fallbackPainter,
-                error = fallbackPainter,
-                fallback = fallbackPainter,
-                contentScale = ContentScale.Crop,
-                modifier = Modifier
-                    .size(124.dp)
-                    .clip(CircleShape),
-            )
-        }
+        ArtistAvatar(
+            artistName = detail.artistName,
+            avatarUrl = detail.avatarUrl,
+            secondaryFallbackUrl = detail.topTracks.firstOrNull { it.artworkUrl.isNotBlank() }?.artworkUrl,
+            size = 124.dp,
+            highRes = true,
+        )
 
         Spacer(modifier = Modifier.height(14.dp))
 

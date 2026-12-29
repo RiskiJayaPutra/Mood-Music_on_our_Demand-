@@ -297,7 +297,12 @@ class InAppApkUpdater internal constructor(
             }
 
             if (!response.isSuccessful) {
-                throw IOException("Server menolak unduhan (HTTP ${response.code})")
+                val errorMessage = if (response.code == 404) {
+                    "Berkas pembaruan belum tersedia di server (HTTP 404). Coba lagi sebentar atau unduh lewat browser."
+                } else {
+                    "Server menolak unduhan (HTTP ${response.code})"
+                }
+                throw IOException(errorMessage)
             }
 
             val isPartialResume = response.code == 206 && resumeOffset > 0L

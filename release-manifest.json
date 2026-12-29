@@ -1,16 +1,26 @@
 {
-  "versionCode": 25,
-  "versionName": "5.5.0",
+  "versionCode": 26,
+  "versionName": "5.6.0",
   "minRequiredVersionCode": 13,
   "mandatory": false,
-  "title": "Pembaruan MOOD v5.5.0",
-  "message": "Full-Stack Audit & Hardening: perbaikan total tema Light/AMOLED & swipe mundur NowPlaying, optimasi performa Compose & penghapusan risiko ANR/battery-drain Media3, pengamanan Firestore Rules/In-App Updater/Backup XML, konsolidasi arsitektur Domain, serta perbaikan keamanan & persistensi Cloud Backend/Edge Worker/Supabase.",
-  "releaseNotes": "- Frontend Compose UI & Perf: memperbaiki teks tidak terbaca di tema Light & AMOLED, memperbaiki backward swipe NowPlayingArtworkPager agar langsung pindah ke lagu sebelumnya, migrasi pressScale/entranceReveal ke Modifier.Node, memindahkan alokasi radial gradient ke drawWithCache, mengurangi IPC Glance Widget, menyatukan CollectUiEvents & LazyListDragDropState, menambah ForceDarkContent & target sentuh 48dp, serta menghapus ~545 baris dead UI code\n- Media3 Playback, DSP & Offline: melindungi 6 callback MediaLibrarySession dengan launchFutureResult, menambahkan fallback DownloadManager untuk background WifiOfflineSyncWorker di Android 8+, menghapus query SQLite sinkron & runBlocking di Main thread, memperbaiki crossfade/Repeat/spareSlot, menghentikan battery-drain loop 500ms & StateFlow conflation waitingForWifi di DownloadTracker, mengaktifkan ulang background lyric pre-caching, serta menjaga konsistensi itag saat retry\n- Data, Room & Keamanan Firebase/Updater: memperketat firestore.rules (HTTPS-only, batas field & validasi update notifikasi), menutup celah bypass SHA-256 & redirect pada InAppApkUpdater, memperbaiki pagination Mood & composite-PK trimTranslations, mengecualikan SharedPreferences Firebase Auth dari D2D transfer, menerapkan OkHttp cancellable response, dan memisahkan SearchTracksByLyricsUseCase dari lapisan data\n- Domain & Cloud Backend: menyatukan normalisasi teks/artis di DomainTextNormalizer + O(1) MutableCoreTitleIndex, memperbaiki 3 bug skor/pacing SpotifyStyleTrackRecommender & TimeOfDayRecommender, melengkapi backup UserSettings, memperbaiki CI backend & Edge Worker TypeScript strict check, menutup celah JWKS DoS/Edge cache/SSRF, menyambungkan Insights ke PostgreSQL, serta menambahkan migrasi SQL 0003",
+  "title": "Pembaruan MOOD v5.6.0",
+  "message": "Antrean pintar ala Spotify, foto profil asli artis, pencarian lebih akurat, serta perbaikan kartu pembaruan.",
+  "releaseNotes": "- Antrean 3-Zona FIFO: Lagu yang ditambahkan ke antrean kini diputar berurutan tepat setelah lagu aktif sebelum rekomendasi otomatis.\n- Foto Profil Asli Artis: Kartu Tentang Artis, Profil Artis, Pencarian, dan Insights kini menampilkan foto profil asli artis dengan proteksi channel label.\n- Pencarian Pintar v2: Ranking berbasis popularitas lagu & selera kamu, koreksi typo, pencarian lirik paralel + romaji, dan kartu Top Artis.\n- Kartu Pembaruan Lebih Rapi: Tampilan info rilis lebih bersih dilengkapi tombol tutup (X) dan unduhan APK terverifikasi SHA-256.",
   "downloadUrl": "https://github.com/RiskiJayaPutra/Mood-Music_on_our_Demand-/releases/latest",
-  "apkUrl": "https://github.com/RiskiJayaPutra/Mood-Music_on_our_Demand-/releases/download/v5.5.0/MOOD-v5.5.0.apk",
-  "sha256": "d5cf898b3ea8505196aff0dd8348b29e01d44fd412c910b44c75e70b024b2a08",
+  "apkUrl": "https://github.com/RiskiJayaPutra/Mood-Music_on_our_Demand-/releases/download/v5.6.0/MOOD-v5.6.0.apk",
+  "sha256": "05288a0b027bd038b4a0fb06bb82c586e5347e60cdd656d2e7b8832675c118d7",
   "streamConfig": {
-    "dataSaverItags": [250, 140, 251, 141],
-    "highQualityItags": [251, 141, 140, 250]
+    "dataSaverItags": [
+      250,
+      140,
+      251,
+      141
+    ],
+    "highQualityItags": [
+      251,
+      141,
+      140,
+      250
+    ]
   }
 }

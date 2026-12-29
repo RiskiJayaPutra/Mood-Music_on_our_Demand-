@@ -45,8 +45,10 @@ import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.hapticfeedback.HapticFeedbackType
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.platform.LocalHapticFeedback
+import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
+import androidx.compose.ui.unit.sp
 import androidx.compose.ui.zIndex
 import com.mood.app.domain.model.Track
 import com.mood.app.ui.components.EndOfModalBottomSheet
@@ -62,6 +64,44 @@ private data class QueueUiEntry(
     val stableKey: String,
     val track: Track,
 )
+
+internal enum class QueueTrackZone {
+    PAST_OR_CURRENT,
+    USER_QUEUE,
+    UP_NEXT,
+    AUTOPLAY,
+}
+
+internal fun classifyQueueZones(
+    tracks: List<Track>,
+    currentIndex: Int,
+    userQueuedTrackIds: Set<String>,
+    autoAppendedTrackIds: Set<String>,
+    smartInjectedTrackIds: Set<String>,
+): List<QueueTrackZone> {
+    if (tracks.isEmpty()) return emptyList()
+    if (currentIndex !in tracks.indices) return List(tracks.size) { QueueTrackZone.PAST_OR_CURRENT }
+    val zones = ArrayList<QueueTrackZone>(tracks.size)
+    var inUserQueueZone = true
+    for (index in tracks.indices) {
+        if (index <= currentIndex) {
+            zones += QueueTrackZone.PAST_OR_CURRENT
+            continue
+        }
+        val trackId = tracks[index].id
+        if (inUserQueueZone && trackId in userQueuedTrackIds) {
+            zones += QueueTrackZone.USER_QUEUE
+        } else {
+            inUserQueueZone = false
+            if (trackId in autoAppendedTrackIds && trackId !in smartInjectedTrackIds) {
+                zones += QueueTrackZone.AUTOPLAY
+            } else {
+                zones += QueueTrackZone.UP_NEXT
+            }
+        }
+    }
+    return zones
+}
 
 /**
  * Modal bottom sheet displaying the active playback queue with current track highlighting,
@@ -79,6 +119,8 @@ fun QueueBottomSheet(
     onClearQueue: (() -> Unit)? = null,
     recommendationSummary: String? = null,
     smartInjectedTrackIds: Set<String> = emptySet(),
+    userQueuedTrackIds: Set<String> = emptySet(),
+    autoAppendedTrackIds: Set<String> = emptySet(),
     onRefreshUpNext: (() -> Unit)? = null,
     onDismiss: () -> Unit,
 ) {
@@ -208,6 +250,13 @@ fun QueueBottomSheet(
             )
             EndOfModalBottomSheet()
         } else {
+            val itemZones = classifyQueueZones(
+                tracks = uiEntries.map { it.track },
+                currentIndex = currentIndex,
+                userQueuedTrackIds = userQueuedTrackIds,
+                autoAppendedTrackIds = autoAppendedTrackIds,
+                smartInjectedTrackIds = smartInjectedTrackIds,
+            )
             LazyColumn(
                 state = listState,
                 contentPadding = PaddingValues(horizontal = 12.dp, vertical = 4.dp),
@@ -251,6 +300,18 @@ fun QueueBottomSheet(
                     val isDragging = index == dragDropState.currentIndexOfDraggedItem
                     val isSettling = index == dragDropState.previouslyDraggedIndex
                     val isCurrent = index == currentIndex
+                    val zone = itemZones.getOrElse(index) { QueueTrackZone.PAST_OR_CURRENT }
+                    val previousZone = if (index > 0) itemZones[index - 1] else QueueTrackZone.PAST_OR_CURRENT
+                    val sectionHeader = if (zone != QueueTrackZone.PAST_OR_CURRENT && zone != previousZone) {
+                        when (zone) {
+                            QueueTrackZone.USER_QUEUE -> "ANTREAN KAMU"
+                            QueueTrackZone.UP_NEXT -> "BERIKUTNYA"
+                            QueueTrackZone.AUTOPLAY -> "PUTAR OTOMATIS BERIKUTNYA"
+                            QueueTrackZone.PAST_OR_CURRENT -> null
+                        }
+                    } else {
+                        null
+                    }
                     val rowModifier = when {
                         isDragging -> Modifier
                             .zIndex(1f)
@@ -264,16 +325,39 @@ fun QueueBottomSheet(
                             }
                         else -> Modifier.animateItem(fadeInSpec = null, fadeOutSpec = null)
                     }
-                    QueueTrackRow(
-                        track = entry.track,
-                        isCurrent = isCurrent,
-                        isPlaying = isPlaying,
-                        isSmartRecommended = entry.track.id in smartInjectedTrackIds,
-                        accentColor = accentColor,
-                        onClick = { hideThen { onSelectIndex(index) } },
-                        onRemoveClick = { onRemoveIndex(index) },
-                        modifier = rowModifier,
-                    )
+                    Column(modifier = rowModifier.fillMaxWidth()) {
+                        if (sectionHeader != null) {
+                            Text(
+                                text = sectionHeader,
+                                style = MaterialTheme.typography.labelSmall,
+                                fontWeight = FontWeight.SemiBold,
+                                letterSpacing = 0.8.sp,
+                                color = if (zone == QueueTrackZone.USER_QUEUE) {
+                                    accentColor
+                                } else {
+                                    MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.8f)
+                                },
+                                maxLines = 1,
+                                overflow = TextOverflow.Ellipsis,
+                                modifier = Modifier.padding(
+                                    start = 10.dp,
+                                    end = 10.dp,
+                                    top = if (index == currentIndex + 1) 10.dp else 14.dp,
+                                    bottom = 4.dp,
+                                ),
+                            )
+                        }
+                        QueueTrackRow(
+                            track = entry.track,
+                            isCurrent = isCurrent,
+                            isPlaying = isPlaying,
+                            isSmartRecommended = entry.track.id in smartInjectedTrackIds,
+                            zone = zone,
+                            accentColor = accentColor,
+                            onClick = { hideThen { onSelectIndex(index) } },
+                            onRemoveClick = { onRemoveIndex(index) },
+                        )
+                    }
                 }
                 item(key = "queue-bottom-inset", contentType = "bottom_inset") {
                     EndOfModalBottomSheet()
@@ -315,11 +399,17 @@ private fun QueueTrackRow(
     isCurrent: Boolean,
     isPlaying: Boolean,
     isSmartRecommended: Boolean,
+    zone: QueueTrackZone,
     accentColor: Color,
     onClick: () -> Unit,
     onRemoveClick: () -> Unit,
     modifier: Modifier = Modifier,
 ) {
+    val zoneTag = when (zone) {
+        QueueTrackZone.USER_QUEUE -> "Antrean kamu"
+        QueueTrackZone.AUTOPLAY -> "Otomatis"
+        else -> null
+    }
     Row(
         modifier = modifier
             .fillMaxWidth()
@@ -375,7 +465,20 @@ private fun QueueTrackRow(
                     color = MaterialTheme.colorScheme.onSurfaceVariant,
                     maxLines = 1,
                     overflow = TextOverflow.Ellipsis,
+                    modifier = Modifier.weight(1f, fill = false),
                 )
+                if (zoneTag != null) {
+                    Text(
+                        text = "• $zoneTag",
+                        style = MaterialTheme.typography.labelSmall,
+                        color = if (zone == QueueTrackZone.USER_QUEUE) {
+                            accentColor.copy(alpha = 0.9f)
+                        } else {
+                            MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.78f)
+                        },
+                        maxLines = 1,
+                    )
+                }
             }
         }
 

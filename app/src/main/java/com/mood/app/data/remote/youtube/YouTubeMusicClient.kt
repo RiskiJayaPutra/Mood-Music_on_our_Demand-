@@ -2,6 +2,7 @@ package com.mood.app.data.remote.youtube
 
 import com.mood.app.data.remote.youtube.YouTubeCatalogService.moodQuery
 import com.mood.app.data.remote.youtube.YouTubeCatalogService.performGetAlbumDetail
+import com.mood.app.data.remote.youtube.YouTubeCatalogService.performGetArtistAvatarUrl
 import com.mood.app.data.remote.youtube.YouTubeCatalogService.performGetArtistDetail
 import com.mood.app.data.remote.youtube.YouTubeCatalogService.performGetCuratedPlaylistDetail
 import com.mood.app.data.remote.youtube.YouTubeCatalogService.performGetCuratedPlaylists
@@ -76,6 +77,7 @@ interface YouTubeMusicClient {
     ): RelatedTrackBundle = RelatedTrackBundle(tracks = getRelatedTracks(track, limit))
     suspend fun getTrackById(trackId: String): Track? = null
     suspend fun getArtistDetail(artistName: String, channelId: String? = null): ArtistDetail? = null
+    suspend fun getArtistAvatarUrl(artistName: String, channelId: String? = null): String? = null
     suspend fun getAlbumDetail(albumId: String, albumTitle: String, artistName: String): AlbumDetail? = null
 }
 
@@ -134,6 +136,10 @@ class NewPipeYouTubeMusicClient @Inject constructor(
         override fun removeEldestEntry(eldest: MutableMap.MutableEntry<String, TimedCacheEntry<RelatedTrackBundle>>?): Boolean =
             size > MAX_RELATED_CACHE_ENTRIES
     }
+    private val artistAvatarCache = object : LinkedHashMap<String, TimedCacheEntry<String>>(32, 0.75f, true) {
+        override fun removeEldestEntry(eldest: MutableMap.MutableEntry<String, TimedCacheEntry<String>>?): Boolean =
+            size > MAX_ARTIST_AVATAR_CACHE
+    }
 
     internal fun getActiveFilter(key: String): String? = synchronized(paginationLock) { activeSearchFilter[key] }
     internal fun putActiveFilter(key: String, filter: String) = synchronized(paginationLock) {
@@ -177,6 +183,21 @@ class NewPipeYouTubeMusicClient @Inject constructor(
 
     internal fun putCachedRelated(key: String, bundle: RelatedTrackBundle) = synchronized(cacheLock) {
         relatedTracksCache[key] = TimedCacheEntry(value = bundle, cachedAtMs = System.currentTimeMillis())
+    }
+
+    internal fun getCachedArtistAvatar(key: String): String? = synchronized(cacheLock) {
+        val entry = artistAvatarCache[key] ?: return@synchronized null
+        val ageMs = System.currentTimeMillis() - entry.cachedAtMs
+        if (ageMs in 0L..ARTIST_AVATAR_CACHE_TTL_MS) {
+            entry.value
+        } else {
+            artistAvatarCache.remove(key)
+            null
+        }
+    }
+
+    internal fun putCachedArtistAvatar(key: String, url: String) = synchronized(cacheLock) {
+        artistAvatarCache[key] = TimedCacheEntry(value = url, cachedAtMs = System.currentTimeMillis())
     }
 
     override suspend fun getTracksByMood(mood: MoodCategory, page: Int, pageSize: Int): List<Track> =
@@ -278,6 +299,9 @@ class NewPipeYouTubeMusicClient @Inject constructor(
     override suspend fun getArtistDetail(artistName: String, channelId: String?): ArtistDetail? =
         performGetArtistDetail(artistName, channelId)
 
+    override suspend fun getArtistAvatarUrl(artistName: String, channelId: String?): String? =
+        performGetArtistAvatarUrl(artistName, channelId)
+
     override suspend fun getAlbumDetail(albumId: String, albumTitle: String, artistName: String): AlbumDetail? =
         performGetAlbumDetail(albumId, albumTitle, artistName)
 
@@ -285,8 +309,10 @@ class NewPipeYouTubeMusicClient @Inject constructor(
         private const val MAX_PAGINATION_CACHE_ENTRIES = 64
         private const val MAX_SEARCH_CACHE_ENTRIES = 64
         private const val MAX_RELATED_CACHE_ENTRIES = 64
+        private const val MAX_ARTIST_AVATAR_CACHE = 200
         private const val SEARCH_CACHE_TTL_MS = 5L * 60L * 1000L
         private const val RELATED_CACHE_TTL_MS = 20L * 60L * 1000L
+        private const val ARTIST_AVATAR_CACHE_TTL_MS = 6L * 60L * 60L * 1000L
 
         internal fun buildTasteBridgeEnrichmentQuery(
             seedTrack: Track,

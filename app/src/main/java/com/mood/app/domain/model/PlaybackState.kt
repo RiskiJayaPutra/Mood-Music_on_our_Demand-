@@ -55,6 +55,8 @@ data class PlaybackState(
     val sleepTimer: SleepTimerState = SleepTimerState.Off,
     val recommendationSummary: String? = null,
     val smartInjectedTrackIds: Set<String> = emptySet(),
+    val userQueuedTrackIds: Set<String> = emptySet(),
+    val autoAppendedTrackIds: Set<String> = emptySet(),
     val isPreparingNextTrack: Boolean = false,
     val errorMessage: String? = null,
 )

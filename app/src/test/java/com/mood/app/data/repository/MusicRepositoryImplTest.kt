@@ -178,4 +178,27 @@ class MusicRepositoryImplTest {
         assertEquals(1, capturedLimit)
         assertEquals(related, result)
     }
+
+    @Test
+    fun getArtistAvatarUrl_delegatesToClientAndWrapsSuccess() = runTest {
+        var capturedArtist: String? = null
+        var capturedChannel: String? = null
+        val repo = MusicRepositoryImpl(object : YouTubeMusicClient {
+            override suspend fun getTracksByMood(mood: MoodCategory, page: Int, pageSize: Int) = emptyList<Track>()
+            override suspend fun getTrendingTracks(page: Int, pageSize: Int) = emptyList<Track>()
+            override suspend fun searchTracks(query: String, mood: MoodCategory?, page: Int, pageSize: Int) = emptyList<Track>()
+            override suspend fun getCuratedPlaylists(page: Int, pageSize: Int) = emptyList<Playlist>()
+            override suspend fun getCuratedPlaylistDetail(playlistId: String) = throw UnsupportedOperationException()
+            override suspend fun getArtistAvatarUrl(artistName: String, channelId: String?): String? {
+                capturedArtist = artistName
+                capturedChannel = channelId
+                return "https://dz.example/tulus_xl.jpg"
+            }
+        })
+
+        val result = repo.getArtistAvatarUrl("Tulus", "UC123").getOrThrow()
+        assertEquals("Tulus", capturedArtist)
+        assertEquals("UC123", capturedChannel)
+        assertEquals("https://dz.example/tulus_xl.jpg", result)
+    }
 }

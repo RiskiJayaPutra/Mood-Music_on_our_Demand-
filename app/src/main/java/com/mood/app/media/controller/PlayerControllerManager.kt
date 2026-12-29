@@ -237,6 +237,7 @@ class PlayerControllerManager internal constructor(
     private var trackedAccumulatedPlayMs: Long = 0L
     private var trackedFeedbackSubmitted: Boolean = false
     private var lastCommandWasManualNext: Boolean = false
+    private val userQueuedTrackIds = mutableSetOf<String>()
     private val autoAppendedTrackIds = mutableSetOf<String>()
     private var activeShuffleMode: ShuffleMode = ShuffleMode.OFF
     private var sessionAnchorTrack: Track? = null
@@ -463,6 +464,7 @@ class PlayerControllerManager internal constructor(
                 autoplayCoordinator.cancelInFlight()
                 nextTrackPreResolver.cancelPreresolve()
                 lastRecoveredErrorTrackId = null
+                userQueuedTrackIds.clear()
                 autoAppendedTrackIds.clear()
                 smartInjectedTrackIds.clear()
                 unshuffledQueueSnapshot = null
@@ -518,6 +520,8 @@ class PlayerControllerManager internal constructor(
                     sleepTimer = _playbackState.value.sleepTimer,
                     recommendationSummary = buildRecommendationSummary(selectedTrack, activeShuffleMode),
                     smartInjectedTrackIds = emptySet(),
+                    userQueuedTrackIds = emptySet(),
+                    autoAppendedTrackIds = emptySet(),
                     errorMessage = null,
                 )
                 startTrackingTrack(selectedTrack)
@@ -640,12 +644,15 @@ class PlayerControllerManager internal constructor(
                     track = track,
                     autoAppendedTrackIds = autoAppendedTrackIds,
                     smartInjectedTrackIds = smartInjectedTrackIds,
+                    userQueuedTrackIds = userQueuedTrackIds,
                     withRebuildGuard = ::withQueueRebuildGuard,
                 )
                 activeQueue = updatedQueue
                 _playbackState.value = _playbackState.value.copy(
                     queue = updatedQueue,
                     smartInjectedTrackIds = smartInjectedTrackIds.toSet(),
+                    userQueuedTrackIds = userQueuedTrackIds.toSet(),
+                    autoAppendedTrackIds = autoAppendedTrackIds.toSet(),
                 )
                 if (audioStreamResolver?.currentEffectiveQuality() != com.mood.app.domain.model.AudioQualityPreference.DATA_SAVER) {
                     maybePreresolveNextTrackLocked(
@@ -676,12 +683,16 @@ class PlayerControllerManager internal constructor(
                     track = track,
                     autoAppendedTrackIds = autoAppendedTrackIds,
                     smartInjectedTrackIds = smartInjectedTrackIds,
+                    currentIndexFallback = _playbackState.value.currentIndex,
+                    userQueuedTrackIds = userQueuedTrackIds,
                     withRebuildGuard = ::withQueueRebuildGuard,
                 )
                 activeQueue = updatedQueue
                 _playbackState.value = _playbackState.value.copy(
                     queue = updatedQueue,
                     smartInjectedTrackIds = smartInjectedTrackIds.toSet(),
+                    userQueuedTrackIds = userQueuedTrackIds.toSet(),
+                    autoAppendedTrackIds = autoAppendedTrackIds.toSet(),
                 )
                 if (audioStreamResolver?.currentEffectiveQuality() != com.mood.app.domain.model.AudioQualityPreference.DATA_SAVER) {
                     maybePreresolveNextTrackLocked(
@@ -712,6 +723,7 @@ class PlayerControllerManager internal constructor(
                     oldCurrentIndex = _playbackState.value.currentIndex,
                     autoAppendedTrackIds = autoAppendedTrackIds,
                     smartInjectedTrackIds = smartInjectedTrackIds,
+                    userQueuedTrackIds = userQueuedTrackIds,
                     withRebuildGuard = ::withQueueRebuildGuard,
                 )
                 activeQueue = outcome.updatedQueue
@@ -720,6 +732,8 @@ class PlayerControllerManager internal constructor(
                     currentIndex = outcome.newCurrentIndex,
                     currentTrack = outcome.updatedQueue.getOrNull(outcome.newCurrentIndex),
                     smartInjectedTrackIds = smartInjectedTrackIds.toSet(),
+                    userQueuedTrackIds = userQueuedTrackIds.toSet(),
+                    autoAppendedTrackIds = autoAppendedTrackIds.toSet(),
                 )
                 saveCurrentSnapshotAsync(persistQueue = true)
                 maybePrefetchRecommendationsLocked(player)
@@ -736,6 +750,7 @@ class PlayerControllerManager internal constructor(
                 if (activeQueue.size == 1) {
                     stopPositionTicker()
                     activeQueue = emptyList()
+                    userQueuedTrackIds.clear()
                     autoAppendedTrackIds.clear()
                     smartInjectedTrackIds.clear()
                     sessionAnchorTrack = null
@@ -751,6 +766,8 @@ class PlayerControllerManager internal constructor(
                         shuffleEnabled = activeShuffleMode != ShuffleMode.OFF,
                         shuffleMode = activeShuffleMode,
                         repeatMode = _playbackState.value.repeatMode,
+                        userQueuedTrackIds = emptySet(),
+                        autoAppendedTrackIds = emptySet(),
                     )
                     _playbackState.value = clearedState
                     persistClearedSnapshotAsync(
@@ -760,6 +777,7 @@ class PlayerControllerManager internal constructor(
                     return@withLock
                 }
 
+                val removedTrackId = activeQueue[index].id
                 val outcome = QueueMutationCoordinator.removeItem(
                     player = player,
                     activeQueue = activeQueue,
@@ -768,6 +786,15 @@ class PlayerControllerManager internal constructor(
                     withRebuildGuard = ::withQueueRebuildGuard,
                 )
                 activeQueue = outcome.updatedQueue
+                QueueMutationCoordinator.pruneConsumedUserQueuedIds(
+                    activeQueue = activeQueue,
+                    currentIndex = outcome.newCurrentIndex,
+                    userQueuedTrackIds = userQueuedTrackIds,
+                )
+                if (activeQueue.none { it.id == removedTrackId }) {
+                    autoAppendedTrackIds -= removedTrackId
+                    smartInjectedTrackIds -= removedTrackId
+                }
                 val nextTrack = outcome.updatedQueue[outcome.newCurrentIndex]
                 if (outcome.removedCurrent) {
                     startTrackingTrack(nextTrack)
@@ -784,6 +811,9 @@ class PlayerControllerManager internal constructor(
                         _playbackState.value.durationMs
                     },
                     positionMs = if (outcome.removedCurrent) 0L else _playbackState.value.positionMs,
+                    smartInjectedTrackIds = smartInjectedTrackIds.toSet(),
+                    userQueuedTrackIds = userQueuedTrackIds.toSet(),
+                    autoAppendedTrackIds = autoAppendedTrackIds.toSet(),
                 )
                 if (outcome.removedCurrent) {
                     recordHistoryAsync(nextTrack)
@@ -807,6 +837,7 @@ class PlayerControllerManager internal constructor(
                 sleepTimerController.cancelSleepTimer(resetGain = true)
                 sessionEpoch += 1L
                 autoplayCoordinator.cancelInFlight()
+                userQueuedTrackIds.clear()
                 autoAppendedTrackIds.clear()
                 smartInjectedTrackIds.clear()
                 sessionAnchorTrack = null
@@ -831,6 +862,8 @@ class PlayerControllerManager internal constructor(
                     durationMs = 0L,
                     recommendationSummary = null,
                     smartInjectedTrackIds = emptySet(),
+                    userQueuedTrackIds = emptySet(),
+                    autoAppendedTrackIds = emptySet(),
                     errorMessage = null,
                 )
                 val uid = activeUserId ?: authRepository.currentUser.value?.uid
@@ -915,18 +948,23 @@ class PlayerControllerManager internal constructor(
                         if (unshuffledQueueSnapshot == null && activeQueue.isNotEmpty()) {
                             unshuffledQueueSnapshot = activeQueue
                         }
-                        if (currentIndex in activeQueue.indices && activeQueue.size > currentIndex + 2) {
-                            val uid = activeUserId ?: authRepository.currentUser.value?.uid
-                            val affinities = withTimeoutOrNull(SETTINGS_READ_TIMEOUT_MS) {
-                                withContext(Dispatchers.IO) { autoplayCoordinator.loadPersistedAffinityMap(uid) }
-                            }.orEmpty()
+                        if (currentIndex in activeQueue.indices) {
                             val prefix = activeQueue.take(currentIndex + 1)
-                            val balancedTail = SmartShuffleEngine.buildBalancedOrder(
-                                upcoming = activeQueue.drop(currentIndex + 1),
-                                anchorArtist = currentTrack?.artistName.orEmpty(),
-                                affinities = affinities,
-                            )
-                            replaceQueueTailLocked(player, currentIndex, prefix + balancedTail)
+                            val upcoming = activeQueue.drop(currentIndex + 1)
+                            val pinnedUserQueue = upcoming.takeWhile { it.id in userQueuedTrackIds }
+                            val rest = upcoming.drop(pinnedUserQueue.size)
+                            if (rest.size > 1) {
+                                val uid = activeUserId ?: authRepository.currentUser.value?.uid
+                                val affinities = withTimeoutOrNull(SETTINGS_READ_TIMEOUT_MS) {
+                                    withContext(Dispatchers.IO) { autoplayCoordinator.loadPersistedAffinityMap(uid) }
+                                }.orEmpty()
+                                val balancedRest = SmartShuffleEngine.buildBalancedOrder(
+                                    upcoming = rest,
+                                    anchorArtist = (pinnedUserQueue.lastOrNull() ?: currentTrack)?.artistName.orEmpty(),
+                                    affinities = affinities,
+                                )
+                                replaceQueueTailLocked(player, currentIndex, prefix + pinnedUserQueue + balancedRest)
+                            }
                         }
                     }
 
@@ -942,22 +980,27 @@ class PlayerControllerManager internal constructor(
                     ShuffleMode.OFF -> {
                         if (currentIndex in activeQueue.indices) {
                             val prefix = activeQueue.take(currentIndex + 1)
-                            val playedIds = prefix.map { it.id }.toSet()
+                            val upcoming = activeQueue.drop(currentIndex + 1)
+                            val pinnedUserQueue = upcoming.takeWhile { it.id in userQueuedTrackIds }
+                            val playedIds = prefix.mapTo(HashSet()) { it.id }
+                            val excludedIds = playedIds + pinnedUserQueue.mapTo(HashSet()) { it.id }
                             val snapshot = unshuffledQueueSnapshot
-                            val restoredTail = if (snapshot != null) {
-                                val fromSnapshot = snapshot.filter { it.id !in playedIds }
-                                val snapshotIds = fromSnapshot.map { it.id }.toSet()
-                                val extraUserTracks = activeQueue.drop(currentIndex + 1).filter {
-                                    it.id !in smartInjectedTrackIds && it.id !in snapshotIds
+                            val restoredRest = if (snapshot != null) {
+                                val fromSnapshot = snapshot.filter { it.id !in excludedIds }
+                                val snapshotIds = fromSnapshot.mapTo(HashSet()) { it.id }
+                                val extraUpcomingTracks = upcoming.drop(pinnedUserQueue.size).filter {
+                                    it.id !in smartInjectedTrackIds &&
+                                        it.id !in snapshotIds &&
+                                        it.id !in excludedIds
                                 }
-                                fromSnapshot + extraUserTracks
+                                fromSnapshot + extraUpcomingTracks
                             } else {
                                 SmartShuffleEngine.stripSmartInjections(
-                                    upcoming = activeQueue.drop(currentIndex + 1),
+                                    upcoming = upcoming.drop(pinnedUserQueue.size),
                                     injectedIds = smartInjectedTrackIds,
                                 )
                             }
-                            replaceQueueTailLocked(player, currentIndex, prefix + restoredTail)
+                            replaceQueueTailLocked(player, currentIndex, prefix + pinnedUserQueue + restoredRest)
                         }
                         autoAppendedTrackIds -= smartInjectedTrackIds
                         smartInjectedTrackIds.clear()
@@ -971,6 +1014,8 @@ class PlayerControllerManager internal constructor(
                     shuffleMode = nextMode,
                     recommendationSummary = buildRecommendationSummary(anchor, nextMode),
                     smartInjectedTrackIds = smartInjectedTrackIds.toSet(),
+                    userQueuedTrackIds = userQueuedTrackIds.toSet(),
+                    autoAppendedTrackIds = autoAppendedTrackIds.toSet(),
                 )
                 saveCurrentSnapshotAsync(persistQueue = true)
                 if (player != null) {
@@ -1018,6 +1063,8 @@ class PlayerControllerManager internal constructor(
                     _playbackState.value = _playbackState.value.copy(
                         queue = activeQueue,
                         smartInjectedTrackIds = smartInjectedTrackIds.toSet(),
+                        userQueuedTrackIds = userQueuedTrackIds.toSet(),
+                        autoAppendedTrackIds = autoAppendedTrackIds.toSet(),
                     )
                 }
 
@@ -1132,6 +1179,7 @@ class PlayerControllerManager internal constructor(
                 sleepTimerController.cancelSleepTimer(resetGain = true)
                 sessionEpoch += 1L
                 autoplayCoordinator.cancelInFlight()
+                userQueuedTrackIds.clear()
                 autoAppendedTrackIds.clear()
                 smartInjectedTrackIds.clear()
                 unshuffledQueueSnapshot = null
@@ -1161,6 +1209,8 @@ class PlayerControllerManager internal constructor(
                         shuffleEnabled = snapshot.shuffleEnabled,
                         shuffleMode = restoredShuffleMode,
                         repeatMode = snapshot.repeatMode,
+                        userQueuedTrackIds = emptySet(),
+                        autoAppendedTrackIds = emptySet(),
                     )
                     return@withContext
                 }
@@ -1198,6 +1248,8 @@ class PlayerControllerManager internal constructor(
                     repeatMode = snapshot.repeatMode,
                     recommendationSummary = buildRecommendationSummary(restoredTrack, restoredShuffleMode),
                     smartInjectedTrackIds = emptySet(),
+                    userQueuedTrackIds = emptySet(),
+                    autoAppendedTrackIds = emptySet(),
                     errorMessage = null,
                 )
             }
@@ -1241,6 +1293,7 @@ class PlayerControllerManager internal constructor(
                 autoplayCoordinator.cancelInFlight()
                 nextTrackPreResolver.clearSession()
                 lastRecoveredErrorTrackId = null
+                userQueuedTrackIds.clear()
                 autoAppendedTrackIds.clear()
                 smartInjectedTrackIds.clear()
                 activeShuffleMode = ShuffleMode.OFF
@@ -1380,11 +1433,20 @@ class PlayerControllerManager internal constructor(
             errorMessage = errorMessage ?: if (player.playerError == null) null else previous.errorMessage,
             previousDurationMs = previousDuration,
         )
+        if (!isQueueRebuilding && !isRestoring) {
+            QueueMutationCoordinator.pruneConsumedUserQueuedIds(
+                activeQueue = activeQueue,
+                currentIndex = mapped.currentIndex,
+                userQueuedTrackIds = userQueuedTrackIds,
+            )
+        }
         _playbackState.value = mapped.copy(
             shuffleMode = activeShuffleMode,
             recommendationSummary = previous.recommendationSummary
                 ?: buildRecommendationSummary(sessionAnchorTrack ?: mapped.currentTrack, activeShuffleMode),
             smartInjectedTrackIds = smartInjectedTrackIds.toSet(),
+            userQueuedTrackIds = userQueuedTrackIds.toSet(),
+            autoAppendedTrackIds = autoAppendedTrackIds.toSet(),
         )
     }
 
@@ -1740,7 +1802,11 @@ class PlayerControllerManager internal constructor(
         )
         if (updatedQueue != null) {
             replaceQueueTailLocked(player, currentIndex, updatedQueue)
-            _playbackState.value = _playbackState.value.copy(queue = updatedQueue)
+            _playbackState.value = _playbackState.value.copy(
+                queue = updatedQueue,
+                userQueuedTrackIds = userQueuedTrackIds.toSet(),
+                autoAppendedTrackIds = autoAppendedTrackIds.toSet(),
+            )
         }
 
         // True Skip-Pivot Replacement: after >= 2 consecutive early skips, don't just reshuffle
@@ -1782,7 +1848,11 @@ class PlayerControllerManager internal constructor(
                         replacementAuto.forEach { autoAppendedTrackIds += it.id }
                         val pivotedQueue = prefix + pinnedTail + replacementAuto
                         replaceQueueTailLocked(connectedPlayer, liveIndex, pivotedQueue)
-                        _playbackState.value = _playbackState.value.copy(queue = pivotedQueue)
+                        _playbackState.value = _playbackState.value.copy(
+                            queue = pivotedQueue,
+                            userQueuedTrackIds = userQueuedTrackIds.toSet(),
+                            autoAppendedTrackIds = autoAppendedTrackIds.toSet(),
+                        )
                         saveCurrentSnapshotAsync(persistQueue = true)
                     }
                 }
@@ -1950,6 +2020,8 @@ class PlayerControllerManager internal constructor(
             queue = activeQueue,
             recommendationSummary = buildRecommendationSummary(anchor, activeShuffleMode),
             smartInjectedTrackIds = smartInjectedTrackIds.toSet(),
+            userQueuedTrackIds = userQueuedTrackIds.toSet(),
+            autoAppendedTrackIds = autoAppendedTrackIds.toSet(),
         )
         saveCurrentSnapshotAsync(persistQueue = true)
 
@@ -2004,15 +2076,19 @@ class PlayerControllerManager internal constructor(
         if (currentIndex !in activeQueue.indices) return
 
         val prefix = activeQueue.take(currentIndex + 1)
+        val upcoming = activeQueue.drop(currentIndex + 1)
+        val pinnedUserQueue = upcoming.takeWhile { it.id in userQueuedTrackIds }
         val baseUpcoming = SmartShuffleEngine.stripSmartInjections(
-            upcoming = activeQueue.drop(currentIndex + 1),
+            upcoming = upcoming.drop(pinnedUserQueue.size),
             injectedIds = smartInjectedTrackIds,
         )
-        val (wovenTail, injectedIds) = SmartShuffleEngine.weaveSmartRecommendations(
+        val preservedPrefix = prefix + pinnedUserQueue
+        val (wovenRest, injectedIds) = SmartShuffleEngine.weaveSmartRecommendations(
             baseUpcoming = baseUpcoming,
             recommendations = recommendations,
-            existingTrackIds = prefix.map { it.id }.toSet(),
-            anchorArtist = activeQueue[currentIndex].artistName,
+            existingTrackIds = preservedPrefix.map { it.id }.toSet(),
+            anchorArtist = (pinnedUserQueue.lastOrNull() ?: activeQueue[currentIndex]).artistName,
+            existingTracks = preservedPrefix,
         )
         if (injectedIds.isEmpty()) return
 
@@ -2022,12 +2098,14 @@ class PlayerControllerManager internal constructor(
         autoAppendedTrackIds += injectedIds
         autoplayCoordinator.clearInFlightReference()
 
-        val updatedQueue = prefix + wovenTail
+        val updatedQueue = prefix + pinnedUserQueue + wovenRest
         replaceQueueTailLocked(player, currentIndex, updatedQueue)
         _playbackState.value = _playbackState.value.copy(
             queue = updatedQueue,
             recommendationSummary = buildRecommendationSummary(anchor ?: activeQueue[currentIndex], activeShuffleMode),
             smartInjectedTrackIds = smartInjectedTrackIds.toSet(),
+            userQueuedTrackIds = userQueuedTrackIds.toSet(),
+            autoAppendedTrackIds = autoAppendedTrackIds.toSet(),
         )
         saveCurrentSnapshotAsync(persistQueue = true)
     }
@@ -2084,6 +2162,11 @@ class PlayerControllerManager internal constructor(
             player.prepare()
         }
         player.play()
+        QueueMutationCoordinator.pruneConsumedUserQueuedIds(
+            activeQueue = activeQueue,
+            currentIndex = targetIndex,
+            userQueuedTrackIds = userQueuedTrackIds,
+        )
         _playbackState.value = _playbackState.value.copy(
             queue = activeQueue,
             currentIndex = targetIndex,
@@ -2091,6 +2174,9 @@ class PlayerControllerManager internal constructor(
             isPlaying = player.isPlaying,
             positionMs = 0L,
             durationMs = nextTrack.durationSec.coerceAtLeast(0) * 1000L,
+            smartInjectedTrackIds = smartInjectedTrackIds.toSet(),
+            userQueuedTrackIds = userQueuedTrackIds.toSet(),
+            autoAppendedTrackIds = autoAppendedTrackIds.toSet(),
             errorMessage = null,
         )
         if (player.isPlaying) {

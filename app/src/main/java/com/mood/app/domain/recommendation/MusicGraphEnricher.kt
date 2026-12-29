@@ -1,5 +1,6 @@
 package com.mood.app.domain.recommendation
 
+import com.mood.app.domain.model.ArtistSummary
 import com.mood.app.domain.model.Track
 
 /**
@@ -56,6 +57,31 @@ interface MusicGraphEnricher {
         rotationSalt: Long = 0L,
         maxHits: Int = 6,
     ): List<PeerHitTrack> = emptyList()
+
+    /**
+     * Searches external catalog tracks matching [query] ordered by real global streaming
+     * popularity (`rank`), used to break ties between canonical hits and obscure spam on Search.
+     */
+    suspend fun searchTrackPopularityHints(
+        query: String,
+        limit: Int = 15,
+    ): List<PeerHitTrack> = emptyList()
+
+    /**
+     * Searches external artist catalog for [query], returning verified artist summaries with
+     * real artist portrait artwork (`picture_xl` / `picture_big`) and fan-count popularity.
+     */
+    suspend fun searchArtists(
+        query: String,
+        limit: Int = 10,
+    ): List<ArtistSummary> = emptyList()
+
+    /**
+     * Resolves a high-resolution artist portrait URL for [artistName] from external metadata.
+     */
+    suspend fun resolveArtistAvatarUrl(
+        artistName: String,
+    ): String? = null
 }
 
 /**

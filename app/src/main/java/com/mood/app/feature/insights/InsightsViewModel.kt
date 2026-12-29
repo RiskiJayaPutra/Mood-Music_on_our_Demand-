@@ -7,13 +7,19 @@ import com.mood.app.domain.recommendation.ListeningInsights
 import com.mood.app.domain.recommendation.ListeningInsightsCalculator
 import com.mood.app.domain.repository.AuthRepository
 import com.mood.app.domain.repository.LibraryRepository
+import com.mood.app.domain.repository.MusicRepository
 import com.mood.app.domain.repository.PlayerRepository
 import com.mood.app.feature.search.SearchNavigationCoordinator
 import dagger.hilt.android.lifecycle.HiltViewModel
 import javax.inject.Inject
+import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CoroutineDispatcher
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.ExperimentalCoroutinesApi
+import kotlinx.coroutines.Job
+import kotlinx.coroutines.async
+import kotlinx.coroutines.awaitAll
+import kotlinx.coroutines.coroutineScope
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
@@ -29,6 +35,7 @@ import kotlinx.coroutines.launch
 data class InsightsUiState(
     val userDisplayName: String? = null,
     val insights: ListeningInsights = ListeningInsights(),
+    val artistAvatarUrls: Map<String, String> = emptyMap(),
     val isLoading: Boolean = true,
 )
 
@@ -44,6 +51,7 @@ class InsightsViewModel internal constructor(
     private val insightsCalculator: ListeningInsightsCalculator,
     private val searchNavigationCoordinator: SearchNavigationCoordinator,
     private val computeDispatcher: CoroutineDispatcher,
+    private val musicRepository: MusicRepository? = null,
 ) : ViewModel() {
 
     @Inject
@@ -51,6 +59,7 @@ class InsightsViewModel internal constructor(
         authRepository: AuthRepository,
         libraryRepository: LibraryRepository,
         playerRepository: PlayerRepository,
+        musicRepository: MusicRepository?,
         insightsCalculator: ListeningInsightsCalculator = ListeningInsightsCalculator(),
         searchNavigationCoordinator: SearchNavigationCoordinator = SearchNavigationCoordinator(),
     ) : this(
@@ -60,10 +69,12 @@ class InsightsViewModel internal constructor(
         insightsCalculator = insightsCalculator,
         searchNavigationCoordinator = searchNavigationCoordinator,
         computeDispatcher = Dispatchers.Default,
+        musicRepository = musicRepository,
     )
 
     private val _uiState = MutableStateFlow(InsightsUiState(isLoading = true))
     val uiState: StateFlow<InsightsUiState> = _uiState.asStateFlow()
+    private var avatarResolveJob: Job? = null
 
     init {
         authRepository.currentUser
@@ -87,8 +98,34 @@ class InsightsViewModel internal constructor(
                         isLoading = false,
                     )
                 }
+                resolveTopArtistAvatars(computed.topArtists.map { it.artistName })
             }
             .launchIn(viewModelScope)
+    }
+
+    private fun resolveTopArtistAvatars(artistNames: List<String>) {
+        val repo = musicRepository ?: return
+        val existing = _uiState.value.artistAvatarUrls
+        val missing = artistNames.filter { it.isNotBlank() && it !in existing }
+        if (missing.isEmpty()) return
+        avatarResolveJob?.cancel()
+        avatarResolveJob = viewModelScope.launch {
+            val resolvedPairs = coroutineScope {
+                missing.map { name ->
+                    async {
+                        val url = runCatching {
+                            repo.getArtistAvatarUrl(artistName = name).getOrNull()
+                        }.onFailure { if (it is CancellationException) throw it }.getOrNull()
+                        if (!url.isNullOrBlank()) name to url else null
+                    }
+                }.awaitAll().filterNotNull()
+            }
+            if (resolvedPairs.isNotEmpty()) {
+                _uiState.update { state ->
+                    state.copy(artistAvatarUrls = state.artistAvatarUrls + resolvedPairs)
+                }
+            }
+        }
     }
 
     fun playTopTrack(track: Track) {

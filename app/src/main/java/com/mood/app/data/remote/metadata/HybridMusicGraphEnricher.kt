@@ -2,6 +2,7 @@ package com.mood.app.data.remote.metadata
 
 import com.mood.app.data.remote.awaitCancellableResponse
 import com.mood.app.data.remote.youtube.YouTubeRadioService
+import com.mood.app.domain.model.ArtistSummary
 import com.mood.app.domain.model.Track
 import com.mood.app.domain.policy.CoreSongTitleDeduplicator
 import com.mood.app.domain.recommendation.EnrichedTrackMetadata
@@ -70,6 +71,7 @@ class HybridMusicGraphEnricher internal constructor(
     private data class DeezerArtistRef(
         val id: Long,
         val name: String,
+        val avatarUrl: String? = null,
     )
 
     private data class CachedArtistGraph(
@@ -97,6 +99,16 @@ class HybridMusicGraphEnricher internal constructor(
         override fun removeEldestEntry(
             eldest: MutableMap.MutableEntry<Long, CachedEntry<List<PeerHitTrack>>>?,
         ): Boolean = size > MAX_TOP_HITS_CACHE_ENTRIES
+    }
+    private val trackSearchHintsCache = object : LinkedHashMap<String, CachedEntry<List<PeerHitTrack>>>(64, 0.75f, true) {
+        override fun removeEldestEntry(
+            eldest: MutableMap.MutableEntry<String, CachedEntry<List<PeerHitTrack>>>?,
+        ): Boolean = size > MAX_TRACK_SEARCH_CACHE_ENTRIES
+    }
+    private val artistSearchCache = object : LinkedHashMap<String, CachedEntry<List<ArtistSummary>>>(64, 0.75f, true) {
+        override fun removeEldestEntry(
+            eldest: MutableMap.MutableEntry<String, CachedEntry<List<ArtistSummary>>>?,
+        ): Boolean = size > MAX_ARTIST_SEARCH_CACHE_ENTRIES
     }
 
     override suspend fun enrichTrack(track: Track): EnrichedTrackMetadata = withContext(Dispatchers.IO) {
@@ -167,6 +179,121 @@ class HybridMusicGraphEnricher internal constructor(
             fetchDeezerArtistTopHits(artistId = ref.id, fallbackArtistName = ref.name)
         }.orEmpty()
         hits.take(limit)
+    }
+
+    override suspend fun searchTrackPopularityHints(
+        query: String,
+        limit: Int,
+    ): List<PeerHitTrack> = withContext(Dispatchers.IO) {
+        val cleanQuery = query.trim()
+        if (cleanQuery.length < 2 || limit <= 0) return@withContext emptyList()
+        val safeLimit = limit.coerceIn(1, DEEZER_MAX_TRACK_SEARCH_LIMIT)
+        val normQuery = normalizeForMatch(cleanQuery)
+        if (normQuery.isBlank()) return@withContext emptyList()
+
+        val cacheKey = "$normQuery|$safeLimit"
+        getCachedTrackSearchHints(cacheKey)?.let { return@withContext it }
+
+        val hints = withTimeoutOrNull(SEARCH_TRACK_HINTS_TIMEOUT_MS) {
+            val encodedQuery = encodeQuery(cleanQuery)
+            val url = "${deezerBaseUrl.trimEnd('/')}/search/track?q=$encodedQuery&limit=$safeLimit"
+            val body = executeGet(url) ?: return@withTimeoutOrNull null
+            val parsed = runCatching { json.decodeFromString<DeezerTopTracksResponse>(body) }
+                .getOrNull()
+                ?: return@withTimeoutOrNull null
+
+            val seen = HashSet<String>()
+            parsed.data
+                .filter { item ->
+                    val title = item.title?.trim().orEmpty()
+                    val duration = item.duration ?: 0
+                    title.isNotBlank() && (duration == 0 || duration in 45..900)
+                }
+                .sortedByDescending { it.rank ?: 0 }
+                .mapNotNull { item ->
+                    val cleanTitle = item.title?.trim().orEmpty()
+                    val artist = item.artist?.name?.trim().orEmpty()
+                    val dedupKey = "${normalizeForMatch(cleanTitle)}|${normalizeForMatch(artist)}"
+                    if (cleanTitle.isBlank() || !seen.add(dedupKey)) return@mapNotNull null
+                    PeerHitTrack(
+                        title = cleanTitle,
+                        artistName = artist,
+                        popularityRank = (item.rank ?: 0).coerceAtLeast(0),
+                    )
+                }
+                .take(safeLimit)
+        } ?: return@withContext emptyList()
+
+        if (hints.isNotEmpty()) {
+            putCachedTrackSearchHints(cacheKey, hints)
+        }
+        hints
+    }
+
+    override suspend fun searchArtists(
+        query: String,
+        limit: Int,
+    ): List<ArtistSummary> = withContext(Dispatchers.IO) {
+        val cleanQuery = query.trim()
+        if (cleanQuery.length < 2 || limit <= 0) return@withContext emptyList()
+        val safeLimit = limit.coerceIn(1, DEEZER_MAX_ARTIST_SEARCH_LIMIT)
+        val normQuery = normalizeForMatch(cleanQuery)
+        if (normQuery.isBlank()) return@withContext emptyList()
+
+        val cacheKey = "$normQuery|$safeLimit"
+        getCachedArtistSearch(cacheKey)?.let { return@withContext it }
+
+        val artists = withTimeoutOrNull(ARTIST_SEARCH_TIMEOUT_MS) {
+            val encodedQuery = encodeQuery(cleanQuery)
+            val url = "${deezerBaseUrl.trimEnd('/')}/search/artist?q=$encodedQuery&limit=$safeLimit"
+            val body = executeGet(url) ?: return@withTimeoutOrNull null
+            val parsed = runCatching { json.decodeFromString<DeezerArtistSearchResponse>(body) }
+                .getOrNull()
+                ?: return@withTimeoutOrNull null
+
+            val seen = HashSet<String>()
+            parsed.data
+                .mapNotNull { item ->
+                    val cleanName = item.name?.trim().orEmpty()
+                    if (item.id <= 0L || cleanName.isBlank()) return@mapNotNull null
+                    val normName = normalizeForMatch(cleanName)
+                    if (normName.isBlank() || !seen.add(normName)) return@mapNotNull null
+                    val bestPictureUrl = selectBestDeezerPictureUrl(item)
+                    if (getCachedArtistId(normName) == null) {
+                        putCachedArtistId(
+                            normName,
+                            DeezerArtistRef(
+                                id = item.id,
+                                name = cleanName,
+                                avatarUrl = bestPictureUrl,
+                            ),
+                        )
+                    }
+                    ArtistSummary(
+                        id = "$DEEZER_ARTIST_ID_PREFIX${item.id}",
+                        name = cleanName,
+                        subtitle = formatDeezerFanCount(item.nbFan),
+                        artworkUrl = bestPictureUrl,
+                    )
+                }
+                .take(safeLimit)
+        } ?: return@withContext emptyList()
+
+        if (artists.isNotEmpty()) {
+            putCachedArtistSearch(cacheKey, artists)
+        }
+        artists
+    }
+
+    override suspend fun resolveArtistAvatarUrl(
+        artistName: String,
+    ): String? = withContext(Dispatchers.IO) {
+        val cleanArtist = artistName.trim()
+        if (cleanArtist.length < 2) return@withContext null
+        val ref = withTimeoutOrNull(ARTIST_SEARCH_TIMEOUT_MS) {
+            resolveDeezerArtistRef(cleanArtist)
+        } ?: return@withContext null
+        ref.avatarUrl?.takeIf { it.isNotBlank() }
     }
 
     override suspend fun discoverTasteIntersectionHits(
@@ -311,7 +438,11 @@ class HybridMusicGraphEnricher internal constructor(
                 if (item.id <= 0L) return@mapNotNull null
                 val key = normalizeForMatch(name)
                 if (key.isBlank() || !seen.add(key)) return@mapNotNull null
-                val ref = DeezerArtistRef(id = item.id, name = name)
+                val ref = DeezerArtistRef(
+                    id = item.id,
+                    name = name,
+                    avatarUrl = selectBestDeezerPictureUrl(item),
+                )
                 putCachedArtistId(key, ref)
                 ref
             }
@@ -339,15 +470,20 @@ class HybridMusicGraphEnricher internal constructor(
 
         val matchedArtist = searchParsed.data
             .filter { it.id > 0L && !it.name.isNullOrBlank() }
-            .maxByOrNull { artist ->
-                val normCand = normalizeForMatch(artist.name.orEmpty())
-                when {
-                    normCand == normArtist -> 100
-                    normCand.startsWith(normArtist) || normArtist.startsWith(normCand) -> 60
-                    normCand.contains(normArtist) || normArtist.contains(normCand) -> 40
-                    else -> 0
-                } + if ((artist.nbFan ?: 0L) >= 10_000L) 5 else 0
-            } ?: return null
+            .sortedWith(
+                compareByDescending<DeezerArtistItem> { artist ->
+                    val normCand = normalizeForMatch(artist.name.orEmpty())
+                    when {
+                        normCand == normArtist -> 100
+                        normCand.startsWith(normArtist) || normArtist.startsWith(normCand) -> 60
+                        normCand.contains(normArtist) || normArtist.contains(normCand) -> 40
+                        else -> 0
+                    }
+                }
+                    .thenByDescending { it.nbFan ?: 0L }
+                    .thenByDescending { selectBestDeezerPictureUrl(it) != null },
+            )
+            .firstOrNull() ?: return null
 
         val matchedName = matchedArtist.name.orEmpty().trim()
         val matchedNorm = normalizeForMatch(matchedName)
@@ -358,7 +494,11 @@ class HybridMusicGraphEnricher internal constructor(
             return null
         }
 
-        val ref = DeezerArtistRef(id = matchedArtist.id, name = matchedName)
+        val ref = DeezerArtistRef(
+            id = matchedArtist.id,
+            name = matchedName,
+            avatarUrl = selectBestDeezerPictureUrl(matchedArtist),
+        )
         putCachedArtistId(normArtist, ref)
         return ref
     }
@@ -553,6 +693,79 @@ class HybridMusicGraphEnricher internal constructor(
         }
     }
 
+    private fun getCachedTrackSearchHints(key: String): List<PeerHitTrack>? = synchronized(cacheLock) {
+        val now = clockMs()
+        val entry = trackSearchHintsCache[key] ?: return@synchronized null
+        if (entry.expiresAtMs <= now) {
+            trackSearchHintsCache.remove(key)
+            null
+        } else {
+            entry.value
+        }
+    }
+
+    private fun putCachedTrackSearchHints(key: String, value: List<PeerHitTrack>) {
+        synchronized(cacheLock) {
+            trackSearchHintsCache[key] = CachedEntry(
+                value = value,
+                expiresAtMs = clockMs() + TRACK_CACHE_TTL_MS,
+            )
+        }
+    }
+
+    private fun getCachedArtistSearch(key: String): List<ArtistSummary>? = synchronized(cacheLock) {
+        val now = clockMs()
+        val entry = artistSearchCache[key] ?: return@synchronized null
+        if (entry.expiresAtMs <= now) {
+            artistSearchCache.remove(key)
+            null
+        } else {
+            entry.value
+        }
+    }
+
+    private fun putCachedArtistSearch(key: String, value: List<ArtistSummary>) {
+        synchronized(cacheLock) {
+            artistSearchCache[key] = CachedEntry(
+                value = value,
+                expiresAtMs = clockMs() + TRACK_CACHE_TTL_MS,
+            )
+        }
+    }
+
+    private fun selectBestDeezerPictureUrl(item: DeezerArtistItem): String? =
+        listOf(item.pictureXl, item.pictureBig, item.pictureMedium)
+            .firstOrNull(::isUsableDeezerPictureUrl)
+            ?.trim()
+
+    private fun isUsableDeezerPictureUrl(url: String?): Boolean {
+        val trimmed = url?.trim().orEmpty()
+        if (trimmed.isBlank()) return false
+        if (!trimmed.startsWith("http://", ignoreCase = true) &&
+            !trimmed.startsWith("https://", ignoreCase = true)
+        ) {
+            return false
+        }
+        val lower = trimmed.lowercase(Locale.ROOT)
+        if (lower.contains("/images/artist//") ||
+            lower.contains("/artist//") ||
+            lower.contains(DEEZER_EMPTY_HASH)
+        ) {
+            return false
+        }
+        return true
+    }
+
+    private fun formatDeezerFanCount(nbFan: Long?): String {
+        val fans = nbFan ?: 0L
+        return when {
+            fans >= 1_000_000L -> "${String.format(Locale.US, "%.1fM", fans / 1_000_000.0)} penggemar"
+            fans >= 1_000L -> "${String.format(Locale.US, "%.1fK", fans / 1_000.0)} penggemar"
+            fans > 0L -> "$fans penggemar"
+            else -> "Artis"
+        }
+    }
+
     private fun parseReleaseYear(releaseDate: String?): Int? {
         if (releaseDate.isNullOrBlank()) return null
         val match = YEAR_PREFIX_REGEX.find(releaseDate.trim()) ?: return null
@@ -597,6 +810,12 @@ class HybridMusicGraphEnricher internal constructor(
         val name: String? = null,
         @SerialName("nb_fan")
         val nbFan: Long? = null,
+        @SerialName("picture_xl")
+        val pictureXl: String? = null,
+        @SerialName("picture_big")
+        val pictureBig: String? = null,
+        @SerialName("picture_medium")
+        val pictureMedium: String? = null,
     )
 
     @Serializable
@@ -627,6 +846,8 @@ class HybridMusicGraphEnricher internal constructor(
         const val CALL_TIMEOUT_MS = 2_300L
         const val OVERALL_ENRICH_TIMEOUT_MS = 2_500L
         const val TOP_HITS_TIMEOUT_MS = 1_500L
+        const val SEARCH_TRACK_HINTS_TIMEOUT_MS = 850L
+        const val ARTIST_SEARCH_TIMEOUT_MS = 1_200L
         const val INTERSECTION_GRAPH_TIMEOUT_MS = 2_300L
         const val INTERSECTION_HITS_TIMEOUT_MS = 2_200L
         const val MAX_RELATED_ARTISTS = 12
@@ -635,9 +856,15 @@ class HybridMusicGraphEnricher internal constructor(
         const val MAX_INTERSECTION_PEER_FETCHES = 4
         const val MAX_HITS_PER_PEER = 3
         const val DEEZER_TOP_FETCH_LIMIT = 15
+        const val DEEZER_MAX_TRACK_SEARCH_LIMIT = 25
+        const val DEEZER_MAX_ARTIST_SEARCH_LIMIT = 20
+        const val DEEZER_ARTIST_ID_PREFIX = "deezer_artist:"
+        const val DEEZER_EMPTY_HASH = "d41d8cd98f00b204e9800998ecf8427e"
         const val MAX_TRACK_CACHE_ENTRIES = 300
         const val MAX_ARTIST_CACHE_ENTRIES = 200
         const val MAX_TOP_HITS_CACHE_ENTRIES = 250
+        const val MAX_TRACK_SEARCH_CACHE_ENTRIES = 200
+        const val MAX_ARTIST_SEARCH_CACHE_ENTRIES = 200
         const val TRACK_CACHE_TTL_MS = 6L * 60L * 60L * 1000L
         const val ARTIST_CACHE_TTL_MS = 12L * 60L * 60L * 1000L
 

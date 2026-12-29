@@ -101,6 +101,7 @@ import com.mood.app.domain.model.SleepTimerState
 import com.mood.app.domain.model.Track
 import com.mood.app.domain.model.TrackShareHelper
 import com.mood.app.ui.components.AddToPlaylistSheet
+import com.mood.app.ui.components.ArtistAvatar
 import com.mood.app.ui.components.AudioEffectsBottomSheet
 import com.mood.app.ui.components.MoodConfirmDialog
 import com.mood.app.ui.components.MoodEmptyState
@@ -419,6 +420,7 @@ private fun NowPlayingScreenContent(
                                         )
                                         NowPlayingAboutArtistCard(
                                             track = track,
+                                            artistAvatarUrl = uiState.artistAvatarUrl,
                                             accentColor = paletteColors.accent,
                                             onOpenArtistDetail = openArtist,
                                         )
@@ -612,6 +614,7 @@ private fun NowPlayingScreenContent(
 
                                 NowPlayingAboutArtistCard(
                                     track = track,
+                                    artistAvatarUrl = uiState.artistAvatarUrl,
                                     accentColor = paletteColors.accent,
                                     onOpenArtistDetail = openArtist,
                                 )
@@ -725,6 +728,8 @@ private fun NowPlayingScreenContent(
             accentColor = paletteColors.accent,
             recommendationSummary = uiState.recommendationSummary,
             smartInjectedTrackIds = uiState.smartInjectedTrackIds,
+            userQueuedTrackIds = uiState.userQueuedTrackIds,
+            autoAppendedTrackIds = uiState.autoAppendedTrackIds,
             onRefreshUpNext = viewModel::refreshUpNext,
             onSelectIndex = { index -> viewModel.onJumpToQueueIndex(index) },
             onMoveItem = { from, to -> viewModel.onMoveQueueItem(from, to) },
@@ -1230,6 +1235,7 @@ private fun NowPlayingToolRow(
 @Composable
 private fun NowPlayingAboutArtistCard(
     track: Track,
+    artistAvatarUrl: String?,
     accentColor: Color,
     onOpenArtistDetail: () -> Unit,
     modifier: Modifier = Modifier,
@@ -1299,20 +1305,12 @@ private fun NowPlayingAboutArtistCard(
                 verticalAlignment = Alignment.CenterVertically,
                 horizontalArrangement = Arrangement.spacedBy(14.dp),
             ) {
-                Surface(
-                    modifier = Modifier.size(54.dp),
-                    shape = CircleShape,
-                    color = accentColor.copy(alpha = 0.18f),
-                ) {
-                    Box(contentAlignment = Alignment.Center) {
-                        Icon(
-                            imageVector = Icons.Rounded.Person,
-                            contentDescription = null,
-                            tint = accentColor,
-                            modifier = Modifier.size(28.dp),
-                        )
-                    }
-                }
+                ArtistAvatar(
+                    artistName = cleanArtistName,
+                    avatarUrl = artistAvatarUrl,
+                    size = 56.dp,
+                    accentColor = accentColor,
+                )
                 Column(
                     modifier = Modifier.weight(1f),
                     verticalArrangement = Arrangement.spacedBy(2.dp),

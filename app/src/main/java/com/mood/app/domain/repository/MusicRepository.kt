@@ -133,6 +133,11 @@ interface MusicRepository {
         channelId: String? = null,
     ): Result<ArtistDetail?> = Result.success(null)
 
+    suspend fun getArtistAvatarUrl(
+        artistName: String,
+        channelId: String? = null,
+    ): Result<String?> = Result.success(null)
+
     suspend fun getAlbumDetail(
         albumId: String,
         albumTitle: String,

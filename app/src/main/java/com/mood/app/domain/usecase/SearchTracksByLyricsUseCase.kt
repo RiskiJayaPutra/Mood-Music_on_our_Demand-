@@ -20,7 +20,7 @@ import kotlinx.coroutines.withTimeoutOrNull
  * 3-stage lyric-to-song search orchestrator:
  * 1. Instant local cached lyrics lookup via [LyricsRepository] (SQLite LIKE with backslash escaping).
  * 2. Remote YouTube Music / YouTube lyric search with Official-First resolution.
- * 3. Parallel write-through lyrics confirmation on the top 4 unconfirmed Official candidates.
+ * 3. Parallel write-through lyrics confirmation on the top 8 unconfirmed Official candidates.
  */
 class SearchTracksByLyricsUseCase @Inject constructor(
     private val musicRepository: MusicRepository,
@@ -89,7 +89,7 @@ class SearchTracksByLyricsUseCase @Inject constructor(
             return Result.success(emptyList())
         }
 
-        // Stage 3: Parallel repository snippet confirmation on top 4 unconfirmed Official candidates.
+        // Stage 3: Parallel repository snippet confirmation on top 8 unconfirmed Official candidates.
         val candidatesToConfirm = mergedCandidates
             .filter { it.isOfficialMusic && !confirmedSnippetsByTrackId.containsKey(it.id) }
             .take(MAX_LRCLIB_CONFIRMATION_CANDIDATES)
@@ -253,7 +253,7 @@ class SearchTracksByLyricsUseCase @Inject constructor(
     private companion object {
         const val DEFAULT_LIMIT = 20
         const val LOCAL_CACHE_LIMIT = 8
-        const val MAX_LRCLIB_CONFIRMATION_CANDIDATES = 4
-        const val LRCLIB_CONFIRMATION_TIMEOUT_MS = 2_000L
+        const val MAX_LRCLIB_CONFIRMATION_CANDIDATES = 8
+        const val LRCLIB_CONFIRMATION_TIMEOUT_MS = 2_600L
     }
 }

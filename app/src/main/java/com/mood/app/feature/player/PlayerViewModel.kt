@@ -23,6 +23,7 @@ import com.mood.app.domain.repository.AuthRepository
 import com.mood.app.domain.repository.DownloadRepository
 import com.mood.app.domain.repository.LibraryRepository
 import com.mood.app.domain.repository.LyricsRepository
+import com.mood.app.domain.repository.MusicRepository
 import com.mood.app.domain.repository.PlayerRepository
 import com.mood.app.domain.repository.SettingsRepository
 import com.mood.app.domain.usecase.DownloadTrackUseCase
@@ -32,6 +33,7 @@ import com.mood.app.feature.search.SearchNavigationCoordinator
 import com.mood.app.ui.components.toReadableMessage
 import dagger.hilt.android.lifecycle.HiltViewModel
 import javax.inject.Inject
+import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.ExperimentalCoroutinesApi
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.channels.Channel
@@ -44,6 +46,7 @@ import kotlinx.coroutines.flow.combine
 import kotlinx.coroutines.flow.distinctUntilChanged
 import kotlinx.coroutines.flow.filterNotNull
 import kotlinx.coroutines.flow.flatMapLatest
+import kotlinx.coroutines.flow.flow
 import kotlinx.coroutines.flow.flowOf
 import kotlinx.coroutines.flow.launchIn
 import kotlinx.coroutines.flow.map
@@ -71,6 +74,7 @@ data class PlayerUiState(
     val lyricTranslationError: String? = null,
     val audioSettings: UserSettings = UserSettings(),
     val isMiniPlayerDismissed: Boolean = false,
+    val artistAvatarUrl: String? = null,
 ) {
     val currentTrack: Track? get() = playbackState.currentTrack
     val isMiniPlayerVisible: Boolean get() = currentTrack != null && !isMiniPlayerDismissed
@@ -92,6 +96,8 @@ data class PlayerUiState(
     val shuffleMode: ShuffleMode get() = playbackState.shuffleMode
     val recommendationSummary: String? get() = playbackState.recommendationSummary
     val smartInjectedTrackIds: Set<String> get() = playbackState.smartInjectedTrackIds
+    val userQueuedTrackIds: Set<String> get() = playbackState.userQueuedTrackIds
+    val autoAppendedTrackIds: Set<String> get() = playbackState.autoAppendedTrackIds
     val repeatMode: RepeatMode get() = playbackState.repeatMode
     val sleepTimer: SleepTimerState get() = playbackState.sleepTimer
 }
@@ -115,6 +121,13 @@ private data class LyricOverlayState(
     val error: String? = null,
 )
 
+private data class PlayerExtrasSnapshot(
+    val settings: UserSettings = UserSettings(),
+    val isMiniDismissed: Boolean = false,
+    val lyricOverlay: LyricOverlayState = LyricOverlayState(),
+    val artistAvatarUrl: String? = null,
+)
+
 /**
  * Coordinates playback controls, scrubber drag gating, like/download/playlist actions,
  * and one-shot snackbar error messages for MiniPlayer and NowPlaying.
@@ -132,7 +145,33 @@ class PlayerViewModel @Inject constructor(
     private val searchNavigationCoordinator: SearchNavigationCoordinator = SearchNavigationCoordinator(),
     private val settingsRepository: SettingsRepository?,
     private val startTrackRadioUseCase: StartTrackRadioUseCase?,
+    private val musicRepository: MusicRepository?,
 ) : ViewModel() {
+
+    constructor(
+        playerRepository: PlayerRepository,
+        authRepository: AuthRepository,
+        libraryRepository: LibraryRepository,
+        downloadRepository: DownloadRepository,
+        toggleLikeTrackUseCase: ToggleLikeTrackUseCase,
+        downloadTrackUseCase: DownloadTrackUseCase,
+        lyricsRepository: LyricsRepository,
+        searchNavigationCoordinator: SearchNavigationCoordinator = SearchNavigationCoordinator(),
+        settingsRepository: SettingsRepository?,
+        startTrackRadioUseCase: StartTrackRadioUseCase?,
+    ) : this(
+        playerRepository = playerRepository,
+        authRepository = authRepository,
+        libraryRepository = libraryRepository,
+        downloadRepository = downloadRepository,
+        toggleLikeTrackUseCase = toggleLikeTrackUseCase,
+        downloadTrackUseCase = downloadTrackUseCase,
+        lyricsRepository = lyricsRepository,
+        searchNavigationCoordinator = searchNavigationCoordinator,
+        settingsRepository = settingsRepository,
+        startTrackRadioUseCase = startTrackRadioUseCase,
+        musicRepository = null,
+    )
 
     constructor(
         playerRepository: PlayerRepository,
@@ -154,6 +193,7 @@ class PlayerViewModel @Inject constructor(
         searchNavigationCoordinator = searchNavigationCoordinator,
         settingsRepository = null,
         startTrackRadioUseCase = null,
+        musicRepository = null,
     )
 
     private val scrubberState = MutableStateFlow(ScrubberState())
@@ -202,11 +242,49 @@ class PlayerViewModel @Inject constructor(
             }
         }
 
-    private val settingsAndOverlayFlow: Flow<Triple<UserSettings, Boolean, LyricOverlayState>> = combine(
+    private val artistAvatarFlow: Flow<String?> = playerRepository.playbackState
+        .map { state ->
+            val track = state.currentTrack ?: return@map null
+            val (_, cleaned) = LrcParser.cleanTrackQuery("", track.artistName)
+            val artistName = cleaned.ifBlank { track.artistName.trim() }
+            if (artistName.isBlank() || artistName.equals("Unknown Artist", ignoreCase = true)) {
+                null
+            } else {
+                artistName to track.channelId
+            }
+        }
+        .distinctUntilChanged()
+        .flatMapLatest { artistKey ->
+            val repo = musicRepository
+            if (artistKey == null || repo == null) {
+                flowOf(null)
+            } else {
+                flow {
+                    emit(null)
+                    val resolved = runCatching {
+                        repo.getArtistAvatarUrl(
+                            artistName = artistKey.first,
+                            channelId = artistKey.second,
+                        ).getOrNull()
+                    }.onFailure { if (it is CancellationException) throw it }.getOrNull()
+                    emit(resolved)
+                }
+            }
+        }
+
+    private val settingsAndOverlayFlow: Flow<PlayerExtrasSnapshot> = combine(
         settingsRepository?.settings ?: flowOf(UserSettings()),
         miniPlayerDismissed,
         lyricOverlayState,
-    ) { settings, dismissed, overlay -> Triple(settings, dismissed, overlay) }
+        artistAvatarFlow,
+    ) { settings, dismissed, overlay, avatarUrl ->
+        PlayerExtrasSnapshot(
+            settings = settings,
+            isMiniDismissed = dismissed,
+            lyricOverlay = overlay,
+            artistAvatarUrl = avatarUrl,
+        )
+    }
 
     val uiState: StateFlow<PlayerUiState> = combine(
         playerRepository.playbackState,
@@ -214,7 +292,10 @@ class PlayerViewModel @Inject constructor(
         scrubberState,
         lyricsFlow,
         settingsAndOverlayFlow,
-    ) { playback, userSnapshot, scrubber, lyricsState, (audioSettings, isMiniDismissed, lyricOverlay) ->
+    ) { playback, userSnapshot, scrubber, lyricsState, extras ->
+        val audioSettings = extras.settings
+        val isMiniDismissed = extras.isMiniDismissed
+        val lyricOverlay = extras.lyricOverlay
         val trackId = playback.currentTrack?.id
         val hasActiveDownload = userSnapshot.downloadStates.values.any { state ->
             state is DownloadState.Queued || state is DownloadState.Downloading
@@ -249,6 +330,7 @@ class PlayerViewModel @Inject constructor(
             lyricTranslationError = lyricOverlay.error,
             audioSettings = audioSettings,
             isMiniPlayerDismissed = isMiniDismissed,
+            artistAvatarUrl = extras.artistAvatarUrl,
         )
     }.stateIn(
         scope = viewModelScope,

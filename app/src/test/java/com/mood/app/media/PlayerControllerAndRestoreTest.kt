@@ -993,17 +993,263 @@ class PlayerControllerAndRestoreTest {
             repository.playNext(t1)
             assertEquals(listOf("t1"), repository.playbackState.value.queue.map { it.id })
 
-            // Play [t1, t2] at index 0 -> playNext(nextTrack) inserts at index 1; addToQueue(tailTrack) appends.
+            // Play [t1, t2] at index 0 -> playNext(nextTrack) inserts at index 1;
+            // addToQueue(tailTrack) inserts FIFO at index 2 (after Zone 1 nextTrack, before Zone 2 t2).
             repository.playQueue(listOf(t1, t2), startIndex = 0)
             repository.playNext(nextTrack)
             repository.addToQueue(tailTrack)
 
             assertEquals(
-                listOf("t1", "next", "t2", "tail"),
+                listOf("t1", "next", "tail", "t2"),
                 repository.playbackState.value.queue.map { it.id },
             )
+            assertEquals(setOf("next", "tail"), repository.playbackState.value.userQueuedTrackIds)
             verify { fakePlayer.addMediaItem(1, any()) }
-            verify { fakePlayer.addMediaItem(any()) }
+            verify { fakePlayer.addMediaItem(2, any()) }
+        } finally {
+            repository.stopAndClearOnLogout()
+            managerScope.cancel()
+        }
+    }
+
+    @Test
+    fun addToQueue_withAutoplayTail_placesManualQueueBeforeAutoplayPromotesDuplicatesAndPrunesOnAdvance() = runTest {
+        val song1 = sampleTrack(id = "1", title = "Song 1", artistName = "Artist 1")
+        val song2 = sampleTrack(id = "2", title = "Song 2", artistName = "Artist 2")
+        val song3 = sampleTrack(id = "3", title = "Song 3", artistName = "Artist 3")
+        val autoTracks = listOf("4", "5", "6", "7", "8").map {
+            sampleTrack(id = it, title = "Auto $it", artistName = "Auto Artist $it")
+        }
+
+        val listenerSlot = slot<Player.Listener>()
+        var currentIndex = 0
+        val timeline = mutableListOf<androidx.media3.common.MediaItem>()
+        val fakePlayer = mockk<Player>(relaxed = true)
+        every { fakePlayer.addListener(capture(listenerSlot)) } returns Unit
+        every { fakePlayer.playbackState } returns Player.STATE_READY
+        every { fakePlayer.isPlaying } returns false
+        every { fakePlayer.currentMediaItemIndex } answers { currentIndex }
+        every { fakePlayer.currentMediaItem } answers { timeline.getOrNull(currentIndex) }
+        every { fakePlayer.mediaItemCount } answers { timeline.size }
+        every { fakePlayer.getMediaItemAt(any()) } answers { timeline[firstArg()] }
+        every { fakePlayer.setMediaItems(any(), any(), any()) } answers {
+            timeline.clear()
+            timeline.addAll(firstArg<List<androidx.media3.common.MediaItem>>())
+            currentIndex = secondArg()
+        }
+        every { fakePlayer.addMediaItems(any<List<androidx.media3.common.MediaItem>>()) } answers {
+            timeline.addAll(firstArg())
+        }
+        every { fakePlayer.addMediaItem(any<Int>(), any<androidx.media3.common.MediaItem>()) } answers {
+            timeline.add(firstArg(), secondArg())
+        }
+        every { fakePlayer.removeMediaItem(any<Int>()) } answers {
+            timeline.removeAt(firstArg())
+            Unit
+        }
+
+        val authRepository = mockk<AuthRepository>()
+        every { authRepository.currentUser } returns MutableStateFlow(
+            UserProfile(uid = "user-3zone", email = "z@mood.test", displayName = "Z"),
+        )
+        val libraryRepository = mockk<LibraryRepository>(relaxed = true)
+        val musicRepository = mockk<MusicRepository>()
+        coEvery { musicRepository.getRelatedTracks(song1, any()) } returns Result.success(autoTracks)
+
+        val managerScope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
+        val controllerManager = PlayerControllerManager(
+            preferencesDataSource = playbackPreferences,
+            libraryDao = libraryDao,
+            downloadOwnershipDao = downloadOwnershipDao,
+            authRepository = authRepository,
+            libraryRepository = libraryRepository,
+            json = json,
+            scope = managerScope,
+            mainDispatcher = Dispatchers.Unconfined,
+            musicRepository = musicRepository,
+            playerConnector = { fakePlayer },
+        )
+        val repository = PlayerRepositoryImpl(controllerManager)
+
+        try {
+            repository.playQueue(listOf(song1), startIndex = 0)
+            withContext(Dispatchers.IO) {
+                withTimeout(5_000L) {
+                    while (repository.playbackState.value.queue.size < 6) {
+                        delay(15L)
+                    }
+                }
+            }
+            val initialAutoOrder = repository.playbackState.value.queue.drop(1).map { it.id }
+            assertEquals(setOf("4", "5", "6", "7", "8"), repository.playbackState.value.autoAppendedTrackIds)
+            assertTrue(repository.playbackState.value.userQueuedTrackIds.isEmpty())
+
+            // Complaint #1: addToQueue(2) then addToQueue(3) -> FIFO right after currentIndex, before autoplay tail.
+            repository.addToQueue(song2)
+            assertEquals(
+                listOf("1", "2") + initialAutoOrder,
+                repository.playbackState.value.queue.map { it.id },
+            )
+            assertEquals(setOf("2"), repository.playbackState.value.userQueuedTrackIds)
+
+            repository.addToQueue(song3)
+            assertEquals(
+                listOf("1", "2", "3") + initialAutoOrder,
+                repository.playbackState.value.queue.map { it.id },
+            )
+            assertEquals(setOf("2", "3"), repository.playbackState.value.userQueuedTrackIds)
+
+            // Promote autoplay track "5" to manual queue -> no duplicate "5" remains in autoplay tail.
+            val song5 = autoTracks.first { it.id == "5" }
+            repository.addToQueue(song5)
+            val expectedAfterPromote = listOf("1", "2", "3", "5") + initialAutoOrder.filterNot { it == "5" }
+            assertEquals(expectedAfterPromote, repository.playbackState.value.queue.map { it.id })
+            assertEquals(expectedAfterPromote, timeline.map { it.mediaId })
+            assertEquals(setOf("2", "3", "5"), repository.playbackState.value.userQueuedTrackIds)
+            assertEquals(setOf("4", "6", "7", "8"), repository.playbackState.value.autoAppendedTrackIds)
+
+            // Advancing playback from Song 1 -> Song 2 prunes "2" from userQueuedTrackIds.
+            currentIndex = 1
+            listenerSlot.captured.onMediaItemTransition(
+                song2.toMediaItem(),
+                Player.MEDIA_ITEM_TRANSITION_REASON_AUTO,
+            )
+            assertEquals(1, repository.playbackState.value.currentIndex)
+            assertEquals(setOf("3", "5"), repository.playbackState.value.userQueuedTrackIds)
+
+            // Removing "3" (index 2) prunes "3" from userQueuedTrackIds.
+            repository.removeQueueItem(2)
+            assertEquals(setOf("5"), repository.playbackState.value.userQueuedTrackIds)
+
+            // clearQueue clears both user and auto sets.
+            repository.clearQueue()
+            assertTrue(repository.playbackState.value.userQueuedTrackIds.isEmpty())
+            assertTrue(repository.playbackState.value.autoAppendedTrackIds.isEmpty())
+        } finally {
+            repository.stopAndClearOnLogout()
+            managerScope.cancel()
+        }
+    }
+
+    @Test
+    fun shuffleModes_protectPinnedUserQueueZone1AcrossBalancedSmartAndOff() = runTest {
+        val playlist = listOf("1", "P2", "P3", "P4", "P5", "P6").map {
+            sampleTrack(id = it, title = "Playlist $it", artistName = "Playlist Artist $it")
+        }
+        val u1 = sampleTrack(id = "U1", title = "User One", artistName = "User Artist 1")
+        val u2 = sampleTrack(id = "U2", title = "User Two", artistName = "User Artist 2")
+        val u3 = sampleTrack(id = "U3", title = "User Three", artistName = "User Artist 3")
+        val smartRecs = listOf("S1", "S2", "S3").map {
+            sampleTrack(id = it, title = "Smart $it", artistName = "Smart Artist $it")
+        }
+
+        val timeline = mutableListOf<androidx.media3.common.MediaItem>()
+        val fakePlayer = mockk<Player>(relaxed = true)
+        every { fakePlayer.playbackState } returns Player.STATE_READY
+        every { fakePlayer.isPlaying } returns false
+        every { fakePlayer.currentMediaItemIndex } returns 0
+        every { fakePlayer.mediaItemCount } answers { timeline.size }
+        every { fakePlayer.getMediaItemAt(any()) } answers { timeline[firstArg()] }
+        every { fakePlayer.setMediaItems(any(), any(), any()) } answers {
+            timeline.clear()
+            timeline.addAll(firstArg<List<androidx.media3.common.MediaItem>>())
+        }
+        every { fakePlayer.addMediaItem(any<Int>(), any<androidx.media3.common.MediaItem>()) } answers {
+            timeline.add(firstArg(), secondArg())
+        }
+        every { fakePlayer.replaceMediaItems(any(), any(), any()) } answers {
+            val from = firstArg<Int>()
+            val to = secondArg<Int>().coerceAtMost(timeline.size)
+            val replacement = thirdArg<List<androidx.media3.common.MediaItem>>()
+            if (from in 0..to) {
+                timeline.subList(from, to).clear()
+                timeline.addAll(from, replacement)
+            }
+        }
+
+        val authRepository = mockk<AuthRepository>()
+        every { authRepository.currentUser } returns MutableStateFlow(
+            UserProfile(uid = "user-shuffle-z1", email = "sz@mood.test", displayName = "SZ"),
+        )
+        val libraryRepository = mockk<LibraryRepository>(relaxed = true)
+        val musicRepository = mockk<MusicRepository>()
+        coEvery { musicRepository.getRelatedTracks(any(), any()) } returns Result.success(smartRecs)
+
+        val managerScope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
+        val controllerManager = PlayerControllerManager(
+            preferencesDataSource = playbackPreferences,
+            libraryDao = libraryDao,
+            downloadOwnershipDao = downloadOwnershipDao,
+            authRepository = authRepository,
+            libraryRepository = libraryRepository,
+            json = json,
+            scope = managerScope,
+            mainDispatcher = Dispatchers.Unconfined,
+            musicRepository = musicRepository,
+            playerConnector = { fakePlayer },
+        )
+        val repository = PlayerRepositoryImpl(controllerManager)
+
+        try {
+            repository.playQueue(playlist, startIndex = 0)
+            repository.addToQueue(u1)
+            repository.addToQueue(u2)
+            assertEquals(
+                listOf("1", "U1", "U2", "P2", "P3", "P4", "P5", "P6"),
+                repository.playbackState.value.queue.map { it.id },
+            )
+
+            // OFF -> BALANCED: Zone 1 [U1, U2] must remain pinned in exact FIFO order right after "1".
+            repository.toggleShuffle()
+            withContext(Dispatchers.IO) {
+                withTimeout(5_000L) {
+                    while (repository.playbackState.value.shuffleMode != ShuffleMode.BALANCED) {
+                        delay(10L)
+                    }
+                }
+            }
+            assertEquals(ShuffleMode.BALANCED, repository.playbackState.value.shuffleMode)
+            val balancedIds = repository.playbackState.value.queue.map { it.id }
+            assertEquals(listOf("1", "U1", "U2"), balancedIds.take(3))
+            assertEquals(setOf("P2", "P3", "P4", "P5", "P6"), balancedIds.drop(3).toSet())
+            assertEquals(balancedIds, timeline.map { it.mediaId })
+
+            // BALANCED -> SMART: smart recs weave ONLY into playlist tail, NEVER inside [U1, U2].
+            repository.toggleShuffle()
+            withContext(Dispatchers.IO) {
+                withTimeout(5_000L) {
+                    while (repository.playbackState.value.shuffleMode != ShuffleMode.SMART ||
+                        repository.playbackState.value.smartInjectedTrackIds.isEmpty()
+                    ) {
+                        delay(15L)
+                    }
+                }
+            }
+            assertEquals(ShuffleMode.SMART, repository.playbackState.value.shuffleMode)
+            val smartIds = repository.playbackState.value.queue.map { it.id }
+            assertEquals(listOf("1", "U1", "U2"), smartIds.take(3))
+            assertTrue(repository.playbackState.value.smartInjectedTrackIds.none { it in setOf("U1", "U2") })
+
+            // Adding U3 during SMART inserts right after U2 (index 3), before woven playlist tail.
+            repository.addToQueue(u3)
+            assertEquals(listOf("1", "U1", "U2", "U3"), repository.playbackState.value.queue.take(4).map { it.id })
+
+            // SMART -> OFF: [U1, U2, U3] remain ahead of restored unshuffled [P2..P6], smart injections stripped.
+            repository.toggleShuffle()
+            withContext(Dispatchers.IO) {
+                withTimeout(5_000L) {
+                    while (repository.playbackState.value.shuffleMode != ShuffleMode.OFF) {
+                        delay(10L)
+                    }
+                }
+            }
+            assertEquals(ShuffleMode.OFF, repository.playbackState.value.shuffleMode)
+            assertEquals(
+                listOf("1", "U1", "U2", "U3", "P2", "P3", "P4", "P5", "P6"),
+                repository.playbackState.value.queue.map { it.id },
+            )
+            assertEquals(setOf("U1", "U2", "U3"), repository.playbackState.value.userQueuedTrackIds)
+            assertTrue(repository.playbackState.value.smartInjectedTrackIds.isEmpty())
         } finally {
             repository.stopAndClearOnLogout()
             managerScope.cancel()

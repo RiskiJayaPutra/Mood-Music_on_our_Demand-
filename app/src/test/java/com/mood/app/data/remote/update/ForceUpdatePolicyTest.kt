@@ -2,6 +2,8 @@ package com.mood.app.data.remote.update
 
 import com.mood.app.domain.model.AppUpdatePolicy
 import com.mood.app.domain.model.AppUpdateStatus
+import com.mood.app.ui.components.ReleaseNoteItem
+import com.mood.app.ui.components.parseReleaseNoteItems
 import kotlinx.coroutines.test.runTest
 import kotlinx.serialization.json.Json
 import okhttp3.OkHttpClient
@@ -201,5 +203,34 @@ class ForceUpdatePolicyTest {
         assertEquals(13, merged.minRequiredVersionCode)
         assertEquals("Pembaruan Wajib", merged.title)
         assertEquals("Catatan HTTP", merged.releaseNotes)
+    }
+
+    @Test
+    fun parseReleaseNoteItems_parsesHeadingsBulletsAndPlainLinesCleanly() {
+        val raw = """
+            - Antrean 3-Zona FIFO: Lagu antrean manual kini diputar tepat setelah lagu aktif.
+            • Foto Profil Artis: Menampilkan foto asli artis di Tentang Artis & Profil Artis.
+
+            Perbaikan performa umum tanpa titik dua.
+        """.trimIndent()
+
+        val parsed = parseReleaseNoteItems(raw)
+        assertEquals(
+            listOf(
+                ReleaseNoteItem(
+                    heading = "Antrean 3-Zona FIFO",
+                    body = "Lagu antrean manual kini diputar tepat setelah lagu aktif.",
+                ),
+                ReleaseNoteItem(
+                    heading = "Foto Profil Artis",
+                    body = "Menampilkan foto asli artis di Tentang Artis & Profil Artis.",
+                ),
+                ReleaseNoteItem(
+                    heading = null,
+                    body = "Perbaikan performa umum tanpa titik dua.",
+                ),
+            ),
+            parsed,
+        )
     }
 }

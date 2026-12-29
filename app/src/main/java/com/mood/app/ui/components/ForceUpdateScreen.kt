@@ -33,12 +33,12 @@ import androidx.compose.material.icons.rounded.OpenInBrowser
 import androidx.compose.material.icons.rounded.Refresh
 import androidx.compose.material.icons.rounded.Security
 import androidx.compose.material.icons.rounded.SystemUpdate
-import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Button
 import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
+import androidx.compose.material3.IconButton
 import androidx.compose.material3.LinearProgressIndicator
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedButton
@@ -47,6 +47,7 @@ import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.material3.darkColorScheme
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.remember
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
@@ -56,8 +57,11 @@ import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextAlign
+import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
+import androidx.compose.ui.window.Dialog
+import androidx.compose.ui.window.DialogProperties
 import com.mood.app.R
 import com.mood.app.domain.model.AppUpdateDownloadState
 import com.mood.app.domain.model.AppUpdateStatus
@@ -108,10 +112,9 @@ fun ForceUpdateScreen(
         val displayMessage = update.message.ifBlank {
             "Versi MOOD yang kamu gunakan sudah tidak didukung. Perbarui sekarang untuk melanjutkan pemutaran dengan stabilitas dan fitur terbaru."
         }
-        val releaseNoteLines = update.releaseNotes
-            .lines()
-            .map { it.trim() }
-            .filter { it.isNotEmpty() }
+        val releaseNoteItems = remember(update.releaseNotes) {
+            parseReleaseNoteItems(update.releaseNotes)
+        }
 
         Surface(
             modifier = Modifier.fillMaxSize(),
@@ -215,51 +218,14 @@ fun ForceUpdateScreen(
                         textAlign = TextAlign.Center,
                     )
 
-                    if (releaseNoteLines.isNotEmpty()) {
+                    if (releaseNoteItems.isNotEmpty()) {
                         Spacer(modifier = Modifier.height(20.dp))
 
-                        Surface(
-                            shape = RoundedCornerShape(18.dp),
-                            color = cs.surface,
-                            border = BorderStroke(1.dp, cs.outline),
+                        ReleaseNotesCard(
+                            versionName = update.latestVersionName,
+                            items = releaseNoteItems,
                             modifier = Modifier.fillMaxWidth(),
-                        ) {
-                            Column(
-                                modifier = Modifier
-                                    .fillMaxWidth()
-                                    .padding(16.dp),
-                            ) {
-                                Text(
-                                    text = "Yang Baru di v${update.latestVersionName}",
-                                    style = MaterialTheme.typography.labelLarge.copy(
-                                        fontWeight = FontWeight.SemiBold,
-                                    ),
-                                    color = cs.onSurface,
-                                )
-
-                                Spacer(modifier = Modifier.height(10.dp))
-                                HorizontalDivider(color = cs.outline.copy(alpha = 0.8f))
-                                Spacer(modifier = Modifier.height(10.dp))
-
-                                Column(
-                                    modifier = Modifier
-                                        .fillMaxWidth()
-                                        .heightIn(max = 200.dp)
-                                        .verticalScroll(rememberScrollState()),
-                                    verticalArrangement = Arrangement.spacedBy(8.dp),
-                                ) {
-                                    releaseNoteLines.forEach { line ->
-                                        Text(
-                                            text = line,
-                                            style = MaterialTheme.typography.bodySmall.copy(
-                                                lineHeight = 19.sp,
-                                            ),
-                                            color = cs.onSurfaceVariant,
-                                        )
-                                    }
-                                }
-                            }
-                        }
+                        )
                     }
 
                     if (downloadState !is AppUpdateDownloadState.Idle) {
@@ -501,8 +467,9 @@ fun ForceUpdateScreen(
 }
 
 /**
- * Dismissible update dialog presented for non-mandatory future releases, with built-in
- * in-app APK download progress, SHA-256 verification status, and installer handoff.
+ * Clean, dismissible Material 3 update card dialog presented for non-mandatory releases.
+ * Features a top-right close (`X`) button, version transition pill, structured bullet release
+ * notes, live in-app APK download progress with SHA-256 verification, and clear action buttons.
  */
 @Composable
 fun OptionalUpdateDialog(
@@ -515,131 +482,455 @@ fun OptionalUpdateDialog(
     onOpenBrowserFallback: () -> Unit = {},
     onDismiss: () -> Unit,
 ) {
+    val cs = MaterialTheme.colorScheme
     val dialogTitle = update.title.ifBlank {
-        "Pembaruan Tersedia (v${update.latestVersionName})"
+        "Pembaruan MOOD"
     }
     val dialogMessage = update.message.ifBlank {
-        "Versi baru MOOD v${update.latestVersionName} telah tersedia (saat ini v${update.currentVersionName})."
+        "Versi terbaru MOOD v${update.latestVersionName} telah tersedia dengan peningkatan performa dan perbaikan."
     }
-    val isBusy = downloadState is AppUpdateDownloadState.Downloading ||
-        downloadState is AppUpdateDownloadState.Verifying
+    val releaseNoteItems = remember(update.releaseNotes) {
+        parseReleaseNoteItems(update.releaseNotes)
+    }
+    val isVerifying = downloadState is AppUpdateDownloadState.Verifying
+    val isDownloading = downloadState is AppUpdateDownloadState.Downloading
+    val isBusy = isDownloading || isVerifying
 
-    AlertDialog(
+    val handleCloseClick: () -> Unit = {
+        if (isDownloading) {
+            onCancelDownload()
+        }
+        if (!isVerifying) {
+            onDismiss()
+        }
+    }
+
+    Dialog(
         onDismissRequest = {
             if (!isBusy) onDismiss()
         },
-        icon = {
-            Icon(
-                imageVector = Icons.Rounded.SystemUpdate,
-                contentDescription = null,
-                tint = MaterialTheme.colorScheme.primary,
-            )
-        },
-        title = {
-            Text(
-                text = dialogTitle,
-                style = MaterialTheme.typography.titleLarge.copy(fontWeight = FontWeight.Bold),
-            )
-        },
-        text = {
+        properties = DialogProperties(
+            usePlatformDefaultWidth = false,
+            dismissOnBackPress = !isBusy,
+            dismissOnClickOutside = !isBusy,
+        ),
+    ) {
+        Surface(
+            modifier = Modifier
+                .fillMaxWidth()
+                .padding(horizontal = 20.dp)
+                .widthIn(max = 420.dp),
+            shape = RoundedCornerShape(24.dp),
+            color = cs.surface,
+            contentColor = cs.onSurface,
+            tonalElevation = 6.dp,
+            shadowElevation = 12.dp,
+            border = BorderStroke(1.dp, cs.outline.copy(alpha = 0.45f)),
+        ) {
             Column(
                 modifier = Modifier
                     .fillMaxWidth()
-                    .heightIn(max = 320.dp)
-                    .verticalScroll(rememberScrollState()),
-                verticalArrangement = Arrangement.spacedBy(10.dp),
+                    .padding(start = 20.dp, end = 20.dp, top = 16.dp, bottom = 20.dp),
+                verticalArrangement = Arrangement.spacedBy(14.dp),
             ) {
+                // Header: icon badge + title + version transition pill + top-right X close button
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    verticalAlignment = Alignment.Top,
+                    horizontalArrangement = Arrangement.spacedBy(12.dp),
+                ) {
+                    Surface(
+                        shape = CircleShape,
+                        color = cs.primary.copy(alpha = 0.14f),
+                        border = BorderStroke(1.dp, cs.primary.copy(alpha = 0.28f)),
+                        modifier = Modifier
+                            .padding(top = 2.dp)
+                            .size(44.dp),
+                    ) {
+                        Box(contentAlignment = Alignment.Center) {
+                            Icon(
+                                imageVector = Icons.Rounded.SystemUpdate,
+                                contentDescription = null,
+                                tint = cs.primary,
+                                modifier = Modifier.size(22.dp),
+                            )
+                        }
+                    }
+
+                    Column(
+                        modifier = Modifier
+                            .weight(1f)
+                            .padding(top = 2.dp),
+                        verticalArrangement = Arrangement.spacedBy(6.dp),
+                    ) {
+                        Text(
+                            text = dialogTitle,
+                            style = MaterialTheme.typography.titleMedium.copy(
+                                fontWeight = FontWeight.Bold,
+                            ),
+                            color = cs.onSurface,
+                            maxLines = 2,
+                            overflow = TextOverflow.Ellipsis,
+                        )
+                        Surface(
+                            shape = RoundedCornerShape(999.dp),
+                            color = cs.primary.copy(alpha = 0.14f),
+                            border = BorderStroke(1.dp, cs.primary.copy(alpha = 0.25f)),
+                        ) {
+                            Text(
+                                text = "v${update.currentVersionName} \u2192 v${update.latestVersionName}",
+                                style = MaterialTheme.typography.labelSmall.copy(
+                                    fontWeight = FontWeight.SemiBold,
+                                    letterSpacing = 0.3.sp,
+                                ),
+                                color = cs.primary,
+                                modifier = Modifier.padding(horizontal = 10.dp, vertical = 4.dp),
+                            )
+                        }
+                    }
+
+                    IconButton(
+                        onClick = handleCloseClick,
+                        enabled = !isVerifying,
+                        modifier = Modifier.size(48.dp),
+                    ) {
+                        Surface(
+                            shape = CircleShape,
+                            color = cs.surfaceVariant.copy(alpha = 0.72f),
+                            modifier = Modifier.size(32.dp),
+                        ) {
+                            Box(contentAlignment = Alignment.Center) {
+                                Icon(
+                                    imageVector = Icons.Rounded.Close,
+                                    contentDescription = "Tutup notifikasi pembaruan",
+                                    tint = if (isVerifying) {
+                                        cs.onSurfaceVariant.copy(alpha = 0.38f)
+                                    } else {
+                                        cs.onSurfaceVariant
+                                    },
+                                    modifier = Modifier.size(18.dp),
+                                )
+                            }
+                        }
+                    }
+                }
+
+                // Summary message
                 Text(
                     text = dialogMessage,
-                    style = MaterialTheme.typography.bodyMedium,
-                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    style = MaterialTheme.typography.bodyMedium.copy(
+                        lineHeight = 21.sp,
+                    ),
+                    color = cs.onSurfaceVariant,
                 )
-                if (update.releaseNotes.isNotBlank()) {
-                    HorizontalDivider(color = MaterialTheme.colorScheme.outline.copy(alpha = 0.6f))
-                    Text(
-                        text = update.releaseNotes,
-                        style = MaterialTheme.typography.bodySmall.copy(lineHeight = 19.sp),
-                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+
+                // Structured release notes card
+                if (releaseNoteItems.isNotEmpty()) {
+                    ReleaseNotesCard(
+                        versionName = update.latestVersionName,
+                        items = releaseNoteItems,
+                        modifier = Modifier.fillMaxWidth(),
                     )
                 }
+
+                // Live download / verify / error progress card
                 if (downloadState !is AppUpdateDownloadState.Idle) {
                     UpdateDownloadProgressCard(
                         downloadState = downloadState,
                         modifier = Modifier.fillMaxWidth(),
                     )
                 }
-            }
-        },
-        confirmButton = {
-            when (downloadState) {
-                is AppUpdateDownloadState.Idle -> {
-                    Button(onClick = onDownloadUpdate) {
-                        Text("Perbarui Sekarang")
-                    }
-                }
 
-                is AppUpdateDownloadState.Downloading -> {
-                    TextButton(onClick = onCancelDownload) {
-                        Text("Batalkan")
-                    }
-                }
-
-                is AppUpdateDownloadState.Verifying -> {
-                    TextButton(onClick = {}, enabled = false) {
-                        Text("Memverifikasi...")
-                    }
-                }
-
-                is AppUpdateDownloadState.ReadyToInstall -> {
-                    Button(onClick = { onInstallApk(downloadState.apkFilePath) }) {
-                        Text("Pasang Sekarang")
-                    }
-                }
-
-                is AppUpdateDownloadState.NeedsInstallPermission -> {
-                    Button(onClick = onOpenInstallSettings) {
-                        Text("Izinkan Pasang")
-                    }
-                }
-
-                is AppUpdateDownloadState.Error -> {
-                    Button(onClick = onDownloadUpdate) {
-                        Text("Coba Lagi")
-                    }
-                }
-            }
-        },
-        dismissButton = {
-            when (downloadState) {
-                is AppUpdateDownloadState.NeedsInstallPermission -> {
-                    TextButton(onClick = { onInstallApk(downloadState.apkFilePath) }) {
-                        Text("Pasang")
-                    }
-                }
-
-                is AppUpdateDownloadState.Error -> {
-                    if (downloadState.fallbackUrl.isNotBlank()) {
-                        TextButton(onClick = onOpenBrowserFallback) {
-                            Text("Buka Browser")
+                // Action footer
+                Column(
+                    modifier = Modifier.fillMaxWidth(),
+                    verticalArrangement = Arrangement.spacedBy(8.dp),
+                ) {
+                    when (downloadState) {
+                        is AppUpdateDownloadState.Idle -> {
+                            Button(
+                                onClick = onDownloadUpdate,
+                                shape = RoundedCornerShape(14.dp),
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .height(48.dp),
+                            ) {
+                                Icon(
+                                    imageVector = Icons.Rounded.SystemUpdate,
+                                    contentDescription = null,
+                                    modifier = Modifier.size(18.dp),
+                                )
+                                Spacer(modifier = Modifier.width(8.dp))
+                                Text(
+                                    text = "Perbarui Sekarang",
+                                    style = MaterialTheme.typography.labelLarge.copy(
+                                        fontWeight = FontWeight.Bold,
+                                    ),
+                                )
+                            }
+                            TextButton(
+                                onClick = onDismiss,
+                                shape = RoundedCornerShape(14.dp),
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .height(44.dp),
+                            ) {
+                                Text(
+                                    text = "Nanti Saja",
+                                    style = MaterialTheme.typography.labelLarge,
+                                    color = cs.onSurfaceVariant,
+                                )
+                            }
                         }
-                    } else {
-                        TextButton(onClick = onDismiss) {
-                            Text("Tutup")
+
+                        is AppUpdateDownloadState.Downloading -> {
+                            OutlinedButton(
+                                onClick = onCancelDownload,
+                                shape = RoundedCornerShape(14.dp),
+                                border = BorderStroke(1.dp, cs.outline),
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .height(48.dp),
+                            ) {
+                                Icon(
+                                    imageVector = Icons.Rounded.Close,
+                                    contentDescription = null,
+                                    modifier = Modifier.size(18.dp),
+                                )
+                                Spacer(modifier = Modifier.width(8.dp))
+                                Text("Batalkan Unduhan")
+                            }
+                        }
+
+                        is AppUpdateDownloadState.Verifying -> {
+                            Button(
+                                onClick = {},
+                                enabled = false,
+                                shape = RoundedCornerShape(14.dp),
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .height(48.dp),
+                            ) {
+                                CircularProgressIndicator(
+                                    strokeWidth = 2.dp,
+                                    modifier = Modifier.size(16.dp),
+                                )
+                                Spacer(modifier = Modifier.width(8.dp))
+                                Text("Memverifikasi SHA-256...")
+                            }
+                        }
+
+                        is AppUpdateDownloadState.ReadyToInstall -> {
+                            Button(
+                                onClick = { onInstallApk(downloadState.apkFilePath) },
+                                shape = RoundedCornerShape(14.dp),
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .height(48.dp),
+                            ) {
+                                Icon(
+                                    imageVector = Icons.Rounded.InstallMobile,
+                                    contentDescription = null,
+                                    modifier = Modifier.size(18.dp),
+                                )
+                                Spacer(modifier = Modifier.width(8.dp))
+                                Text(
+                                    text = "Pasang Sekarang",
+                                    style = MaterialTheme.typography.labelLarge.copy(
+                                        fontWeight = FontWeight.Bold,
+                                    ),
+                                )
+                            }
+                        }
+
+                        is AppUpdateDownloadState.NeedsInstallPermission -> {
+                            Button(
+                                onClick = onOpenInstallSettings,
+                                shape = RoundedCornerShape(14.dp),
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .height(48.dp),
+                            ) {
+                                Icon(
+                                    imageVector = Icons.Rounded.Security,
+                                    contentDescription = null,
+                                    modifier = Modifier.size(18.dp),
+                                )
+                                Spacer(modifier = Modifier.width(8.dp))
+                                Text(
+                                    text = "Izinkan Pasang Aplikasi",
+                                    style = MaterialTheme.typography.labelLarge.copy(
+                                        fontWeight = FontWeight.Bold,
+                                    ),
+                                )
+                            }
+                            OutlinedButton(
+                                onClick = { onInstallApk(downloadState.apkFilePath) },
+                                shape = RoundedCornerShape(14.dp),
+                                border = BorderStroke(1.dp, cs.outline),
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .height(44.dp),
+                            ) {
+                                Text("Sudah Diizinkan, Pasang Sekarang")
+                            }
+                        }
+
+                        is AppUpdateDownloadState.Error -> {
+                            Button(
+                                onClick = onDownloadUpdate,
+                                shape = RoundedCornerShape(14.dp),
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .height(48.dp),
+                            ) {
+                                Icon(
+                                    imageVector = Icons.Rounded.Refresh,
+                                    contentDescription = null,
+                                    modifier = Modifier.size(18.dp),
+                                )
+                                Spacer(modifier = Modifier.width(8.dp))
+                                Text(
+                                    text = "Coba Unduh Ulang",
+                                    style = MaterialTheme.typography.labelLarge.copy(
+                                        fontWeight = FontWeight.Bold,
+                                    ),
+                                )
+                            }
+                            if (downloadState.fallbackUrl.isNotBlank()) {
+                                OutlinedButton(
+                                    onClick = onOpenBrowserFallback,
+                                    shape = RoundedCornerShape(14.dp),
+                                    border = BorderStroke(1.dp, cs.outline),
+                                    modifier = Modifier
+                                        .fillMaxWidth()
+                                        .height(44.dp),
+                                ) {
+                                    Icon(
+                                        imageVector = Icons.Rounded.OpenInBrowser,
+                                        contentDescription = null,
+                                        modifier = Modifier.size(18.dp),
+                                    )
+                                    Spacer(modifier = Modifier.width(8.dp))
+                                    Text("Unduh Lewat Browser")
+                                }
+                            }
                         }
                     }
                 }
+            }
+        }
+    }
+}
 
-                is AppUpdateDownloadState.Downloading,
-                is AppUpdateDownloadState.Verifying -> Unit
+internal data class ReleaseNoteItem(
+    val heading: String? = null,
+    val body: String,
+)
 
-                else -> {
-                    TextButton(onClick = onDismiss) {
-                        Text("Nanti")
+private val LEADING_BULLET_REGEX = Regex("^[-•*\\s]+")
+
+/**
+ * Parses newline-separated changelog notes into structured [ReleaseNoteItem] entries,
+ * extracting optional bold headings (`"Judul: penjelasan"`) for clean scannable cards.
+ */
+internal fun parseReleaseNoteItems(rawNotes: String): List<ReleaseNoteItem> {
+    if (rawNotes.isBlank()) return emptyList()
+    return rawNotes.lines()
+        .map { it.trim().replace(LEADING_BULLET_REGEX, "").trim() }
+        .filter { it.isNotEmpty() }
+        .map { cleaned ->
+            val colonIdx = cleaned.indexOf(':')
+            if (colonIdx in 2..48 && colonIdx < cleaned.lastIndex) {
+                val head = cleaned.substring(0, colonIdx).trim()
+                val tail = cleaned.substring(colonIdx + 1).trim()
+                if (head.isNotEmpty() && tail.isNotEmpty()) {
+                    ReleaseNoteItem(heading = head, body = tail)
+                } else {
+                    ReleaseNoteItem(body = cleaned)
+                }
+            } else {
+                ReleaseNoteItem(body = cleaned)
+            }
+        }
+}
+
+@Composable
+private fun ReleaseNotesCard(
+    versionName: String,
+    items: List<ReleaseNoteItem>,
+    modifier: Modifier = Modifier,
+) {
+    val cs = MaterialTheme.colorScheme
+    Surface(
+        shape = RoundedCornerShape(16.dp),
+        color = cs.surfaceVariant.copy(alpha = 0.48f),
+        border = BorderStroke(1.dp, cs.outline.copy(alpha = 0.45f)),
+        modifier = modifier,
+    ) {
+        Column(
+            modifier = Modifier
+                .fillMaxWidth()
+                .padding(14.dp),
+        ) {
+            Text(
+                text = "Yang Baru di v$versionName",
+                style = MaterialTheme.typography.labelLarge.copy(
+                    fontWeight = FontWeight.SemiBold,
+                ),
+                color = cs.onSurface,
+            )
+
+            Spacer(modifier = Modifier.height(8.dp))
+            HorizontalDivider(color = cs.outline.copy(alpha = 0.45f))
+            Spacer(modifier = Modifier.height(10.dp))
+
+            Column(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .heightIn(max = 210.dp)
+                    .verticalScroll(rememberScrollState()),
+                verticalArrangement = Arrangement.spacedBy(10.dp),
+            ) {
+                items.forEach { item ->
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        verticalAlignment = Alignment.Top,
+                        horizontalArrangement = Arrangement.spacedBy(10.dp),
+                    ) {
+                        Box(
+                            modifier = Modifier
+                                .padding(top = 6.dp)
+                                .size(6.dp)
+                                .clip(CircleShape)
+                                .background(cs.primary),
+                        )
+                        Column(
+                            modifier = Modifier.weight(1f),
+                            verticalArrangement = Arrangement.spacedBy(2.dp),
+                        ) {
+                            if (!item.heading.isNullOrBlank()) {
+                                Text(
+                                    text = item.heading,
+                                    style = MaterialTheme.typography.labelMedium.copy(
+                                        fontWeight = FontWeight.SemiBold,
+                                    ),
+                                    color = cs.onSurface,
+                                )
+                            }
+                            Text(
+                                text = item.body,
+                                style = MaterialTheme.typography.bodySmall.copy(
+                                    lineHeight = 18.sp,
+                                ),
+                                color = cs.onSurfaceVariant,
+                            )
+                        }
                     }
                 }
             }
-        },
-    )
+        }
+    }
 }
 
 @Composable

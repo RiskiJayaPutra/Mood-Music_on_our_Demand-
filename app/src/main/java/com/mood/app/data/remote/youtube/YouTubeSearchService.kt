@@ -8,10 +8,12 @@ import com.mood.app.domain.model.PagedResult
 import com.mood.app.domain.model.Playlist
 import com.mood.app.domain.model.Track
 import com.mood.app.domain.policy.CoreSongTitleDeduplicator
+import com.mood.app.domain.policy.DomainTextNormalizer
 import com.mood.app.domain.policy.TrackVisibilityPolicy
 import com.mood.app.domain.recommendation.PeerHitTrack
 import com.mood.app.data.remote.youtube.NewPipeYouTubeMusicClient.PaginationKey
 import com.mood.app.data.remote.youtube.NewPipeYouTubeMusicClient.SearchCacheKey
+import com.mood.app.data.remote.youtube.YouTubeCatalogService.cleanArtistLookupName
 import com.mood.app.data.remote.youtube.YouTubeCatalogService.mapFilterToCatalogSource
 import java.util.Locale
 import java.util.concurrent.ConcurrentHashMap
@@ -37,13 +39,17 @@ import org.schabi.newpipe.extractor.stream.StreamInfoItem
 internal object YouTubeSearchService {
     private const val MIN_OFFICIAL_FULL_INTENT_BEFORE_VIDEO_BLEND = 1
     private const val POPULARITY_ENRICH_TIMEOUT_MS = 850L
+    private const val DEEZER_ARTIST_SEARCH_TIMEOUT_MS = 1_200L
     private const val MAX_SUGGESTIONS = 8
     private val SUGGESTION_JUNK_REGEX = Regex(
-        pattern = "\\b(karaoke|reaction|tutorial|chord|guitar\\s+lesson|piano\\s+tutorial|" +
+        pattern = "\\b(karaoke|reaction|tutorial|chord(\\s+gitar)?|guitar\\s+lesson|piano\\s+tutorial|" +
             "breakbeat|jedag\\s*jedug|koplo\\s+remix|dj\\s+remix|dj\\s+slow|dj\\s+viral|" +
             "sped\\s*up|speed\\s*up|slowed|nightcore|8d\\s*audio|bass\\s+boosted|" +
-            "full\\s+album|1\\s*hour|2\\s*hour|3\\s*hour|concert|konser|fancam|ringtone|" +
-            "minus\\s*one|instrumental\\s+cover|rock\\s+cover|piano\\s+cover|x\\s+arabic|x\\s+shayad)\\b",
+            "full\\s+album|1\\s*hour|2\\s*hour|3\\s*hour|\\d+\\s*jam|concert|konser|fancam|ringtone|" +
+            "minus\\s*one|instrumen(tal)?|instrumental\\s+cover|rock\\s+cover|piano\\s+cover|" +
+            "x\\s+arabic|x\\s+shayad|arabic\\s+version|tiktok(\\s+version)?|" +
+            "lirik\\s+dan\\s+terjemahan|terjemahan|" +
+            "bakery|recipe|resep|pudding|vinyl|merch|unboxing|review)\\b",
         option = RegexOption.IGNORE_CASE,
     )
     private val SUGGESTION_LYRIC_TAIL_REGEX = Regex(
@@ -57,10 +63,9 @@ internal object YouTubeSearchService {
     private const val CACHE_FILTER_LYRICS = "LYRICS"
     private const val CACHE_FILTER_PLAYLISTS = "PLAYLISTS"
     private const val CACHE_FILTER_ARTISTS = "ARTISTS"
-    private const val MIN_OFFICIAL_LYRIC_TRACKS_BEFORE_VIDEO_FALLBACK = 6
     private const val LYRIC_VIDEO_FALLBACK_TIMEOUT_MS = 2_500L
-    private const val FAN_TO_OFFICIAL_UPGRADE_TIMEOUT_MS = 1_800L
-    private const val MAX_FAN_UPGRADE_LOOKUPS = 2
+    private const val FAN_TO_OFFICIAL_UPGRADE_TIMEOUT_MS = 2_200L
+    private const val MAX_FAN_UPGRADE_LOOKUPS = 4
     private const val FAN_UPGRADE_LOOKUP_PAGE_SIZE = 5
     private val FAN_LYRIC_CHANNEL_REGEX = Regex(
         pattern = "\\b(lirik|lyrics?|karaoke|musik\\s+lirik|lagu\\s+lirik|channel|tv|audio)\\b",
@@ -70,6 +75,24 @@ internal object YouTubeSearchService {
         pattern = "\\b(cover|indie|daerah|koplo|fancam|karaoke|mashup|live|akustik|acoustic|" +
             "remix|sped\\s*up|slowed|nightcore|unplugged|session|concert|konser)\\b",
         option = RegexOption.IGNORE_CASE,
+    )
+    private val ARTIST_COUNT_REGEX = Regex(
+        pattern = "(\\d+(?:[.,]\\d+)?)\\s*([KMB])?(?:\\s*(?:subscribers?|penggemar|fans?|listeners?))?",
+        option = RegexOption.IGNORE_CASE,
+    )
+    private val INDONESIAN_LYRIC_MARKERS = setOf(
+        "aku", "kamu", "kita", "yang", "tidak", "bisa", "hati", "cinta", "jalan", "tak",
+        "ku", "kau", "sudah", "harus", "selalu", "pernah", "sendiri", "rasa", "rindu",
+        "sampai", "kembali", "kenapa", "jangan", "bukan", "hanya", "bila", "saat",
+        "dalam", "kini", "masih", "tetap", "luka", "air", "mata", "mimpi", "takut",
+        "dirimu", "hatiku", "kukira", "bersama",
+    )
+    private val STRONG_ROMAJI_MARKERS = setOf(
+        "wa", "wo", "ni", "ga", "tte", "nda", "kimi", "boku", "watashi", "kokoro",
+        "itsumo", "dareka", "sarang", "neomu", "geudae", "naega", "bogo", "sipeo",
+    )
+    private val WEAK_ROMAJI_PARTICLES = setOf(
+        "no", "de", "mo", "yo", "ne", "te", "ta",
     )
 
     suspend fun NewPipeYouTubeMusicClient.performGetSearchSuggestions(query: String): List<String> = withContext(Dispatchers.IO) {
@@ -162,7 +185,7 @@ internal object YouTubeSearchService {
         // When query expresses cover/live/acoustic/indie intent, run MUSIC_SONGS and VIDEOS in parallel.
         val parallelVideoBlend = page == 0 && hasParallelVideoBlendIntent(trimmed)
         val queryWordCount = sanitized.split(Regex("\\s+")).count { it.isNotBlank() }
-        val shouldEnrichPopularity = page == 0 && mood == null && queryWordCount in 1..4
+        val shouldEnrichPopularity = page == 0 && mood == null && queryWordCount in 1..6
 
         val (musicSongs, videoSongs, popularityHits) = if (parallelVideoBlend) {
             coroutineScope {
@@ -188,11 +211,7 @@ internal object YouTubeSearchService {
                 }
                 val hitsDeferred = async {
                     if (shouldEnrichPopularity) {
-                        withTimeoutOrNull(POPULARITY_ENRICH_TIMEOUT_MS) {
-                            runCatching { musicGraphEnricher.getArtistTopHits(sanitized, limit = 15) }
-                                .onFailure { if (it is CancellationException) throw it }
-                                .getOrDefault(emptyList())
-                        }.orEmpty()
+                        fetchPopularityHints(sanitizedQuery = sanitized, queryWordCount = queryWordCount)
                     } else {
                         emptyList()
                     }
@@ -211,11 +230,7 @@ internal object YouTubeSearchService {
                 }
                 val hitsDeferred = async {
                     if (shouldEnrichPopularity) {
-                        withTimeoutOrNull(POPULARITY_ENRICH_TIMEOUT_MS) {
-                            runCatching { musicGraphEnricher.getArtistTopHits(sanitized, limit = 15) }
-                                .onFailure { if (it is CancellationException) throw it }
-                                .getOrDefault(emptyList())
-                        }.orEmpty()
+                        fetchPopularityHints(sanitizedQuery = sanitized, queryWordCount = queryWordCount)
                     } else {
                         emptyList()
                     }
@@ -286,37 +301,162 @@ internal object YouTubeSearchService {
         result
     }
 
+    private suspend fun NewPipeYouTubeMusicClient.fetchPopularityHints(
+        sanitizedQuery: String,
+        queryWordCount: Int,
+    ): List<PeerHitTrack> = coroutineScope {
+        val trackHintsDeferred = async {
+            withTimeoutOrNull(POPULARITY_ENRICH_TIMEOUT_MS) {
+                runCatching { musicGraphEnricher.searchTrackPopularityHints(sanitizedQuery, limit = 15) }
+                    .onFailure { if (it is CancellationException) throw it }
+                    .getOrDefault(emptyList())
+            }.orEmpty()
+        }
+        val artistHintsDeferred = if (queryWordCount <= 3) {
+            async {
+                withTimeoutOrNull(POPULARITY_ENRICH_TIMEOUT_MS) {
+                    runCatching { musicGraphEnricher.getArtistTopHits(sanitizedQuery, limit = 15) }
+                        .onFailure { if (it is CancellationException) throw it }
+                        .getOrDefault(emptyList())
+                }.orEmpty()
+            }
+        } else {
+            null
+        }
+        val trackHints = trackHintsDeferred.await()
+        val artistHints = artistHintsDeferred?.await().orEmpty()
+        if (artistHints.isEmpty()) trackHints else trackHints + artistHints
+    }
+
+    private data class IndexedPopularityHint(
+        val artistNorm: String,
+        val artistCompact: String,
+        val popularityRank: Int,
+    )
+
     internal fun applyPopularityHints(
         tracks: List<Track>,
         topHits: List<PeerHitTrack>,
     ): List<Track> {
         if (tracks.isEmpty() || topHits.isEmpty()) return tracks
         val rankByTitleAndArtist = HashMap<String, Int>(topHits.size * 2)
-        val rankByTitle = HashMap<String, Int>(topHits.size * 2)
+        val rankByCompactTitleAndArtist = HashMap<String, Int>(topHits.size * 2)
+        val hintsByTitle = HashMap<String, MutableList<IndexedPopularityHint>>(topHits.size * 2)
+        val hintsByCompactTitle = HashMap<String, MutableList<IndexedPopularityHint>>(topHits.size * 2)
+
         for (hit in topHits) {
             if (hit.popularityRank <= 0) continue
             val coreTitle = CoreSongTitleDeduplicator.extractCoreSongTitle(hit.title, hit.artistName)
+            if (coreTitle.isBlank()) continue
+            val compactTitle = coreTitle.replace(" ", "")
             val normArtist = CoreSongTitleDeduplicator.normalizeArtist(hit.artistName)
-            if (coreTitle.isNotBlank()) {
-                if (normArtist.isNotBlank()) {
-                    val key = "$coreTitle|$normArtist"
-                    rankByTitleAndArtist[key] = maxOf(rankByTitleAndArtist[key] ?: 0, hit.popularityRank)
-                }
-                rankByTitle[coreTitle] = maxOf(rankByTitle[coreTitle] ?: 0, hit.popularityRank)
+            val compactArtist = normArtist.replace(" ", "")
+
+            if (normArtist.isNotBlank()) {
+                val exactKey = "$coreTitle|$normArtist"
+                rankByTitleAndArtist[exactKey] = maxOf(rankByTitleAndArtist[exactKey] ?: 0, hit.popularityRank)
+                val compactKey = "$compactTitle|$compactArtist"
+                rankByCompactTitleAndArtist[compactKey] = maxOf(rankByCompactTitleAndArtist[compactKey] ?: 0, hit.popularityRank)
+            }
+            val indexed = IndexedPopularityHint(
+                artistNorm = normArtist,
+                artistCompact = compactArtist,
+                popularityRank = hit.popularityRank,
+            )
+            hintsByTitle.getOrPut(coreTitle) { ArrayList() }.add(indexed)
+            if (compactTitle.length >= 4) {
+                hintsByCompactTitle.getOrPut(compactTitle) { ArrayList() }.add(indexed)
             }
         }
-        if (rankByTitle.isEmpty()) return tracks
+        if (hintsByTitle.isEmpty()) return tracks
+
         return tracks.map { track ->
             val core = CoreSongTitleDeduplicator.extractCoreSongTitle(track)
+            if (core.isBlank()) return@map track
+            val compactCore = core.replace(" ", "")
             val artist = CoreSongTitleDeduplicator.normalizeArtist(track.artistName)
-            val matchedRank = rankByTitleAndArtist["$core|$artist"]
-                ?: if (track.isOfficialMusic) rankByTitle[core] else null
+            val compactArtist = artist.replace(" ", "")
+            val channelNorm = CoreSongTitleDeduplicator.normalizeArtist(track.channelName)
+
+            val directRank = rankByTitleAndArtist["$core|$artist"]
+                ?: rankByCompactTitleAndArtist["$compactCore|$compactArtist"]
+
+            val matchedRank = directRank ?: run {
+                val candidates = hintsByTitle[core].orEmpty() +
+                    if (compactCore.length >= 4) hintsByCompactTitle[compactCore].orEmpty() else emptyList()
+                candidates
+                    .filter { hint ->
+                        isCompatiblePopularityArtist(
+                            trackArtistNorm = artist,
+                            trackArtistCompact = compactArtist,
+                            trackChannelNorm = channelNorm,
+                            trackIsOfficial = track.isOfficialMusic,
+                            hitArtistNorm = hint.artistNorm,
+                            hitArtistCompact = hint.artistCompact,
+                        )
+                    }
+                    .maxOfOrNull { it.popularityRank }
+            }
+
             if (matchedRank != null && matchedRank > track.externalPopularityRank) {
                 track.copy(externalPopularityRank = matchedRank)
             } else {
                 track
             }
         }
+    }
+
+    private fun isCompatiblePopularityArtist(
+        trackArtistNorm: String,
+        trackArtistCompact: String,
+        trackChannelNorm: String,
+        trackIsOfficial: Boolean,
+        hitArtistNorm: String,
+        hitArtistCompact: String,
+    ): Boolean {
+        if (hitArtistNorm.isBlank()) return trackIsOfficial
+        if (trackArtistNorm.isBlank() && trackChannelNorm.isBlank()) return false
+        if (trackArtistNorm == hitArtistNorm || trackArtistCompact == hitArtistCompact) return true
+        val trackTokens = trackArtistNorm.split(" ").filter { it.isNotBlank() }.toSet()
+        val hitTokens = hitArtistNorm.split(" ").filter { it.isNotBlank() }.toSet()
+        if (hitTokens.isNotEmpty() && trackTokens.containsAll(hitTokens)) return true
+        if (trackTokens.isNotEmpty() && hitTokens.containsAll(trackTokens)) return true
+        if (minOf(trackArtistNorm.length, hitArtistNorm.length) >= 3 &&
+            (trackArtistNorm.contains(hitArtistNorm) || hitArtistNorm.contains(trackArtistNorm))
+        ) {
+            return true
+        }
+        if (minOf(trackArtistCompact.length, hitArtistCompact.length) >= 4 &&
+            (trackArtistCompact.contains(hitArtistCompact) || hitArtistCompact.contains(trackArtistCompact))
+        ) {
+            return true
+        }
+        if (trackChannelNorm.isNotBlank() &&
+            minOf(trackChannelNorm.length, hitArtistNorm.length) >= 3 &&
+            (trackChannelNorm == hitArtistNorm ||
+                trackChannelNorm.contains(hitArtistNorm) ||
+                hitArtistNorm.contains(trackChannelNorm))
+        ) {
+            return true
+        }
+        return false
+    }
+
+    internal fun buildAdaptiveLyricVideoQuery(cleaned: String): String {
+        val trimmed = cleaned.trim()
+        if (trimmed.isBlank()) return ""
+        val tokens = DomainTextNormalizer.normalizeBasic(trimmed)
+            .split(" ")
+            .filter { it.isNotBlank() }
+        if (tokens.any { it in INDONESIAN_LYRIC_MARKERS }) {
+            return "$trimmed lirik"
+        }
+        val strongRomajiCount = tokens.count { it in STRONG_ROMAJI_MARKERS }
+        val weakRomajiCount = tokens.count { it in WEAK_ROMAJI_PARTICLES }
+        if (strongRomajiCount >= 1 || weakRomajiCount >= 2) {
+            return "$trimmed lyrics romaji"
+        }
+        return "$trimmed lyrics"
     }
 
     suspend fun NewPipeYouTubeMusicClient.performSearchTracksByLyrics(
@@ -336,8 +476,11 @@ internal object YouTubeSearchService {
             return@withContext cached.take(safeLimit)
         }
 
-        // Run Query A ("<snippet> lyrics") and Query B ("<snippet>") in parallel on MUSIC_SONGS.
-        val (resultA, resultB) = coroutineScope {
+        val adaptiveVideoQuery = buildAdaptiveLyricVideoQuery(cleaned)
+
+        // Run Query A ("<snippet> lyrics" on MUSIC_SONGS), Query B ("<snippet>" on MUSIC_SONGS),
+        // and Query C (adaptive "<snippet> lirik/lyrics romaji/lyrics" on VIDEOS) in parallel.
+        val (resultA, resultB, resultC) = coroutineScope {
             val deferredA = async {
                 runCatching {
                     executeTrackSearchPaged(
@@ -362,51 +505,47 @@ internal object YouTubeSearchService {
                     if (throwable is CancellationException) throw throwable
                 }
             }
-            deferredA.await() to deferredB.await()
-        }
-
-        if (resultA.isFailure && resultB.isFailure) {
-            throw resultA.exceptionOrNull() ?: resultB.exceptionOrNull()!!
+            val deferredC = async {
+                withTimeoutOrNull(LYRIC_VIDEO_FALLBACK_TIMEOUT_MS) {
+                    runCatching {
+                        executeTrackSearchPaged(
+                            query = adaptiveVideoQuery,
+                            filter = YoutubeSearchQueryHandlerFactory.VIDEOS,
+                            page = 0,
+                            pageSize = safeLimit,
+                            filterQualityMusic = true,
+                        ).items
+                    }.onFailure { throwable ->
+                        if (throwable is CancellationException) throw throwable
+                    }
+                } ?: Result.success(emptyList())
+            }
+            Triple(deferredA.await(), deferredB.await(), deferredC.await())
         }
 
         val songsA = resultA.getOrDefault(emptyList())
         val songsB = resultB.getOrDefault(emptyList())
+        val videosC = resultC.getOrDefault(emptyList())
 
-        // If MUSIC_SONGS yielded fewer than 6 official tracks, supplement with Query C on VIDEOS.
-        val initialOfficialCount = (songsA + songsB).distinctBy { it.id }.count { it.isOfficialMusic }
-        val videosC = if (initialOfficialCount < MIN_OFFICIAL_LYRIC_TRACKS_BEFORE_VIDEO_FALLBACK) {
-            withTimeoutOrNull(LYRIC_VIDEO_FALLBACK_TIMEOUT_MS) {
-                runCatching {
-                    executeTrackSearchPaged(
-                        query = "$cleaned lirik",
-                        filter = YoutubeSearchQueryHandlerFactory.VIDEOS,
-                        page = 0,
-                        pageSize = safeLimit,
-                        filterQualityMusic = true,
-                    ).items
-                }.onFailure { throwable ->
-                    if (throwable is CancellationException) throw throwable
-                }.getOrDefault(emptyList())
-            }.orEmpty()
-        } else {
-            emptyList()
+        if (resultA.isFailure && resultB.isFailure && videosC.isEmpty()) {
+            throw resultA.exceptionOrNull() ?: resultB.exceptionOrNull()!!
         }
 
-        // Smart Fan-to-Official Upgrade: replace up to 2 top non-official lyric videos with their Official Art Track.
+        // Smart Fan-to-Official Upgrade: replace up to 4 top non-official lyric videos with their Official Art Track.
         val upgradedVideosC = upgradeFanLyricVideosToOfficial(
             existingTracks = songsA + songsB,
             videoCandidates = videosC,
         )
 
-        // Interleave Query A and Query B to keep top semantic lyric hits from both queries near the top,
-        // then append upgraded Query C candidates.
+        // Round-robin interleave A, B, and upgraded C so upgraded official tracks from lyric videos
+        // immediately reach the top 8 candidates for Stage 3 lyrics confirmation.
         val combined = buildList(songsA.size + songsB.size + upgradedVideosC.size) {
-            val maxPairSize = maxOf(songsA.size, songsB.size)
-            for (index in 0 until maxPairSize) {
+            val maxTripleSize = maxOf(songsA.size, songsB.size, upgradedVideosC.size)
+            for (index in 0 until maxTripleSize) {
                 if (index < songsA.size) add(songsA[index])
                 if (index < songsB.size) add(songsB[index])
+                if (index < upgradedVideosC.size) add(upgradedVideosC[index])
             }
-            addAll(upgradedVideosC)
         }
 
         val deduped = deduplicateLyricCandidatesPreferringOfficial(combined)
@@ -663,33 +802,230 @@ internal object YouTubeSearchService {
             )
         }
 
-        val musicArtists = executeArtistSearchPaged(
-            query = trimmed,
-            filter = YoutubeSearchQueryHandlerFactory.MUSIC_ARTISTS,
-            page = page,
-            pageSize = pageSize,
-        )
-        if (musicArtists.items.isNotEmpty()) {
-            putActiveFilter(filterCacheKey, YoutubeSearchQueryHandlerFactory.MUSIC_ARTISTS)
-            if (page == 0) {
-                putCachedPage0Search(searchCacheKey, musicArtists)
-            }
-            return@withContext musicArtists
+        if (page > 0) {
+            return@withContext executeArtistSearchPaged(
+                query = trimmed,
+                filter = YoutubeSearchQueryHandlerFactory.MUSIC_ARTISTS,
+                page = page,
+                pageSize = pageSize,
+            )
         }
 
-        val fallbackChannels = executeArtistSearchPaged(
+        // Page 0: run YouTube MUSIC_ARTISTS (with CHANNELS fallback if empty) and Deezer artist
+        // search in parallel, then merge, deduplicate, rank, and prune irrelevant noise.
+        val (ytOutcome, deezerArtists) = coroutineScope {
+            val ytDeferred = async {
+                var ytError: Throwable? = null
+                val musicArtists = runCatching {
+                    executeArtistSearchPaged(
+                        query = trimmed,
+                        filter = YoutubeSearchQueryHandlerFactory.MUSIC_ARTISTS,
+                        page = 0,
+                        pageSize = pageSize,
+                    )
+                }.onFailure {
+                    if (it is CancellationException) throw it
+                    ytError = it
+                }.getOrDefault(PagedResult(emptyList(), hasNextPage = false))
+
+                if (musicArtists.items.isNotEmpty()) {
+                    Triple(musicArtists, YoutubeSearchQueryHandlerFactory.MUSIC_ARTISTS, null)
+                } else {
+                    val fallbackChannels = runCatching {
+                        executeArtistSearchPaged(
+                            query = trimmed,
+                            filter = YoutubeSearchQueryHandlerFactory.CHANNELS,
+                            page = 0,
+                            pageSize = pageSize,
+                        )
+                    }.onFailure {
+                        if (it is CancellationException) throw it
+                        if (ytError == null) ytError = it
+                    }.getOrDefault(PagedResult(emptyList(), hasNextPage = false))
+                    Triple(fallbackChannels, YoutubeSearchQueryHandlerFactory.CHANNELS, ytError)
+                }
+            }
+            val deezerDeferred = async {
+                withTimeoutOrNull(DEEZER_ARTIST_SEARCH_TIMEOUT_MS) {
+                    runCatching { musicGraphEnricher.searchArtists(trimmed, limit = 10) }
+                        .onFailure { if (it is CancellationException) throw it }
+                        .getOrDefault(emptyList())
+                }.orEmpty()
+            }
+            ytDeferred.await() to deezerDeferred.await()
+        }
+
+        val (ytResult, usedFilter, ytFailure) = ytOutcome
+        if (ytResult.items.isEmpty() && deezerArtists.isEmpty() && ytFailure != null) {
+            throw ytFailure
+        }
+        val mergedItems = mergeAndRankArtists(
             query = trimmed,
-            filter = YoutubeSearchQueryHandlerFactory.CHANNELS,
-            page = page,
-            pageSize = pageSize,
+            ytArtists = ytResult.items,
+            deezerArtists = deezerArtists,
+            limit = pageSize.coerceAtLeast(1),
         )
-        if (fallbackChannels.items.isNotEmpty()) {
-            putActiveFilter(filterCacheKey, YoutubeSearchQueryHandlerFactory.CHANNELS)
-            if (page == 0) {
-                putCachedPage0Search(searchCacheKey, fallbackChannels)
+        val mergedResult = PagedResult(
+            items = mergedItems,
+            hasNextPage = ytResult.hasNextPage,
+        )
+        if (ytResult.items.isNotEmpty()) {
+            putActiveFilter(filterCacheKey, usedFilter)
+        }
+        if (mergedResult.items.isNotEmpty()) {
+            putCachedPage0Search(searchCacheKey, mergedResult)
+        }
+        mergedResult
+    }
+
+    private data class MergedArtistEntry(
+        val summary: ArtistSummary,
+        val popularity: Long,
+        val originalIndex: Int,
+        val matchTier: Int,
+        val isTopYoutubeResult: Boolean = false,
+    ) {
+        val effectiveSortTier: Int
+            get() = if (matchTier == 1 && isTopYoutubeResult && popularity >= 100_000L) 2 else matchTier
+    }
+
+    internal fun mergeAndRankArtists(
+        query: String,
+        ytArtists: List<ArtistSummary>,
+        deezerArtists: List<ArtistSummary>,
+        limit: Int = 20,
+    ): List<ArtistSummary> {
+        if (ytArtists.isEmpty() && deezerArtists.isEmpty()) return emptyList()
+        val normQuery = DomainTextNormalizer.normalizeArtist(cleanArtistLookupName(query))
+        val compactQuery = normQuery.replace(" ", "")
+        val queryTokens = normQuery.split(" ").filter { it.isNotBlank() }
+
+        val mergedByKey = LinkedHashMap<String, MergedArtistEntry>(ytArtists.size + deezerArtists.size)
+        var orderCounter = 0
+
+        ytArtists.forEachIndexed { ytIndex, artist ->
+            val key = DomainTextNormalizer.normalizeArtist(cleanArtistLookupName(artist.name))
+            if (key.isBlank() || key in mergedByKey) return@forEachIndexed
+            mergedByKey[key] = MergedArtistEntry(
+                summary = artist,
+                popularity = parseArtistPopularityCount(artist.subtitle),
+                originalIndex = orderCounter++,
+                matchTier = computeArtistMatchTier(
+                    normQuery = normQuery,
+                    compactQuery = compactQuery,
+                    queryTokens = queryTokens,
+                    normArtist = key,
+                ),
+                isTopYoutubeResult = ytIndex == 0,
+            )
+        }
+
+        for (artist in deezerArtists) {
+            val key = DomainTextNormalizer.normalizeArtist(cleanArtistLookupName(artist.name))
+            if (key.isBlank()) continue
+            val deezerPop = parseArtistPopularityCount(artist.subtitle)
+            val existing = mergedByKey[key]
+            if (existing != null) {
+                val mergedArtwork = existing.summary.artworkUrl?.takeIf { it.isNotBlank() }
+                    ?: artist.artworkUrl?.takeIf { it.isNotBlank() }
+                val mergedSubtitle = if (existing.popularity > 0L) {
+                    existing.summary.subtitle
+                } else {
+                    artist.subtitle?.takeIf { deezerPop > 0L } ?: existing.summary.subtitle
+                }
+                mergedByKey[key] = existing.copy(
+                    summary = existing.summary.copy(
+                        artworkUrl = mergedArtwork,
+                        subtitle = mergedSubtitle,
+                    ),
+                    popularity = maxOf(existing.popularity, deezerPop),
+                )
+            } else {
+                mergedByKey[key] = MergedArtistEntry(
+                    summary = artist,
+                    popularity = deezerPop,
+                    originalIndex = orderCounter++,
+                    matchTier = computeArtistMatchTier(
+                        normQuery = normQuery,
+                        compactQuery = compactQuery,
+                        queryTokens = queryTokens,
+                        normArtist = key,
+                    ),
+                )
             }
         }
-        fallbackChannels
+
+        val allEntries = mergedByKey.values.toList()
+        val hasStrongMatches = allEntries.any { it.matchTier >= 1 }
+        val filtered = if (hasStrongMatches) {
+            allEntries.filter { it.matchTier >= 1 }
+        } else {
+            allEntries
+        }
+
+        return filtered
+            .sortedWith(
+                compareByDescending<MergedArtistEntry> { it.effectiveSortTier }
+                    .thenByDescending { it.popularity }
+                    .thenBy { it.originalIndex },
+            )
+            .map { it.summary }
+            .take(limit.coerceAtLeast(1))
+    }
+
+    internal fun parseArtistPopularityCount(subtitle: String?): Long {
+        val text = subtitle?.trim().orEmpty()
+        if (text.isBlank()) return 0L
+        val match = ARTIST_COUNT_REGEX.find(text) ?: return 0L
+        val numberStr = match.groupValues[1].replace(',', '.')
+        val base = numberStr.toDoubleOrNull() ?: return 0L
+        val multiplier = when (match.groupValues[2].uppercase(Locale.ROOT)) {
+            "B" -> 1_000_000_000.0
+            "M" -> 1_000_000.0
+            "K" -> 1_000.0
+            else -> 1.0
+        }
+        return (base * multiplier).toLong().coerceAtLeast(0L)
+    }
+
+    private fun computeArtistMatchTier(
+        normQuery: String,
+        compactQuery: String,
+        queryTokens: List<String>,
+        normArtist: String,
+    ): Int {
+        if (normQuery.isBlank() || normArtist.isBlank()) return 0
+        val compactArtist = normArtist.replace(" ", "")
+        if (normArtist == normQuery || compactArtist == compactQuery) return 3
+
+        val artistTokens = normArtist.split(" ").filter { it.isNotBlank() }
+        if (normArtist.startsWith(normQuery) ||
+            compactArtist.startsWith(compactQuery) ||
+            (queryTokens.size >= 2 &&
+                artistTokens.isNotEmpty() &&
+                artistTokens.first().startsWith(queryTokens.first()) &&
+                queryTokens.all { qt -> artistTokens.any { at -> at.startsWith(qt) } })
+        ) {
+            return 2
+        }
+
+        if (normArtist.contains(normQuery) ||
+            normQuery.contains(normArtist) ||
+            (minOf(compactArtist.length, compactQuery.length) >= 4 &&
+                (compactArtist.contains(compactQuery) || compactQuery.contains(compactArtist))) ||
+            (compactQuery.length >= 4 && compactArtist.length >= 4 &&
+                DomainTextNormalizer.isWithinEditDistanceOne(compactQuery, compactArtist)) ||
+            (queryTokens.isNotEmpty() && queryTokens.all { qt ->
+                artistTokens.any { at ->
+                    at == qt ||
+                        (qt.length >= 3 && at.startsWith(qt)) ||
+                        (qt.length >= 4 && at.length >= 4 && DomainTextNormalizer.isWithinEditDistanceOne(qt, at))
+                }
+            })
+        ) {
+            return 1
+        }
+        return 0
     }
 
 

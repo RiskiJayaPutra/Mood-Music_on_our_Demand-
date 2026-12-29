@@ -103,6 +103,16 @@ fun MoodNavHost(
                         launchSingleTop = true
                     }
                 },
+                onOpenArtistDetail = { artistName, channelId ->
+                    navController.navigate(
+                        MoodRoute.ArtistDetail(
+                            artistName = artistName,
+                            channelId = channelId,
+                        ),
+                    ) {
+                        launchSingleTop = true
+                    }
+                },
                 onShowMessage = showSnackbar,
             )
         }
@@ -142,6 +152,16 @@ fun MoodNavHost(
                 onBack = { navController.popBackStack() },
                 onOpenArtistSearch = {
                     navController.navigateToArtistSearch()
+                },
+                onOpenArtistDetail = { artistName, channelId ->
+                    navController.navigate(
+                        MoodRoute.ArtistDetail(
+                            artistName = artistName,
+                            channelId = channelId,
+                        ),
+                    ) {
+                        launchSingleTop = true
+                    }
                 },
                 onShowMessage = showSnackbar,
             )

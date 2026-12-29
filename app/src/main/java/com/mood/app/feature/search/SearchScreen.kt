@@ -46,6 +46,7 @@ import androidx.compose.foundation.text.KeyboardActions
 import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.rounded.ArrowBack
+import androidx.compose.material.icons.automirrored.rounded.KeyboardArrowRight
 import androidx.compose.material.icons.automirrored.rounded.QueueMusic
 import androidx.compose.material.icons.rounded.AutoAwesome
 import androidx.compose.material.icons.rounded.Bolt
@@ -99,6 +100,7 @@ import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalFocusManager
 import androidx.compose.ui.platform.LocalSoftwareKeyboardController
 import androidx.compose.ui.text.font.FontStyle
+import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.input.ImeAction
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.Dp
@@ -118,6 +120,7 @@ import com.mood.app.domain.model.PlaylistSource
 import com.mood.app.domain.model.SearchFilterType
 import com.mood.app.domain.model.Track
 import com.mood.app.ui.components.AddToPlaylistSheet
+import com.mood.app.ui.components.ArtistAvatar
 import com.mood.app.ui.components.CollectUiEvents
 import com.mood.app.ui.components.MoodChipRow
 import com.mood.app.ui.components.MoodConfirmDialog
@@ -147,6 +150,7 @@ private const val SEARCH_BAR_SHARED_KEY = "mood_search_bar"
 fun SearchScreen(
     onShowMessage: (String) -> Unit,
     onPlaylistClick: (String, PlaylistSource) -> Unit = { _, _ -> },
+    onOpenArtistDetail: ((artistName: String, channelId: String?) -> Unit)? = null,
     onSearchActiveChanged: (Boolean) -> Unit = {},
     contentPadding: PaddingValues = PaddingValues(),
     viewModel: SearchViewModel = hiltViewModel(),
@@ -301,7 +305,13 @@ fun SearchScreen(
                     onArtistClick = { artist ->
                         focusManager.clearFocus()
                         keyboardController?.hide()
-                        viewModel.selectArtistResult(artist)
+                        viewModel.recordCurrentQueryIfPresent()
+                        if (onOpenArtistDetail != null) {
+                            val channelId = artist.id.takeUnless { it.startsWith("deezer_artist:") }
+                            onOpenArtistDetail(artist.name, channelId)
+                        } else {
+                            viewModel.selectArtistResult(artist)
+                        }
                     },
                 )
             }
@@ -868,6 +878,19 @@ private fun SearchActiveModeContent(
 
                         when (uiState.selectedFilter) {
                             SearchFilterType.SONGS -> {
+                                val topArtist = uiState.topArtistResult
+                                if (topArtist != null) {
+                                    item(
+                                        key = "top-artist-${topArtist.id}",
+                                        contentType = "top-artist",
+                                    ) {
+                                        SearchTopArtistCard(
+                                            artist = topArtist,
+                                            onClick = { onArtistClick(topArtist) },
+                                            modifier = Modifier.animateItem(),
+                                        )
+                                    }
+                                }
                                 items(
                                     items = uiState.results,
                                     key = { track -> track.id },
@@ -1353,13 +1376,76 @@ private fun SearchPlaylistRow(
 }
 
 @Composable
+private fun SearchTopArtistCard(
+    artist: ArtistSummary,
+    onClick: () -> Unit,
+    modifier: Modifier = Modifier,
+) {
+    Surface(
+        modifier = modifier
+            .fillMaxWidth()
+            .padding(horizontal = 16.dp, vertical = 6.dp)
+            .clip(RoundedCornerShape(16.dp))
+            .clickable(onClick = onClick),
+        shape = RoundedCornerShape(16.dp),
+        color = MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.55f),
+        border = BorderStroke(1.dp, MaterialTheme.colorScheme.primary.copy(alpha = 0.24f)),
+    ) {
+        Row(
+            modifier = Modifier
+                .fillMaxWidth()
+                .padding(horizontal = 14.dp, vertical = 12.dp),
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.spacedBy(12.dp),
+        ) {
+            ArtistAvatar(
+                artistName = artist.name,
+                avatarUrl = artist.artworkUrl,
+                size = 58.dp,
+            )
+            Column(
+                modifier = Modifier.weight(1f),
+                verticalArrangement = Arrangement.spacedBy(2.dp),
+            ) {
+                Text(
+                    text = "ARTIS",
+                    style = MaterialTheme.typography.labelSmall,
+                    fontWeight = FontWeight.Bold,
+                    color = MaterialTheme.colorScheme.primary,
+                )
+                Text(
+                    text = artist.name,
+                    style = MaterialTheme.typography.titleMedium,
+                    fontWeight = FontWeight.Bold,
+                    color = MaterialTheme.colorScheme.onSurface,
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis,
+                )
+                if (!artist.subtitle.isNullOrBlank()) {
+                    Text(
+                        text = artist.subtitle,
+                        style = MaterialTheme.typography.bodySmall,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis,
+                    )
+                }
+            }
+            Icon(
+                imageVector = Icons.AutoMirrored.Rounded.KeyboardArrowRight,
+                contentDescription = "Buka profil ${artist.name}",
+                tint = MaterialTheme.colorScheme.onSurfaceVariant,
+            )
+        }
+    }
+}
+
+@Composable
 private fun SearchArtistRow(
     artist: ArtistSummary,
     onClick: () -> Unit,
     modifier: Modifier = Modifier,
 ) {
-    val context = LocalContext.current
-    val fallbackPainter = rememberDeterministicArtworkPainter(artist.name)
     Row(
         modifier = modifier
             .fillMaxWidth()
@@ -1367,36 +1453,11 @@ private fun SearchArtistRow(
             .padding(horizontal = 16.dp, vertical = 10.dp),
         verticalAlignment = Alignment.CenterVertically,
     ) {
-        Surface(
-            modifier = Modifier.size(52.dp),
-            shape = CircleShape,
-            color = MaterialTheme.colorScheme.surfaceVariant,
-        ) {
-            if (artist.artworkUrl.isNullOrBlank()) {
-                Box(contentAlignment = Alignment.Center) {
-                    Icon(
-                        imageVector = Icons.Rounded.Person,
-                        contentDescription = null,
-                        tint = MaterialTheme.colorScheme.onSurfaceVariant,
-                    )
-                }
-            } else {
-                AsyncImage(
-                    model = ImageRequest.Builder(context)
-                        .data(artist.artworkUrl)
-                        .crossfade(true)
-                        .build(),
-                    contentDescription = "${artist.name} avatar",
-                    placeholder = fallbackPainter,
-                    error = fallbackPainter,
-                    fallback = fallbackPainter,
-                    contentScale = ContentScale.Crop,
-                    modifier = Modifier
-                        .fillMaxSize()
-                        .clip(CircleShape),
-                )
-            }
-        }
+        ArtistAvatar(
+            artistName = artist.name,
+            avatarUrl = artist.artworkUrl,
+            size = 52.dp,
+        )
         Spacer(modifier = Modifier.width(12.dp))
         Column(modifier = Modifier.weight(1f)) {
             Text(
@@ -1416,6 +1477,11 @@ private fun SearchArtistRow(
                 )
             }
         }
+        Icon(
+            imageVector = Icons.AutoMirrored.Rounded.KeyboardArrowRight,
+            contentDescription = "Buka profil ${artist.name}",
+            tint = MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.7f),
+        )
     }
 }
 
