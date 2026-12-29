@@ -15,6 +15,7 @@ import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
@@ -36,16 +37,21 @@ import androidx.compose.material.icons.rounded.Radio
 import androidx.compose.material.icons.rounded.Smartphone
 import androidx.compose.material3.Checkbox
 import androidx.compose.material3.CircularProgressIndicator
+import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.SwipeToDismissBox
+import androidx.compose.material3.SwipeToDismissBoxValue
 import androidx.compose.material3.Text
+import androidx.compose.material3.rememberSwipeToDismissBoxState
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberUpdatedState
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
@@ -77,7 +83,7 @@ import java.util.Locale
  * - At most 2 trailing controls (spring-pop Like + MoreVert opening [TrackActionBottomSheet])
  * - Haptic feedback on long-press multi-select and Like tap
  */
-@OptIn(ExperimentalFoundationApi::class)
+@OptIn(ExperimentalFoundationApi::class, ExperimentalMaterial3Api::class)
 @Composable
 fun TrackRow(
     track: Track,
@@ -116,122 +122,184 @@ fun TrackRow(
         label = "TrackLikeScale",
     )
 
-    Row(
-        modifier = modifier
-            .fillMaxWidth()
-            .pressScale(interactionSource = rowInteractionSource, pressedScale = 0.985f)
-            .clip(rowShape)
-            .background(
-                when {
-                    selectionMode && isSelected -> MaterialTheme.colorScheme.primary.copy(alpha = 0.14f)
-                    isCurrentTrack -> MaterialTheme.colorScheme.primary.copy(alpha = 0.08f)
-                    else -> Color.Transparent
-                },
-            )
-            .combinedClickable(
-                interactionSource = rowInteractionSource,
-                indication = LocalIndication.current,
-                onClick = onClick,
-                onLongClick = if (selectionMode || onLongClick == null) {
-                    null
-                } else {
-                    {
-                        haptic.performHapticFeedback(HapticFeedbackType.LongPress)
-                        onLongClick()
-                    }
-                },
-            )
-            .padding(start = 16.dp, end = 6.dp, top = 8.dp, bottom = 8.dp),
-        verticalAlignment = Alignment.CenterVertically,
-    ) {
-        if (selectionMode) {
-            Checkbox(
-                checked = isSelected,
-                onCheckedChange = { onClick() },
-            )
-            Spacer(modifier = Modifier.width(6.dp))
+    val rowContent: @Composable (Modifier, Boolean) -> Unit = { contentModifier, isSwiping ->
+        val baseBackground = when {
+            selectionMode && isSelected -> MaterialTheme.colorScheme.primary.copy(alpha = 0.14f)
+            isCurrentTrack -> MaterialTheme.colorScheme.primary.copy(alpha = 0.08f)
+            isSwiping -> MaterialTheme.colorScheme.surface
+            else -> Color.Transparent
         }
+        Row(
+            modifier = contentModifier
+                .fillMaxWidth()
+                .pressScale(interactionSource = rowInteractionSource, pressedScale = 0.985f)
+                .clip(rowShape)
+                .then(
+                    if (isSwiping && (isCurrentTrack || (selectionMode && isSelected))) {
+                        Modifier.background(MaterialTheme.colorScheme.surface)
+                    } else {
+                        Modifier
+                    },
+                )
+                .background(baseBackground)
+                .combinedClickable(
+                    interactionSource = rowInteractionSource,
+                    indication = LocalIndication.current,
+                    onClick = onClick,
+                    onLongClick = if (selectionMode || onLongClick == null) {
+                        null
+                    } else {
+                        {
+                            haptic.performHapticFeedback(HapticFeedbackType.LongPress)
+                            onLongClick()
+                        }
+                    },
+                )
+                .padding(start = 16.dp, end = 6.dp, top = 8.dp, bottom = 8.dp),
+            verticalAlignment = Alignment.CenterVertically,
+        ) {
+            if (selectionMode) {
+                Checkbox(
+                    checked = isSelected,
+                    onCheckedChange = { onClick() },
+                )
+                Spacer(modifier = Modifier.width(6.dp))
+            }
 
-        Box(contentAlignment = Alignment.Center) {
-            TrackArtwork(
-                artworkUrl = track.artworkUrl,
-                contentDescription = "Sampul ${track.title}",
-                fallbackTitle = track.title,
-            )
-            if (isCurrentTrack) {
-                Box(
-                    modifier = Modifier
-                        .size(56.dp)
-                        .clip(RoundedCornerShape(10.dp))
-                        .background(Color.Black.copy(alpha = 0.48f)),
-                    contentAlignment = Alignment.Center,
+            Box(contentAlignment = Alignment.Center) {
+                TrackArtwork(
+                    artworkUrl = track.artworkUrl,
+                    contentDescription = "Sampul ${track.title}",
+                    fallbackTitle = track.title,
+                )
+                if (isCurrentTrack) {
+                    Box(
+                        modifier = Modifier
+                            .size(56.dp)
+                            .clip(RoundedCornerShape(10.dp))
+                            .background(Color.Black.copy(alpha = 0.48f)),
+                        contentAlignment = Alignment.Center,
+                    ) {
+                        AnimatedEqualizerIndicator(
+                            isPlaying = isPlaying,
+                            color = MaterialTheme.colorScheme.primary,
+                        )
+                    }
+                }
+            }
+
+            Spacer(modifier = Modifier.width(12.dp))
+
+            Column(
+                modifier = Modifier.weight(1f),
+                verticalArrangement = Arrangement.spacedBy(2.dp),
+            ) {
+                Text(
+                    text = track.title,
+                    style = MaterialTheme.typography.titleMedium,
+                    color = if (isCurrentTrack) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.onBackground,
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis,
+                )
+                Row(
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(5.dp),
                 ) {
-                    AnimatedEqualizerIndicator(
-                        isPlaying = isPlaying,
-                        color = MaterialTheme.colorScheme.primary,
+                    InlineTrackStatusBadge(
+                        isLocalDeviceTrack = track.isLocalDeviceTrack,
+                        downloadState = downloadState,
+                    )
+                    Text(
+                        text = "${track.artistName} • ${formatDuration(track.durationSec)}",
+                        style = MaterialTheme.typography.bodyMedium,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis,
+                    )
+                }
+            }
+
+            if (!selectionMode) {
+                IconButton(
+                    onClick = {
+                        likePopTrigger = true
+                        haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
+                        onToggleLike()
+                    },
+                ) {
+                    Icon(
+                        imageVector = if (isLiked) Icons.Rounded.Favorite else Icons.Rounded.FavoriteBorder,
+                        contentDescription = if (isLiked) "Hapus suka ${track.title}" else "Sukai ${track.title}",
+                        tint = if (isLiked) semanticColors.likedHeart else MaterialTheme.colorScheme.onSurfaceVariant,
+                        modifier = Modifier.graphicsLayer {
+                            scaleX = likeScale
+                            scaleY = likeScale
+                        },
+                    )
+                }
+
+                IconButton(onClick = { showActionSheet = true }) {
+                    Icon(
+                        imageVector = Icons.Rounded.MoreVert,
+                        contentDescription = "Opsi lainnya untuk ${track.title}",
+                        tint = MaterialTheme.colorScheme.onSurfaceVariant,
                     )
                 }
             }
         }
+    }
 
-        Spacer(modifier = Modifier.width(12.dp))
-
-        Column(
-            modifier = Modifier.weight(1f),
-            verticalArrangement = Arrangement.spacedBy(2.dp),
+    if (!selectionMode && onAddToQueueClick != null) {
+        val latestAddToQueue by rememberUpdatedState(onAddToQueueClick)
+        val swipeState = rememberSwipeToDismissBoxState(
+            confirmValueChange = { value ->
+                if (value == SwipeToDismissBoxValue.StartToEnd) {
+                    haptic.performHapticFeedback(HapticFeedbackType.LongPress)
+                    latestAddToQueue()
+                }
+                false
+            },
+        )
+        val isSwipingStartToEnd = swipeState.dismissDirection == SwipeToDismissBoxValue.StartToEnd
+        SwipeToDismissBox(
+            state = swipeState,
+            modifier = modifier.fillMaxWidth(),
+            enableDismissFromStartToEnd = true,
+            enableDismissFromEndToStart = false,
+            backgroundContent = {
+                if (isSwipingStartToEnd) {
+                    Box(
+                        modifier = Modifier
+                            .fillMaxSize()
+                            .clip(rowShape)
+                            .background(MaterialTheme.colorScheme.primaryContainer)
+                            .padding(horizontal = 20.dp),
+                        contentAlignment = Alignment.CenterStart,
+                    ) {
+                        Row(
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.spacedBy(8.dp),
+                        ) {
+                            Icon(
+                                imageVector = Icons.AutoMirrored.Rounded.QueueMusic,
+                                contentDescription = "Tambah ke antrean",
+                                tint = MaterialTheme.colorScheme.onPrimaryContainer,
+                                modifier = Modifier.size(20.dp),
+                            )
+                            Text(
+                                text = "Antrean",
+                                style = MaterialTheme.typography.labelLarge,
+                                color = MaterialTheme.colorScheme.onPrimaryContainer,
+                            )
+                        }
+                    }
+                }
+            },
         ) {
-            Text(
-                text = track.title,
-                style = MaterialTheme.typography.titleMedium,
-                color = if (isCurrentTrack) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.onBackground,
-                maxLines = 1,
-                overflow = TextOverflow.Ellipsis,
-            )
-            Row(
-                verticalAlignment = Alignment.CenterVertically,
-                horizontalArrangement = Arrangement.spacedBy(5.dp),
-            ) {
-                InlineTrackStatusBadge(
-                    isLocalDeviceTrack = track.isLocalDeviceTrack,
-                    downloadState = downloadState,
-                )
-                Text(
-                    text = "${track.artistName} • ${formatDuration(track.durationSec)}",
-                    style = MaterialTheme.typography.bodyMedium,
-                    color = MaterialTheme.colorScheme.onSurfaceVariant,
-                    maxLines = 1,
-                    overflow = TextOverflow.Ellipsis,
-                )
-            }
+            rowContent(Modifier, isSwipingStartToEnd)
         }
-
-        if (!selectionMode) {
-            IconButton(
-                onClick = {
-                    likePopTrigger = true
-                    haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
-                    onToggleLike()
-                },
-            ) {
-                Icon(
-                    imageVector = if (isLiked) Icons.Rounded.Favorite else Icons.Rounded.FavoriteBorder,
-                    contentDescription = if (isLiked) "Hapus suka ${track.title}" else "Sukai ${track.title}",
-                    tint = if (isLiked) semanticColors.likedHeart else MaterialTheme.colorScheme.onSurfaceVariant,
-                    modifier = Modifier.graphicsLayer {
-                        scaleX = likeScale
-                        scaleY = likeScale
-                    },
-                )
-            }
-
-            IconButton(onClick = { showActionSheet = true }) {
-                Icon(
-                    imageVector = Icons.Rounded.MoreVert,
-                    contentDescription = "Opsi lainnya untuk ${track.title}",
-                    tint = MaterialTheme.colorScheme.onSurfaceVariant,
-                )
-            }
-        }
+    } else {
+        rowContent(modifier, false)
     }
 
     if (showActionSheet) {

@@ -22,4 +22,5 @@ data class ArtistDetail(
     val subscriberCountText: String? = null,
     val topTracks: List<Track> = emptyList(),
     val albums: List<AlbumDetail> = emptyList(),
+    val relatedArtists: List<ArtistSummary> = emptyList(),
 )

@@ -5,7 +5,9 @@ import androidx.lifecycle.viewModelScope
 import com.mood.app.data.local.media.MediaStoreTrackMapper
 import com.mood.app.domain.model.ActiveDownloadItem
 import com.mood.app.domain.model.DownloadState
+import com.mood.app.domain.model.FollowedArtist
 import com.mood.app.domain.model.Playlist
+import com.mood.app.domain.model.PlaylistImportProgress
 import com.mood.app.domain.model.Track
 import com.mood.app.domain.model.TrackAffinity
 import com.mood.app.domain.recommendation.SmartAutoPlaylist
@@ -18,12 +20,15 @@ import com.mood.app.domain.repository.PlayerRepository
 import com.mood.app.domain.repository.SettingsRepository
 import com.mood.app.domain.usecase.DownloadTrackBatchUseCase
 import com.mood.app.domain.usecase.DownloadTrackUseCase
+import com.mood.app.domain.usecase.ImportExternalPlaylistUseCase
 import com.mood.app.domain.usecase.ToggleLikeTrackUseCase
 import com.mood.app.ui.components.toReadableMessage
 import dagger.hilt.android.lifecycle.HiltViewModel
 import java.util.Locale
 import javax.inject.Inject
+import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.ExperimentalCoroutinesApi
+import kotlinx.coroutines.Job
 import kotlinx.coroutines.channels.Channel
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.MutableStateFlow
@@ -43,6 +48,7 @@ import kotlinx.coroutines.launch
 enum class LibraryTab(val label: String) {
     LIKED("Disukai"),
     PLAYLISTS("Playlist"),
+    ARTISTS("Artis"),
     DOWNLOADS("Offline"),
     LOCAL("Perangkat"),
 }
@@ -54,6 +60,8 @@ data class LibraryUiState(
     val likedTracks: List<Track> = emptyList(),
     val likedTrackIds: Set<String> = emptySet(),
     val playlists: List<Playlist> = emptyList(),
+    val followedArtists: List<FollowedArtist> = emptyList(),
+    val importProgress: PlaylistImportProgress? = null,
     val smartAutoPlaylists: List<SmartAutoPlaylist> = emptyList(),
     val downloadedTracks: List<Track> = emptyList(),
     val downloadStates: Map<String, DownloadState> = emptyMap(),
@@ -84,6 +92,7 @@ private data class LibrarySnapshot(
     val likedTracks: List<Track>,
     val likedIds: Set<String>,
     val playlists: List<Playlist>,
+    val followedArtists: List<FollowedArtist> = emptyList(),
     val downloadedTracks: List<Track>,
     val downloadStates: Map<String, DownloadState>,
     val activeDownloads: List<ActiveDownloadItem> = emptyList(),
@@ -91,7 +100,7 @@ private data class LibrarySnapshot(
     val affinities: List<TrackAffinity>,
 )
 
-/** Manages user-scoped Liked Songs, Playlists, Smart Auto-Playlists, Offline Downloads, and Local Audio. */
+/** Manages user-scoped Liked Songs, Playlists, Followed Artists, Smart Auto-Playlists, Offline Downloads, and Local Audio. */
 @OptIn(ExperimentalCoroutinesApi::class)
 @HiltViewModel
 class LibraryViewModel private constructor(
@@ -104,10 +113,36 @@ class LibraryViewModel private constructor(
     private val downloadTrackBatchUseCase: DownloadTrackBatchUseCase,
     private val localAudioRepository: LocalAudioRepository,
     private val settingsRepository: SettingsRepository?,
+    private val importExternalPlaylistUseCase: ImportExternalPlaylistUseCase?,
     @Suppress("UNUSED_PARAMETER") internalMarker: Unit,
 ) : ViewModel() {
 
     @Inject
+    constructor(
+        authRepository: AuthRepository,
+        libraryRepository: LibraryRepository,
+        downloadRepository: DownloadRepository,
+        playerRepository: PlayerRepository,
+        toggleLikeTrackUseCase: ToggleLikeTrackUseCase,
+        downloadTrackUseCase: DownloadTrackUseCase,
+        downloadTrackBatchUseCase: DownloadTrackBatchUseCase,
+        localAudioRepository: LocalAudioRepository,
+        settingsRepository: SettingsRepository,
+        importExternalPlaylistUseCase: ImportExternalPlaylistUseCase,
+    ) : this(
+        authRepository = authRepository,
+        libraryRepository = libraryRepository,
+        downloadRepository = downloadRepository,
+        playerRepository = playerRepository,
+        toggleLikeTrackUseCase = toggleLikeTrackUseCase,
+        downloadTrackUseCase = downloadTrackUseCase,
+        downloadTrackBatchUseCase = downloadTrackBatchUseCase,
+        localAudioRepository = localAudioRepository,
+        settingsRepository = settingsRepository,
+        importExternalPlaylistUseCase = importExternalPlaylistUseCase,
+        internalMarker = Unit,
+    )
+
     constructor(
         authRepository: AuthRepository,
         libraryRepository: LibraryRepository,
@@ -128,6 +163,7 @@ class LibraryViewModel private constructor(
         downloadTrackBatchUseCase = downloadTrackBatchUseCase,
         localAudioRepository = localAudioRepository,
         settingsRepository = settingsRepository,
+        importExternalPlaylistUseCase = null,
         internalMarker = Unit,
     )
 
@@ -150,6 +186,7 @@ class LibraryViewModel private constructor(
         downloadTrackBatchUseCase = downloadTrackBatchUseCase,
         localAudioRepository = localAudioRepository,
         settingsRepository = null,
+        importExternalPlaylistUseCase = null,
         internalMarker = Unit,
     )
 
@@ -162,6 +199,7 @@ class LibraryViewModel private constructor(
         downloadTrackUseCase: DownloadTrackUseCase,
         downloadTrackBatchUseCase: DownloadTrackBatchUseCase =
             DownloadTrackBatchUseCase(authRepository, downloadTrackUseCase),
+        importExternalPlaylistUseCase: ImportExternalPlaylistUseCase? = null,
     ) : this(
         authRepository = authRepository,
         libraryRepository = libraryRepository,
@@ -177,6 +215,7 @@ class LibraryViewModel private constructor(
             override suspend fun searchLocalTracks(query: String): List<Track> = emptyList()
         },
         settingsRepository = null,
+        importExternalPlaylistUseCase = importExternalPlaylistUseCase,
         internalMarker = Unit,
     )
 
@@ -273,11 +312,13 @@ class LibraryViewModel private constructor(
                         libraryRepository.observeAllTrackAffinities(user.uid),
                         downloadRepository.observeActiveDownloads(user.uid).onStart { emit(emptyList()) },
                         downloadRepository.observeDownloadedSizes(user.uid).onStart { emit(emptyMap()) },
-                    ) { snapshot, affinities, activeDownloads, downloadedTrackBytes ->
+                        libraryRepository.observeFollowedArtists(user.uid).onStart { emit(emptyList()) },
+                    ) { snapshot, affinities, activeDownloads, downloadedTrackBytes, followedArtists ->
                         snapshot.copy(
                             affinities = affinities,
                             activeDownloads = activeDownloads,
                             downloadedTrackBytes = downloadedTrackBytes,
+                            followedArtists = followedArtists,
                         )
                     }
                 }
@@ -294,6 +335,7 @@ class LibraryViewModel private constructor(
                         likedTracks = snapshot.likedTracks,
                         likedTrackIds = snapshot.likedIds,
                         playlists = snapshot.playlists,
+                        followedArtists = snapshot.followedArtists,
                         smartAutoPlaylists = smartMixes,
                         downloadedTracks = snapshot.downloadedTracks,
                         downloadStates = snapshot.downloadStates,
@@ -403,10 +445,90 @@ class LibraryViewModel private constructor(
         }
     }
 
-    private var createPlaylistJob: kotlinx.coroutines.Job? = null
+    private var createPlaylistJob: Job? = null
+    private var importPlaylistJob: Job? = null
     private val inFlightPlaylistDeletes = mutableSetOf<String>()
+    private val inFlightArtistUnfollows = mutableSetOf<String>()
     private val inFlightLikeTrackIds = mutableSetOf<String>()
     private val inFlightDownloadTrackIds = mutableSetOf<String>()
+
+    fun unfollowArtist(artist: FollowedArtist) {
+        val user = authRepository.currentUser.value ?: return
+        if (!inFlightArtistUnfollows.add(artist.artistKey)) return
+        viewModelScope.launch {
+            try {
+                libraryRepository.unfollowArtist(user.uid, artist.artistKey).fold(
+                    onSuccess = { _events.trySend("Berhenti mengikuti ${artist.artistName}") },
+                    onFailure = { _events.trySend(it.toReadableMessage()) },
+                )
+            } finally {
+                inFlightArtistUnfollows.remove(artist.artistKey)
+            }
+        }
+    }
+
+    fun startPlaylistImport(rawUrl: String, customName: String? = null) {
+        val user = authRepository.currentUser.value ?: run {
+            _uiState.update {
+                it.copy(
+                    importProgress = PlaylistImportProgress.Failed(
+                        "Masuk akun terlebih dahulu untuk mengimpor playlist.",
+                    ),
+                )
+            }
+            return
+        }
+        val useCase = importExternalPlaylistUseCase ?: run {
+            _uiState.update {
+                it.copy(
+                    importProgress = PlaylistImportProgress.Failed(
+                        "Fitur impor playlist belum tersedia.",
+                    ),
+                )
+            }
+            return
+        }
+        val trimmedUrl = rawUrl.trim()
+        if (trimmedUrl.isEmpty()) {
+            _uiState.update {
+                it.copy(
+                    importProgress = PlaylistImportProgress.Failed(
+                        "Tempel tautan playlist Spotify atau YouTube Music terlebih dahulu.",
+                    ),
+                )
+            }
+            return
+        }
+        importPlaylistJob?.cancel()
+        importPlaylistJob = viewModelScope.launch {
+            try {
+                useCase.import(
+                    userId = user.uid,
+                    rawUrl = trimmedUrl,
+                    customPlaylistName = customName?.trim()?.takeIf { it.isNotBlank() },
+                ).collect { progress ->
+                    _uiState.update { it.copy(importProgress = progress) }
+                    if (progress is PlaylistImportProgress.Completed) {
+                        _events.trySend(
+                            "Playlist \"${progress.playlistTitle}\" diimpor (${progress.matchedCount} lagu)",
+                        )
+                    }
+                }
+            } catch (ce: CancellationException) {
+                throw ce
+            } catch (error: Throwable) {
+                _uiState.update {
+                    it.copy(importProgress = PlaylistImportProgress.Failed(error.toReadableMessage()))
+                }
+            }
+        }
+    }
+
+    fun dismissImportProgress() {
+        importPlaylistJob?.cancel()
+        importPlaylistJob = null
+        _uiState.update { it.copy(importProgress = null) }
+    }
 
     fun createPlaylist(name: String, description: String = "") {
         val user = authRepository.currentUser.value ?: return

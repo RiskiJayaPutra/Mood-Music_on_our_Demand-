@@ -19,6 +19,9 @@ import java.io.IOException
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.catch
 import kotlinx.coroutines.flow.map
+import kotlinx.serialization.builtins.MapSerializer
+import kotlinx.serialization.builtins.serializer
+import kotlinx.serialization.json.Json
 
 /**
  * Preferences DataStore wrapper managing app-wide playback, streaming, DSP audio effects, and download settings.
@@ -80,6 +83,9 @@ class UserSettingsDataSource(
                 defaultLyricDisplayMode = LyricDisplayMode.entries.firstOrNull {
                     it.name == prefs[DEFAULT_LYRIC_DISPLAY_MODE_KEY]
                 } ?: LyricDisplayMode.ORIGINAL,
+                skippedUpdateVersionCode = (prefs[SKIPPED_UPDATE_VERSION_CODE_KEY] ?: 0).coerceAtLeast(0),
+                bluetoothEqAutoSwitchEnabled = prefs[BLUETOOTH_EQ_AUTO_SWITCH_KEY] ?: true,
+                bluetoothEqPresets = parseBluetoothEqPresets(prefs[BLUETOOTH_EQ_PRESETS_JSON_KEY]),
             )
         }
 
@@ -253,6 +259,36 @@ class UserSettingsDataSource(
         }
     }
 
+    suspend fun setSkippedUpdateVersionCode(versionCode: Int) {
+        dataStore.edit { prefs ->
+            prefs[SKIPPED_UPDATE_VERSION_CODE_KEY] = versionCode.coerceAtLeast(0)
+        }
+    }
+
+    suspend fun setBluetoothEqAutoSwitchEnabled(enabled: Boolean) {
+        dataStore.edit { prefs ->
+            prefs[BLUETOOTH_EQ_AUTO_SWITCH_KEY] = enabled
+        }
+    }
+
+    suspend fun setBluetoothDeviceEqPreset(deviceKey: String, preset: EqualizerPreset?) {
+        val key = deviceKey.trim()
+        if (key.isEmpty()) return
+        dataStore.edit { prefs ->
+            val current = parseBluetoothEqPresets(prefs[BLUETOOTH_EQ_PRESETS_JSON_KEY]).toMutableMap()
+            if (preset == null) {
+                current.remove(key)
+            } else {
+                current[key] = preset
+            }
+            if (current.isEmpty()) {
+                prefs.remove(BLUETOOTH_EQ_PRESETS_JSON_KEY)
+            } else {
+                prefs[BLUETOOTH_EQ_PRESETS_JSON_KEY] = encodeBluetoothEqPresets(current)
+            }
+        }
+    }
+
     private companion object {
         val AUTOPLAY_KEY = booleanPreferencesKey("settings_autoplay_enabled")
         val AUDIO_QUALITY_KEY = stringPreferencesKey("settings_audio_quality")
@@ -274,6 +310,42 @@ class UserSettingsDataSource(
         val WIFI_AUTO_SYNC_ENABLED_KEY = booleanPreferencesKey("settings_wifi_auto_sync_enabled")
         val WIFI_AUTO_SYNC_MAX_TRACKS_KEY = intPreferencesKey("settings_wifi_auto_sync_max_tracks")
         val DEFAULT_LYRIC_DISPLAY_MODE_KEY = stringPreferencesKey("settings_default_lyric_display_mode")
+        val SKIPPED_UPDATE_VERSION_CODE_KEY = intPreferencesKey("skipped_update_version_code")
+        val BLUETOOTH_EQ_AUTO_SWITCH_KEY = booleanPreferencesKey("bluetooth_eq_auto_switch")
+        val BLUETOOTH_EQ_PRESETS_JSON_KEY = stringPreferencesKey("bluetooth_eq_presets_json")
+
+        val lenientJson = Json {
+            ignoreUnknownKeys = true
+            isLenient = true
+        }
+        val stringMapSerializer = MapSerializer(String.serializer(), String.serializer())
+
+        fun parseBluetoothEqPresets(raw: String?): Map<String, EqualizerPreset> {
+            if (raw.isNullOrBlank()) return emptyMap()
+            val decoded = runCatching {
+                lenientJson.decodeFromString(stringMapSerializer, raw)
+            }.getOrNull() ?: return emptyMap()
+            return buildMap(decoded.size) {
+                for ((rawKey, rawPreset) in decoded) {
+                    val key = rawKey.trim()
+                    if (key.isEmpty()) continue
+                    val preset = EqualizerPreset.entries.firstOrNull { it.name == rawPreset } ?: continue
+                    put(key, preset)
+                }
+            }
+        }
+
+        fun encodeBluetoothEqPresets(presets: Map<String, EqualizerPreset>): String {
+            val serialized = buildMap(presets.size) {
+                for ((rawKey, preset) in presets) {
+                    val key = rawKey.trim()
+                    if (key.isNotEmpty()) {
+                        put(key, preset.name)
+                    }
+                }
+            }
+            return lenientJson.encodeToString(stringMapSerializer, serialized)
+        }
 
         fun parseBandGains(raw: String?): List<Float> {
             val parsed = raw.orEmpty()

@@ -262,4 +262,118 @@ class HybridMusicGraphEnricherTest {
             server.shutdown()
         }
     }
+
+    @Test
+    fun getRelatedArtistSummaries_preservesBestPicturesFormatsFanCountsAndCachesInRelatedGraph() = runTest {
+        val searchRequests = AtomicInteger(0)
+        val relatedRequests = AtomicInteger(0)
+        val clock = AtomicLong(10_000_000L)
+        val server = MockWebServer()
+        server.dispatcher = object : Dispatcher() {
+            override fun dispatch(request: RecordedRequest): MockResponse {
+                val path = request.path.orEmpty()
+                return when {
+                    path.startsWith("/search/artist") -> {
+                        searchRequests.incrementAndGet()
+                        MockResponse().setBody(
+                            """
+                            {
+                              "data": [
+                                {
+                                  "id": 500,
+                                  "name": "Tulus",
+                                  "nb_fan": 1500000,
+                                  "picture_xl": "https://cdn-images.dzcdn.net/images/artist/tulus/1000x1000.jpg"
+                                }
+                              ]
+                            }
+                            """.trimIndent(),
+                        )
+                    }
+                    path.startsWith("/artist/500/related") -> {
+                        relatedRequests.incrementAndGet()
+                        MockResponse().setBody(
+                            """
+                            {
+                              "data": [
+                                {
+                                  "id": 501,
+                                  "name": "Hindia",
+                                  "nb_fan": 1240000,
+                                  "picture_xl": "https://cdn-images.dzcdn.net/images/artist/hindia/1000x1000.jpg",
+                                  "picture_big": "https://cdn-images.dzcdn.net/images/artist/hindia/500x500.jpg",
+                                  "picture_medium": "https://cdn-images.dzcdn.net/images/artist/hindia/250x250.jpg"
+                                },
+                                {
+                                  "id": 502,
+                                  "name": "Nadin Amizah",
+                                  "nb_fan": 890500,
+                                  "picture_xl": "https://e-cdns-images.dzcdn.net/images/artist//1000x1000.jpg",
+                                  "picture_big": "https://cdn-images.dzcdn.net/images/artist/nadin/500x500.jpg",
+                                  "picture_medium": "https://cdn-images.dzcdn.net/images/artist/nadin/250x250.jpg"
+                                },
+                                {
+                                  "id": 503,
+                                  "name": "Pamungkas",
+                                  "nb_fan": 650,
+                                  "picture_xl": "",
+                                  "picture_big": "",
+                                  "picture_medium": "https://cdn-images.dzcdn.net/images/artist/pamungkas/250x250.jpg"
+                                }
+                              ]
+                            }
+                            """.trimIndent(),
+                        )
+                    }
+                    else -> MockResponse().setResponseCode(404)
+                }
+            }
+        }
+        server.start(InetAddress.getByName("127.0.0.1"), 0)
+        try {
+            val baseUrl = "http://127.0.0.1:${server.port}"
+            val enricher = HybridMusicGraphEnricher(
+                okHttpClient = OkHttpClient(),
+                json = json,
+                itunesBaseUrl = baseUrl,
+                deezerBaseUrl = baseUrl,
+                clockMs = { clock.get() },
+            )
+
+            val related = enricher.getRelatedArtistSummaries("Tulus", limit = 8)
+            assertEquals(3, related.size)
+            assertEquals("deezer_artist:501", related[0].id)
+            assertEquals("Hindia", related[0].name)
+            assertEquals("1.2M penggemar", related[0].subtitle)
+            assertEquals("https://cdn-images.dzcdn.net/images/artist/hindia/1000x1000.jpg", related[0].artworkUrl)
+
+            assertEquals("Nadin Amizah", related[1].name)
+            assertEquals("890.5K penggemar", related[1].subtitle)
+            assertEquals("https://cdn-images.dzcdn.net/images/artist/nadin/500x500.jpg", related[1].artworkUrl)
+
+            assertEquals("Pamungkas", related[2].name)
+            assertEquals("650 penggemar", related[2].subtitle)
+            assertEquals("https://cdn-images.dzcdn.net/images/artist/pamungkas/250x250.jpg", related[2].artworkUrl)
+
+            assertEquals(1, searchRequests.get())
+            assertEquals(1, relatedRequests.get())
+
+            // Cached hit respects limit and makes zero additional HTTP calls
+            clock.addAndGet(6L * 60L * 60L * 1000L)
+            val cachedLimited = enricher.getRelatedArtistSummaries("tulus", limit = 2)
+            assertEquals(2, cachedLimited.size)
+            assertEquals("Hindia", cachedLimited[0].name)
+            assertEquals("Nadin Amizah", cachedLimited[1].name)
+            assertEquals(1, searchRequests.get())
+            assertEquals(1, relatedRequests.get())
+
+            // Expired after 12h -> refreshes
+            clock.addAndGet(7L * 60L * 60L * 1000L)
+            val refreshed = enricher.getRelatedArtistSummaries("Tulus", limit = 8)
+            assertEquals(3, refreshed.size)
+            assertEquals(2, relatedRequests.get())
+        } finally {
+            server.shutdown()
+        }
+    }
 }

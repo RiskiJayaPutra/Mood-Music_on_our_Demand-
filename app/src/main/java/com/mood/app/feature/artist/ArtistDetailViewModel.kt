@@ -36,6 +36,7 @@ import kotlinx.coroutines.launch
 data class ArtistDetailUiState(
     val artistName: String = "",
     val detail: ArtistDetail? = null,
+    val isFollowed: Boolean = false,
     val likedTrackIds: Set<String> = emptySet(),
     val downloadStates: Map<String, DownloadState> = emptyMap(),
     val userPlaylists: List<Playlist> = emptyList(),
@@ -43,6 +44,13 @@ data class ArtistDetailUiState(
     val isPlaying: Boolean = false,
     val isLoading: Boolean = true,
     val errorMessage: String? = null,
+)
+
+private data class ArtistUserState(
+    val likedIds: Set<String> = emptySet(),
+    val downloadStates: Map<String, DownloadState> = emptyMap(),
+    val playlists: List<Playlist> = emptyList(),
+    val isFollowed: Boolean = false,
 )
 
 @OptIn(ExperimentalCoroutinesApi::class)
@@ -73,6 +81,7 @@ class ArtistDetailViewModel @Inject constructor(
     val events: Flow<String> = _events.receiveAsFlow()
 
     private var loadJob: Job? = null
+    private var followJob: Job? = null
     private val inFlightLikes = mutableSetOf<String>()
     private val inFlightDownloads = mutableSetOf<String>()
 
@@ -86,27 +95,65 @@ class ArtistDetailViewModel @Inject constructor(
         authRepository.currentUser
             .flatMapLatest { user ->
                 if (user == null) {
-                    flowOf(Triple(emptySet<String>(), emptyMap<String, DownloadState>(), emptyList<Playlist>()))
+                    flowOf(ArtistUserState())
                 } else {
                     combine(
                         libraryRepository.observeLikedTrackIds(user.uid),
                         downloadRepository.observeDownloadStates(user.uid),
                         libraryRepository.observePlaylists(user.uid),
-                    ) { likedIds, downloadStates, playlists ->
-                        Triple(likedIds, downloadStates, playlists)
+                        libraryRepository.observeIsArtistFollowed(user.uid, artistName),
+                    ) { likedIds, downloadStates, playlists, isFollowed ->
+                        ArtistUserState(
+                            likedIds = likedIds,
+                            downloadStates = downloadStates,
+                            playlists = playlists,
+                            isFollowed = isFollowed,
+                        )
                     }
                 }
             }
-            .onEach { (likedIds, downloadStates, playlists) ->
+            .onEach { userState ->
                 _uiState.update {
                     it.copy(
-                        likedTrackIds = likedIds,
-                        downloadStates = downloadStates,
-                        userPlaylists = playlists,
+                        likedTrackIds = userState.likedIds,
+                        downloadStates = userState.downloadStates,
+                        userPlaylists = userState.playlists,
+                        isFollowed = userState.isFollowed,
                     )
                 }
             }
             .launchIn(viewModelScope)
+    }
+
+    fun toggleFollow() {
+        val user = authRepository.currentUser.value ?: return
+        if (followJob?.isActive == true) return
+        val detail = _uiState.value.detail
+        val resolvedName = detail?.artistName?.trim()?.takeIf { it.isNotBlank() } ?: artistName
+        if (resolvedName.isBlank()) return
+        val resolvedChannelId = detail?.channelId?.takeIf { it.isNotBlank() } ?: channelId
+        followJob = viewModelScope.launch {
+            libraryRepository.toggleFollowArtist(
+                userId = user.uid,
+                artistName = resolvedName,
+                channelId = resolvedChannelId,
+                avatarUrl = detail?.avatarUrl,
+            ).fold(
+                onSuccess = { nowFollowed ->
+                    _uiState.update { it.copy(isFollowed = nowFollowed) }
+                    _events.trySend(
+                        if (nowFollowed) {
+                            "Mengikuti $resolvedName"
+                        } else {
+                            "Berhenti mengikuti $resolvedName"
+                        },
+                    )
+                },
+                onFailure = { error ->
+                    _events.trySend(error.toReadableMessage())
+                },
+            )
+        }
     }
 
     private fun observePlayback() {

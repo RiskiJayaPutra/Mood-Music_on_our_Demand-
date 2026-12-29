@@ -1,5 +1,6 @@
 package com.mood.app.domain.repository
 
+import com.mood.app.domain.model.FollowedArtist
 import com.mood.app.domain.model.Playlist
 import com.mood.app.domain.model.RemotePlaybackSession
 import com.mood.app.domain.model.Track
@@ -111,6 +112,19 @@ interface LibraryRepository {
         replacePersistedQueue(userId, items)
 
     suspend fun clearPersistedQueue(userId: String) = Unit
+
+    fun observeFollowedArtists(userId: String): Flow<List<FollowedArtist>> = flowOf(emptyList())
+
+    fun observeIsArtistFollowed(userId: String, artistName: String): Flow<Boolean> = flowOf(false)
+
+    suspend fun toggleFollowArtist(
+        userId: String,
+        artistName: String,
+        channelId: String? = null,
+        avatarUrl: String? = null,
+    ): Result<Boolean> = Result.success(false)
+
+    suspend fun unfollowArtist(userId: String, artistKey: String): Result<Unit> = Result.success(Unit)
 
     suspend fun syncFromRemote(userId: String): Result<Unit>
 }

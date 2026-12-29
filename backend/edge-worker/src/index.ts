@@ -61,6 +61,8 @@ const CACHEABLE_PUBLIC_GET_PREFIXES = [
   "/v1/catalog/registry/delta",
   "/v1/catalog/resolve/",
   "/v1/lyrics/",
+  "/v1/playlists/shared/",
+  "/share/playlist/",
 ];
 
 const PUBLIC_GET_PATTERNS: RegExp[] = [
@@ -71,7 +73,26 @@ const PUBLIC_GET_PATTERNS: RegExp[] = [
   /^\/v1\/catalog\/resolve\/[A-Za-z0-9_-]{6,16}$/,
   /^\/v1\/lyrics\/[A-Za-z0-9_:-]{4,64}$/,
   /^\/v1\/lyrics\/[A-Za-z0-9_:-]{4,64}\/translation$/,
+  /^\/v1\/playlists\/shared\/[A-Za-z0-9_-]{8,16}$/,
+  /^\/share\/playlist\/[A-Za-z0-9_-]{8,16}$/,
 ];
+
+const JAM_WS_PATH_REGEX = /^\/v1\/jam\/rooms\/[A-Za-z0-9]{6}\/ws$/;
+
+function isAllowedOriginPath(pathname: string): boolean {
+  return pathname.startsWith("/v1/") || pathname.startsWith("/share/playlist/");
+}
+
+function isNoStoreRoute(method: string, pathname: string): boolean {
+  return pathname.startsWith("/v1/jam/") || method === "POST";
+}
+
+function isSharedPlaylistPublicGet(method: string, pathname: string): boolean {
+  return (
+    method === "GET" &&
+    (pathname.startsWith("/share/playlist/") || pathname.startsWith("/v1/playlists/shared/"))
+  );
+}
 
 function isPublicRoute(method: string, pathname: string): boolean {
   if (method !== "GET") return false;
@@ -126,13 +147,19 @@ function parseAllowedOrigins(raw: string | undefined): Set<string> {
 function applySecurityAndCorsHeaders(
   headers: Headers,
   origin: string | null,
-  allowedOrigins: Set<string>
+  allowedOrigins: Set<string>,
+  isHtmlPreview = false
 ): void {
   headers.set("X-Content-Type-Options", "nosniff");
   headers.set("X-Frame-Options", "DENY");
   headers.set("Referrer-Policy", "no-referrer");
   headers.set("Strict-Transport-Security", "max-age=31536000; includeSubDomains");
-  headers.set("Content-Security-Policy", "default-src 'none'; frame-ancestors 'none'");
+  headers.set(
+    "Content-Security-Policy",
+    isHtmlPreview
+      ? "default-src 'none'; style-src 'unsafe-inline'; img-src https:; frame-ancestors 'none'"
+      : "default-src 'none'; frame-ancestors 'none'"
+  );
   headers.set("Vary", appendVary(headers.get("Vary"), "Origin"));
 
   headers.delete("Access-Control-Allow-Origin");
@@ -454,10 +481,15 @@ export default {
       return new Response(null, { status: 204, headers });
     }
 
-    if (!url.pathname.startsWith("/v1/")) {
+    if (!isAllowedOriginPath(url.pathname)) {
       return apiErrorResponse(404, "NOT_FOUND", "Endpoint not found", origin, allowedOrigins);
     }
 
+    const isWebSocketUpgrade =
+      request.headers.get("Upgrade")?.toLowerCase() === "websocket" &&
+      JAM_WS_PATH_REGEX.test(url.pathname);
+    const isHtmlPreviewRoute =
+      request.method === "GET" && url.pathname.startsWith("/share/playlist/");
     const publicRoute = isPublicRoute(request.method, url.pathname);
 
     // Pre-auth IP sliding-window rate limit runs BEFORE JWT/JWKS verification to stop auth floods
@@ -478,9 +510,14 @@ export default {
     let appCheckVerified = false;
 
     if (!publicRoute) {
+      const wsQueryToken = isWebSocketUpgrade ? url.searchParams.get("token")?.trim() : null;
+      const effectiveAuthHeader =
+        request.headers.get("Authorization") ??
+        (wsQueryToken ? `Bearer ${wsQueryToken}` : null);
+
       try {
         verifiedUid = await verifyFirebaseIdToken(
-          request.headers.get("Authorization"),
+          effectiveAuthHeader,
           env.FIREBASE_PROJECT_ID
         );
       } catch {
@@ -576,9 +613,12 @@ export default {
 
         const hitHeaders = new Headers(cachedResponse.headers);
         stripNonCacheableHeaders(hitHeaders);
+        if (isSharedPlaylistPublicGet(request.method, url.pathname)) {
+          hitHeaders.set("Cache-Control", "public, max-age=120");
+        }
         hitHeaders.set("X-RateLimit-Remaining", String(rateLimit.remaining));
         hitHeaders.set("X-Mood-Edge-Cache", "HIT");
-        applySecurityAndCorsHeaders(hitHeaders, origin, allowedOrigins);
+        applySecurityAndCorsHeaders(hitHeaders, origin, allowedOrigins, isHtmlPreviewRoute);
         return new Response(cachedResponse.body, {
           status: cachedResponse.status,
           headers: hitHeaders,
@@ -627,20 +667,32 @@ export default {
       );
     }
 
-    const upstreamCacheControl = upstreamResponse.headers.get("Cache-Control")?.toLowerCase() ?? "";
+    // Pass through WebSocket 101 upgrades directly so Cloudflare preserves the upgraded socket
+    if (isWebSocketUpgrade && upstreamResponse.status === 101) {
+      return upstreamResponse;
+    }
+
+    const responseHeaders = new Headers(upstreamResponse.headers);
+    if (isNoStoreRoute(request.method, url.pathname)) {
+      responseHeaders.set("Cache-Control", "private, no-store");
+    } else if (isSharedPlaylistPublicGet(request.method, url.pathname) && upstreamResponse.status === 200) {
+      responseHeaders.set("Cache-Control", "public, max-age=120");
+    }
+
+    const effectiveCacheControl = responseHeaders.get("Cache-Control")?.toLowerCase() ?? "";
     const shouldStoreInEdgeCache =
       cacheable &&
       cacheKey !== null &&
       upstreamResponse.status === 200 &&
-      !upstreamCacheControl.includes("private") &&
-      !upstreamCacheControl.includes("no-store");
+      !isNoStoreRoute(request.method, url.pathname) &&
+      !effectiveCacheControl.includes("private") &&
+      !effectiveCacheControl.includes("no-store");
 
-    const responseHeaders = new Headers(upstreamResponse.headers);
     responseHeaders.set("X-RateLimit-Remaining", String(rateLimit.remaining));
     if (cacheable) {
       responseHeaders.set("X-Mood-Edge-Cache", "MISS");
     }
-    applySecurityAndCorsHeaders(responseHeaders, origin, allowedOrigins);
+    applySecurityAndCorsHeaders(responseHeaders, origin, allowedOrigins, isHtmlPreviewRoute);
 
     const clientResponse = new Response(upstreamResponse.body, {
       status: upstreamResponse.status,
@@ -648,7 +700,7 @@ export default {
     });
 
     if (shouldStoreInEdgeCache && cacheKey) {
-      const cacheHeaders = new Headers(upstreamResponse.headers);
+      const cacheHeaders = new Headers(responseHeaders);
       stripNonCacheableHeaders(cacheHeaders);
       const toCache = new Response(clientResponse.clone().body, {
         status: upstreamResponse.status,

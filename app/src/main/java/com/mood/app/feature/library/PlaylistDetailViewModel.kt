@@ -3,6 +3,8 @@ package com.mood.app.feature.library
 import androidx.lifecycle.SavedStateHandle
 import androidx.lifecycle.ViewModel
 import androidx.lifecycle.viewModelScope
+import com.google.firebase.auth.FirebaseAuth
+import com.mood.app.data.remote.cloud.MoodJamClient
 import com.mood.app.domain.model.DownloadState
 import com.mood.app.domain.model.Playlist
 import com.mood.app.domain.model.PlaylistShareHelper
@@ -20,6 +22,7 @@ import com.mood.app.domain.usecase.ToggleLikeTrackUseCase
 import com.mood.app.ui.components.toReadableMessage
 import dagger.hilt.android.lifecycle.HiltViewModel
 import javax.inject.Inject
+import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.ExperimentalCoroutinesApi
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.channels.Channel
@@ -35,6 +38,7 @@ import kotlinx.coroutines.flow.onEach
 import kotlinx.coroutines.flow.receiveAsFlow
 import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.tasks.await
 
 data class PlaylistDetailUiState(
     val playlist: Playlist? = null,
@@ -58,7 +62,7 @@ data class PlaylistDetailUiState(
  */
 @OptIn(ExperimentalCoroutinesApi::class)
 @HiltViewModel
-class PlaylistDetailViewModel @Inject constructor(
+class PlaylistDetailViewModel private constructor(
     savedStateHandle: SavedStateHandle,
     private val musicRepository: MusicRepository,
     private val libraryRepository: LibraryRepository,
@@ -67,9 +71,61 @@ class PlaylistDetailViewModel @Inject constructor(
     private val playerRepository: PlayerRepository,
     private val toggleLikeTrackUseCase: ToggleLikeTrackUseCase,
     private val downloadTrackUseCase: DownloadTrackUseCase,
-    private val downloadTrackBatchUseCase: DownloadTrackBatchUseCase =
-        DownloadTrackBatchUseCase(authRepository, downloadTrackUseCase),
+    private val downloadTrackBatchUseCase: DownloadTrackBatchUseCase,
+    private val moodJamClient: MoodJamClient?,
+    @Suppress("UNUSED_PARAMETER") internalMarker: Unit,
 ) : ViewModel() {
+
+    @Inject
+    constructor(
+        savedStateHandle: SavedStateHandle,
+        musicRepository: MusicRepository,
+        libraryRepository: LibraryRepository,
+        downloadRepository: DownloadRepository,
+        authRepository: AuthRepository,
+        playerRepository: PlayerRepository,
+        toggleLikeTrackUseCase: ToggleLikeTrackUseCase,
+        downloadTrackUseCase: DownloadTrackUseCase,
+        downloadTrackBatchUseCase: DownloadTrackBatchUseCase,
+        moodJamClient: MoodJamClient,
+    ) : this(
+        savedStateHandle = savedStateHandle,
+        musicRepository = musicRepository,
+        libraryRepository = libraryRepository,
+        downloadRepository = downloadRepository,
+        authRepository = authRepository,
+        playerRepository = playerRepository,
+        toggleLikeTrackUseCase = toggleLikeTrackUseCase,
+        downloadTrackUseCase = downloadTrackUseCase,
+        downloadTrackBatchUseCase = downloadTrackBatchUseCase,
+        moodJamClient = moodJamClient,
+        internalMarker = Unit,
+    )
+
+    constructor(
+        savedStateHandle: SavedStateHandle,
+        musicRepository: MusicRepository,
+        libraryRepository: LibraryRepository,
+        downloadRepository: DownloadRepository,
+        authRepository: AuthRepository,
+        playerRepository: PlayerRepository,
+        toggleLikeTrackUseCase: ToggleLikeTrackUseCase,
+        downloadTrackUseCase: DownloadTrackUseCase,
+        downloadTrackBatchUseCase: DownloadTrackBatchUseCase =
+            DownloadTrackBatchUseCase(authRepository, downloadTrackUseCase),
+    ) : this(
+        savedStateHandle = savedStateHandle,
+        musicRepository = musicRepository,
+        libraryRepository = libraryRepository,
+        downloadRepository = downloadRepository,
+        authRepository = authRepository,
+        playerRepository = playerRepository,
+        toggleLikeTrackUseCase = toggleLikeTrackUseCase,
+        downloadTrackUseCase = downloadTrackUseCase,
+        downloadTrackBatchUseCase = downloadTrackBatchUseCase,
+        moodJamClient = null,
+        internalMarker = Unit,
+    )
 
     private val playlistId: String = checkNotNull(savedStateHandle["playlistId"]) {
         "PlaylistDetailViewModel requires playlistId in SavedStateHandle"
@@ -274,6 +330,69 @@ class PlaylistDetailViewModel @Inject constructor(
     fun addToQueue(track: Track) {
         playerRepository.addToQueue(track)
         _events.trySend("Ditambahkan ke antrean: ${track.title}")
+    }
+
+    fun sharePlaylistLink(onReadyToShare: (title: String, shareText: String) -> Unit) {
+        val playlist = _uiState.value.playlist ?: return
+        if (_uiState.value.isSharingPlaylist) return
+        val user = authRepository.currentUser.value
+        val client = moodJamClient
+        val shareableTracks = PlaylistShareHelper.filterShareableTracks(playlist.tracks)
+
+        if (client?.isEnabled == true && user != null && shareableTracks.isNotEmpty()) {
+            viewModelScope.launch {
+                _uiState.update { it.copy(isSharingPlaylist = true) }
+                try {
+                    val authToken = fetchFirebaseIdToken()
+                    client.publishSharedPlaylist(
+                        playlistName = playlist.name,
+                        creatorName = user.displayName.orEmpty(),
+                        tracks = shareableTracks,
+                        authToken = authToken,
+                        description = playlist.description,
+                    ).fold(
+                        onSuccess = { link ->
+                            val shareText = "Dengarkan playlist \"${playlist.name}\" di MOOD:\n${link.shareUrl}"
+                            onReadyToShare(playlist.name, shareText)
+                        },
+                        onFailure = {
+                            onReadyToShare(playlist.name, formatLocalShareSummary(playlist))
+                        },
+                    )
+                } finally {
+                    _uiState.update { it.copy(isSharingPlaylist = false) }
+                }
+            }
+        } else {
+            onReadyToShare(playlist.name, formatLocalShareSummary(playlist))
+        }
+    }
+
+    private suspend fun fetchFirebaseIdToken(): String = try {
+        FirebaseAuth.getInstance().currentUser?.getIdToken(false)?.await()?.token.orEmpty()
+    } catch (ce: CancellationException) {
+        throw ce
+    } catch (_: Throwable) {
+        ""
+    }
+
+    internal fun formatLocalShareSummary(playlist: Playlist): String {
+        val tracks = playlist.tracks
+        val header = "Playlist MOOD: ${playlist.name} (${tracks.size} lagu)"
+        if (tracks.isEmpty()) return header
+        val maxListed = 25
+        val lines = tracks.take(maxListed).mapIndexed { index, track ->
+            "${index + 1}. ${track.title} — ${track.artistName}"
+        }
+        val remaining = tracks.size - maxListed
+        return buildString {
+            append(header)
+            append('\n')
+            append(lines.joinToString("\n"))
+            if (remaining > 0) {
+                append("\n...dan $remaining lagu lainnya")
+            }
+        }
     }
 
     fun sharePlaylist() {

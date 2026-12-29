@@ -10,6 +10,7 @@ import com.mood.backend.model.CloudArtistStatDto
 import com.mood.backend.model.CloudInsightsSummaryResponse
 import com.mood.backend.model.CloudLyricsResponse
 import com.mood.backend.model.CloudTrackStatDto
+import com.mood.backend.model.CreateSharedPlaylistRequest
 import com.mood.backend.model.HybridRecommendRequest
 import com.mood.backend.model.HybridRecommendResponse
 import com.mood.backend.model.PlaybackEventBatchRequest
@@ -19,6 +20,7 @@ import com.mood.backend.model.RecommendedTrackDto
 import com.mood.backend.model.RecommenderWeightsDto
 import com.mood.backend.model.SharedLyricTranslationDto
 import com.mood.backend.model.SharedLyricTranslationUpsertRequest
+import com.mood.backend.model.SharedPlaylistResponse
 import com.mood.backend.model.StreamFallbackResponse
 import com.mood.backend.model.TrustRegistryDeltaResponse
 import com.mood.backend.repository.InMemoryMoodPersistenceStore
@@ -27,6 +29,7 @@ import kotlinx.serialization.encodeToString
 import kotlinx.serialization.json.Json
 import java.nio.charset.StandardCharsets
 import java.security.MessageDigest
+import java.security.SecureRandom
 import java.util.Locale
 import java.util.concurrent.ConcurrentHashMap
 import java.util.concurrent.CopyOnWriteArrayList
@@ -272,6 +275,8 @@ class MoodBackendServices(
     // Per-user playback events & deduplication set
     private val userEvents = ConcurrentHashMap<String, CopyOnWriteArrayList<PlaybackEventDto>>()
     private val seenUserEventIds = ConcurrentHashMap.newKeySet<String>()
+    private val sharedPlaylists = ConcurrentHashMap<String, SharedPlaylistResponse>()
+    private val shareIdRandom = SecureRandom()
 
     init {
         if (seedDefaults) {
@@ -383,15 +388,69 @@ class MoodBackendServices(
     }
 
     private fun defaultActiveRelease(): AppReleaseResponse = AppReleaseResponse(
-        versionCode = 26,
-        versionName = "5.6.0",
+        versionCode = 27,
+        versionName = "6.0.0",
         minRequiredVersionCode = 13,
         mandatory = false,
-        title = "Pembaruan MOOD v5.6.0",
-        message = "Antrean 3-Zona FIFO ala Spotify, foto profil (PP) asli pada Tentang Artis & Profil Artis, serta Smart Search v2 (popularitas lagu Deezer, personalisasi selera, lirik paralel + romaji, dan Top Artist Card).",
+        title = "Pembaruan MOOD v6.0.0",
+        message = "MOOD Jam (dengar musik bareng real-time via WebSocket), Universal Shared Playlist Link dengan pratinjau OpenGraph, serta peningkatan stabilitas streaming & sinkronisasi cloud.",
         downloadUrl = "https://github.com/RiskiJayaPutra/Mood-Music_on_our_Demand-/releases/latest",
-        apkUrl = "https://github.com/RiskiJayaPutra/Mood-Music_on_our_Demand-/releases/download/v5.6.0/MOOD-v5.6.0.apk",
+        apkUrl = "https://github.com/RiskiJayaPutra/Mood-Music_on_our_Demand-/releases/download/v6.0.0/MOOD-v6.0.0.apk",
     )
+
+    // --- 12. Universal Shared Playlist Links (v6.0) ---
+    fun createSharedPlaylist(
+        request: CreateSharedPlaylistRequest,
+        @Suppress("UNUSED_PARAMETER") creatorUserId: String
+    ): SharedPlaylistResponse {
+        if (sharedPlaylists.size >= MAX_SHARED_PLAYLISTS) {
+            val oldestKey = sharedPlaylists.values.minByOrNull { it.createdAtMs }?.shareId
+            if (oldestKey != null) {
+                sharedPlaylists.remove(oldestKey)
+            }
+        }
+
+        val nowMs = clock()
+        val cleanTitle = request.title.trim()
+        val cleanCreator = request.creatorName.trim().ifBlank { "MOOD Listener" }
+        val cleanDescription = request.description.trim()
+
+        repeat(16) {
+            val shareId = generateShareId()
+            val response = SharedPlaylistResponse(
+                shareId = shareId,
+                title = cleanTitle,
+                creatorName = cleanCreator,
+                description = cleanDescription,
+                trackCount = request.tracks.size,
+                tracks = request.tracks,
+                createdAtMs = nowMs,
+                shareUrl = "/share/playlist/$shareId",
+                deepLink = "mood://playlist/shared/$shareId"
+            )
+            if (sharedPlaylists.putIfAbsent(shareId, response) == null) {
+                return response
+            }
+        }
+
+        throw ApiException(
+            statusCode = 503,
+            code = "SHARE_ID_GENERATION_FAILED",
+            message = "Unable to allocate a unique shared playlist identifier"
+        )
+    }
+
+    fun getSharedPlaylist(shareId: String): SharedPlaylistResponse? {
+        return sharedPlaylists[shareId]
+    }
+
+    private fun generateShareId(): String {
+        val chars = CharArray(SHARE_ID_LENGTH)
+        for (i in chars.indices) {
+            chars[i] = SHARE_ID_ALPHABET[shareIdRandom.nextInt(SHARE_ID_ALPHABET.length)]
+        }
+        return String(chars)
+    }
 
     // --- 5. Hybrid Recommender ---
     fun recommendNext(request: HybridRecommendRequest): HybridRecommendResponse {
@@ -962,6 +1021,9 @@ class MoodBackendServices(
 
     companion object {
         const val EMBEDDING_DIM = 8
+        const val SHARE_ID_LENGTH = 10
+        const val MAX_SHARED_PLAYLISTS = 10_000
+        private const val SHARE_ID_ALPHABET = "ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789_-"
 
         val DEFAULT_ALLOWED_STREAM_HOST_SUFFIXES: Set<String> = setOf("googlevideo.com")
 

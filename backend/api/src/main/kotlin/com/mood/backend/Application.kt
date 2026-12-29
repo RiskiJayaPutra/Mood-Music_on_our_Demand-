@@ -9,6 +9,7 @@ import com.mood.backend.routes.registerMoodV1Routes
 import com.mood.backend.security.MoodRequestAuthVerifier
 import com.mood.backend.security.RequestAuthVerifier
 import com.mood.backend.security.verifyEdgeSecret
+import com.mood.backend.service.JamRoomManager
 import com.mood.backend.service.MoodBackendServices
 import com.mood.backend.service.PipedHttpStreamFallbackResolver
 import io.ktor.http.HttpHeaders
@@ -30,9 +31,13 @@ import io.ktor.server.request.header
 import io.ktor.server.request.path
 import io.ktor.server.response.respond
 import io.ktor.server.routing.routing
+import io.ktor.server.websocket.WebSockets
+import io.ktor.server.websocket.pingPeriod
+import io.ktor.server.websocket.timeout
 import kotlinx.serialization.json.Json
 import org.slf4j.LoggerFactory
 import org.slf4j.event.Level
+import kotlin.time.Duration.Companion.seconds
 
 private val appLogger = LoggerFactory.getLogger("com.mood.backend.Application")
 
@@ -74,11 +79,13 @@ fun main() {
         edgeSharedSecret = edgeSharedSecret,
         requireEdgeSecret = requireEdgeSecret,
     )
+    val jamRoomManager = JamRoomManager()
 
     embeddedServer(Netty, port = port, host = "0.0.0.0") {
         moodModule(
             services = services,
             authVerifier = authVerifier,
+            jamRoomManager = jamRoomManager,
             requireEdgeSecret = requireEdgeSecret,
             edgeSharedSecret = edgeSharedSecret,
         )
@@ -91,6 +98,7 @@ fun Application.moodModule(
         firebaseProjectId = System.getenv("FIREBASE_PROJECT_ID") ?: "mood-prod-placeholder",
         edgeSharedSecret = System.getenv("EDGE_SHARED_SECRET")
     ),
+    jamRoomManager: JamRoomManager = JamRoomManager(),
     requireEdgeSecret: Boolean = false,
     edgeSharedSecret: String? = null,
 ) {
@@ -118,6 +126,13 @@ fun Application.moodModule(
                 ignoreUnknownKeys = true
             }
         )
+    }
+
+    install(WebSockets) {
+        pingPeriod = 15.seconds
+        timeout = 30.seconds
+        maxFrameSize = 64_000L
+        masking = false
     }
 
     install(StatusPages) {
@@ -209,6 +224,10 @@ fun Application.moodModule(
     }
 
     routing {
-        registerMoodV1Routes(services = services, authVerifier = authVerifier)
+        registerMoodV1Routes(
+            services = services,
+            authVerifier = authVerifier,
+            jamRoomManager = jamRoomManager
+        )
     }
 }

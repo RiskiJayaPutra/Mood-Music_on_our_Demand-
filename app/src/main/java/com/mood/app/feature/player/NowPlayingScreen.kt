@@ -1,5 +1,7 @@
 package com.mood.app.feature.player
 
+import android.content.ClipData
+import android.content.ClipboardManager
 import android.content.Context
 import android.content.Intent
 import androidx.compose.animation.AnimatedVisibility
@@ -168,6 +170,7 @@ private fun NowPlayingScreenContent(
     var showToolsSheet by remember { mutableStateOf(false) }
     var showConfirmRemoveDownload by remember { mutableStateOf(false) }
     var showQueueSheet by remember { mutableStateOf(false) }
+    var showJamSheet by remember { mutableStateOf(false) }
     var showAddToPlaylistSheet by remember { mutableStateOf(false) }
     var showSleepTimerSheet by remember { mutableStateOf(false) }
     var showAudioEffectsSheet by remember { mutableStateOf(false) }
@@ -731,11 +734,34 @@ private fun NowPlayingScreenContent(
             userQueuedTrackIds = uiState.userQueuedTrackIds,
             autoAppendedTrackIds = uiState.autoAppendedTrackIds,
             onRefreshUpNext = viewModel::refreshUpNext,
+            selectedUpNextTuning = uiState.upNextTuning,
+            onSelectUpNextTuning = viewModel::onSelectUpNextTuning,
+            activeJamRoomCode = uiState.jamRoomState?.roomCode,
+            onOpenJamSheet = { showJamSheet = true },
             onSelectIndex = { index -> viewModel.onJumpToQueueIndex(index) },
             onMoveItem = { from, to -> viewModel.onMoveQueueItem(from, to) },
             onRemoveIndex = { index -> viewModel.onRemoveQueueItem(index) },
             onClearQueue = viewModel::onClearQueue,
             onDismiss = { showQueueSheet = false },
+        )
+    }
+
+    if (showJamSheet) {
+        MoodJamBottomSheet(
+            jamRoomState = uiState.jamRoomState,
+            isJamBusy = uiState.isJamBusy,
+            isJamCloudAvailable = uiState.isJamCloudAvailable,
+            currentTrackTitle = track?.title,
+            accentColor = paletteColors.accent,
+            onCreateRoom = viewModel::createJamRoom,
+            onJoinRoom = viewModel::joinJamRoom,
+            onLeaveRoom = viewModel::leaveJamRoom,
+            onCopyRoomCode = { code ->
+                val cm = context.getSystemService(Context.CLIPBOARD_SERVICE) as? ClipboardManager
+                cm?.setPrimaryClip(ClipData.newPlainText("MOOD Jam Code", code))
+                viewModel.reportMessage("Kode Jam $code disalin")
+            },
+            onDismiss = { showJamSheet = false },
         )
     }
 
@@ -782,6 +808,11 @@ private fun NowPlayingScreenContent(
             onSpeedChange = viewModel::setPlaybackSpeed,
             onPitchChange = viewModel::setPlaybackPitch,
             onResetSpeedAndPitch = viewModel::resetSpeedAndPitch,
+            activeBluetoothDevice = uiState.activeBluetoothDevice,
+            bluetoothEqAutoSwitchEnabled = uiState.audioSettings.bluetoothEqAutoSwitchEnabled,
+            bluetoothEqPresets = uiState.audioSettings.bluetoothEqPresets,
+            onToggleBluetoothAutoSwitch = viewModel::onToggleBluetoothAutoSwitch,
+            onSelectBluetoothDevicePreset = viewModel::onSelectBluetoothDevicePreset,
             onDismiss = { showAudioEffectsSheet = false },
         )
     }

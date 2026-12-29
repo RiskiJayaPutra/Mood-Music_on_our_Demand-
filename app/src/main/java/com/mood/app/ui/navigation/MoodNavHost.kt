@@ -132,6 +132,16 @@ fun MoodNavHost(
                         launchSingleTop = true
                     }
                 },
+                onOpenArtistDetail = { artistName, channelId ->
+                    navController.navigate(
+                        MoodRoute.ArtistDetail(
+                            artistName = artistName,
+                            channelId = channelId,
+                        ),
+                    ) {
+                        launchSingleTop = true
+                    }
+                },
                 onOpenInsights = {
                     navController.navigate(MoodRoute.Insights) {
                         launchSingleTop = true
@@ -202,6 +212,16 @@ fun MoodNavHost(
                             albumId = albumId,
                             albumTitle = albumTitle,
                             artistName = artistName,
+                        ),
+                    ) {
+                        launchSingleTop = true
+                    }
+                },
+                onArtistClick = { artistName, channelId ->
+                    navController.navigate(
+                        MoodRoute.ArtistDetail(
+                            artistName = artistName,
+                            channelId = channelId,
                         ),
                     ) {
                         launchSingleTop = true

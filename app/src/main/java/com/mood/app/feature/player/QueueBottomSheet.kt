@@ -6,27 +6,36 @@ import androidx.compose.foundation.clickable
 import androidx.compose.foundation.gestures.animateScrollBy
 import androidx.compose.foundation.gestures.detectDragGesturesAfterLongPress
 import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.defaultMinSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.lazy.LazyColumn
+import androidx.compose.foundation.lazy.LazyRow
+import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.lazy.itemsIndexed
 import androidx.compose.foundation.lazy.rememberLazyListState
+import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.rounded.AutoAwesome
 import androidx.compose.material.icons.rounded.Close
 import androidx.compose.material.icons.rounded.DragHandle
 import androidx.compose.material.icons.rounded.GraphicEq
+import androidx.compose.material.icons.rounded.Groups
 import androidx.compose.material.icons.rounded.Refresh
+import androidx.compose.material3.FilterChip
+import androidx.compose.material3.FilterChipDefaults
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
@@ -51,6 +60,7 @@ import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import androidx.compose.ui.zIndex
 import com.mood.app.domain.model.Track
+import com.mood.app.domain.model.UpNextTuning
 import com.mood.app.ui.components.EndOfModalBottomSheet
 import com.mood.app.ui.components.MoodConfirmDialog
 import com.mood.app.ui.components.MoodModalBottomSheet
@@ -122,6 +132,10 @@ fun QueueBottomSheet(
     userQueuedTrackIds: Set<String> = emptySet(),
     autoAppendedTrackIds: Set<String> = emptySet(),
     onRefreshUpNext: (() -> Unit)? = null,
+    selectedUpNextTuning: UpNextTuning = UpNextTuning.BALANCED,
+    onSelectUpNextTuning: ((UpNextTuning) -> Unit)? = null,
+    activeJamRoomCode: String? = null,
+    onOpenJamSheet: (() -> Unit)? = null,
     onDismiss: () -> Unit,
 ) {
     val scope = rememberCoroutineScope()
@@ -182,6 +196,54 @@ fun QueueBottomSheet(
                 )
             }
 
+            if (onOpenJamSheet != null) {
+                val isJamActive = !activeJamRoomCode.isNullOrBlank()
+                Surface(
+                    onClick = { hideThen { onOpenJamSheet() } },
+                    shape = RoundedCornerShape(999.dp),
+                    color = if (isJamActive) {
+                        accentColor.copy(alpha = 0.2f)
+                    } else {
+                        MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.72f)
+                    },
+                    modifier = Modifier
+                        .padding(end = 4.dp)
+                        .defaultMinSize(minHeight = 36.dp),
+                ) {
+                    Row(
+                        modifier = Modifier.padding(horizontal = 10.dp, vertical = 6.dp),
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(5.dp),
+                    ) {
+                        if (isJamActive) {
+                            Box(
+                                modifier = Modifier
+                                    .size(7.dp)
+                                    .clip(CircleShape)
+                                    .background(accentColor),
+                            )
+                        }
+                        Icon(
+                            imageVector = Icons.Rounded.Groups,
+                            contentDescription = if (isJamActive) {
+                                "MOOD Jam aktif $activeJamRoomCode"
+                            } else {
+                                "Buka MOOD Jam"
+                            },
+                            tint = if (isJamActive) accentColor else MaterialTheme.colorScheme.onSurface,
+                            modifier = Modifier.size(16.dp),
+                        )
+                        Text(
+                            text = if (isJamActive) activeJamRoomCode.orEmpty() else "Jam",
+                            style = MaterialTheme.typography.labelMedium,
+                            fontWeight = FontWeight.SemiBold,
+                            color = if (isJamActive) accentColor else MaterialTheme.colorScheme.onSurface,
+                            maxLines = 1,
+                        )
+                    }
+                }
+            }
+
             if (onClearQueue != null && uiEntries.isNotEmpty()) {
                 TextButton(onClick = { showConfirmClearQueue = true }) {
                     Text(
@@ -237,6 +299,38 @@ fun QueueBottomSheet(
                             modifier = Modifier.size(18.dp),
                         )
                     }
+                }
+            }
+        }
+
+        if (onSelectUpNextTuning != null && uiEntries.isNotEmpty()) {
+            LazyRow(
+                contentPadding = PaddingValues(horizontal = 16.dp, vertical = 4.dp),
+                horizontalArrangement = Arrangement.spacedBy(8.dp),
+            ) {
+                items(
+                    items = UpNextTuning.entries,
+                    key = { tuning -> tuning.name },
+                    contentType = { "up_next_tuning" },
+                ) { tuning ->
+                    val selected = tuning == selectedUpNextTuning
+                    FilterChip(
+                        selected = selected,
+                        onClick = {
+                            haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
+                            onSelectUpNextTuning(tuning)
+                        },
+                        label = {
+                            Text(
+                                text = tuning.label,
+                                maxLines = 1,
+                            )
+                        },
+                        colors = FilterChipDefaults.filterChipColors(
+                            selectedContainerColor = accentColor.copy(alpha = 0.24f),
+                            selectedLabelColor = MaterialTheme.colorScheme.onSurface,
+                        ),
+                    )
                 }
             }
         }

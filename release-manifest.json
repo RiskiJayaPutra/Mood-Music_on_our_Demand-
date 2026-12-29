@@ -1,26 +1,16 @@
 {
-  "versionCode": 26,
-  "versionName": "5.6.0",
+  "versionCode": 27,
+  "versionName": "6.0.0",
   "minRequiredVersionCode": 13,
   "mandatory": false,
-  "title": "Pembaruan MOOD v5.6.0",
-  "message": "Antrean pintar ala Spotify, foto profil asli artis, pencarian lebih akurat, serta perbaikan kartu pembaruan.",
-  "releaseNotes": "- Antrean 3-Zona FIFO: Lagu yang ditambahkan ke antrean kini diputar berurutan tepat setelah lagu aktif sebelum rekomendasi otomatis.\n- Foto Profil Asli Artis: Kartu Tentang Artis, Profil Artis, Pencarian, dan Insights kini menampilkan foto profil asli artis dengan proteksi channel label.\n- Pencarian Pintar v2: Ranking berbasis popularitas lagu & selera kamu, koreksi typo, pencarian lirik paralel + romaji, dan kartu Top Artis.\n- Kartu Pembaruan Lebih Rapi: Tampilan info rilis lebih bersih dilengkapi tombol tutup (X) dan unduhan APK terverifikasi SHA-256.",
+  "title": "Pembaruan MOOD v6.0.0",
+  "message": "Rilis besar v6.0.0: Swipe-to-Queue, Ikuti Artis & Artis Serupa, Tune Up Next, Impor Playlist Spotify/YTM, Auto-EQ Bluetooth, MOOD Wrapped, serta fondasi MOOD Jam & Shared Playlist Link.",
+  "releaseNotes": "- Swipe-to-Queue & Tune Up Next: Geser kanan lagu untuk langsung masuk antrean FIFO (tetap tersimpan saat restart), plus chip pengatur suasana Putar Otomatis (Lebih Santai, Lebih Upbeat, Lagu Baru, Fokus Artis).\n- Ikuti Artis & Artis Serupa: Simpan artis favorit di tab Artis Koleksi, jelajahi Artis Serupa di profil artis, dan pencarian lirik Romaji -> Hiragana.\n- Impor Playlist & Auto-EQ Bluetooth: Tempel link playlist Spotify atau YouTube Music untuk impor otomatis, plus preset EQ yang berganti otomatis saat TWS/headset Bluetooth tersambung.\n- MOOD Wrapped, Lewati Versi & MOOD Jam: Recap dengar per Bulan/3 Bulan/Tahun, tombol Lewati versi pada notif update, serta dukungan MOOD Jam (WebSocket) dan deep-link berbagi playlist.",
   "downloadUrl": "https://github.com/RiskiJayaPutra/Mood-Music_on_our_Demand-/releases/latest",
-  "apkUrl": "https://github.com/RiskiJayaPutra/Mood-Music_on_our_Demand-/releases/download/v5.6.0/MOOD-v5.6.0.apk",
-  "sha256": "05288a0b027bd038b4a0fb06bb82c586e5347e60cdd656d2e7b8832675c118d7",
+  "apkUrl": "https://github.com/RiskiJayaPutra/Mood-Music_on_our_Demand-/releases/download/v6.0.0/MOOD-v6.0.0.apk",
+  "sha256": "1c7e8a7aa97805c18ef5e792325b36c0c80b4e642731337b3e16bc174a0904b7",
   "streamConfig": {
-    "dataSaverItags": [
-      250,
-      140,
-      251,
-      141
-    ],
-    "highQualityItags": [
-      251,
-      141,
-      140,
-      250
-    ]
+    "dataSaverItags": [250, 140, 251, 141],
+    "highQualityItags": [251, 141, 140, 250]
   }
 }

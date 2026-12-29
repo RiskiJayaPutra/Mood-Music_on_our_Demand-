@@ -3,6 +3,7 @@ package com.mood.app.domain.recommendation
 import com.mood.app.domain.model.ChannelTrustTier
 import com.mood.app.domain.model.Track
 import com.mood.app.domain.model.TrackAffinity
+import com.mood.app.domain.model.UpNextTuning
 import com.mood.app.domain.policy.CoreSongTitleDeduplicator
 import com.mood.app.domain.policy.DomainTextNormalizer
 import com.mood.app.domain.policy.TrackVisibilityPolicy
@@ -62,6 +63,7 @@ data class RecommendationContext(
     val sessionSignals: List<SessionTrackSignal> = emptyList(),
     val seedMetadata: EnrichedTrackMetadata? = null,
     val timeZoneId: ZoneId = ZoneId.systemDefault(),
+    val upNextTuning: UpNextTuning = UpNextTuning.BALANCED,
 ) {
     companion object {
         const val DEFAULT_RECOMMEND_LIMIT = 5
@@ -258,6 +260,7 @@ class SpotifyStyleTrackRecommender @Inject constructor() {
         candidateSourceRank: Map<String, Int> = context.candidateSourceRank,
         blockedTrackIds: Set<String> = context.blockedTrackIds,
         blockedArtists: Set<String> = context.blockedArtists,
+        upNextTuning: UpNextTuning = UpNextTuning.BALANCED,
     ): List<Track> = recommendNext(
         context = context,
         candidates = candidates,
@@ -265,6 +268,7 @@ class SpotifyStyleTrackRecommender @Inject constructor() {
         candidateSourceRank = candidateSourceRank,
         blockedTrackIds = blockedTrackIds,
         blockedArtists = blockedArtists,
+        upNextTuning = if (upNextTuning != UpNextTuning.BALANCED) upNextTuning else context.upNextTuning,
     )
 
     /**
@@ -278,8 +282,14 @@ class SpotifyStyleTrackRecommender @Inject constructor() {
         candidateSourceRank: Map<String, Int> = context.candidateSourceRank,
         blockedTrackIds: Set<String> = context.blockedTrackIds,
         blockedArtists: Set<String> = context.blockedArtists,
+        upNextTuning: UpNextTuning = UpNextTuning.BALANCED,
     ): List<Track> {
         if (candidates.isEmpty() || context.limit <= 0) return emptyList()
+        val effectiveUpNextTuning = if (upNextTuning != UpNextTuning.BALANCED) {
+            upNextTuning
+        } else {
+            context.upNextTuning
+        }
 
         val stateSnapshot = synchronized(lock) {
             SessionStateSnapshot(
@@ -777,6 +787,7 @@ class SpotifyStyleTrackRecommender @Inject constructor() {
                 // 6. Anti-fatigue & Artist Freshness (allow popular hits by the same artist, spaced by 1+ other artist,
                 //    but strongly break out if the seed artist already played >= 2 times recently).
                 val sameAsSeedPenalty = when {
+                    effectiveUpNextTuning == UpNextTuning.FOCUS_ARTIST -> 0.0
                     artistKey.isEmpty() || artistKey != seedArtist -> 0.0
                     recentSeedArtistTotal >= 3 -> 3.2
                     recentSeedArtistTotal == 2 -> 1.65
@@ -795,6 +806,14 @@ class SpotifyStyleTrackRecommender @Inject constructor() {
                     isFreshArtist -> 0.3
                     else -> 0.0
                 }
+                val upNextTuningDelta = computeUpNextTuningDelta(
+                    upNextTuning = effectiveUpNextTuning,
+                    candidateContext = candContext,
+                    artistKey = artistKey,
+                    seedArtist = seedArtist,
+                    isNeverPlayed = isNeverPlayed,
+                    isAlreadyPlayed = playCount > 0 || candidate.id in historyTrackIds,
+                )
 
                 val totalScore = coOccurrenceScore +
                     officialPriorityBonus +
@@ -815,7 +834,8 @@ class SpotifyStyleTrackRecommender @Inject constructor() {
                     freshDiscoveryBonus +
                     personalTasteScore +
                     sessionPositiveArtistBonus +
-                    freshArtistBonus -
+                    freshArtistBonus +
+                    upNextTuningDelta -
                     cooldownPenalty -
                     heavyRotationFatigue -
                     earlySkipPenalty -
@@ -851,8 +871,16 @@ class SpotifyStyleTrackRecommender @Inject constructor() {
             if (artist.isEmpty()) {
                 true
             } else {
+                val maxPerArtist = if (effectiveUpNextTuning == UpNextTuning.FOCUS_ARTIST &&
+                    seedArtist.isNotEmpty() &&
+                    artist == seedArtist
+                ) {
+                    FOCUS_ARTIST_MAX_PER_BATCH
+                } else {
+                    MAX_PER_ARTIST_IN_BATCH
+                }
                 val count = preCappedCounts[artist] ?: 0
-                if (count < MAX_PER_ARTIST_IN_BATCH) {
+                if (count < maxPerArtist) {
                     preCappedCounts[artist] = count + 1
                     true
                 } else {
@@ -872,12 +900,17 @@ class SpotifyStyleTrackRecommender @Inject constructor() {
             artistDiverseScored.map { it.first }
         }
 
-        val spaced = spaceByArtist(sorted = ordered, limit = context.limit, seedArtist = seedArtist)
-        if (context.limit < 4 || spaced.size < 4) return spaced
+        val spaced = spaceByArtist(
+            sorted = ordered,
+            limit = context.limit,
+            seedArtist = seedArtist,
+            upNextTuning = effectiveUpNextTuning,
+        )
+        if (context.limit < 4 || spaced.size < 4 || effectiveUpNextTuning == UpNextTuning.FOCUS_ARTIST) return spaced
 
         // 5-Slot Anti-Boring Discovery Pacing: ensure at least 2 slots in a 4-5 track wave
-        // surface unplayed high-confidence hits (not already in user's history/likes/affinities)
-        // when available in the eligible pool, without breaking artist spacing.
+        // (or 4 out of 5 in UpNextTuning.DISCOVERY) surface unplayed hits when available in the
+        // eligible pool, without breaking artist spacing.
         val knownPlayedOrLikedIds = HashSet<String>(historyTrackIds.size + likedIds.size + affinityByTrackId.size).apply {
             addAll(historyTrackIds)
             addAll(likedIds)
@@ -886,15 +919,20 @@ class SpotifyStyleTrackRecommender @Inject constructor() {
             }
         }
         val unplayedAlreadyInBatch = spaced.count { it.id !in knownPlayedOrLikedIds }
-        val targetUnplayed = minOf(2, context.limit / 2)
+        val targetUnplayed = if (effectiveUpNextTuning == UpNextTuning.DISCOVERY) {
+            minOf(DISCOVERY_TARGET_UNPLAYED_SLOTS, context.limit)
+        } else {
+            minOf(2, context.limit / 2)
+        }
         if (unplayedAlreadyInBatch >= targetUnplayed) return spaced
 
         val batchIds = spaced.mapTo(HashSet()) { it.id }
         val unplayedReserve = ordered.filter { candidate ->
             candidate.id !in batchIds &&
                 candidate.id !in knownPlayedOrLikedIds &&
-                normalizeArtist(candidate.artistName) != seedArtist &&
-                (candidateProvenance[candidate.id] == CandidateProvenance.TASTE_INTERSECTION_HIT ||
+                (effectiveUpNextTuning == UpNextTuning.DISCOVERY || normalizeArtist(candidate.artistName) != seedArtist) &&
+                (effectiveUpNextTuning == UpNextTuning.DISCOVERY ||
+                    candidateProvenance[candidate.id] == CandidateProvenance.TASTE_INTERSECTION_HIT ||
                     candidateProvenance[candidate.id] == CandidateProvenance.RELATED_ARTIST_GRAPH ||
                     candidateProvenance[candidate.id] == CandidateProvenance.RADIO_MIX ||
                     candidate.externalPopularityRank >= DEEZER_SOLID_HIT_RANK ||
@@ -904,10 +942,11 @@ class SpotifyStyleTrackRecommender @Inject constructor() {
 
         val paced = spaced.toMutableList()
         var unplayedCount = unplayedAlreadyInBatch
-        for (slot in paced.lastIndex downTo 1) {
+        val minSlot = if (effectiveUpNextTuning == UpNextTuning.DISCOVERY) 0 else 1
+        for (slot in paced.lastIndex downTo minSlot) {
             if (unplayedCount >= targetUnplayed || unplayedReserve.isEmpty()) break
             if (paced[slot].id !in knownPlayedOrLikedIds) continue
-            val prevArtist = normalizeArtist(paced[slot - 1].artistName)
+            val prevArtist = paced.getOrNull(slot - 1)?.let { normalizeArtist(it.artistName) }.orEmpty()
             val nextArtist = paced.getOrNull(slot + 1)?.let { normalizeArtist(it.artistName) }.orEmpty()
             val reserveIdx = unplayedReserve.indexOfFirst { cand ->
                 val candArtist = normalizeArtist(cand.artistName)
@@ -1078,11 +1117,14 @@ class SpotifyStyleTrackRecommender @Inject constructor() {
         sorted: List<Track>,
         limit: Int,
         seedArtist: String,
+        upNextTuning: UpNextTuning = UpNextTuning.BALANCED,
     ): List<Track> {
         if (sorted.size <= 1) return sorted.take(limit)
 
-        // 1. Cap each artist up front to MAX_PER_ARTIST_IN_BATCH (3) highest-scoring tracks
-        //    so pigeonhole interleaving operates on the exact eligible batch.
+        val focusSeedArtist = upNextTuning == UpNextTuning.FOCUS_ARTIST && seedArtist.isNotEmpty()
+
+        // 1. Cap each artist up front to MAX_PER_ARTIST_IN_BATCH (3), or FOCUS_ARTIST_MAX_PER_BATCH (4)
+        //    for the active seed artist when FOCUS_ARTIST tuning is active.
         val cappedCounts = mutableMapOf<String, Int>()
         val remaining = mutableListOf<Track>()
         for (track in sorted) {
@@ -1090,8 +1132,13 @@ class SpotifyStyleTrackRecommender @Inject constructor() {
             if (artist.isEmpty()) {
                 remaining += track
             } else {
+                val maxPerArtist = if (focusSeedArtist && artist == seedArtist) {
+                    FOCUS_ARTIST_MAX_PER_BATCH
+                } else {
+                    MAX_PER_ARTIST_IN_BATCH
+                }
                 val count = cappedCounts[artist] ?: 0
-                if (count < MAX_PER_ARTIST_IN_BATCH) {
+                if (count < maxPerArtist) {
                     cappedCounts[artist] = count + 1
                     remaining += track
                 }
@@ -1102,6 +1149,8 @@ class SpotifyStyleTrackRecommender @Inject constructor() {
         // 2. Pigeonhole-aware interleaving: keep highest-scoring order, prefer a different artist
         //    than the immediately preceding track (minGap = 1), and pull forward any multi-track
         //    artist whose remaining count reaches half the remaining slots so it never bunches at the end.
+        //    In FOCUS_ARTIST mode, allow the seed artist at slot 0 and up to 2 consecutive seed-artist
+        //    tracks before weaving in a peer hit.
         val selected = mutableListOf<Track>()
         val remainingByArtist = mutableMapOf<String, Int>()
         remaining.forEach { track ->
@@ -1110,15 +1159,20 @@ class SpotifyStyleTrackRecommender @Inject constructor() {
                 remainingByArtist[artist] = (remainingByArtist[artist] ?: 0) + 1
             }
         }
-        var lastArtist = seedArtist
+        var lastArtist = if (focusSeedArtist) "" else seedArtist
+        var consecutiveLastArtist = 0
 
         while (selected.size < limit && remaining.isNotEmpty()) {
             val slotsLeft = minOf(limit - selected.size, remaining.size)
             val criticalThreshold = (slotsLeft + 1) / 2
 
+            val allowRepeatSeedNow = focusSeedArtist &&
+                lastArtist == seedArtist &&
+                consecutiveLastArtist < FOCUS_ARTIST_MAX_CONSECUTIVE
+
             // If an eligible artist (artist != lastArtist) has >= ceil(slotsLeft / 2) tracks left
             // in the eligible pool, place its highest-scoring track now to prevent tail clustering.
-            val urgentIdx = if (slotsLeft >= 3) {
+            val urgentIdx = if (!focusSeedArtist && slotsLeft >= 3) {
                 remaining.indexOfFirst { track ->
                     val artist = normalizeArtist(track.artistName)
                     artist.isNotEmpty() &&
@@ -1131,6 +1185,7 @@ class SpotifyStyleTrackRecommender @Inject constructor() {
 
             val chosenIdx = when {
                 urgentIdx >= 0 -> urgentIdx
+                allowRepeatSeedNow -> 0
                 else -> {
                     val spacedIdx = remaining.indexOfFirst { track ->
                         val artist = normalizeArtist(track.artistName)
@@ -1147,9 +1202,61 @@ class SpotifyStyleTrackRecommender @Inject constructor() {
                 val nextCount = ((remainingByArtist[chosenArtist] ?: 1) - 1).coerceAtLeast(0)
                 if (nextCount == 0) remainingByArtist.remove(chosenArtist) else remainingByArtist[chosenArtist] = nextCount
             }
+            consecutiveLastArtist = if (chosenArtist.isNotEmpty() && chosenArtist == lastArtist) {
+                consecutiveLastArtist + 1
+            } else {
+                1
+            }
             lastArtist = chosenArtist
         }
         return selected
+    }
+
+    private fun computeUpNextTuningDelta(
+        upNextTuning: UpNextTuning,
+        candidateContext: TrackContext,
+        artistKey: String,
+        seedArtist: String,
+        isNeverPlayed: Boolean,
+        isAlreadyPlayed: Boolean,
+    ): Double = when (upNextTuning) {
+        UpNextTuning.BALANCED -> 0.0
+        UpNextTuning.CHILLER -> when {
+            candidateContext.primaryVibe == VibeTag.CHILL_ACOUSTIC -> TUNING_CHILL_PRIMARY_BOOST
+            candidateContext.primaryVibe == VibeTag.SAD_GALAU ||
+                candidateContext.primaryVibe == VibeTag.ROMANTIC -> TUNING_CHILL_MELLOW_BOOST
+            candidateContext.primaryVibe == VibeTag.ENERGETIC_DANCE ||
+                candidateContext.styleFlag == TrackStyleFlag.REMIX_DJ ||
+                candidateContext.styleFlag == TrackStyleFlag.SPED_UP -> -TUNING_CHILL_ENERGETIC_PENALTY
+            candidateContext.vibes.any {
+                it == VibeTag.CHILL_ACOUSTIC || it == VibeTag.SAD_GALAU || it == VibeTag.ROMANTIC
+            } || candidateContext.styleFlag == TrackStyleFlag.ACOUSTIC -> TUNING_CHILL_SECONDARY_BOOST
+            VibeTag.ENERGETIC_DANCE in candidateContext.vibes -> -TUNING_CHILL_ENERGETIC_PENALTY
+            candidateContext.primaryVibe == VibeTag.UPBEAT_HAPPY -> -TUNING_CHILL_UPBEAT_PENALTY
+            else -> 0.0
+        }
+        UpNextTuning.UPBEAT -> when {
+            candidateContext.primaryVibe == VibeTag.ENERGETIC_DANCE -> TUNING_UPBEAT_ENERGETIC_BOOST
+            candidateContext.primaryVibe == VibeTag.UPBEAT_HAPPY -> TUNING_UPBEAT_HAPPY_BOOST
+            candidateContext.primaryVibe == VibeTag.SAD_GALAU -> -TUNING_UPBEAT_SAD_PENALTY
+            candidateContext.vibes.any {
+                it == VibeTag.ENERGETIC_DANCE || it == VibeTag.UPBEAT_HAPPY
+            } -> TUNING_UPBEAT_SECONDARY_BOOST
+            VibeTag.SAD_GALAU in candidateContext.vibes -> -TUNING_UPBEAT_SAD_PENALTY
+            candidateContext.primaryVibe == VibeTag.CHILL_ACOUSTIC ||
+                candidateContext.styleFlag == TrackStyleFlag.ACOUSTIC -> -TUNING_UPBEAT_SLOW_PENALTY
+            else -> 0.0
+        }
+        UpNextTuning.DISCOVERY -> when {
+            isNeverPlayed -> TUNING_DISCOVERY_UNPLAYED_BOOST
+            isAlreadyPlayed -> -TUNING_DISCOVERY_PLAYED_PENALTY
+            else -> 0.0
+        }
+        UpNextTuning.FOCUS_ARTIST -> if (seedArtist.isNotEmpty() && artistKey == seedArtist) {
+            TUNING_FOCUS_ARTIST_BOOST
+        } else {
+            0.0
+        }
     }
 
     private fun normalizeArtist(artist: String): String =
@@ -1254,6 +1361,22 @@ class SpotifyStyleTrackRecommender @Inject constructor() {
         const val COOLDOWN_HARD_MS = 6L * 60L * 60L * 1000L // 6 hours
         const val COOLDOWN_SOFT_MS = 24L * 60L * 60L * 1000L // 24 hours
         const val MAX_PER_ARTIST_IN_BATCH = 3
+        private const val FOCUS_ARTIST_MAX_PER_BATCH = 4
+        private const val FOCUS_ARTIST_MAX_CONSECUTIVE = 2
+        private const val DISCOVERY_TARGET_UNPLAYED_SLOTS = 4
+        private const val TUNING_CHILL_PRIMARY_BOOST = 22.0
+        private const val TUNING_CHILL_MELLOW_BOOST = 20.0
+        private const val TUNING_CHILL_SECONDARY_BOOST = 18.0
+        private const val TUNING_CHILL_ENERGETIC_PENALTY = 12.0
+        private const val TUNING_CHILL_UPBEAT_PENALTY = 6.0
+        private const val TUNING_UPBEAT_ENERGETIC_BOOST = 22.0
+        private const val TUNING_UPBEAT_HAPPY_BOOST = 20.0
+        private const val TUNING_UPBEAT_SECONDARY_BOOST = 18.0
+        private const val TUNING_UPBEAT_SAD_PENALTY = 10.0
+        private const val TUNING_UPBEAT_SLOW_PENALTY = 8.0
+        private const val TUNING_DISCOVERY_UNPLAYED_BOOST = 22.0
+        private const val TUNING_DISCOVERY_PLAYED_PENALTY = 4.0
+        private const val TUNING_FOCUS_ARTIST_BOOST = 26.0
         private const val UNKNOWN_LANGUAGE_MIN_VIEWS = 500_000L
         private const val OBSCURE_VIEW_THRESHOLD = 50_000L
         private const val LOW_CREDIBILITY_VIEW_THRESHOLD = 300_000L

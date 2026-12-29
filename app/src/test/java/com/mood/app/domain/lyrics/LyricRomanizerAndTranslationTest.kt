@@ -122,6 +122,20 @@ class LyricRomanizerAndTranslationTest {
     }
 
     @Test
+    fun romajiToHiragana_convertsPhrasesDigraphsGeminatesAndMoraicN() {
+        assertEquals("いつものように", LyricRomanizer.romajiToHiragana("itsumo no you ni"))
+        assertEquals("いつものようにわらってた", LyricRomanizer.romajiToHiragana("itsumo no you ni waratteta"))
+        assertEquals("しゃしちつきょりょにゃじゃ", LyricRomanizer.romajiToHiragana("sha shi chi tsu kyo ryo nya jya"))
+        assertEquals("きっとゆっくりいっぱいいっしょまっちゃ", LyricRomanizer.romajiToHiragana("kitto yukkuri ippai issho matcha"))
+        assertEquals("かんたん", LyricRomanizer.romajiToHiragana("kantan"))
+        assertEquals("みんな", LyricRomanizer.romajiToHiragana("minna"))
+        assertEquals("ん", LyricRomanizer.romajiToHiragana("nn"))
+        assertEquals("しんあい", LyricRomanizer.romajiToHiragana("shin'ai"))
+        assertEquals("こんにちわ", LyricRomanizer.romajiToHiragana("konnichiwa"))
+        assertEquals("きみのなわ", LyricRomanizer.romajiToHiragana("kimi no na wa"))
+    }
+
+    @Test
     fun translationClient_returnsFailureOnHttpError() = runTest {
         server.enqueue(MockResponse().setResponseCode(503))
 

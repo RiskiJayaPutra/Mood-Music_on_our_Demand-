@@ -16,7 +16,10 @@ import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.lazy.LazyColumn
+import androidx.compose.foundation.lazy.LazyRow
+import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.lazy.itemsIndexed
+import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.rounded.ArrowBack
@@ -24,7 +27,11 @@ import androidx.compose.material.icons.rounded.AutoAwesome
 import androidx.compose.material.icons.rounded.BarChart
 import androidx.compose.material.icons.rounded.PlayArrow
 import androidx.compose.material.icons.rounded.Share
+import androidx.compose.material3.Button
+import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.ExperimentalMaterial3Api
+import androidx.compose.material3.FilterChip
+import androidx.compose.material3.FilterChipDefaults
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.LinearProgressIndicator
@@ -42,12 +49,15 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Brush
+import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
+import androidx.compose.ui.unit.sp
 import androidx.hilt.navigation.compose.hiltViewModel
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import com.mood.app.domain.recommendation.ArtistInsight
+import com.mood.app.domain.recommendation.InsightsPeriod
 import com.mood.app.domain.recommendation.ListeningInsights
 import com.mood.app.domain.recommendation.TimeBucketShare
 import com.mood.app.ui.components.ArtistAvatar
@@ -109,12 +119,23 @@ fun InsightsScreen(
             },
         )
 
+        if (!uiState.isLoading) {
+            InsightsPeriodSelectorRow(
+                selectedPeriod = uiState.selectedPeriod,
+                onSelectPeriod = viewModel::selectPeriod,
+            )
+        }
+
         if (uiState.isLoading) {
             InsightsSkeleton(contentPadding = contentPadding)
         } else if (insights.totalTracksPlayed == 0) {
             MoodEmptyState(
                 title = "Belum ada statistik dengar",
-                subtitle = "Putar lagu favoritmu beberapa kali untuk melihat recap personal MOOD.",
+                subtitle = if (uiState.selectedPeriod == InsightsPeriod.ALL_TIME) {
+                    "Putar lagu favoritmu beberapa kali untuk melihat recap personal MOOD."
+                } else {
+                    "Belum ada lagu diputar pada periode ${uiState.selectedPeriod.label.lowercase()}. Pilih rentang waktu lain untuk melihat Wrapped-mu."
+                },
                 icon = Icons.Rounded.BarChart,
             )
         } else {
@@ -128,6 +149,15 @@ fun InsightsScreen(
                 ),
                 verticalArrangement = Arrangement.spacedBy(16.dp),
             ) {
+                item(key = "mood-wrapped-hero") {
+                    MoodWrappedHeroCard(
+                        displayName = uiState.userDisplayName,
+                        insights = insights,
+                        artistAvatarUrls = uiState.artistAvatarUrls,
+                        onShareWrapped = { showShareStudio = true },
+                    )
+                }
+
                 item(key = "insights-hero") {
                     InsightsSummaryCard(
                         displayName = uiState.userDisplayName,
@@ -248,6 +278,192 @@ fun InsightsScreen(
             onShowMessage = onShowMessage,
             onDismiss = { showShareStudio = false },
         )
+    }
+}
+
+private val INSIGHTS_PERIOD_CHIPS = listOf(
+    InsightsPeriod.ALL_TIME,
+    InsightsPeriod.THIS_MONTH,
+    InsightsPeriod.LAST_3_MONTHS,
+    InsightsPeriod.THIS_YEAR,
+)
+
+@Composable
+private fun InsightsPeriodSelectorRow(
+    selectedPeriod: InsightsPeriod,
+    onSelectPeriod: (InsightsPeriod) -> Unit,
+) {
+    val cs = MaterialTheme.colorScheme
+    LazyRow(
+        modifier = Modifier.fillMaxWidth(),
+        contentPadding = PaddingValues(horizontal = 16.dp, vertical = 4.dp),
+        horizontalArrangement = Arrangement.spacedBy(8.dp),
+    ) {
+        items(
+            items = INSIGHTS_PERIOD_CHIPS,
+            key = { it.name },
+        ) { period ->
+            val isSelected = period == selectedPeriod
+            FilterChip(
+                selected = isSelected,
+                onClick = { onSelectPeriod(period) },
+                shape = CircleShape,
+                label = {
+                    Text(
+                        text = period.label,
+                        style = MaterialTheme.typography.labelLarge.copy(
+                            fontWeight = if (isSelected) FontWeight.SemiBold else FontWeight.Medium,
+                        ),
+                        maxLines = 1,
+                    )
+                },
+                colors = FilterChipDefaults.filterChipColors(
+                    containerColor = Color.Transparent,
+                    selectedContainerColor = cs.primary,
+                    labelColor = cs.onSurfaceVariant,
+                    selectedLabelColor = cs.onPrimary,
+                ),
+                border = FilterChipDefaults.filterChipBorder(
+                    enabled = true,
+                    selected = isSelected,
+                    borderColor = cs.outline.copy(alpha = 0.6f),
+                    selectedBorderColor = Color.Transparent,
+                ),
+            )
+        }
+    }
+}
+
+@Composable
+private fun MoodWrappedHeroCard(
+    displayName: String?,
+    insights: ListeningInsights,
+    artistAvatarUrls: Map<String, String>,
+    onShareWrapped: () -> Unit,
+) {
+    val cs = MaterialTheme.colorScheme
+    val topArtist = insights.topArtists.firstOrNull()
+    val heroGradient = remember(cs.primary, cs.surfaceVariant, cs.surface) {
+        Brush.linearGradient(
+            colors = listOf(
+                cs.primary.copy(alpha = 0.30f),
+                cs.surfaceVariant.copy(alpha = 0.85f),
+                cs.surface,
+            ),
+        )
+    }
+
+    Surface(
+        shape = RoundedCornerShape(22.dp),
+        color = cs.surface,
+        border = BorderStroke(1.dp, cs.primary.copy(alpha = 0.38f)),
+        modifier = Modifier.fillMaxWidth(),
+    ) {
+        Column(
+            modifier = Modifier
+                .fillMaxWidth()
+                .background(heroGradient)
+                .padding(20.dp),
+            verticalArrangement = Arrangement.spacedBy(16.dp),
+        ) {
+            Surface(
+                shape = CircleShape,
+                color = cs.primary.copy(alpha = 0.16f),
+                border = BorderStroke(1.dp, cs.primary.copy(alpha = 0.34f)),
+            ) {
+                Text(
+                    text = "MOOD WRAPPED • ${insights.period.badgeLabel}",
+                    style = MaterialTheme.typography.labelSmall.copy(
+                        fontWeight = FontWeight.Bold,
+                        letterSpacing = 1.sp,
+                    ),
+                    color = cs.primary,
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis,
+                    modifier = Modifier.padding(horizontal = 12.dp, vertical = 5.dp),
+                )
+            }
+
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.spacedBy(14.dp),
+            ) {
+                ArtistAvatar(
+                    artistName = topArtist?.artistName ?: displayName?.takeIf { it.isNotBlank() } ?: "MOOD",
+                    avatarUrl = topArtist?.let { artistAvatarUrls[it.artistName] },
+                    secondaryFallbackUrl = topArtist?.artworkUrl?.takeIf { it.isNotBlank() },
+                    size = 64.dp,
+                )
+                Column(
+                    modifier = Modifier.weight(1f),
+                    verticalArrangement = Arrangement.spacedBy(4.dp),
+                ) {
+                    Text(
+                        text = if (topArtist != null) "Artis #1 Kamu" else "Wrapped Kamu",
+                        style = MaterialTheme.typography.labelMedium,
+                        color = cs.onSurfaceVariant,
+                    )
+                    Text(
+                        text = topArtist?.artistName ?: displayName?.takeIf { it.isNotBlank() } ?: "MOOD Listener",
+                        style = MaterialTheme.typography.titleLarge.copy(fontWeight = FontWeight.Bold),
+                        color = cs.onSurface,
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis,
+                    )
+                    Text(
+                        text = "${insights.formattedDurationSummary()} • ${insights.totalPositivePlays}x diputar",
+                        style = MaterialTheme.typography.bodySmall,
+                        color = cs.onSurfaceVariant,
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis,
+                    )
+                    if (insights.dominantVibeLabel.isNotBlank()) {
+                        Row(
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.spacedBy(5.dp),
+                        ) {
+                            Icon(
+                                imageVector = Icons.Rounded.AutoAwesome,
+                                contentDescription = null,
+                                tint = cs.primary,
+                                modifier = Modifier.size(14.dp),
+                            )
+                            Text(
+                                text = insights.dominantVibeLabel,
+                                style = MaterialTheme.typography.labelMedium.copy(fontWeight = FontWeight.SemiBold),
+                                color = cs.primary,
+                                maxLines = 1,
+                                overflow = TextOverflow.Ellipsis,
+                            )
+                        }
+                    }
+                }
+            }
+
+            Button(
+                onClick = onShareWrapped,
+                shape = RoundedCornerShape(14.dp),
+                colors = ButtonDefaults.buttonColors(
+                    containerColor = cs.primary,
+                    contentColor = cs.onPrimary,
+                ),
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .height(48.dp),
+            ) {
+                Icon(
+                    imageVector = Icons.Rounded.Share,
+                    contentDescription = null,
+                    modifier = Modifier.size(18.dp),
+                )
+                Spacer(modifier = Modifier.width(8.dp))
+                Text(
+                    text = "Bagikan Wrapped",
+                    style = MaterialTheme.typography.labelLarge.copy(fontWeight = FontWeight.Bold),
+                )
+            }
+        }
     }
 }
 

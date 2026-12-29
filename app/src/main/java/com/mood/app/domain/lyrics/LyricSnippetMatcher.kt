@@ -152,10 +152,25 @@ object LyricSnippetMatcher {
             }
         }
 
-        // Third pass: Romanized matching when lyrics contain CJK/Kana/Hangul and query is Latin
+        // Third pass: Direct Romaji -> Hiragana and Romanized matching when lyrics contain
+        // CJK/Kana/Hangul and query is Latin
         if (!LyricRomanizer.containsNonLatinScript(cleanedQuery) &&
             LyricRomanizer.containsNonLatinScript(sourceText)
         ) {
+            val hiraganaQuery = LyricRomanizer.romajiToHiragana(cleanedQuery)
+            if (hiraganaQuery.length >= MIN_NORMALIZED_QUERY_LENGTH &&
+                LyricRomanizer.isPureHiragana(hiraganaQuery)
+            ) {
+                val hiraganaLines = lines.map { line ->
+                    LyricRomanizer.normalizeKanaToHiragana(line)
+                }
+                findBestSnippetForNormalized(
+                    lines = lines,
+                    normalizedQuery = hiraganaQuery,
+                    normalizedLines = hiraganaLines,
+                )?.let { return it }
+            }
+
             val romanizedNormalizedLines = lines.map { line ->
                 val romanized = LyricRomanizer.romanizeLine(line) ?: line
                 DomainTextNormalizer.normalizeBasic(romanized)

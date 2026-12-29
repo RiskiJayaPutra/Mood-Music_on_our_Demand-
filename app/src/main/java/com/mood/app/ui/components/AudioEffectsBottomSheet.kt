@@ -8,13 +8,17 @@ import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.lazy.LazyRow
 import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.rounded.Bluetooth
 import androidx.compose.material3.FilterChip
 import androidx.compose.material3.FilterChipDefaults
 import androidx.compose.material3.HorizontalDivider
+import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Slider
 import androidx.compose.material3.SliderDefaults
@@ -35,6 +39,7 @@ import androidx.compose.ui.unit.dp
 import com.mood.app.domain.model.EqualizerPreset
 import com.mood.app.domain.model.EqualizerSettings
 import com.mood.app.domain.model.UserSettings
+import com.mood.app.media.audio.ConnectedAudioOutput
 import java.util.Locale
 import kotlin.math.abs
 
@@ -55,6 +60,11 @@ fun AudioEffectsBottomSheet(
     onSpeedChange: (Float) -> Unit,
     onPitchChange: (Float) -> Unit,
     onResetSpeedAndPitch: () -> Unit,
+    activeBluetoothDevice: ConnectedAudioOutput? = null,
+    bluetoothEqAutoSwitchEnabled: Boolean = true,
+    bluetoothEqPresets: Map<String, EqualizerPreset> = emptyMap(),
+    onToggleBluetoothAutoSwitch: ((Boolean) -> Unit)? = null,
+    onSelectBluetoothDevicePreset: ((deviceKey: String, preset: EqualizerPreset?) -> Unit)? = null,
     onDismiss: () -> Unit,
 ) {
     var showConfirmReset by remember { mutableStateOf(false) }
@@ -273,6 +283,130 @@ fun AudioEffectsBottomSheet(
                 valueRange = UserSettings.MIN_PITCH..UserSettings.MAX_PITCH,
                 colors = highContrastSliderColors,
             )
+
+            if (onToggleBluetoothAutoSwitch != null || onSelectBluetoothDevicePreset != null) {
+                Spacer(modifier = Modifier.height(14.dp))
+                HorizontalDivider(color = MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.7f))
+                Spacer(modifier = Modifier.height(14.dp))
+
+                Surface(
+                    shape = RoundedCornerShape(14.dp),
+                    color = MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.7f),
+                    modifier = Modifier.fillMaxWidth(),
+                ) {
+                    Column(
+                        modifier = Modifier.padding(horizontal = 14.dp, vertical = 12.dp),
+                        verticalArrangement = Arrangement.spacedBy(8.dp),
+                    ) {
+                        Row(
+                            modifier = Modifier.fillMaxWidth(),
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.spacedBy(8.dp),
+                        ) {
+                            Icon(
+                                imageVector = Icons.Rounded.Bluetooth,
+                                contentDescription = null,
+                                tint = accentColor,
+                                modifier = Modifier.size(18.dp),
+                            )
+                            Text(
+                                text = "Auto-EQ Bluetooth",
+                                style = MaterialTheme.typography.titleSmall,
+                                fontWeight = FontWeight.SemiBold,
+                                color = MaterialTheme.colorScheme.onSurface,
+                                modifier = Modifier.weight(1f),
+                            )
+                        }
+
+                        Row(
+                            modifier = Modifier.fillMaxWidth(),
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.SpaceBetween,
+                        ) {
+                            Text(
+                                text = "Otomatis ganti preset saat Bluetooth tersambung",
+                                style = MaterialTheme.typography.bodySmall,
+                                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                modifier = Modifier
+                                    .weight(1f)
+                                    .padding(end = 12.dp),
+                            )
+                            MoodSwitch(
+                                checked = bluetoothEqAutoSwitchEnabled,
+                                onCheckedChange = { enabled -> onToggleBluetoothAutoSwitch?.invoke(enabled) },
+                                accentColor = accentColor,
+                            )
+                        }
+
+                        if (activeBluetoothDevice != null) {
+                            val assignedPreset = bluetoothEqPresets[activeBluetoothDevice.deviceKey]
+                            Text(
+                                text = "Tersambung: ${activeBluetoothDevice.displayName}",
+                                style = MaterialTheme.typography.labelMedium,
+                                fontWeight = FontWeight.Medium,
+                                color = accentColor,
+                            )
+                            val bluetoothPresetChoices = remember {
+                                listOf(
+                                    EqualizerPreset.FLAT,
+                                    EqualizerPreset.BASS_BOOST,
+                                    EqualizerPreset.VOCAL,
+                                    EqualizerPreset.NIGHT_CHILL,
+                                    EqualizerPreset.ROCK,
+                                )
+                            }
+                            LazyRow(
+                                horizontalArrangement = Arrangement.spacedBy(8.dp),
+                                contentPadding = PaddingValues(vertical = 2.dp),
+                            ) {
+                                item(key = "bt_preset_default", contentType = "bt_eq_preset") {
+                                    FilterChip(
+                                        selected = assignedPreset == null,
+                                        onClick = {
+                                            onSelectBluetoothDevicePreset?.invoke(activeBluetoothDevice.deviceKey, null)
+                                        },
+                                        label = { Text("Default") },
+                                        colors = FilterChipDefaults.filterChipColors(
+                                            selectedContainerColor = accentColor.copy(alpha = 0.24f),
+                                            selectedLabelColor = MaterialTheme.colorScheme.onSurface,
+                                        ),
+                                    )
+                                }
+                                items(
+                                    items = bluetoothPresetChoices,
+                                    key = { preset -> "bt_${preset.name}" },
+                                    contentType = { "bt_eq_preset" },
+                                ) { preset ->
+                                    FilterChip(
+                                        selected = assignedPreset == preset,
+                                        onClick = {
+                                            onSelectBluetoothDevicePreset?.invoke(activeBluetoothDevice.deviceKey, preset)
+                                        },
+                                        label = { Text(preset.displayTitle) },
+                                        colors = FilterChipDefaults.filterChipColors(
+                                            selectedContainerColor = accentColor.copy(alpha = 0.24f),
+                                            selectedLabelColor = MaterialTheme.colorScheme.onSurface,
+                                        ),
+                                    )
+                                }
+                            }
+                        } else {
+                            Text(
+                                text = "Sambungkan TWS/headset Bluetooth untuk menyimpan preset khusus perangkat.",
+                                style = MaterialTheme.typography.bodySmall,
+                                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                            )
+                            if (bluetoothEqPresets.isNotEmpty()) {
+                                Text(
+                                    text = "${bluetoothEqPresets.size} profil perangkat tersimpan",
+                                    style = MaterialTheme.typography.labelSmall,
+                                    color = accentColor,
+                                )
+                            }
+                        }
+                    }
+                }
+            }
         }
     }
 

@@ -3,6 +3,7 @@ package com.mood.app.feature.insights
 import androidx.lifecycle.ViewModel
 import androidx.lifecycle.viewModelScope
 import com.mood.app.domain.model.Track
+import com.mood.app.domain.recommendation.InsightsPeriod
 import com.mood.app.domain.recommendation.ListeningInsights
 import com.mood.app.domain.recommendation.ListeningInsightsCalculator
 import com.mood.app.domain.repository.AuthRepository
@@ -23,6 +24,7 @@ import kotlinx.coroutines.coroutineScope
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
+import kotlinx.coroutines.flow.combine
 import kotlinx.coroutines.flow.flatMapLatest
 import kotlinx.coroutines.flow.flowOf
 import kotlinx.coroutines.flow.flowOn
@@ -34,6 +36,7 @@ import kotlinx.coroutines.launch
 
 data class InsightsUiState(
     val userDisplayName: String? = null,
+    val selectedPeriod: InsightsPeriod = InsightsPeriod.ALL_TIME,
     val insights: ListeningInsights = ListeningInsights(),
     val artistAvatarUrls: Map<String, String> = emptyMap(),
     val isLoading: Boolean = true,
@@ -52,6 +55,7 @@ class InsightsViewModel internal constructor(
     private val searchNavigationCoordinator: SearchNavigationCoordinator,
     private val computeDispatcher: CoroutineDispatcher,
     private val musicRepository: MusicRepository? = null,
+    private val nowProvider: () -> Long = System::currentTimeMillis,
 ) : ViewModel() {
 
     @Inject
@@ -72,12 +76,13 @@ class InsightsViewModel internal constructor(
         musicRepository = musicRepository,
     )
 
+    private val _selectedPeriod = MutableStateFlow(InsightsPeriod.ALL_TIME)
     private val _uiState = MutableStateFlow(InsightsUiState(isLoading = true))
     val uiState: StateFlow<InsightsUiState> = _uiState.asStateFlow()
     private var avatarResolveJob: Job? = null
 
     init {
-        authRepository.currentUser
+        val affinitiesFlow = authRepository.currentUser
             .flatMapLatest { user ->
                 if (user == null) {
                     flowOf(null to emptyList())
@@ -86,14 +91,24 @@ class InsightsViewModel internal constructor(
                         .map { list -> user.displayName to list }
                 }
             }
-            .map { (displayName, affinities) ->
-                displayName to insightsCalculator.compute(affinities)
-            }
+
+        combine(affinitiesFlow, _selectedPeriod) { (displayName, affinities), period ->
+            Triple(
+                displayName,
+                period,
+                insightsCalculator.compute(
+                    affinities = affinities,
+                    period = period,
+                    nowMs = nowProvider(),
+                ),
+            )
+        }
             .flowOn(computeDispatcher)
-            .onEach { (displayName, computed) ->
+            .onEach { (displayName, period, computed) ->
                 _uiState.update {
                     it.copy(
                         userDisplayName = displayName,
+                        selectedPeriod = period,
                         insights = computed,
                         isLoading = false,
                     )
@@ -101,6 +116,11 @@ class InsightsViewModel internal constructor(
                 resolveTopArtistAvatars(computed.topArtists.map { it.artistName })
             }
             .launchIn(viewModelScope)
+    }
+
+    fun selectPeriod(period: InsightsPeriod) {
+        if (_selectedPeriod.value == period) return
+        _selectedPeriod.value = period
     }
 
     private fun resolveTopArtistAvatars(artistNames: List<String>) {

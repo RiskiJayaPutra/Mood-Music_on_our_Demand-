@@ -3,6 +3,7 @@ package com.mood.app.data.repository
 import android.util.Log
 import com.google.firebase.FirebaseNetworkException
 import com.google.firebase.firestore.FirebaseFirestoreException
+import com.mood.app.data.local.db.FollowedArtistEntity
 import com.mood.app.data.local.db.HistoryEntity
 import com.mood.app.data.local.db.LibraryDao
 import com.mood.app.data.local.db.LikedTrackEntity
@@ -17,12 +18,14 @@ import com.mood.app.data.remote.firebase.RemoteTrackAffinity
 import com.mood.app.data.remote.runNonCancellingCatching
 import com.mood.app.di.ApplicationScope
 import com.mood.app.domain.model.AppError
+import com.mood.app.domain.model.FollowedArtist
 import com.mood.app.domain.model.Playlist
 import com.mood.app.domain.model.PlaylistShareHelper
 import com.mood.app.domain.model.PlaylistSource
 import com.mood.app.domain.model.RemotePlaybackSession
 import com.mood.app.domain.model.Track
 import com.mood.app.domain.model.TrackAffinity
+import com.mood.app.domain.policy.DomainTextNormalizer
 import com.mood.app.domain.recommendation.TimeOfDayBucket
 import com.mood.app.domain.recommendation.TimeOfDayRecommender
 import com.mood.app.domain.repository.LibraryRepository
@@ -43,6 +46,7 @@ import kotlinx.coroutines.currentCoroutineContext
 import kotlinx.coroutines.ensureActive
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.first
+import kotlinx.coroutines.flow.flowOf
 import kotlinx.coroutines.flow.map
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.sync.Mutex
@@ -626,6 +630,81 @@ class LibraryRepositoryImpl @Inject constructor(
         runNonCancellingCatching { libraryDao.clearPersistedQueue(userId) }
     }
 
+    override fun observeFollowedArtists(userId: String): Flow<List<FollowedArtist>> {
+        if (userId.isBlank()) return flowOf(emptyList())
+        return libraryDao.observeFollowedArtists(userId).map { entities ->
+            entities.map { it.toDomain() }
+        }
+    }
+
+    override fun observeIsArtistFollowed(userId: String, artistName: String): Flow<Boolean> {
+        if (userId.isBlank()) return flowOf(false)
+        val artistKey = DomainTextNormalizer.normalizeArtist(artistName)
+        if (artistKey.isEmpty()) return flowOf(false)
+        return libraryDao.observeIsArtistFollowed(userId, artistKey)
+    }
+
+    override suspend fun toggleFollowArtist(
+        userId: String,
+        artistName: String,
+        channelId: String?,
+        avatarUrl: String?,
+    ): Result<Boolean> {
+        if (userId.isBlank()) {
+            return Result.failure(
+                AppError.UnknownError(IllegalArgumentException("User ID cannot be blank")),
+            )
+        }
+        val trimmedName = artistName.trim()
+        val artistKey = DomainTextNormalizer.normalizeArtist(trimmedName)
+        if (artistKey.isEmpty()) {
+            return Result.failure(
+                AppError.UnknownError(IllegalArgumentException("Artist name cannot be blank")),
+            )
+        }
+        return writeMutex.withLock {
+            try {
+                val alreadyFollowed = libraryDao.isArtistFollowed(userId, artistKey)
+                if (alreadyFollowed) {
+                    libraryDao.deleteFollowedArtist(userId, artistKey)
+                    Result.success(false)
+                } else {
+                    libraryDao.upsertFollowedArtist(
+                        FollowedArtistEntity(
+                            userId = userId,
+                            artistKey = artistKey,
+                            artistName = trimmedName,
+                            channelId = channelId?.trim()?.takeIf { it.isNotEmpty() },
+                            avatarUrl = avatarUrl?.trim()?.takeIf { it.isNotEmpty() },
+                            followedAt = System.currentTimeMillis(),
+                        ),
+                    )
+                    Result.success(true)
+                }
+            } catch (ce: CancellationException) {
+                throw ce
+            } catch (t: Throwable) {
+                Result.failure(mapError(t))
+            }
+        }
+    }
+
+    override suspend fun unfollowArtist(userId: String, artistKey: String): Result<Unit> {
+        if (userId.isBlank()) return Result.success(Unit)
+        val normalizedKey = DomainTextNormalizer.normalizeArtist(artistKey)
+        if (normalizedKey.isEmpty()) return Result.success(Unit)
+        return writeMutex.withLock {
+            try {
+                libraryDao.deleteFollowedArtist(userId, normalizedKey)
+                Result.success(Unit)
+            } catch (ce: CancellationException) {
+                throw ce
+            } catch (t: Throwable) {
+                Result.failure(mapError(t))
+            }
+        }
+    }
+
     override suspend fun syncFromRemote(userId: String): Result<Unit> {
         val likedReady = CompletableDeferred<Unit>()
         val playlistsReady = CompletableDeferred<Unit>()
@@ -972,6 +1051,14 @@ class LibraryRepositoryImpl @Inject constructor(
                 ?: cloudTracks.firstOrNull { it.artworkUrl.isNotBlank() }?.artworkUrl,
         )
     }
+
+    private fun FollowedArtistEntity.toDomain(): FollowedArtist = FollowedArtist(
+        artistKey = artistKey,
+        artistName = artistName,
+        channelId = channelId,
+        avatarUrl = avatarUrl,
+        followedAt = followedAt,
+    )
 
     private fun TrackAffinityEntity.toDomainOrNull(): TrackAffinity? {
         val track = runCatching { trackSnapshotJson.toTrack(json) }.getOrNull() ?: return null

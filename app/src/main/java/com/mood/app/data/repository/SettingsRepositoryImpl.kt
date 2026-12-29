@@ -157,6 +157,18 @@ class SettingsRepositoryImpl @Inject constructor(
         settingsDataSource.setDefaultLyricDisplayMode(mode)
     }
 
+    override suspend fun setSkippedUpdateVersionCode(versionCode: Int) {
+        settingsDataSource.setSkippedUpdateVersionCode(versionCode)
+    }
+
+    override suspend fun setBluetoothEqAutoSwitchEnabled(enabled: Boolean) {
+        settingsDataSource.setBluetoothEqAutoSwitchEnabled(enabled)
+    }
+
+    override suspend fun setBluetoothDeviceEqPreset(deviceKey: String, preset: EqualizerPreset?) {
+        settingsDataSource.setBluetoothDeviceEqPreset(deviceKey, preset)
+    }
+
     override suspend fun getStorageUsage(): StorageUsageSummary = withContext(Dispatchers.IO) {
         StorageUsageSummary(
             streamCacheBytes = mediaCacheProvider.streamCacheSizeBytes(),

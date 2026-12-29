@@ -151,6 +151,9 @@ data class UserSettings(
     val wifiAutoSyncEnabled: Boolean = false,
     val wifiAutoSyncMaxTracks: Int = DEFAULT_WIFI_AUTO_SYNC_MAX_TRACKS,
     val defaultLyricDisplayMode: LyricDisplayMode = LyricDisplayMode.ORIGINAL,
+    val skippedUpdateVersionCode: Int = 0,
+    val bluetoothEqAutoSwitchEnabled: Boolean = true,
+    val bluetoothEqPresets: Map<String, EqualizerPreset> = emptyMap(),
 ) {
     companion object {
         const val DEFAULT_STREAM_CACHE_MAX_MB = 1024

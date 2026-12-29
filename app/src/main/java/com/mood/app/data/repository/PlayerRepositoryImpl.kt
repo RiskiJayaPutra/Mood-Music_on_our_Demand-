@@ -2,6 +2,7 @@ package com.mood.app.data.repository
 
 import com.mood.app.domain.model.PlaybackState
 import com.mood.app.domain.model.Track
+import com.mood.app.domain.model.UpNextTuning
 import com.mood.app.domain.repository.PlayerRepository
 import com.mood.app.media.controller.PlayerControllerManager
 import javax.inject.Inject
@@ -45,6 +46,10 @@ class PlayerRepositoryImpl @Inject constructor(
 
     override fun refreshUpNext() {
         playerControllerManager.refreshUpNext()
+    }
+
+    override fun setUpNextTuning(tuning: UpNextTuning) {
+        playerControllerManager.setUpNextTuning(tuning)
     }
 
     override fun cycleRepeatMode() {

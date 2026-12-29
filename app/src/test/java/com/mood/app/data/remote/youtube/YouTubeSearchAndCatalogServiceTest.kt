@@ -305,4 +305,16 @@ class YouTubeSearchAndCatalogServiceTest {
             ),
         )
     }
+
+    @Test
+    fun isLikelyJapaneseRomaji_distinguishesJapaneseRomajiFromIndonesianKoreanAndEnglish() {
+        assertTrue(YouTubeSearchService.isLikelyJapaneseRomaji("itsumo no you ni waratteta"))
+        assertTrue(YouTubeSearchService.isLikelyJapaneseRomaji("kimi no na wa"))
+        assertTrue(YouTubeSearchService.isLikelyJapaneseRomaji("zutto soba ni ite"))
+
+        assertFalse(YouTubeSearchService.isLikelyJapaneseRomaji("hati hati di jalan"))
+        assertFalse(YouTubeSearchService.isLikelyJapaneseRomaji("saranghaeyo neomu bogo sipeo"))
+        assertFalse(YouTubeSearchService.isLikelyJapaneseRomaji("never gonna give you up"))
+        assertFalse(YouTubeSearchService.isLikelyJapaneseRomaji("いつものように"))
+    }
 }

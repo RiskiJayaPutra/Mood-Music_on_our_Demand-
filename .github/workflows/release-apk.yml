@@ -64,6 +64,10 @@ jobs:
           keyPassword=$KEY_PASSWORD
           EOF
 
+      - name: Ensure gradlew is executable
+        if: steps.secrets_check.outputs.ready == 'true'
+        run: chmod +x gradlew
+
       - name: Run unit tests & build release APK
         if: steps.secrets_check.outputs.ready == 'true'
         run: ./gradlew :app:testDebugUnitTest :app:assembleRelease --no-daemon

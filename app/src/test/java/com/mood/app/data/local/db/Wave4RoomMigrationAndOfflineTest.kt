@@ -119,12 +119,13 @@ class Wave4RoomMigrationAndOfflineTest {
             db.version = 6
         }
 
-        // 2. Open with Room v9 + chained MIGRATION_6_7 -> MIGRATION_7_8 -> MIGRATION_8_9.
+        // 2. Open with Room v10 + chained MIGRATION_6_7 -> MIGRATION_7_8 -> MIGRATION_8_9 -> MIGRATION_9_10.
         val migratedDb = Room.databaseBuilder(context, MoodDatabase::class.java, dbFile.absolutePath)
             .addMigrations(
                 MoodDatabase.MIGRATION_6_7,
                 MoodDatabase.MIGRATION_7_8,
                 MoodDatabase.MIGRATION_8_9,
+                MoodDatabase.MIGRATION_9_10,
             )
             .allowMainThreadQueries()
             .build()
@@ -162,6 +163,7 @@ class Wave4RoomMigrationAndOfflineTest {
             assertTrue("index_persisted_queue_userId" in indices)
             assertTrue("index_track_affinities_userId_lastPlayedAt" in indices)
             assertTrue("index_recent_searches_userId_searchedAt" in indices)
+            assertTrue("index_followed_artists_userId_followedAt" in indices)
 
             // Verify persisted_queue round-trip & user isolation.
             val q1 = sampleTrack(id = "q-1", title = "First")

@@ -26,6 +26,7 @@ import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.lazy.itemsIndexed
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.automirrored.rounded.KeyboardArrowRight
 import androidx.compose.material.icons.automirrored.rounded.Logout
 import androidx.compose.material.icons.automirrored.rounded.PlaylistAdd
 import androidx.compose.material.icons.automirrored.rounded.QueueMusic
@@ -40,6 +41,9 @@ import androidx.compose.material.icons.rounded.ErrorOutline
 import androidx.compose.material.icons.rounded.FavoriteBorder
 import androidx.compose.material.icons.rounded.FolderOff
 import androidx.compose.material.icons.rounded.FolderOpen
+import androidx.compose.material.icons.rounded.Link
+import androidx.compose.material.icons.rounded.Person
+import androidx.compose.material.icons.rounded.PersonRemove
 import androidx.compose.material.icons.rounded.PlayArrow
 import androidx.compose.material.icons.rounded.Refresh
 import androidx.compose.material.icons.rounded.Settings
@@ -83,6 +87,7 @@ import com.mood.app.data.local.media.LocalAudioPermissionHelper
 import com.mood.app.data.local.media.MediaStoreTrackMapper
 import com.mood.app.domain.model.ActiveDownloadItem
 import com.mood.app.domain.model.DownloadState
+import com.mood.app.domain.model.FollowedArtist
 import com.mood.app.domain.model.Playlist
 import com.mood.app.domain.model.PlaylistSource
 import com.mood.app.domain.model.Track
@@ -90,6 +95,7 @@ import com.mood.app.domain.model.formatDownloadBytes
 import com.mood.app.domain.model.formatDownloadSpeed
 import com.mood.app.domain.recommendation.SmartAutoPlaylist
 import com.mood.app.ui.components.AddToPlaylistSheet
+import com.mood.app.ui.components.ArtistAvatar
 import com.mood.app.ui.components.BulkActionBar
 import com.mood.app.ui.components.BulkActionSpec
 import com.mood.app.ui.components.CollectUiEvents
@@ -110,6 +116,7 @@ fun LibraryScreen(
     onShowMessage: (String) -> Unit,
     onOpenInsights: () -> Unit = {},
     onOpenSettings: () -> Unit = {},
+    onOpenArtistDetail: ((artistName: String, channelId: String?) -> Unit)? = null,
     requestedTab: LibraryTab? = null,
     onConsumeRequestedTab: () -> Unit = {},
     contentPadding: PaddingValues = PaddingValues(),
@@ -118,6 +125,7 @@ fun LibraryScreen(
     val uiState by viewModel.uiState.collectAsStateWithLifecycle()
     val context = LocalContext.current
     var showCreatePlaylistDialog by remember { mutableStateOf(false) }
+    var showImportPlaylistSheet by remember { mutableStateOf(false) }
     var showSignOutDialog by remember { mutableStateOf(false) }
     var showConfirmDownloadAllLiked by remember { mutableStateOf(false) }
     var showConfirmBulkDelete by remember { mutableStateOf(false) }
@@ -145,6 +153,7 @@ fun LibraryScreen(
     val activeSelectableIds = when (uiState.selectedTab) {
         LibraryTab.LIKED -> uiState.likedTracks.map { it.id }
         LibraryTab.PLAYLISTS -> uiState.playlists.map { it.id }
+        LibraryTab.ARTISTS -> emptyList()
         LibraryTab.DOWNLOADS -> uiState.downloadedTracks.map { it.id }
         LibraryTab.LOCAL -> emptyList()
     }
@@ -269,6 +278,7 @@ fun LibraryScreen(
                         val count = when (tab) {
                             LibraryTab.LIKED -> uiState.likedTracks.size
                             LibraryTab.PLAYLISTS -> uiState.playlists.size
+                            LibraryTab.ARTISTS -> uiState.followedArtists.size
                             LibraryTab.DOWNLOADS -> 0
                             LibraryTab.LOCAL -> uiState.localTracks.size
                         }
@@ -415,12 +425,23 @@ fun LibraryScreen(
                     modifier = Modifier
                         .fillMaxWidth()
                         .padding(horizontal = 16.dp, vertical = 6.dp),
-                    horizontalArrangement = Arrangement.End,
+                    horizontalArrangement = Arrangement.spacedBy(8.dp, Alignment.End),
+                    verticalAlignment = Alignment.CenterVertically,
                 ) {
+                    OutlinedButton(onClick = { showImportPlaylistSheet = true }) {
+                        Icon(
+                            imageVector = Icons.Rounded.Link,
+                            contentDescription = null,
+                            modifier = Modifier.size(18.dp),
+                        )
+                        Spacer(modifier = Modifier.width(6.dp))
+                        Text("Impor URL")
+                    }
                     OutlinedButton(onClick = { showCreatePlaylistDialog = true }) {
                         Icon(
                             imageVector = Icons.Rounded.Add,
                             contentDescription = null,
+                            modifier = Modifier.size(18.dp),
                         )
                         Spacer(modifier = Modifier.width(6.dp))
                         Text("Playlist Baru")
@@ -519,6 +540,37 @@ fun LibraryScreen(
                                         onDeleteClick = { playlistToDelete = playlist },
                                     )
                                 }
+                            }
+                        }
+                    }
+                }
+            }
+            LibraryTab.ARTISTS -> {
+                if (uiState.followedArtists.isEmpty()) {
+                    MoodEmptyState(
+                        title = "Belum ada artis yang diikuti",
+                        subtitle = "Buka halaman profil artis lalu ketuk Ikuti untuk menyimpan artis favoritmu di sini.",
+                        icon = Icons.Rounded.Person,
+                    )
+                } else {
+                    LazyColumn(
+                        modifier = Modifier.fillMaxSize(),
+                        contentPadding = PaddingValues(top = 4.dp, bottom = listBottomPadding),
+                    ) {
+                        items(
+                            items = uiState.followedArtists,
+                            key = { artist -> artist.artistKey },
+                            contentType = { "followed-artist" },
+                        ) { artist ->
+                            LibraryItemCard {
+                                FollowedArtistRow(
+                                    artist = artist,
+                                    clickable = onOpenArtistDetail != null,
+                                    onClick = {
+                                        onOpenArtistDetail?.invoke(artist.artistName, artist.channelId)
+                                    },
+                                    onUnfollowClick = { viewModel.unfollowArtist(artist) },
+                                )
                             }
                         }
                     }
@@ -963,7 +1015,9 @@ fun LibraryScreen(
                         onClick = { showConfirmBulkDelete = true },
                     ),
                 )
-                LibraryTab.LOCAL -> emptyList()
+                LibraryTab.ARTISTS,
+                LibraryTab.LOCAL,
+                -> emptyList()
             }
             if (actions.isNotEmpty()) {
                 BulkActionBar(
@@ -1028,7 +1082,9 @@ fun LibraryScreen(
                 "${selection.count} lagu terpilih akan dihapus dari daftar Lagu Disukai."
             LibraryTab.PLAYLISTS -> "Hapus ${selection.count} Playlist?" to
                 "${selection.count} playlist terpilih akan dihapus permanen dari pustaka Anda."
-            LibraryTab.LOCAL -> "" to ""
+            LibraryTab.ARTISTS,
+            LibraryTab.LOCAL,
+            -> "" to ""
         }
         if (title.isNotEmpty()) {
             MoodConfirmDialog(
@@ -1044,7 +1100,9 @@ fun LibraryScreen(
                             uiState.likedTracks.filter { it.id in selectedIdSet },
                         )
                         LibraryTab.PLAYLISTS -> viewModel.deletePlaylistsBatch(selection.selectedIds.toList())
-                        LibraryTab.LOCAL -> Unit
+                        LibraryTab.ARTISTS,
+                        LibraryTab.LOCAL,
+                        -> Unit
                     }
                     selection.exit()
                 },
@@ -1060,6 +1118,19 @@ fun LibraryScreen(
                 showCreatePlaylistDialog = false
             },
             onDismiss = { showCreatePlaylistDialog = false },
+        )
+    }
+
+    if (showImportPlaylistSheet || uiState.importProgress != null) {
+        ImportPlaylistSheet(
+            importProgress = uiState.importProgress,
+            onStartImport = { rawUrl, customName ->
+                viewModel.startPlaylistImport(rawUrl, customName)
+            },
+            onDismiss = {
+                showImportPlaylistSheet = false
+                viewModel.dismissImportProgress()
+            },
         )
     }
 
@@ -1120,6 +1191,64 @@ fun LibraryScreen(
             onCreateNewPlaylistClick = { showCreatePlaylistDialog = true },
             onDismiss = { playlistTargetTracks = emptyList() },
         )
+    }
+}
+
+@Composable
+private fun FollowedArtistRow(
+    artist: FollowedArtist,
+    clickable: Boolean,
+    onClick: () -> Unit,
+    onUnfollowClick: () -> Unit,
+) {
+    Row(
+        modifier = Modifier
+            .fillMaxWidth()
+            .clickable(enabled = clickable, onClick = onClick)
+            .padding(start = 12.dp, top = 10.dp, bottom = 10.dp, end = 4.dp),
+        verticalAlignment = Alignment.CenterVertically,
+    ) {
+        ArtistAvatar(
+            artistName = artist.artistName,
+            avatarUrl = artist.avatarUrl,
+            size = 52.dp,
+            highRes = false,
+        )
+        Spacer(modifier = Modifier.width(12.dp))
+        Column(modifier = Modifier.weight(1f)) {
+            Text(
+                text = artist.artistName,
+                style = MaterialTheme.typography.titleMedium,
+                fontWeight = FontWeight.SemiBold,
+                color = MaterialTheme.colorScheme.onSurface,
+                maxLines = 1,
+                overflow = TextOverflow.Ellipsis,
+            )
+            Text(
+                text = "Artis diikuti",
+                style = MaterialTheme.typography.bodySmall,
+                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                maxLines = 1,
+            )
+        }
+        IconButton(
+            onClick = onUnfollowClick,
+            modifier = Modifier.size(48.dp),
+        ) {
+            Icon(
+                imageVector = Icons.Rounded.PersonRemove,
+                contentDescription = "Berhenti mengikuti ${artist.artistName}",
+                tint = MaterialTheme.colorScheme.onSurfaceVariant,
+            )
+        }
+        if (clickable) {
+            Icon(
+                imageVector = Icons.AutoMirrored.Rounded.KeyboardArrowRight,
+                contentDescription = null,
+                tint = MaterialTheme.colorScheme.onSurfaceVariant,
+                modifier = Modifier.padding(end = 6.dp),
+            )
+        }
     }
 }
 

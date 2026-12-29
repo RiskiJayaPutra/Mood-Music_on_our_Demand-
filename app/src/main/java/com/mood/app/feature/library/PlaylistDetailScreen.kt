@@ -233,8 +233,8 @@ fun PlaylistDetailScreen(
                             TextButton(onClick = { isReordering = false }) {
                                 Text("Selesai")
                             }
-                        } else if (uiState.isEditable && uiState.playlist != null) {
-                            if (uiState.playlist!!.tracks.size > 1) {
+                        } else if (uiState.playlist != null) {
+                            if (uiState.isEditable && uiState.playlist!!.tracks.size > 1) {
                                 IconButton(onClick = { isReordering = true }) {
                                     Icon(
                                         imageVector = Icons.Rounded.SwapVert,
@@ -243,7 +243,22 @@ fun PlaylistDetailScreen(
                                 }
                             }
                             IconButton(
-                                onClick = viewModel::sharePlaylist,
+                                onClick = {
+                                    viewModel.sharePlaylistLink { title, shareText ->
+                                        val intent = Intent(Intent.ACTION_SEND).apply {
+                                            type = "text/plain"
+                                            putExtra(Intent.EXTRA_SUBJECT, title)
+                                            putExtra(Intent.EXTRA_TEXT, shareText)
+                                        }
+                                        runCatching {
+                                            context.startActivity(
+                                                Intent.createChooser(intent, "Bagikan Playlist MOOD"),
+                                            )
+                                        }.onFailure {
+                                            onShowMessage("Gagal membuka dialog berbagi")
+                                        }
+                                    }
+                                },
                                 enabled = !uiState.isSharingPlaylist,
                             ) {
                                 if (uiState.isSharingPlaylist) {
@@ -258,17 +273,19 @@ fun PlaylistDetailScreen(
                                     )
                                 }
                             }
-                            IconButton(onClick = { showRenameDialog = true }) {
-                                Icon(
-                                    imageVector = Icons.Rounded.Edit,
-                                    contentDescription = "Ubah nama playlist",
-                                )
-                            }
-                            IconButton(onClick = { showDeleteDialog = true }) {
-                                Icon(
-                                    imageVector = Icons.Rounded.DeleteOutline,
-                                    contentDescription = "Hapus playlist",
-                                )
+                            if (uiState.isEditable) {
+                                IconButton(onClick = { showRenameDialog = true }) {
+                                    Icon(
+                                        imageVector = Icons.Rounded.Edit,
+                                        contentDescription = "Ubah nama playlist",
+                                    )
+                                }
+                                IconButton(onClick = { showDeleteDialog = true }) {
+                                    Icon(
+                                        imageVector = Icons.Rounded.DeleteOutline,
+                                        contentDescription = "Hapus playlist",
+                                    )
+                                }
                             }
                         }
                     },

@@ -1,35 +1,59 @@
 package com.mood.backend.routes
 
+import com.mood.backend.model.APIError
 import com.mood.backend.model.ApiException
 import com.mood.backend.model.ApiValidation
+import com.mood.backend.model.CreateJamRoomRequest
+import com.mood.backend.model.CreateSharedPlaylistRequest
+import com.mood.backend.model.ErrorDetail
 import com.mood.backend.model.HealthResponse
 import com.mood.backend.model.HybridRecommendRequest
+import com.mood.backend.model.JamActionRequest
+import com.mood.backend.model.JoinJamRoomRequest
 import com.mood.backend.model.LyricsOffsetVoteRequest
 import com.mood.backend.model.PlaybackEventBatchRequest
 import com.mood.backend.model.SharedLyricTranslationUpsertRequest
+import com.mood.backend.model.SharedPlaylistResponse
 import com.mood.backend.security.RequestAuthVerifier
 import com.mood.backend.security.requireAuthenticatedUser
 import com.mood.backend.service.Hashing
+import com.mood.backend.service.JamRoomManager
 import com.mood.backend.service.MoodBackendServices
+import io.ktor.http.ContentType
 import io.ktor.http.HttpHeaders
 import io.ktor.http.HttpStatusCode
 import io.ktor.server.request.header
 import io.ktor.server.request.receive
 import io.ktor.server.response.header
 import io.ktor.server.response.respond
+import io.ktor.server.response.respondText
 import io.ktor.server.routing.Route
 import io.ktor.server.routing.get
 import io.ktor.server.routing.post
 import io.ktor.server.routing.put
 import io.ktor.server.routing.route
+import io.ktor.server.websocket.webSocket
+import io.ktor.websocket.CloseReason
+import io.ktor.websocket.Frame
+import io.ktor.websocket.close
+import io.ktor.websocket.readText
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
+import kotlinx.serialization.encodeToString
+import kotlinx.serialization.json.Json
 import java.time.Instant
 import java.util.Locale
 
+private val routeJson = Json {
+    encodeDefaults = true
+    ignoreUnknownKeys = true
+}
+
 fun Route.registerMoodV1Routes(
     services: MoodBackendServices,
-    authVerifier: RequestAuthVerifier
+    authVerifier: RequestAuthVerifier,
+    jamRoomManager: JamRoomManager = JamRoomManager()
 ) {
     route("/v1") {
         // 1. Public Health Check
@@ -338,7 +362,469 @@ fun Route.registerMoodV1Routes(
             call.response.header(HttpHeaders.CacheControl, "private, no-store")
             call.respond(HttpStatusCode.OK, summary)
         }
+
+        // 11. MOOD Jam (Real-Time Listening Party - v6.0)
+        route("/jam/rooms") {
+            post {
+                val user = call.requireAuthenticatedUser(authVerifier)
+                val body = call.receive<CreateJamRoomRequest>()
+                val snapshot = jamRoomManager.createRoom(
+                    hostUserId = user.uid,
+                    hostDisplayName = body.displayName,
+                    initialTrack = body.initialTrack
+                )
+                call.response.header(HttpHeaders.CacheControl, "private, no-store")
+                call.respond(HttpStatusCode.Created, snapshot)
+            }
+
+            get("/{code}") {
+                call.requireAuthenticatedUser(authVerifier)
+                val code = ApiValidation.requireValidJamRoomCode(call.parameters["code"])
+                val snapshot = jamRoomManager.getRoom(code)
+                    ?: throw ApiException(
+                        statusCode = 404,
+                        code = "NOT_FOUND",
+                        message = "Jam room '$code' not found"
+                    )
+                call.response.header(HttpHeaders.CacheControl, "private, no-store")
+                call.respond(HttpStatusCode.OK, snapshot)
+            }
+
+            post("/{code}/join") {
+                val user = call.requireAuthenticatedUser(authVerifier)
+                val code = ApiValidation.requireValidJamRoomCode(call.parameters["code"])
+                val body = call.receive<JoinJamRoomRequest>()
+                val snapshot = jamRoomManager.joinRoom(
+                    roomCode = code,
+                    userId = user.uid,
+                    displayName = body.displayName
+                )
+                call.response.header(HttpHeaders.CacheControl, "private, no-store")
+                call.respond(HttpStatusCode.OK, snapshot)
+            }
+
+            post("/{code}/action") {
+                val user = call.requireAuthenticatedUser(authVerifier)
+                val code = ApiValidation.requireValidJamRoomCode(call.parameters["code"])
+                val body = call.receive<JamActionRequest>()
+                val snapshot = jamRoomManager.applyAction(
+                    roomCode = code,
+                    userId = user.uid,
+                    request = body
+                )
+                call.response.header(HttpHeaders.CacheControl, "private, no-store")
+                call.respond(HttpStatusCode.OK, snapshot)
+            }
+
+            webSocket("/{code}/ws") {
+                val queryToken = call.request.queryParameters["token"]?.trim()?.takeIf { it.isNotEmpty() }
+                val authHeader = call.request.header(HttpHeaders.Authorization)
+                    ?: queryToken?.let { "Bearer $it" }
+                val user = withContext(Dispatchers.IO) {
+                    authVerifier.verify(
+                        authHeader = authHeader,
+                        edgeUserIdHeader = call.request.header("X-Mood-User-Id"),
+                        edgeSecretHeader = call.request.header("X-Mood-Edge-Secret"),
+                        appCheckVerifiedHeader = call.request.header("X-Mood-App-Check-Verified")
+                    )
+                }
+                if (user == null) {
+                    close(CloseReason(CloseReason.Codes.VIOLATED_POLICY, "UNAUTHORIZED"))
+                    return@webSocket
+                }
+
+                val code = runCatching { ApiValidation.requireValidJamRoomCode(call.parameters["code"]) }
+                    .getOrNull()
+                if (code == null) {
+                    close(CloseReason(CloseReason.Codes.CANNOT_ACCEPT, "INVALID_ROOM_CODE"))
+                    return@webSocket
+                }
+
+                val existingName = jamRoomManager.getRoom(code)
+                    ?.participants
+                    ?.firstOrNull { it.userId == user.uid }
+                    ?.displayName
+                val displayName = call.request.queryParameters["displayName"]
+                    ?.trim()
+                    ?.takeIf { it.isNotEmpty() }
+                    ?: existingName
+                    ?: "MOOD Listener"
+
+                val joined = runCatching {
+                    jamRoomManager.joinRoom(
+                        roomCode = code,
+                        userId = user.uid,
+                        displayName = displayName
+                    )
+                }.getOrElse { err ->
+                    val reason = if (err is ApiException) err.code else "JOIN_FAILED"
+                    close(CloseReason(CloseReason.Codes.CANNOT_ACCEPT, reason))
+                    return@webSocket
+                }
+
+                val updatesFlow = jamRoomManager.observeRoom(code)
+                if (updatesFlow == null) {
+                    close(CloseReason(CloseReason.Codes.NORMAL, "ROOM_CLOSED"))
+                    return@webSocket
+                }
+
+                val broadcasterJob = launch {
+                    var lastSentRevision = -1L
+                    updatesFlow.collect { snapshot ->
+                        if (snapshot.revision != lastSentRevision) {
+                            lastSentRevision = snapshot.revision
+                            send(Frame.Text(routeJson.encodeToString(snapshot)))
+                        }
+                    }
+                }
+
+                // Ensure the newly connected listener immediately receives the current snapshot
+                if (joined.revision > 0L) {
+                    // SharedFlow replay=1 already replays the latest snapshot; no duplicate push needed.
+                }
+
+                try {
+                    for (frame in incoming) {
+                        if (frame !is Frame.Text) continue
+                        val rawPayload = frame.readText()
+                        val actionRequest = runCatching {
+                            routeJson.decodeFromString(JamActionRequest.serializer(), rawPayload)
+                        }.getOrElse {
+                            val errPayload = APIError(
+                                error = ErrorDetail(
+                                    code = "BAD_REQUEST",
+                                    message = "Malformed Jam action JSON frame"
+                                )
+                            )
+                            send(Frame.Text(routeJson.encodeToString(errPayload)))
+                            continue
+                        }
+
+                        runCatching {
+                            jamRoomManager.applyAction(
+                                roomCode = code,
+                                userId = user.uid,
+                                request = actionRequest
+                            )
+                        }.onFailure { err ->
+                            val apiError = if (err is ApiException) {
+                                APIError(
+                                    error = ErrorDetail(
+                                        code = err.code,
+                                        message = err.message,
+                                        details = err.details
+                                    )
+                                )
+                            } else {
+                                APIError(
+                                    error = ErrorDetail(
+                                        code = "INTERNAL_ERROR",
+                                        message = "Failed to process Jam action"
+                                    )
+                                )
+                            }
+                            send(Frame.Text(routeJson.encodeToString(apiError)))
+                        }
+                    }
+                } finally {
+                    broadcasterJob.cancel()
+                    jamRoomManager.leaveRoom(roomCode = code, userId = user.uid)
+                }
+            }
+        }
+
+        // 12. Universal Shared Playlist Link API (v6.0)
+        route("/playlists/shared") {
+            post {
+                val user = call.requireAuthenticatedUser(authVerifier)
+                val body = call.receive<CreateSharedPlaylistRequest>()
+                validateCreateSharedPlaylist(body)
+                val created = services.createSharedPlaylist(
+                    request = body,
+                    creatorUserId = user.uid
+                )
+                call.response.header(HttpHeaders.CacheControl, "private, no-store")
+                call.respond(HttpStatusCode.Created, created)
+            }
+
+            get("/{shareId}") {
+                val shareId = ApiValidation.requireValidShareId(call.parameters["shareId"])
+                val playlist = services.getSharedPlaylist(shareId)
+                    ?: throw ApiException(
+                        statusCode = 404,
+                        code = "NOT_FOUND",
+                        message = "Shared playlist '$shareId' not found"
+                    )
+                call.response.header(HttpHeaders.CacheControl, "public, max-age=120")
+                call.respond(HttpStatusCode.OK, playlist)
+            }
+        }
     }
+
+    // 12b. Public HTML5 OpenGraph Preview Page for Universal Shared Playlist Links
+    get("/share/playlist/{shareId}") {
+        val shareId = ApiValidation.requireValidShareId(call.parameters["shareId"])
+        val playlist = services.getSharedPlaylist(shareId)
+            ?: throw ApiException(
+                statusCode = 404,
+                code = "NOT_FOUND",
+                message = "Shared playlist '$shareId' not found"
+            )
+        call.response.header(HttpHeaders.CacheControl, "public, max-age=120")
+        call.response.header(
+            "Content-Security-Policy",
+            "default-src 'none'; style-src 'unsafe-inline'; img-src https:; frame-ancestors 'none'"
+        )
+        call.respondText(
+            text = renderSharedPlaylistHtml(playlist),
+            contentType = ContentType.Text.Html,
+            status = HttpStatusCode.OK
+        )
+    }
+}
+
+private fun validateCreateSharedPlaylist(req: CreateSharedPlaylistRequest) {
+    val cleanTitle = req.title.trim()
+    if (cleanTitle.isEmpty() || cleanTitle.length > 120) {
+        throw ApiException(
+            statusCode = 422,
+            code = "VALIDATION_ERROR",
+            message = "Playlist title must be non-empty and <= 120 characters",
+            details = mapOf("title" to "Required non-blank string <= 120 chars")
+        )
+    }
+    if (req.creatorName.trim().length > 80) {
+        throw ApiException(
+            statusCode = 422,
+            code = "VALIDATION_ERROR",
+            message = "creatorName must be <= 80 characters",
+            details = mapOf("creatorName" to "Max 80 chars")
+        )
+    }
+    if (req.description.trim().length > 500) {
+        throw ApiException(
+            statusCode = 422,
+            code = "VALIDATION_ERROR",
+            message = "description must be <= 500 characters",
+            details = mapOf("description" to "Max 500 chars")
+        )
+    }
+    if (req.tracks.isEmpty() || req.tracks.size > ApiValidation.MAX_SHARED_PLAYLIST_TRACKS) {
+        throw ApiException(
+            statusCode = 422,
+            code = "VALIDATION_ERROR",
+            message = "tracks must contain between 1 and ${ApiValidation.MAX_SHARED_PLAYLIST_TRACKS} items",
+            details = mapOf("tracks" to "Size must be in range 1..${ApiValidation.MAX_SHARED_PLAYLIST_TRACKS}")
+        )
+    }
+    req.tracks.forEachIndexed { index, track ->
+        if (track.videoId.isBlank() || track.videoId.length > 64) {
+            throw ApiException(
+                statusCode = 422,
+                code = "VALIDATION_ERROR",
+                message = "Track at index $index has invalid videoId"
+            )
+        }
+        if (track.title.isBlank() || track.title.length > 300) {
+            throw ApiException(
+                statusCode = 422,
+                code = "VALIDATION_ERROR",
+                message = "Track at index $index has invalid title"
+            )
+        }
+        if (track.artistName.isBlank() || track.artistName.length > 200) {
+            throw ApiException(
+                statusCode = 422,
+                code = "VALIDATION_ERROR",
+                message = "Track at index $index has invalid artistName"
+            )
+        }
+        if (track.durationSec < 0) {
+            throw ApiException(
+                statusCode = 422,
+                code = "VALIDATION_ERROR",
+                message = "Track at index $index has negative durationSec"
+            )
+        }
+    }
+}
+
+internal fun escapeHtml(input: String): String {
+    val sb = StringBuilder(input.length + 16)
+    for (ch in input) {
+        when (ch) {
+            '&' -> sb.append("&amp;")
+            '<' -> sb.append("&lt;")
+            '>' -> sb.append("&gt;")
+            '"' -> sb.append("&quot;")
+            '\'' -> sb.append("&#39;")
+            else -> sb.append(ch)
+        }
+    }
+    return sb.toString()
+}
+
+private fun sanitizeHttpsImageUrl(raw: String): String? {
+    val trimmed = raw.trim()
+    if (!trimmed.startsWith("https://", ignoreCase = true)) return null
+    if (trimmed.length > 1024 || trimmed.any { it.isWhitespace() || it.isISOControl() }) return null
+    return escapeHtml(trimmed)
+}
+
+private fun formatDurationSec(durationSec: Int): String {
+    if (durationSec <= 0) return "--:--"
+    val mins = durationSec / 60
+    val secs = durationSec % 60
+    return "%d:%02d".format(Locale.ROOT, mins, secs)
+}
+
+private fun renderSharedPlaylistHtml(playlist: SharedPlaylistResponse): String {
+    val safeTitle = escapeHtml(playlist.title)
+    val safeCreator = escapeHtml(playlist.creatorName)
+    val safeDescription = escapeHtml(
+        playlist.description.ifBlank {
+            "${playlist.trackCount} lagu dikurasi oleh ${playlist.creatorName} di MOOD."
+        }
+    )
+    val safeDeepLink = escapeHtml(playlist.deepLink)
+    val safeShareUrl = escapeHtml(playlist.shareUrl)
+    val safeHeroArtwork = playlist.tracks.firstNotNullOfOrNull { sanitizeHttpsImageUrl(it.artworkUrl) }
+
+    val trackRowsHtml = buildString {
+        playlist.tracks.forEachIndexed { idx, track ->
+            val safeTrackTitle = escapeHtml(track.title)
+            val safeArtist = escapeHtml(track.artistName)
+            val safeDuration = escapeHtml(formatDurationSec(track.durationSec))
+            val safeArt = sanitizeHttpsImageUrl(track.artworkUrl)
+            append("<li class=\"track-row\">")
+            append("<span class=\"track-idx\">").append(idx + 1).append("</span>")
+            if (safeArt != null) {
+                append("<img class=\"track-art\" src=\"").append(safeArt).append("\" alt=\"\" loading=\"lazy\" />")
+            } else {
+                append("<div class=\"track-art track-art-fallback\">&#9835;</div>")
+            }
+            append("<div class=\"track-meta\">")
+            append("<div class=\"track-title\">").append(safeTrackTitle).append("</div>")
+            append("<div class=\"track-artist\">").append(safeArtist).append("</div>")
+            append("</div>")
+            append("<span class=\"track-dur\">").append(safeDuration).append("</span>")
+            append("</li>")
+        }
+    }
+
+    val ogImageTag = if (safeHeroArtwork != null) {
+        """    <meta property="og:image" content="$safeHeroArtwork" />"""
+    } else {
+        ""
+    }
+
+    return """<!DOCTYPE html>
+<html lang="id">
+<head>
+    <meta charset="utf-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1" />
+    <title>$safeTitle — MOOD Playlist</title>
+    <meta property="og:type" content="music.playlist" />
+    <meta property="og:site_name" content="MOOD — Music On Our Demand" />
+    <meta property="og:title" content="$safeTitle" />
+    <meta property="og:description" content="$safeDescription" />
+    <meta property="og:url" content="$safeShareUrl" />
+$ogImageTag
+    <style>
+        :root { color-scheme: dark; }
+        * { box-sizing: border-box; margin: 0; padding: 0; }
+        body {
+            background: radial-gradient(circle at top, #1d1533 0%, #09090f 65%);
+            color: #f4f4f8;
+            font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, sans-serif;
+            min-height: 100vh;
+            padding: 24px 16px 48px;
+        }
+        .card {
+            max-width: 640px;
+            margin: 0 auto;
+            background: rgba(20, 20, 31, 0.92);
+            border: 1px solid rgba(168, 85, 247, 0.25);
+            border-radius: 20px;
+            padding: 24px;
+            box-shadow: 0 24px 60px rgba(0, 0, 0, 0.55);
+        }
+        .badge {
+            display: inline-block;
+            font-size: 12px;
+            font-weight: 700;
+            letter-spacing: 0.08em;
+            text-transform: uppercase;
+            color: #c084fc;
+            margin-bottom: 10px;
+        }
+        h1 { font-size: 28px; line-height: 1.2; margin-bottom: 8px; }
+        .creator { color: #a1a1b5; font-size: 14px; margin-bottom: 12px; }
+        .desc { color: #d4d4e0; font-size: 14px; line-height: 1.5; margin-bottom: 20px; }
+        .cta {
+            display: inline-block;
+            background: linear-gradient(135deg, #a855f7, #ec4899);
+            color: #ffffff;
+            text-decoration: none;
+            font-weight: 700;
+            padding: 12px 24px;
+            border-radius: 999px;
+            margin-bottom: 24px;
+        }
+        .tracks { list-style: none; display: flex; flex-direction: column; gap: 10px; }
+        .track-row {
+            display: flex;
+            align-items: center;
+            gap: 12px;
+            padding: 10px 12px;
+            background: rgba(255, 255, 255, 0.03);
+            border-radius: 12px;
+        }
+        .track-idx { width: 22px; text-align: right; color: #8c8ca6; font-size: 13px; }
+        .track-art {
+            width: 44px;
+            height: 44px;
+            border-radius: 8px;
+            object-fit: cover;
+            flex-shrink: 0;
+        }
+        .track-art-fallback {
+            display: flex;
+            align-items: center;
+            justify-content: center;
+            background: #27223d;
+            color: #c084fc;
+            font-size: 18px;
+        }
+        .track-meta { flex: 1; min-width: 0; }
+        .track-title {
+            font-size: 15px;
+            font-weight: 600;
+            white-space: nowrap;
+            overflow: hidden;
+            text-overflow: ellipsis;
+        }
+        .track-artist {
+            font-size: 13px;
+            color: #a1a1b5;
+            white-space: nowrap;
+            overflow: hidden;
+            text-overflow: ellipsis;
+        }
+        .track-dur { color: #8c8ca6; font-size: 12px; font-variant-numeric: tabular-nums; }
+    </style>
+</head>
+<body>
+    <main class="card">
+        <div class="badge">MOOD Playlist</div>
+        <h1>$safeTitle</h1>
+        <p class="creator">Oleh $safeCreator &middot; ${playlist.trackCount} lagu</p>
+        <p class="desc">$safeDescription</p>
+        <a class="cta" href="$safeDeepLink">Buka di MOOD</a>
+        <ol class="tracks">$trackRowsHtml</ol>
+    </main>
+</body>
+</html>"""
 }
 
 private fun validateRecommendRequest(req: HybridRecommendRequest) {

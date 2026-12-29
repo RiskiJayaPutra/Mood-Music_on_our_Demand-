@@ -19,8 +19,9 @@ import androidx.sqlite.db.SupportSQLiteDatabase
         CachedLyricTranslationEntity::class,
         RecentSearchEntity::class,
         PersistedQueueItemEntity::class,
+        FollowedArtistEntity::class,
     ],
-    version = 9,
+    version = 10,
     exportSchema = true,
 )
 abstract class MoodDatabase : RoomDatabase() {
@@ -158,6 +159,28 @@ abstract class MoodDatabase : RoomDatabase() {
             override fun migrate(db: SupportSQLiteDatabase) {
                 db.execSQL(
                     "ALTER TABLE `user_downloads` ADD COLUMN `downloadOrigin` TEXT NOT NULL DEFAULT 'MANUAL'",
+                )
+            }
+        }
+
+        val MIGRATION_9_10 = object : Migration(9, 10) {
+            override fun migrate(db: SupportSQLiteDatabase) {
+                db.execSQL("ALTER TABLE `persisted_queue` ADD COLUMN `isUserQueued` INTEGER NOT NULL DEFAULT 0")
+                db.execSQL(
+                    """
+                    CREATE TABLE IF NOT EXISTS `followed_artists` (
+                        `userId` TEXT NOT NULL,
+                        `artistKey` TEXT NOT NULL,
+                        `artistName` TEXT NOT NULL,
+                        `channelId` TEXT,
+                        `avatarUrl` TEXT,
+                        `followedAt` INTEGER NOT NULL,
+                        PRIMARY KEY(`userId`, `artistKey`)
+                    )
+                    """.trimIndent(),
+                )
+                db.execSQL(
+                    "CREATE INDEX IF NOT EXISTS `index_followed_artists_userId_followedAt` ON `followed_artists` (`userId`, `followedAt`)",
                 )
             }
         }

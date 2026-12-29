@@ -2,6 +2,7 @@ package com.mood.app.domain.repository
 
 import com.mood.app.domain.model.PlaybackState
 import com.mood.app.domain.model.Track
+import com.mood.app.domain.model.UpNextTuning
 import kotlinx.coroutines.flow.StateFlow
 
 /**
@@ -23,6 +24,8 @@ interface PlayerRepository {
     fun toggleShuffle()
 
     fun refreshUpNext() {}
+
+    fun setUpNextTuning(tuning: UpNextTuning) {}
 
     fun cycleRepeatMode()
 

@@ -68,6 +68,9 @@ jobs:
           EOF
           fi
 
+      - name: Ensure gradlew is executable
+        run: chmod +x gradlew
+
       - name: Run Android unit & Robolectric tests
         run: ./gradlew :app:testDebugUnitTest --no-daemon
 
@@ -99,6 +102,9 @@ jobs:
 
       - name: Set up Gradle
         uses: gradle/actions/setup-gradle@v4
+
+      - name: Ensure gradlew is executable
+        run: chmod +x gradlew
 
       - name: Run Ktor backend tests
         run: ./gradlew -p backend/api test --no-daemon

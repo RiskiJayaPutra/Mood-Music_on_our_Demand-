@@ -58,6 +58,12 @@ interface SettingsRepository {
 
     suspend fun setDefaultLyricDisplayMode(mode: LyricDisplayMode) = Unit
 
+    suspend fun setSkippedUpdateVersionCode(versionCode: Int) = Unit
+
+    suspend fun setBluetoothEqAutoSwitchEnabled(enabled: Boolean) = Unit
+
+    suspend fun setBluetoothDeviceEqPreset(deviceKey: String, preset: EqualizerPreset?) = Unit
+
     suspend fun getStorageUsage(): StorageUsageSummary
 
     suspend fun clearStreamCache(): StorageUsageSummary

@@ -481,6 +481,7 @@ fun OptionalUpdateDialog(
     onOpenInstallSettings: () -> Unit = {},
     onOpenBrowserFallback: () -> Unit = {},
     onDismiss: () -> Unit,
+    onSkipThisVersion: (() -> Unit)? = null,
 ) {
     val cs = MaterialTheme.colorScheme
     val dialogTitle = update.title.ifBlank {
@@ -668,18 +669,43 @@ fun OptionalUpdateDialog(
                                     ),
                                 )
                             }
-                            TextButton(
-                                onClick = onDismiss,
-                                shape = RoundedCornerShape(14.dp),
-                                modifier = Modifier
-                                    .fillMaxWidth()
-                                    .height(44.dp),
+                            Row(
+                                modifier = Modifier.fillMaxWidth(),
+                                horizontalArrangement = Arrangement.spacedBy(8.dp),
+                                verticalAlignment = Alignment.CenterVertically,
                             ) {
-                                Text(
-                                    text = "Nanti Saja",
-                                    style = MaterialTheme.typography.labelLarge,
-                                    color = cs.onSurfaceVariant,
-                                )
+                                TextButton(
+                                    onClick = onDismiss,
+                                    shape = RoundedCornerShape(14.dp),
+                                    modifier = Modifier
+                                        .weight(1f)
+                                        .height(48.dp),
+                                ) {
+                                    Text(
+                                        text = "Nanti Saja",
+                                        style = MaterialTheme.typography.labelLarge,
+                                        color = cs.onSurfaceVariant,
+                                        maxLines = 1,
+                                        overflow = TextOverflow.Ellipsis,
+                                    )
+                                }
+                                if (onSkipThisVersion != null) {
+                                    TextButton(
+                                        onClick = onSkipThisVersion,
+                                        shape = RoundedCornerShape(14.dp),
+                                        modifier = Modifier
+                                            .weight(1f)
+                                            .height(48.dp),
+                                    ) {
+                                        Text(
+                                            text = "Lewati v${update.latestVersionName}",
+                                            style = MaterialTheme.typography.labelLarge,
+                                            color = cs.onSurfaceVariant,
+                                            maxLines = 1,
+                                            overflow = TextOverflow.Ellipsis,
+                                        )
+                                    }
+                                }
                             }
                         }
 

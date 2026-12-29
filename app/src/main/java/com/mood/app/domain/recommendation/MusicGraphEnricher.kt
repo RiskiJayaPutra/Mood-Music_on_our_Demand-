@@ -82,6 +82,15 @@ interface MusicGraphEnricher {
     suspend fun resolveArtistAvatarUrl(
         artistName: String,
     ): String? = null
+
+    /**
+     * Resolves collaborative related artists for [artistName] with portraits and fan counts,
+     * surfaced on Artist Profile pages.
+     */
+    suspend fun getRelatedArtistSummaries(
+        artistName: String,
+        limit: Int = 8,
+    ): List<ArtistSummary> = emptyList()
 }
 
 /**

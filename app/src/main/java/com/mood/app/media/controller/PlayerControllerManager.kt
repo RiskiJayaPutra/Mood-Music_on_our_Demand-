@@ -12,6 +12,8 @@ import androidx.media3.session.SessionToken
 import com.google.common.util.concurrent.ListenableFuture
 import com.mood.app.data.local.db.DownloadOwnershipDao
 import com.mood.app.data.local.db.LibraryDao
+import com.mood.app.data.local.db.PersistedQueueItemEntity
+import com.mood.app.data.local.db.toSnapshotJson
 import com.mood.app.data.local.db.toTrack
 import com.mood.app.data.local.db.toTrackList
 import com.mood.app.data.local.prefs.PlaybackPreferencesDataSource
@@ -20,6 +22,8 @@ import com.mood.app.data.remote.youtube.YouTubeMapper
 import com.mood.app.di.ApplicationScope
 import com.mood.app.domain.diagnostics.AppDiagnosticLogger
 import com.mood.app.domain.diagnostics.DiagnosticSeverity
+import com.mood.app.domain.model.EqualizerPreset
+import com.mood.app.domain.model.EqualizerSettings
 import com.mood.app.domain.model.PlaybackState
 import com.mood.app.domain.model.RemotePlaybackSession
 import com.mood.app.domain.model.RepeatMode
@@ -27,6 +31,7 @@ import com.mood.app.domain.model.ShuffleMode
 import com.mood.app.domain.model.SleepTimerState
 import com.mood.app.domain.model.Track
 import com.mood.app.domain.model.TrackAffinity
+import com.mood.app.domain.model.UpNextTuning
 import com.mood.app.domain.recommendation.SmartShuffleEngine
 import com.mood.app.domain.recommendation.SpotifyStyleTrackRecommender
 import com.mood.app.domain.repository.AuthRepository
@@ -34,6 +39,8 @@ import com.mood.app.domain.repository.LibraryRepository
 import com.mood.app.domain.repository.LyricsRepository
 import com.mood.app.domain.repository.MusicRepository
 import com.mood.app.domain.repository.SettingsRepository
+import com.mood.app.media.audio.BluetoothAudioDeviceObserver
+import com.mood.app.media.audio.BluetoothAutoEqCoordinator
 import com.mood.app.media.audio.PlaybackAudioCoordinator
 import com.mood.app.media.cache.MediaCacheProvider
 import com.mood.app.media.download.DownloadTracker
@@ -53,6 +60,7 @@ import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
+import kotlinx.coroutines.flow.combine
 import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.flow.launchIn
 import kotlinx.coroutines.flow.onEach
@@ -88,6 +96,8 @@ class PlayerControllerManager internal constructor(
     private val audioStreamResolver: YouTubeAudioStreamResolver? = null,
     private val onEvictStreamCache: ((trackId: String) -> Unit)? = null,
     private val lyricsRepository: LyricsRepository? = null,
+    private val bluetoothAudioDeviceObserver: BluetoothAudioDeviceObserver? = null,
+    private val bluetoothAutoEqCoordinator: BluetoothAutoEqCoordinator? = null,
     private val playerConnector: suspend () -> Player,
 ) {
 
@@ -108,6 +118,8 @@ class PlayerControllerManager internal constructor(
         audioStreamResolver: YouTubeAudioStreamResolver,
         mediaCacheProvider: MediaCacheProvider,
         lyricsRepository: LyricsRepository,
+        bluetoothAudioDeviceObserver: BluetoothAudioDeviceObserver,
+        bluetoothAutoEqCoordinator: BluetoothAutoEqCoordinator,
         json: Json,
         @ApplicationScope scope: CoroutineScope,
     ) : this(
@@ -128,6 +140,8 @@ class PlayerControllerManager internal constructor(
         audioStreamResolver = audioStreamResolver,
         onEvictStreamCache = { trackId -> mediaCacheProvider.evictStreamCacheForTrack(trackId) },
         lyricsRepository = lyricsRepository,
+        bluetoothAudioDeviceObserver = bluetoothAudioDeviceObserver,
+        bluetoothAutoEqCoordinator = bluetoothAutoEqCoordinator,
         playerConnector = { error("Replaced in init") },
     ) {
         this.mediaControllerConnector = { connectMediaController(context, ::onControllerDisconnected) }
@@ -156,6 +170,8 @@ class PlayerControllerManager internal constructor(
 
     private var lastRemoteSessionTrackId: String? = null
     private var lastRemoteSessionSyncMs: Long = 0L
+    @Volatile
+    private var previousNonBtEqualizer: EqualizerSettings? = null
 
     init {
         settingsRepository?.settings
@@ -165,6 +181,33 @@ class PlayerControllerManager internal constructor(
                 offlineModeEnabled = settings.offlineModeEnabled
             }
             ?.launchIn(scope)
+
+        if (bluetoothAudioDeviceObserver != null && bluetoothAutoEqCoordinator != null && settingsRepository != null) {
+            scope.launch {
+                combine(
+                    bluetoothAudioDeviceObserver.activeBluetoothOutput,
+                    settingsRepository.settings,
+                ) { connectedDevice, settings ->
+                    connectedDevice to settings
+                }.collect { (connectedDevice, settings) ->
+                    val transition = bluetoothAutoEqCoordinator.resolveTargetEqualizer(
+                        connectedDevice = connectedDevice,
+                        autoSwitchEnabled = settings.bluetoothEqAutoSwitchEnabled,
+                        savedPresets = settings.bluetoothEqPresets,
+                        currentEqualizer = settings.equalizer,
+                        previousNonBtEqualizer = previousNonBtEqualizer,
+                    )
+                    if (transition != null) {
+                        previousNonBtEqualizer = transition.previousNonBtEqualizer
+                        if (transition.targetEqualizer.sanitized() != settings.equalizer.sanitized()) {
+                            runCatching {
+                                applyAutoEqualizer(settingsRepository, transition.targetEqualizer)
+                            }
+                        }
+                    }
+                }
+            }
+        }
     }
 
     private var mediaControllerConnector: (suspend () -> Player)? = null
@@ -240,6 +283,7 @@ class PlayerControllerManager internal constructor(
     private val userQueuedTrackIds = mutableSetOf<String>()
     private val autoAppendedTrackIds = mutableSetOf<String>()
     private var activeShuffleMode: ShuffleMode = ShuffleMode.OFF
+    private var activeUpNextTuning: UpNextTuning = UpNextTuning.BALANCED
     private var sessionAnchorTrack: Track? = null
     private var unshuffledQueueSnapshot: List<Track>? = null
     private val smartInjectedTrackIds = mutableSetOf<String>()
@@ -467,6 +511,7 @@ class PlayerControllerManager internal constructor(
                 userQueuedTrackIds.clear()
                 autoAppendedTrackIds.clear()
                 smartInjectedTrackIds.clear()
+                activeUpNextTuning = UpNextTuning.BALANCED
                 unshuffledQueueSnapshot = null
 
                 val player = ensureConnected()
@@ -522,6 +567,7 @@ class PlayerControllerManager internal constructor(
                     smartInjectedTrackIds = emptySet(),
                     userQueuedTrackIds = emptySet(),
                     autoAppendedTrackIds = emptySet(),
+                    upNextTuning = UpNextTuning.BALANCED,
                     errorMessage = null,
                 )
                 startTrackingTrack(selectedTrack)
@@ -753,6 +799,7 @@ class PlayerControllerManager internal constructor(
                     userQueuedTrackIds.clear()
                     autoAppendedTrackIds.clear()
                     smartInjectedTrackIds.clear()
+                    activeUpNextTuning = UpNextTuning.BALANCED
                     sessionAnchorTrack = null
                     unshuffledQueueSnapshot = null
                     trackedTrack = null
@@ -840,6 +887,7 @@ class PlayerControllerManager internal constructor(
                 userQueuedTrackIds.clear()
                 autoAppendedTrackIds.clear()
                 smartInjectedTrackIds.clear()
+                activeUpNextTuning = UpNextTuning.BALANCED
                 sessionAnchorTrack = null
                 unshuffledQueueSnapshot = null
                 activeQueue = emptyList()
@@ -864,6 +912,7 @@ class PlayerControllerManager internal constructor(
                     smartInjectedTrackIds = emptySet(),
                     userQueuedTrackIds = emptySet(),
                     autoAppendedTrackIds = emptySet(),
+                    upNextTuning = UpNextTuning.BALANCED,
                     errorMessage = null,
                 )
                 val uid = activeUserId ?: authRepository.currentUser.value?.uid
@@ -879,6 +928,7 @@ class PlayerControllerManager internal constructor(
                                     shuffleEnabled = state.shuffleEnabled,
                                     repeatMode = state.repeatMode,
                                 )
+                                libraryDao.clearPersistedQueue(uid)
                                 libraryRepository.clearPersistedQueue(uid)
                             }
                         }
@@ -1053,7 +1103,10 @@ class PlayerControllerManager internal constructor(
 
                 val prefix = activeQueue.take(currentIndex + 1)
                 val tail = activeQueue.drop(currentIndex + 1)
-                val keptTail = tail.filterNot { it.id in autoAppendedTrackIds || it.id in smartInjectedTrackIds }
+                val keptTail = tail.filterNot { track ->
+                    track.id !in userQueuedTrackIds &&
+                        (track.id in autoAppendedTrackIds || track.id in smartInjectedTrackIds)
+                }
                 val removedIds = tail.map { it.id }.toSet() - keptTail.map { it.id }.toSet()
                 autoAppendedTrackIds -= removedIds
                 smartInjectedTrackIds -= removedIds
@@ -1093,6 +1146,94 @@ class PlayerControllerManager internal constructor(
 
             commandMutex.withLock {
                 if (sessionEpoch != expectedEpoch || activeUserId != expectedUserId) return@withLock
+                val player = activeConnectedPlayerOrNull() ?: return@withLock
+                if (modeAtStart == ShuffleMode.SMART && activeShuffleMode == ShuffleMode.SMART) {
+                    weaveSmartRecommendationsLocked(player, freshRecs, anchorAtStart)
+                } else {
+                    appendRecommendedTracksLocked(
+                        player = player,
+                        newTracks = freshRecs,
+                        autoAdvance = false,
+                    )
+                }
+            }
+        }
+    }
+
+    fun setUpNextTuning(tuning: UpNextTuning) {
+        scope.launch(mainDispatcher) {
+            var expectedEpoch = 0L
+            var expectedUserId: String? = null
+            var seedTrack: Track? = null
+            var anchorAtStart: Track? = null
+            var queueSnapshot: List<Track> = emptyList()
+            var modeAtStart: ShuffleMode = ShuffleMode.OFF
+
+            commandMutex.withLock {
+                activeUpNextTuning = tuning
+                _playbackState.value = _playbackState.value.copy(upNextTuning = tuning)
+
+                if (activeQueue.isEmpty() || isOfflineModeCurrentlyEnabled()) return@withLock
+                val player = activeConnectedPlayerOrNull()
+                val currentIndex = player?.currentMediaItemIndex?.takeIf { it in activeQueue.indices }
+                    ?: _playbackState.value.currentIndex.coerceIn(0, activeQueue.lastIndex)
+                val currentTrack = activeQueue.getOrNull(currentIndex) ?: return@withLock
+
+                autoplayCoordinator.cancelInFlight()
+
+                // Strip ONLY auto-appended / smart-injected recommendations; never touch
+                // Zone 1 userQueuedTrackIds or explicit playlist tracks.
+                val prefix = activeQueue.take(currentIndex + 1)
+                val tail = activeQueue.drop(currentIndex + 1)
+                val keptTail = tail.filterNot { track ->
+                    track.id !in userQueuedTrackIds &&
+                        (track.id in autoAppendedTrackIds || track.id in smartInjectedTrackIds)
+                }
+                val removedIds = tail.map { it.id }.toSet() - keptTail.map { it.id }.toSet()
+                autoAppendedTrackIds -= removedIds
+                smartInjectedTrackIds -= removedIds
+
+                if (keptTail.size != tail.size) {
+                    replaceQueueTailLocked(player, currentIndex, prefix + keptTail)
+                }
+                _playbackState.value = _playbackState.value.copy(
+                    queue = activeQueue,
+                    upNextTuning = tuning,
+                    smartInjectedTrackIds = smartInjectedTrackIds.toSet(),
+                    userQueuedTrackIds = userQueuedTrackIds.toSet(),
+                    autoAppendedTrackIds = autoAppendedTrackIds.toSet(),
+                )
+
+                expectedEpoch = sessionEpoch
+                expectedUserId = activeUserId ?: authRepository.currentUser.value?.uid
+                seedTrack = currentTrack
+                anchorAtStart = sessionAnchorTrack ?: currentTrack
+                queueSnapshot = activeQueue.toList()
+                modeAtStart = activeShuffleMode
+            }
+
+            val resolvedSeed = seedTrack ?: return@launch
+            val deferred = commandMutex.withLock {
+                if (sessionEpoch != expectedEpoch || activeUpNextTuning != tuning) return@withLock null
+                getOrCreateRecommendationDeferredLocked(
+                    expectedEpoch = expectedEpoch,
+                    seedTrack = resolvedSeed,
+                    queueSnapshot = queueSnapshot,
+                    userId = expectedUserId,
+                    forceRefresh = true,
+                )
+            } ?: return@launch
+
+            val freshRecs = deferred.await()
+            if (freshRecs.isEmpty()) return@launch
+
+            commandMutex.withLock {
+                if (sessionEpoch != expectedEpoch ||
+                    activeUserId != expectedUserId ||
+                    activeUpNextTuning != tuning
+                ) {
+                    return@withLock
+                }
                 val player = activeConnectedPlayerOrNull() ?: return@withLock
                 if (modeAtStart == ShuffleMode.SMART && activeShuffleMode == ShuffleMode.SMART) {
                     weaveSmartRecommendationsLocked(player, freshRecs, anchorAtStart)
@@ -1162,12 +1303,13 @@ class PlayerControllerManager internal constructor(
             val targetTrackId = if (useRemoteSession) remoteSession.track.id else snapshot.trackId
             val targetPositionMs = if (useRemoteSession) remoteSession.positionMs else snapshot.positionMs
 
-            val baseQueue = buildRestoreQueue(userId, targetTrackId)
-            val candidateQueue = if (useRemoteSession && baseQueue.none { it.id == remoteSession.track.id }) {
-                listOf(remoteSession.track) + baseQueue
+            val baseEntries = buildRestoreQueueWithMetadata(userId, targetTrackId)
+            val candidateEntries = if (useRemoteSession && baseEntries.none { it.track.id == remoteSession.track.id }) {
+                listOf(RestoredQueueEntry(remoteSession.track, isUserQueued = false)) + baseEntries
             } else {
-                baseQueue
+                baseEntries
             }
+            val candidateQueue = candidateEntries.map { it.track }
             val (restoredIndex, restoredPositionMs) = PlaybackStateMapper.resolveRestoredIndexAndPosition(
                 queue = candidateQueue,
                 savedTrackId = targetTrackId,
@@ -1182,6 +1324,7 @@ class PlayerControllerManager internal constructor(
                 userQueuedTrackIds.clear()
                 autoAppendedTrackIds.clear()
                 smartInjectedTrackIds.clear()
+                activeUpNextTuning = UpNextTuning.BALANCED
                 unshuffledQueueSnapshot = null
                 val restoredShuffleMode = if (snapshot.shuffleEnabled) {
                     ShuffleMode.BALANCED
@@ -1217,6 +1360,10 @@ class PlayerControllerManager internal constructor(
 
                 val player = ensureConnected()
                 val restoredTrack = candidateQueue[restoredIndex]
+                val restoredUserQueuedIds = candidateEntries
+                    .filterIndexed { idx, entry -> idx > restoredIndex && entry.isUserQueued }
+                    .map { it.track.id }
+                userQueuedTrackIds.addAll(restoredUserQueuedIds)
                 sessionAnchorTrack = restoredTrack
                 activeQueue = candidateQueue
                 startTrackingTrack(restoredTrack)
@@ -1248,7 +1395,7 @@ class PlayerControllerManager internal constructor(
                     repeatMode = snapshot.repeatMode,
                     recommendationSummary = buildRecommendationSummary(restoredTrack, restoredShuffleMode),
                     smartInjectedTrackIds = emptySet(),
-                    userQueuedTrackIds = emptySet(),
+                    userQueuedTrackIds = userQueuedTrackIds.toSet(),
                     autoAppendedTrackIds = emptySet(),
                     errorMessage = null,
                 )
@@ -1276,7 +1423,12 @@ class PlayerControllerManager internal constructor(
                         )
                         val queueToPersist = currentState.queue.take(MAX_PERSISTED_QUEUE_SIZE)
                         if (queueToPersist.isNotEmpty()) {
-                            libraryRepository.savePersistedQueue(previousUserId, queueToPersist)
+                            persistQueueWithUserQueuedFlags(
+                                userId = previousUserId,
+                                queue = queueToPersist,
+                                currentIndex = currentState.currentIndex,
+                                queuedTrackIds = currentState.userQueuedTrackIds,
+                            )
                         }
                     }
                 }
@@ -1285,6 +1437,8 @@ class PlayerControllerManager internal constructor(
             withContext(mainDispatcher) {
                 stopPositionTicker()
                 sleepTimerController.cancelSleepTimer(resetGain = true)
+                bluetoothAutoEqCoordinator?.reset()
+                previousNonBtEqualizer = null
                 sessionEpoch += 1L
                 trackedTrack = null
                 trackedAccumulatedPlayMs = 0L
@@ -1297,6 +1451,7 @@ class PlayerControllerManager internal constructor(
                 autoAppendedTrackIds.clear()
                 smartInjectedTrackIds.clear()
                 activeShuffleMode = ShuffleMode.OFF
+                activeUpNextTuning = UpNextTuning.BALANCED
                 sessionAnchorTrack = null
                 unshuffledQueueSnapshot = null
                 autoplayCoordinator.clearSessionCaches()
@@ -1318,32 +1473,100 @@ class PlayerControllerManager internal constructor(
         }
     }
 
-    private suspend fun buildRestoreQueue(userId: String, savedTrackId: String?): List<Track> {
+    private data class RestoredQueueEntry(
+        val track: Track,
+        val isUserQueued: Boolean,
+    )
+
+    private suspend fun persistQueueWithUserQueuedFlags(
+        userId: String,
+        queue: List<Track>,
+        currentIndex: Int,
+        queuedTrackIds: Set<String>,
+    ) {
+        val now = System.currentTimeMillis()
+        val entities = queue.mapIndexed { index, track ->
+            PersistedQueueItemEntity(
+                userId = userId,
+                position = index,
+                trackId = track.id,
+                trackSnapshotJson = track.toSnapshotJson(json),
+                updatedAt = now,
+                isUserQueued = track.id in queuedTrackIds && index > currentIndex,
+            )
+        }
+        libraryDao.replacePersistedQueue(userId, entities)
+    }
+
+    private suspend fun applyAutoEqualizer(
+        repo: SettingsRepository,
+        target: EqualizerSettings,
+    ) {
+        val sanitized = target.sanitized()
+        when {
+            sanitized.preset == EqualizerPreset.CUSTOM -> {
+                sanitized.bandGainsDb.forEachIndexed { index, gainDb ->
+                    repo.setEqualizerBandGain(index, gainDb)
+                }
+                repo.setBassBoostDb(sanitized.bassBoostDb)
+                if (!sanitized.enabled) {
+                    repo.setEqualizerEnabled(false)
+                }
+            }
+            sanitized.preset == EqualizerPreset.FLAT && !sanitized.enabled -> {
+                repo.resetEqualizer()
+            }
+            else -> {
+                repo.selectEqualizerPreset(sanitized.preset)
+                if (!sanitized.enabled) {
+                    repo.setEqualizerEnabled(false)
+                }
+            }
+        }
+    }
+
+    private suspend fun buildRestoreQueueWithMetadata(
+        userId: String,
+        savedTrackId: String?,
+    ): List<RestoredQueueEntry> {
         if (savedTrackId.isNullOrBlank()) return emptyList()
-        val persistedQueue = runCatching {
-            libraryRepository.getPersistedQueue(userId)
+        val persistedEntities = runCatching {
+            libraryDao.getPersistedQueue(userId)
         }.getOrDefault(emptyList())
-        if (persistedQueue.isNotEmpty()) {
-            if (persistedQueue.any { it.id == savedTrackId }) {
-                return persistedQueue
+        val persistedEntries = if (persistedEntities.isNotEmpty()) {
+            persistedEntities.mapNotNull { entity ->
+                runCatching { entity.trackSnapshotJson.toTrack(json) }
+                    .getOrNull()
+                    ?.let { track -> RestoredQueueEntry(track = track, isUserQueued = entity.isUserQueued) }
+            }
+        } else {
+            runCatching {
+                libraryRepository.getPersistedQueue(userId)
+            }.getOrDefault(emptyList()).map { track ->
+                RestoredQueueEntry(track = track, isUserQueued = false)
+            }
+        }
+        if (persistedEntries.isNotEmpty()) {
+            if (persistedEntries.any { it.track.id == savedTrackId }) {
+                return persistedEntries
             }
             val savedInHistory = libraryDao.observeHistory(userId).first()
                 .firstOrNull { it.trackId == savedTrackId }
                 ?.let { entity -> runCatching { entity.trackSnapshotJson.toTrack(json) }.getOrNull() }
             val fallbackTrack = savedInHistory ?: findTrackInLocalSources(userId, savedTrackId)
             return if (fallbackTrack != null) {
-                listOf(fallbackTrack) + persistedQueue
+                listOf(RestoredQueueEntry(fallbackTrack, isUserQueued = false)) + persistedEntries
             } else {
-                persistedQueue
+                persistedEntries
             }
         }
         val historyTracks = libraryDao.observeHistory(userId).first()
             .mapNotNull { entity -> runCatching { entity.trackSnapshotJson.toTrack(json) }.getOrNull() }
         if (historyTracks.any { it.id == savedTrackId }) {
-            return historyTracks
+            return historyTracks.map { RestoredQueueEntry(it, isUserQueued = false) }
         }
         val fallbackTrack = findTrackInLocalSources(userId, savedTrackId) ?: return emptyList()
-        return listOf(fallbackTrack) + historyTracks
+        return (listOf(fallbackTrack) + historyTracks).map { RestoredQueueEntry(it, isUserQueued = false) }
     }
 
     private suspend fun findTrackInLocalSources(userId: String, trackId: String): Track? {
@@ -1442,6 +1665,7 @@ class PlayerControllerManager internal constructor(
         }
         _playbackState.value = mapped.copy(
             shuffleMode = activeShuffleMode,
+            upNextTuning = activeUpNextTuning,
             recommendationSummary = previous.recommendationSummary
                 ?: buildRecommendationSummary(sessionAnchorTrack ?: mapped.currentTrack, activeShuffleMode),
             smartInjectedTrackIds = smartInjectedTrackIds.toSet(),
@@ -1592,8 +1816,14 @@ class PlayerControllerManager internal constructor(
                     if (persistQueue) {
                         val queueToPersist = latestState.queue.take(MAX_PERSISTED_QUEUE_SIZE)
                         if (queueToPersist.isNotEmpty()) {
-                            libraryRepository.savePersistedQueue(uid, queueToPersist)
+                            persistQueueWithUserQueuedFlags(
+                                userId = uid,
+                                queue = queueToPersist,
+                                currentIndex = latestState.currentIndex,
+                                queuedTrackIds = latestState.userQueuedTrackIds,
+                            )
                         } else {
+                            libraryDao.clearPersistedQueue(uid)
                             libraryRepository.clearPersistedQueue(uid)
                         }
                     }
@@ -1799,6 +2029,7 @@ class PlayerControllerManager internal constructor(
             currentIndex = currentIndex,
             autoAppendedTrackIds = autoAppendedTrackIds,
             userId = uid,
+            upNextTuning = activeUpNextTuning,
         )
         if (updatedQueue != null) {
             replaceQueueTailLocked(player, currentIndex, updatedQueue)
@@ -1978,6 +2209,7 @@ class PlayerControllerManager internal constructor(
         queueSnapshot = queueSnapshot,
         userId = userId,
         forceRefresh = forceRefresh,
+        upNextTuning = activeUpNextTuning,
     )
 
     internal fun selectCompatibleTasteSeeds(

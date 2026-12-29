@@ -6,6 +6,7 @@ import com.mood.app.data.remote.youtube.YouTubeRadioService
 import com.mood.app.domain.model.ShuffleMode
 import com.mood.app.domain.model.Track
 import com.mood.app.domain.model.TrackAffinity
+import com.mood.app.domain.model.UpNextTuning
 import com.mood.app.domain.policy.CoreSongTitleDeduplicator
 import com.mood.app.domain.policy.TrackVisibilityPolicy
 import com.mood.app.domain.recommendation.CandidateProvenance
@@ -42,6 +43,7 @@ internal class AutoplayRadioCoordinator(
     private data class RecommendationRequestKey(
         val sessionEpoch: Long,
         val seedTrackId: String,
+        val upNextTuning: UpNextTuning = UpNextTuning.BALANCED,
     )
 
     private val inFlightLock = Any()
@@ -92,10 +94,12 @@ internal class AutoplayRadioCoordinator(
         queueSnapshot: List<Track>,
         userId: String?,
         forceRefresh: Boolean = false,
+        upNextTuning: UpNextTuning = UpNextTuning.BALANCED,
     ): Deferred<List<Track>> {
         val requestKey = RecommendationRequestKey(
             sessionEpoch = expectedEpoch,
             seedTrackId = seedTrack.id,
+            upNextTuning = upNextTuning,
         )
         val job: Deferred<List<Track>> = synchronized(inFlightLock) {
             val existing = inFlightRecommendationJob
@@ -174,10 +178,12 @@ internal class AutoplayRadioCoordinator(
                             candidateProvenance = bundle.provenance,
                             candidateSourceRank = bundle.sourceRank,
                             seedMetadata = bundle.seedMetadata,
+                            upNextTuning = upNextTuning,
                         ),
                         candidates = bundle.tracks,
                         candidateProvenance = bundle.provenance,
                         candidateSourceRank = bundle.sourceRank,
+                        upNextTuning = upNextTuning,
                     )
                 } else {
                     emptyList()
@@ -215,8 +221,10 @@ internal class AutoplayRadioCoordinator(
                                 nowMs = System.currentTimeMillis(),
                                 diversityTemperature = RecommendationContext.DEFAULT_LIVE_TEMPERATURE,
                                 diversitySeed = System.nanoTime(),
+                                upNextTuning = upNextTuning,
                             ),
                             candidates = artistSearchTracks,
+                            upNextTuning = upNextTuning,
                         )
                         if (artistFallback.isNotEmpty()) {
                             return@async artistFallback
@@ -244,9 +252,11 @@ internal class AutoplayRadioCoordinator(
                             diversityTemperature = RecommendationContext.DEFAULT_LIVE_TEMPERATURE,
                             diversitySeed = System.nanoTime(),
                             candidateProvenance = trendingProvenance,
+                            upNextTuning = upNextTuning,
                         ),
                         candidates = trendingTracks,
                         candidateProvenance = trendingProvenance,
+                        upNextTuning = upNextTuning,
                     )
                     if (scoredTrending.isNotEmpty()) {
                         return@async scoredTrending
@@ -300,6 +310,7 @@ internal class AutoplayRadioCoordinator(
         currentIndex: Int,
         autoAppendedTrackIds: Set<String>,
         userId: String?,
+        upNextTuning: UpNextTuning = UpNextTuning.BALANCED,
     ): List<Track>? {
         if (musicRepository == null || currentIndex !in activeQueue.indices) return null
         val tail = activeQueue.drop(currentIndex + 1)
@@ -332,8 +343,10 @@ internal class AutoplayRadioCoordinator(
                 nowMs = System.currentTimeMillis(),
                 diversityTemperature = RecommendationContext.DEFAULT_LIVE_TEMPERATURE,
                 diversitySeed = System.nanoTime(),
+                upNextTuning = upNextTuning,
             ),
             candidates = autoSubset,
+            upNextTuning = upNextTuning,
         )
         if (rerankedAuto.isEmpty()) return null
         val rerankedIds = rerankedAuto.map { it.id }.toSet()

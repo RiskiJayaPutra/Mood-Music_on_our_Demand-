@@ -25,10 +25,12 @@ import androidx.lifecycle.viewModelScope
 import androidx.navigation.NavDestination.Companion.hasRoute
 import androidx.navigation.compose.currentBackStackEntryAsState
 import androidx.navigation.compose.rememberNavController
+import com.mood.app.data.remote.cloud.MoodJamClient
 import com.mood.app.domain.model.AppThemeMode
 import com.mood.app.domain.model.AppUpdateDownloadState
 import com.mood.app.domain.model.AppUpdateStatus
 import com.mood.app.domain.model.MoodCategory
+import com.mood.app.domain.model.Playlist
 import com.mood.app.domain.model.PlaylistShareHelper
 import com.mood.app.domain.model.PlaylistSource
 import com.mood.app.domain.model.TrackShareHelper
@@ -59,6 +61,7 @@ import com.mood.app.ui.theme.MoodTheme
 import com.mood.app.ui.theme.accentColor
 import dagger.hilt.android.AndroidEntryPoint
 import dagger.hilt.android.lifecycle.HiltViewModel
+import java.net.URI
 import javax.inject.Inject
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.channels.Channel
@@ -75,6 +78,25 @@ import kotlinx.coroutines.flow.receiveAsFlow
 import kotlinx.coroutines.flow.stateIn
 import kotlinx.coroutines.launch
 
+/**
+ * Extracts and validates the share ID from a universal MOOD shared playlist deep link
+ * (`mood://playlist/shared/{shareId}`).
+ */
+fun extractSharedPlaylistId(uri: Uri?): String? =
+    extractSharedPlaylistId(uri?.toString())
+
+/** Pure Kotlin URI parser backing [extractSharedPlaylistId] for JVM unit testability. */
+fun extractSharedPlaylistId(rawUri: String?): String? {
+    val raw = rawUri?.trim()?.takeIf { it.isNotEmpty() } ?: return null
+    val parsed = runCatching { URI(raw) }.getOrNull() ?: return null
+    if (!parsed.scheme.equals("mood", ignoreCase = true)) return null
+    if (!parsed.host.equals("playlist", ignoreCase = true)) return null
+    val segments = parsed.path.orEmpty().trim('/').split('/').filter { it.isNotBlank() }
+    if (segments.size != 2 || !segments[0].equals("shared", ignoreCase = true)) return null
+    val shareId = segments[1].trim()
+    return shareId.takeIf { PlaylistShareHelper.isValidShareId(it) }
+}
+
 /** Coordinates app-level session lifecycle (sync, deep links, playback restore/clear) and active mood theme. */
 @HiltViewModel
 class MainSessionViewModel @Inject constructor(
@@ -86,6 +108,7 @@ class MainSessionViewModel @Inject constructor(
     private val downloadCommandDispatcher: DownloadCommandDispatcher,
     private val appUpdateChecker: AppUpdateChecker,
     private val appUpdateInstaller: AppUpdateInstaller,
+    private val moodJamClient: MoodJamClient,
     moodWidgetUpdater: MoodWidgetUpdater,
 ) : ViewModel() {
 
@@ -101,12 +124,24 @@ class MainSessionViewModel @Inject constructor(
             initialValue = AppThemeMode.DARK,
         )
 
+    val skippedUpdateVersionCode: StateFlow<Int> = settingsRepository.settings
+        .map { it.skippedUpdateVersionCode }
+        .distinctUntilChanged()
+        .stateIn(
+            scope = viewModelScope,
+            started = SharingStarted.WhileSubscribed(5_000L),
+            initialValue = 0,
+        )
+
     private val _activeMood = MutableStateFlow(MoodCategory.CHILL)
     val activeMood: StateFlow<MoodCategory> = _activeMood.asStateFlow()
 
     private val pendingDeepLinkTrackId = MutableStateFlow<String?>(null)
+    private val pendingCloudSharedPlaylistId = MutableStateFlow<String?>(null)
     private val _pendingSharedPlaylistId = MutableStateFlow<String?>(null)
     val pendingSharedPlaylistId: StateFlow<String?> = _pendingSharedPlaylistId.asStateFlow()
+    private val _pendingImportedPlaylistId = MutableStateFlow<String?>(null)
+    val pendingImportedPlaylistId: StateFlow<String?> = _pendingImportedPlaylistId.asStateFlow()
     private val _pendingOpenNowPlaying = MutableStateFlow(false)
     val pendingOpenNowPlaying: StateFlow<Boolean> = _pendingOpenNowPlaying.asStateFlow()
     private val _pendingAppUpdate = MutableStateFlow<AppUpdateStatus.UpdateAvailable?>(null)
@@ -122,6 +157,7 @@ class MainSessionViewModel @Inject constructor(
     private var syncJob: Job? = null
     private var restoreJob: Job? = null
     private var deepLinkTrackJob: Job? = null
+    private var cloudSharedPlaylistJob: Job? = null
     private var updateCheckJob: Job? = null
     private var updateDownloadJob: Job? = null
 
@@ -154,6 +190,8 @@ class MainSessionViewModel @Inject constructor(
                         restoreJob = null
                         deepLinkTrackJob?.cancel()
                         deepLinkTrackJob = null
+                        cloudSharedPlaylistJob?.cancel()
+                        cloudSharedPlaylistJob = null
                         _pendingOpenNowPlaying.value = false
                         // Drain buffered events so pre-logout messages never leak into the next user.
                         while (_events.tryReceive().isSuccess) {
@@ -180,6 +218,21 @@ class MainSessionViewModel @Inject constructor(
                 }
             }
         }
+
+        viewModelScope.launch {
+            combine(
+                authRepository.currentUser.distinctUntilChangedBy { it?.uid },
+                pendingCloudSharedPlaylistId,
+            ) { user, shareId ->
+                user?.uid to shareId
+            }.collect { (uid, shareId) ->
+                if (uid != null && shareId != null) {
+                    pendingCloudSharedPlaylistId.value = null
+                    cloudSharedPlaylistJob?.cancel()
+                    cloudSharedPlaylistJob = launch { importCloudSharedPlaylist(uid, shareId) }
+                }
+            }
+        }
     }
 
     fun handleIncomingIntent(intent: Intent?) {
@@ -189,6 +242,11 @@ class MainSessionViewModel @Inject constructor(
             intent.removeExtra(MainActivity.EXTRA_OPEN_NOW_PLAYING)
         }
         if (intent.action != Intent.ACTION_VIEW) return
+        val cloudShareId = extractSharedPlaylistId(intent.data)
+        if (cloudShareId != null) {
+            pendingCloudSharedPlaylistId.value = cloudShareId
+            return
+        }
         val dataString = intent.dataString
         val trackId = TrackShareHelper.parseDeepLinkTrackId(dataString)
         if (trackId != null) {
@@ -205,8 +263,48 @@ class MainSessionViewModel @Inject constructor(
         _pendingSharedPlaylistId.value = null
     }
 
+    fun consumePendingImportedPlaylistId() {
+        _pendingImportedPlaylistId.value = null
+    }
+
     fun consumePendingOpenNowPlaying() {
         _pendingOpenNowPlaying.value = false
+    }
+
+    private suspend fun importCloudSharedPlaylist(userId: String, shareId: String) {
+        if (!moodJamClient.isEnabled) {
+            _events.trySend("MOOD Cloud belum dikonfigurasi untuk membuka playlist bersama.")
+            return
+        }
+        moodJamClient.fetchSharedPlaylist(shareId).fold(
+            onSuccess = { snapshot ->
+                val playlistToImport = Playlist(
+                    id = snapshot.shareId,
+                    name = snapshot.title.ifBlank { "Shared Playlist" },
+                    description = snapshot.description.ifBlank {
+                        snapshot.creatorName.trim().takeIf { it.isNotEmpty() }
+                            ?.let { "Dibagikan oleh $it" }
+                            .orEmpty()
+                    },
+                    artworkUrl = snapshot.tracks.firstOrNull()?.artworkUrl?.takeIf { it.isNotBlank() },
+                    source = PlaylistSource.USER_LIBRARY,
+                    tracks = snapshot.tracks,
+                    trackCount = snapshot.tracks.size,
+                )
+                libraryRepository.importSharedPlaylist(userId, playlistToImport).fold(
+                    onSuccess = { saved ->
+                        _events.trySend("Playlist \"${saved.name}\" (${saved.trackCount} lagu) disimpan ke Koleksi.")
+                        _pendingImportedPlaylistId.value = saved.id
+                    },
+                    onFailure = {
+                        _events.trySend("Gagal menyimpan playlist \"${playlistToImport.name}\" ke Koleksi.")
+                    },
+                )
+            },
+            onFailure = {
+                _events.trySend("Gagal memuat playlist bersama. Tautan mungkin tidak valid atau kedaluwarsa.")
+            },
+        )
     }
 
     private suspend fun openSharedTrack(trackId: String) {
@@ -263,6 +361,16 @@ class MainSessionViewModel @Inject constructor(
         if (!current.isMandatory) {
             appUpdateInstaller.resetState()
             _optionalUpdateDismissed.value = true
+        }
+    }
+
+    fun skipOptionalUpdateVersion() {
+        val current = _pendingAppUpdate.value ?: return
+        if (current.isMandatory) return
+        appUpdateInstaller.resetState()
+        _optionalUpdateDismissed.value = true
+        viewModelScope.launch {
+            settingsRepository.setSkippedUpdateVersionCode(current.latestVersionCode)
         }
     }
 
@@ -330,10 +438,12 @@ class MainActivity : ComponentActivity() {
             val activeMood by sessionViewModel.activeMood.collectAsStateWithLifecycle()
             val themeMode by sessionViewModel.themeMode.collectAsStateWithLifecycle()
             val pendingSharedPlaylistId by sessionViewModel.pendingSharedPlaylistId.collectAsStateWithLifecycle()
+            val pendingImportedPlaylistId by sessionViewModel.pendingImportedPlaylistId.collectAsStateWithLifecycle()
             val pendingOpenNowPlaying by sessionViewModel.pendingOpenNowPlaying.collectAsStateWithLifecycle()
             val pendingAppUpdate by sessionViewModel.pendingAppUpdate.collectAsStateWithLifecycle()
             val isCheckingUpdate by sessionViewModel.isCheckingUpdate.collectAsStateWithLifecycle()
             val optionalUpdateDismissed by sessionViewModel.optionalUpdateDismissed.collectAsStateWithLifecycle()
+            val skippedUpdateVersionCode by sessionViewModel.skippedUpdateVersionCode.collectAsStateWithLifecycle()
             val updateDownloadState by sessionViewModel.updateDownloadState.collectAsStateWithLifecycle()
             val isMandatoryUpdateBlocking = pendingAppUpdate?.isMandatory == true
 
@@ -358,12 +468,15 @@ class MainActivity : ComponentActivity() {
                     sessionEvents = sessionViewModel.events,
                     pendingSharedPlaylistId = pendingSharedPlaylistId,
                     onConsumeSharedPlaylistId = sessionViewModel::consumePendingSharedPlaylistId,
+                    pendingImportedPlaylistId = pendingImportedPlaylistId,
+                    onConsumeImportedPlaylistId = sessionViewModel::consumePendingImportedPlaylistId,
                     pendingOpenNowPlaying = pendingOpenNowPlaying,
                     onConsumeOpenNowPlaying = sessionViewModel::consumePendingOpenNowPlaying,
                     onMoodChanged = sessionViewModel::onMoodChanged,
                     pendingUpdate = pendingAppUpdate,
                     isCheckingUpdate = isCheckingUpdate,
                     optionalDismissed = optionalUpdateDismissed,
+                    skippedUpdateVersionCode = skippedUpdateVersionCode,
                     updateDownloadState = updateDownloadState,
                     onDownloadUpdate = { update ->
                         sessionViewModel.startInAppUpdateDownload(
@@ -377,6 +490,7 @@ class MainActivity : ComponentActivity() {
                     onOpenBrowserFallback = { update -> openUpdateDownloadUrl(update.downloadUrl) },
                     onRecheckUpdate = { sessionViewModel.recheckAppUpdate(force = true) },
                     onDismissOptionalUpdate = sessionViewModel::dismissOptionalUpdate,
+                    onSkipOptionalUpdateVersion = sessionViewModel::skipOptionalUpdateVersion,
                 )
             }
         }
@@ -413,12 +527,15 @@ private fun MoodApp(
     sessionEvents: Flow<String>,
     pendingSharedPlaylistId: String?,
     onConsumeSharedPlaylistId: () -> Unit,
+    pendingImportedPlaylistId: String?,
+    onConsumeImportedPlaylistId: () -> Unit,
     pendingOpenNowPlaying: Boolean,
     onConsumeOpenNowPlaying: () -> Unit,
     onMoodChanged: (MoodCategory) -> Unit,
     pendingUpdate: AppUpdateStatus.UpdateAvailable?,
     isCheckingUpdate: Boolean,
     optionalDismissed: Boolean,
+    skippedUpdateVersionCode: Int,
     updateDownloadState: AppUpdateDownloadState,
     onDownloadUpdate: (AppUpdateStatus.UpdateAvailable) -> Unit,
     onCancelDownload: () -> Unit,
@@ -427,6 +544,7 @@ private fun MoodApp(
     onOpenBrowserFallback: (AppUpdateStatus.UpdateAvailable) -> Unit,
     onRecheckUpdate: () -> Unit,
     onDismissOptionalUpdate: () -> Unit,
+    onSkipOptionalUpdateVersion: () -> Unit,
 ) {
     if (pendingUpdate != null && pendingUpdate.isMandatory) {
         ForceUpdateScreen(
@@ -448,12 +566,18 @@ private fun MoodApp(
         sessionEvents = sessionEvents,
         pendingSharedPlaylistId = pendingSharedPlaylistId,
         onConsumeSharedPlaylistId = onConsumeSharedPlaylistId,
+        pendingImportedPlaylistId = pendingImportedPlaylistId,
+        onConsumeImportedPlaylistId = onConsumeImportedPlaylistId,
         pendingOpenNowPlaying = pendingOpenNowPlaying,
         onConsumeOpenNowPlaying = onConsumeOpenNowPlaying,
         onMoodChanged = onMoodChanged,
     )
 
-    if (pendingUpdate != null && !optionalDismissed) {
+    if (
+        pendingUpdate != null &&
+        !optionalDismissed &&
+        pendingUpdate.latestVersionCode > skippedUpdateVersionCode
+    ) {
         OptionalUpdateDialog(
             update = pendingUpdate,
             downloadState = updateDownloadState,
@@ -463,6 +587,7 @@ private fun MoodApp(
             onOpenInstallSettings = onOpenInstallSettings,
             onOpenBrowserFallback = { onOpenBrowserFallback(pendingUpdate) },
             onDismiss = onDismissOptionalUpdate,
+            onSkipThisVersion = onSkipOptionalUpdateVersion,
         )
     }
 }
@@ -473,6 +598,8 @@ private fun AuthGate(
     sessionEvents: Flow<String>,
     pendingSharedPlaylistId: String?,
     onConsumeSharedPlaylistId: () -> Unit,
+    pendingImportedPlaylistId: String?,
+    onConsumeImportedPlaylistId: () -> Unit,
     pendingOpenNowPlaying: Boolean,
     onConsumeOpenNowPlaying: () -> Unit,
     onMoodChanged: (MoodCategory) -> Unit,
@@ -517,6 +644,19 @@ private fun AuthGate(
                     MoodRoute.PlaylistDetail(
                         playlistId = shareId,
                         source = PlaylistSource.SHARED_SNAPSHOT.name,
+                    ),
+                ) {
+                    launchSingleTop = true
+                }
+            }
+
+            LaunchedEffect(pendingImportedPlaylistId) {
+                val playlistId = pendingImportedPlaylistId ?: return@LaunchedEffect
+                onConsumeImportedPlaylistId()
+                navController.navigate(
+                    MoodRoute.PlaylistDetail(
+                        playlistId = playlistId,
+                        source = PlaylistSource.USER_LIBRARY.name,
                     ),
                 ) {
                     launchSingleTop = true

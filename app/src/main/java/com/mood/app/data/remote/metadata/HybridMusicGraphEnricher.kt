@@ -72,6 +72,7 @@ class HybridMusicGraphEnricher internal constructor(
         val id: Long,
         val name: String,
         val avatarUrl: String? = null,
+        val nbFan: Long? = null,
     )
 
     private data class CachedArtistGraph(
@@ -266,6 +267,7 @@ class HybridMusicGraphEnricher internal constructor(
                                 id = item.id,
                                 name = cleanName,
                                 avatarUrl = bestPictureUrl,
+                                nbFan = item.nbFan,
                             ),
                         )
                     }
@@ -294,6 +296,29 @@ class HybridMusicGraphEnricher internal constructor(
             resolveDeezerArtistRef(cleanArtist)
         } ?: return@withContext null
         ref.avatarUrl?.takeIf { it.isNotBlank() }
+    }
+
+    override suspend fun getRelatedArtistSummaries(
+        artistName: String,
+        limit: Int,
+    ): List<ArtistSummary> = withContext(Dispatchers.IO) {
+        val cleanArtist = artistName.trim()
+        if (cleanArtist.length < 2 || limit <= 0) return@withContext emptyList()
+        val safeLimit = limit.coerceIn(1, MAX_RELATED_ARTISTS)
+        val graph = withTimeoutOrNull(RELATED_ARTISTS_TIMEOUT_MS) {
+            fetchDeezerArtistGraph(cleanArtist)
+        } ?: return@withContext emptyList()
+
+        graph.related
+            .take(safeLimit)
+            .map { ref ->
+                ArtistSummary(
+                    id = "$DEEZER_ARTIST_ID_PREFIX${ref.id}",
+                    name = ref.name,
+                    subtitle = formatDeezerFanCount(ref.nbFan),
+                    artworkUrl = ref.avatarUrl,
+                )
+            }
     }
 
     override suspend fun discoverTasteIntersectionHits(
@@ -442,6 +467,7 @@ class HybridMusicGraphEnricher internal constructor(
                     id = item.id,
                     name = name,
                     avatarUrl = selectBestDeezerPictureUrl(item),
+                    nbFan = item.nbFan,
                 )
                 putCachedArtistId(key, ref)
                 ref
@@ -498,6 +524,7 @@ class HybridMusicGraphEnricher internal constructor(
             id = matchedArtist.id,
             name = matchedName,
             avatarUrl = selectBestDeezerPictureUrl(matchedArtist),
+            nbFan = matchedArtist.nbFan,
         )
         putCachedArtistId(normArtist, ref)
         return ref
@@ -848,6 +875,7 @@ class HybridMusicGraphEnricher internal constructor(
         const val TOP_HITS_TIMEOUT_MS = 1_500L
         const val SEARCH_TRACK_HINTS_TIMEOUT_MS = 850L
         const val ARTIST_SEARCH_TIMEOUT_MS = 1_200L
+        const val RELATED_ARTISTS_TIMEOUT_MS = 2_000L
         const val INTERSECTION_GRAPH_TIMEOUT_MS = 2_300L
         const val INTERSECTION_HITS_TIMEOUT_MS = 2_200L
         const val MAX_RELATED_ARTISTS = 12

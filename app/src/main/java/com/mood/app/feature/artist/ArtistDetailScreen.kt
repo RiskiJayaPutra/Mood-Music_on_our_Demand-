@@ -25,10 +25,13 @@ import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.rounded.ArrowBack
 import androidx.compose.material.icons.rounded.Album
+import androidx.compose.material.icons.rounded.Check
+import androidx.compose.material.icons.rounded.PersonAdd
 import androidx.compose.material.icons.rounded.PlayArrow
 import androidx.compose.material.icons.rounded.Shuffle
 import androidx.compose.material3.Button
 import androidx.compose.material3.ExperimentalMaterial3Api
+import androidx.compose.material3.FilledTonalButton
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
@@ -59,6 +62,7 @@ import coil3.request.ImageRequest
 import coil3.request.crossfade
 import com.mood.app.domain.model.AlbumDetail
 import com.mood.app.domain.model.ArtistDetail
+import com.mood.app.domain.model.ArtistSummary
 import com.mood.app.domain.model.DownloadState
 import com.mood.app.domain.model.Track
 import com.mood.app.ui.components.AddToPlaylistSheet
@@ -81,6 +85,7 @@ fun ArtistDetailScreen(
     onBack: () -> Unit,
     onAlbumClick: (albumId: String, albumTitle: String, artistName: String) -> Unit,
     onShowMessage: (String) -> Unit,
+    onArtistClick: ((artistName: String, channelId: String?) -> Unit)? = null,
     contentPadding: PaddingValues = PaddingValues(),
     viewModel: ArtistDetailViewModel = hiltViewModel(),
 ) {
@@ -157,7 +162,9 @@ fun ArtistDetailScreen(
                         item(key = "artist-hero") {
                             ArtistHeroHeader(
                                 detail = detail,
+                                isFollowed = uiState.isFollowed,
                                 hasTracks = detail.topTracks.isNotEmpty(),
+                                onToggleFollow = viewModel::toggleFollow,
                                 onPlayAll = { viewModel.playAll(shuffle = false) },
                                 onShuffle = { viewModel.playAll(shuffle = true) },
                             )
@@ -237,6 +244,41 @@ fun ArtistDetailScreen(
                                 }
                             }
                         }
+
+                        if (detail.relatedArtists.isNotEmpty()) {
+                            item(key = "artist-related-header") {
+                                Text(
+                                    text = "Artis Serupa",
+                                    style = MaterialTheme.typography.titleLarge,
+                                    fontWeight = FontWeight.Bold,
+                                    color = MaterialTheme.colorScheme.onBackground,
+                                    modifier = Modifier.padding(start = 16.dp, end = 16.dp, top = 24.dp, bottom = 10.dp),
+                                )
+                            }
+                            item(key = "artist-related-shelf") {
+                                LazyRow(
+                                    contentPadding = PaddingValues(horizontal = 16.dp),
+                                    horizontalArrangement = Arrangement.spacedBy(12.dp),
+                                ) {
+                                    items(
+                                        items = detail.relatedArtists,
+                                        key = { related -> "related_${related.id}_${related.name}" },
+                                        contentType = { "related_artist" },
+                                    ) { related ->
+                                        RelatedArtistCard(
+                                            artist = related,
+                                            onClick = {
+                                                onArtistClick?.invoke(
+                                                    related.name,
+                                                    related.id.takeUnless { it.startsWith("deezer_artist:") }
+                                                        ?.takeIf { it.isNotBlank() },
+                                                )
+                                            },
+                                        )
+                                    }
+                                }
+                            }
+                        }
                     }
                 }
             }
@@ -256,7 +298,9 @@ fun ArtistDetailScreen(
 @Composable
 private fun ArtistHeroHeader(
     detail: ArtistDetail,
+    isFollowed: Boolean,
     hasTracks: Boolean,
+    onToggleFollow: () -> Unit,
     onPlayAll: () -> Unit,
     onShuffle: () -> Unit,
 ) {
@@ -303,7 +347,39 @@ private fun ArtistHeroHeader(
             )
         }
 
-        Spacer(modifier = Modifier.height(16.dp))
+        Spacer(modifier = Modifier.height(12.dp))
+
+        if (isFollowed) {
+            FilledTonalButton(
+                onClick = onToggleFollow,
+                shape = RoundedCornerShape(24.dp),
+                contentPadding = PaddingValues(horizontal = 20.dp, vertical = 8.dp),
+            ) {
+                Icon(
+                    imageVector = Icons.Rounded.Check,
+                    contentDescription = null,
+                    modifier = Modifier.size(18.dp),
+                )
+                Spacer(modifier = Modifier.width(6.dp))
+                Text("Mengikuti")
+            }
+        } else {
+            OutlinedButton(
+                onClick = onToggleFollow,
+                shape = RoundedCornerShape(24.dp),
+                contentPadding = PaddingValues(horizontal = 20.dp, vertical = 8.dp),
+            ) {
+                Icon(
+                    imageVector = Icons.Rounded.PersonAdd,
+                    contentDescription = null,
+                    modifier = Modifier.size(18.dp),
+                )
+                Spacer(modifier = Modifier.width(6.dp))
+                Text("Ikuti")
+            }
+        }
+
+        Spacer(modifier = Modifier.height(14.dp))
 
         Row(
             modifier = Modifier.fillMaxWidth(),
@@ -337,6 +413,49 @@ private fun ArtistHeroHeader(
                 Spacer(modifier = Modifier.width(6.dp))
                 Text("Acak")
             }
+        }
+    }
+}
+
+@Composable
+private fun RelatedArtistCard(
+    artist: ArtistSummary,
+    onClick: () -> Unit,
+) {
+    Column(
+        modifier = Modifier
+            .width(96.dp)
+            .clip(RoundedCornerShape(14.dp))
+            .clickable(onClick = onClick)
+            .padding(vertical = 6.dp, horizontal = 4.dp),
+        horizontalAlignment = Alignment.CenterHorizontally,
+    ) {
+        ArtistAvatar(
+            artistName = artist.name,
+            avatarUrl = artist.artworkUrl,
+            size = 74.dp,
+            highRes = false,
+        )
+        Spacer(modifier = Modifier.height(8.dp))
+        Text(
+            text = artist.name,
+            style = MaterialTheme.typography.titleSmall,
+            fontWeight = FontWeight.SemiBold,
+            color = MaterialTheme.colorScheme.onBackground,
+            textAlign = TextAlign.Center,
+            maxLines = 2,
+            overflow = TextOverflow.Ellipsis,
+        )
+        if (!artist.subtitle.isNullOrBlank()) {
+            Spacer(modifier = Modifier.height(2.dp))
+            Text(
+                text = artist.subtitle,
+                style = MaterialTheme.typography.labelSmall,
+                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                textAlign = TextAlign.Center,
+                maxLines = 1,
+                overflow = TextOverflow.Ellipsis,
+            )
         }
     }
 }

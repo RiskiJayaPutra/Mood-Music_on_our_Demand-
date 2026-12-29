@@ -262,4 +262,19 @@ interface LibraryDao {
             upsertPersistedQueueItems(normalized)
         }
     }
+
+    @Query("SELECT * FROM followed_artists WHERE userId = :userId ORDER BY followedAt DESC")
+    fun observeFollowedArtists(userId: String): Flow<List<FollowedArtistEntity>>
+
+    @Query("SELECT EXISTS(SELECT 1 FROM followed_artists WHERE userId = :userId AND artistKey = :artistKey)")
+    fun observeIsArtistFollowed(userId: String, artistKey: String): Flow<Boolean>
+
+    @Query("SELECT EXISTS(SELECT 1 FROM followed_artists WHERE userId = :userId AND artistKey = :artistKey)")
+    suspend fun isArtistFollowed(userId: String, artistKey: String): Boolean
+
+    @Upsert
+    suspend fun upsertFollowedArtist(entity: FollowedArtistEntity)
+
+    @Query("DELETE FROM followed_artists WHERE userId = :userId AND artistKey = :artistKey")
+    suspend fun deleteFollowedArtist(userId: String, artistKey: String)
 }

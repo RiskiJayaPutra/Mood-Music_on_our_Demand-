@@ -92,4 +92,30 @@ class LyricSnippetMatcherTest {
             ),
         )
     }
+
+    @Test
+    fun findMatchingSnippet_matchesRomajiViaDirectHiraganaConversionIncludingKatakanaLyrics() {
+        val katakanaAndKanaLyrics = """
+            コーヒーの香りがする朝に
+            ずっとそばにいてほしい
+        """.trimIndent()
+
+        assertEquals(
+            "ずっとそばにいてほしい",
+            LyricSnippetMatcher.findMatchingSnippet(
+                query = "zutto soba ni ite",
+                plainLyrics = katakanaAndKanaLyrics,
+                syncedLrc = null,
+            ),
+        )
+
+        assertEquals(
+            "コーヒーの香りがする朝に",
+            LyricSnippetMatcher.findMatchingSnippet(
+                query = "koohii no",
+                plainLyrics = katakanaAndKanaLyrics,
+                syncedLrc = null,
+            ),
+        )
+    }
 }

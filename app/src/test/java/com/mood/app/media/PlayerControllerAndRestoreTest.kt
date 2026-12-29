@@ -22,6 +22,7 @@ import com.mood.app.domain.model.RepeatMode
 import com.mood.app.domain.model.ShuffleMode
 import com.mood.app.domain.model.SleepTimerState
 import com.mood.app.domain.model.Track
+import com.mood.app.domain.model.UpNextTuning
 import com.mood.app.domain.model.UserProfile
 import com.mood.app.domain.model.UserSettings
 import com.mood.app.domain.recommendation.SpotifyStyleTrackRecommender
@@ -1372,6 +1373,139 @@ class PlayerControllerAndRestoreTest {
             assertFalse(audioCoordinator.suppressCrossfadeForSleepTimer)
             coVerify(exactly = 0) { musicRepository.getRelatedTracks(any(), any()) }
             coVerify(exactly = 0) { musicRepository.searchTracks(any(), any(), any(), any()) }
+        } finally {
+            repository.stopAndClearOnLogout()
+            managerScope.cancel()
+        }
+    }
+
+    @Test
+    fun setUpNextTuning_preservesUserQueueAndExplicitTracks_replacesAutoTail_andResetsOnPlayOrClear() = runTest {
+        val current = sampleTrack(id = "seed", title = "City Horizon", artistName = "Coldplay")
+        val explicitNext = sampleTrack(id = "explicit-1", title = "Playlist Track", artistName = "Muse")
+        val userQueued = sampleTrack(id = "manual-1", title = "Manual Pick", artistName = "Keane")
+
+        val initialWave = listOf(
+            sampleTrack(id = "auto-old-1", title = "Club Party Anthem", artistName = "Calvin Harris"),
+            sampleTrack(id = "auto-old-2", title = "Workout Power Bass", artistName = "David Guetta"),
+        )
+        val tunedWave = listOf(
+            sampleTrack(id = "auto-en", title = "Dance Party Energy", artistName = "Tiesto"),
+            sampleTrack(id = "auto-ch", title = "Midnight Coffee Acoustic", artistName = "John Mayer"),
+            sampleTrack(id = "auto-sd", title = "Heartbreak Tears", artistName = "Adele"),
+        )
+
+        val listenerSlot = slot<Player.Listener>()
+        var currentIndex = 0
+        val timeline = mutableListOf<androidx.media3.common.MediaItem>()
+        val fakePlayer = mockk<Player>(relaxed = true)
+        every { fakePlayer.addListener(capture(listenerSlot)) } returns Unit
+        every { fakePlayer.playbackState } returns Player.STATE_READY
+        every { fakePlayer.isPlaying } returns false
+        every { fakePlayer.currentMediaItemIndex } answers { currentIndex }
+        every { fakePlayer.currentMediaItem } answers { timeline.getOrNull(currentIndex) }
+        every { fakePlayer.mediaItemCount } answers { timeline.size }
+        every { fakePlayer.getMediaItemAt(any()) } answers { timeline[firstArg()] }
+        every { fakePlayer.setMediaItems(any(), any(), any()) } answers {
+            timeline.clear()
+            timeline.addAll(firstArg<List<androidx.media3.common.MediaItem>>())
+            currentIndex = secondArg()
+        }
+        every { fakePlayer.addMediaItems(any<List<androidx.media3.common.MediaItem>>()) } answers {
+            timeline.addAll(firstArg())
+        }
+        every { fakePlayer.addMediaItem(any<Int>(), any<androidx.media3.common.MediaItem>()) } answers {
+            timeline.add(firstArg(), secondArg())
+        }
+        every { fakePlayer.removeMediaItem(any<Int>()) } answers {
+            timeline.removeAt(firstArg())
+            Unit
+        }
+        every { fakePlayer.removeMediaItems(any(), any()) } answers {
+            val from = firstArg<Int>()
+            val to = secondArg<Int>()
+            if (from in 0..to && to <= timeline.size) {
+                timeline.subList(from, to).clear()
+            }
+        }
+
+        val authRepository = mockk<AuthRepository>()
+        every { authRepository.currentUser } returns MutableStateFlow(
+            UserProfile(uid = "user-tuning", email = "t@mood.test", displayName = "T"),
+        )
+        val libraryRepository = mockk<LibraryRepository>(relaxed = true)
+        val musicRepository = mockk<MusicRepository>()
+        var fetchCount = 0
+        coEvery { musicRepository.getRelatedTracks(current, any()) } answers {
+            fetchCount += 1
+            if (fetchCount == 1) Result.success(initialWave) else Result.success(tunedWave)
+        }
+
+        val managerScope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
+        val controllerManager = PlayerControllerManager(
+            preferencesDataSource = playbackPreferences,
+            libraryDao = libraryDao,
+            downloadOwnershipDao = downloadOwnershipDao,
+            authRepository = authRepository,
+            libraryRepository = libraryRepository,
+            json = json,
+            scope = managerScope,
+            mainDispatcher = Dispatchers.Unconfined,
+            musicRepository = musicRepository,
+            playerConnector = { fakePlayer },
+        )
+        val repository = PlayerRepositoryImpl(controllerManager)
+
+        try {
+            repository.playQueue(listOf(current, explicitNext), startIndex = 0)
+            assertEquals(UpNextTuning.BALANCED, repository.playbackState.value.upNextTuning)
+
+            withContext(Dispatchers.IO) {
+                withTimeout(5_000L) {
+                    while (repository.playbackState.value.autoAppendedTrackIds.isEmpty()) {
+                        delay(15L)
+                    }
+                }
+            }
+            repository.addToQueue(userQueued)
+            assertTrue(userQueued.id in repository.playbackState.value.userQueuedTrackIds)
+
+            repository.setUpNextTuning(UpNextTuning.CHILLER)
+            assertEquals(UpNextTuning.CHILLER, repository.playbackState.value.upNextTuning)
+
+            withContext(Dispatchers.IO) {
+                withTimeout(5_000L) {
+                    while ("auto-ch" !in repository.playbackState.value.autoAppendedTrackIds) {
+                        delay(15L)
+                    }
+                }
+            }
+
+            val tunedState = repository.playbackState.value
+            val tunedIds = tunedState.queue.map { it.id }
+            assertEquals(UpNextTuning.CHILLER, tunedState.upNextTuning)
+            // Current, Zone 1 userQueued, and explicit playlist track must remain untouched and in order
+            assertEquals(listOf("seed", "manual-1", "explicit-1"), tunedIds.take(3))
+            assertEquals(setOf("manual-1"), tunedState.userQueuedTrackIds)
+            // Stale auto-appended tracks were stripped and replaced by CHILLER wave
+            assertFalse("auto-old-1" in tunedIds)
+            assertFalse("auto-old-2" in tunedIds)
+            val newAutoTail = tunedIds.drop(3)
+            assertTrue(
+                "Expected chill/sad tracks to lead CHILLER wave ahead of energetic track, got $newAutoTail",
+                newAutoTail.first() in setOf("auto-ch", "auto-sd") &&
+                    newAutoTail.last() == "auto-en",
+            )
+
+            // playQueue resets tuning back to BALANCED
+            repository.playQueue(listOf(current, explicitNext), startIndex = 0)
+            assertEquals(UpNextTuning.BALANCED, repository.playbackState.value.upNextTuning)
+
+            // clearQueue also resets tuning back to BALANCED
+            repository.setUpNextTuning(UpNextTuning.UPBEAT)
+            assertEquals(UpNextTuning.UPBEAT, repository.playbackState.value.upNextTuning)
+            repository.clearQueue()
+            assertEquals(UpNextTuning.BALANCED, repository.playbackState.value.upNextTuning)
         } finally {
             repository.stopAndClearOnLogout()
             managerScope.cancel()

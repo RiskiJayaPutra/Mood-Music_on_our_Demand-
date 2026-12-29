@@ -120,6 +120,22 @@ data class PersistedQueueItemEntity(
     val trackId: String,
     val trackSnapshotJson: String,
     val updatedAt: Long,
+    @ColumnInfo(defaultValue = "0")
+    val isUserQueued: Boolean = false,
+)
+
+@Entity(
+    tableName = "followed_artists",
+    primaryKeys = ["userId", "artistKey"],
+    indices = [Index(name = "index_followed_artists_userId_followedAt", value = ["userId", "followedAt"])],
+)
+data class FollowedArtistEntity(
+    val userId: String,
+    val artistKey: String,
+    val artistName: String,
+    val channelId: String?,
+    val avatarUrl: String?,
+    val followedAt: Long,
 )
 
 /**

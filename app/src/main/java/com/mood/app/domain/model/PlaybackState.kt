@@ -57,6 +57,7 @@ data class PlaybackState(
     val smartInjectedTrackIds: Set<String> = emptySet(),
     val userQueuedTrackIds: Set<String> = emptySet(),
     val autoAppendedTrackIds: Set<String> = emptySet(),
+    val upNextTuning: UpNextTuning = UpNextTuning.BALANCED,
     val isPreparingNextTrack: Boolean = false,
     val errorMessage: String? = null,
 )

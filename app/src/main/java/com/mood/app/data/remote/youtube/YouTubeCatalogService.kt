@@ -39,6 +39,7 @@ internal object YouTubeCatalogService {
     private const val TRENDING_MUSIC_QUERY = "lagu hits pop indonesia barat terpopuler 2025 2026"
     private const val CURATED_PLAYLIST_QUERY = "playlist lagu pop hits indonesia akustik santai"
     private const val ARTIST_AVATAR_LOOKUP_TIMEOUT_MS = 1_800L
+    private const val RELATED_ARTISTS_LOOKUP_TIMEOUT_MS = 1_200L
     private const val DEEZER_ARTIST_ID_PREFIX = "deezer_artist:"
     private val TOPIC_SUFFIX_REGEX = Regex("\\s*-\\s*topic$", RegexOption.IGNORE_CASE)
     private val OFFICIAL_ARTIST_SUFFIX_REGEX = Regex(
@@ -342,16 +343,56 @@ internal object YouTubeCatalogService {
             resolvedChannelId = matchedYoutubeArtist?.id?.takeIf { resolveChannelUrl(it) != null }
         }
 
-        // 3. Official YouTube Music songs search fallback/enrichment.
-        val searchedTracks = runCatching {
-            executeTrackSearchPaged(
-                query = resolvedName,
-                filter = YoutubeSearchQueryHandlerFactory.MUSIC_SONGS,
-                page = 0,
-                pageSize = 20,
-                filterQualityMusic = true,
-            ).items
-        }.onFailure { if (it is CancellationException) throw it }.getOrDefault(emptyList())
+        // 3 & 4. Official YouTube Music songs search, albums search, and Deezer related artists
+        //        enrichment in parallel (related artists strictly bounded to 1200ms).
+        val (searchedTracks, searchedAlbums, relatedArtists) = coroutineScope {
+            val searchedTracksDeferred = async {
+                runCatching {
+                    executeTrackSearchPaged(
+                        query = resolvedName,
+                        filter = YoutubeSearchQueryHandlerFactory.MUSIC_SONGS,
+                        page = 0,
+                        pageSize = 20,
+                        filterQualityMusic = true,
+                    ).items
+                }.onFailure { if (it is CancellationException) throw it }.getOrDefault(emptyList())
+            }
+            val searchedAlbumsDeferred = async {
+                runCatching {
+                    val (items, _) = fetchSearchPageItems(
+                        query = resolvedName,
+                        filter = YoutubeSearchQueryHandlerFactory.MUSIC_ALBUMS,
+                        page = 0,
+                    )
+                    items.filterIsInstance<PlaylistInfoItem>().mapNotNull { item ->
+                        val albumId = YouTubeMapper.extractYouTubePlaylistId(item.url) ?: return@mapNotNull null
+                        AlbumDetail(
+                            albumId = albumId,
+                            title = item.name.trim().ifBlank { "Album" },
+                            artistName = item.uploaderName.orEmpty()
+                                .replace(TOPIC_SUFFIX_REGEX, "")
+                                .trim()
+                                .ifBlank { resolvedName },
+                            artworkUrl = YouTubeMapper.selectBestThumbnailUrl(item.thumbnails).ifBlank { null },
+                            releaseYear = extractYearFromText(item.name),
+                            tracks = emptyList(),
+                        )
+                    }
+                }.onFailure { if (it is CancellationException) throw it }.getOrDefault(emptyList())
+            }
+            val relatedArtistsDeferred = async {
+                withTimeoutOrNull(RELATED_ARTISTS_LOOKUP_TIMEOUT_MS) {
+                    runCatching {
+                        musicGraphEnricher.getRelatedArtistSummaries(resolvedName, limit = 8)
+                    }.onFailure { if (it is CancellationException) throw it }.getOrDefault(emptyList())
+                }.orEmpty()
+            }
+            Triple(
+                searchedTracksDeferred.await(),
+                searchedAlbumsDeferred.await(),
+                relatedArtistsDeferred.await(),
+            )
+        }
 
         val mergedTracks = LinkedHashMap<String, Track>()
         searchedTracks.forEach { mergedTracks.putIfAbsent(it.id, it) }
@@ -365,29 +406,6 @@ internal object YouTubeCatalogService {
                 }.thenByDescending { it.channelTrustTier.priorityRank },
             )
             .take(20)
-
-        // 4. Official YouTube Music albums search fallback/enrichment.
-        val searchedAlbums = runCatching {
-            val (items, _) = fetchSearchPageItems(
-                query = resolvedName,
-                filter = YoutubeSearchQueryHandlerFactory.MUSIC_ALBUMS,
-                page = 0,
-            )
-            items.filterIsInstance<PlaylistInfoItem>().mapNotNull { item ->
-                val albumId = YouTubeMapper.extractYouTubePlaylistId(item.url) ?: return@mapNotNull null
-                AlbumDetail(
-                    albumId = albumId,
-                    title = item.name.trim().ifBlank { "Album" },
-                    artistName = item.uploaderName.orEmpty()
-                        .replace(TOPIC_SUFFIX_REGEX, "")
-                        .trim()
-                        .ifBlank { resolvedName },
-                    artworkUrl = YouTubeMapper.selectBestThumbnailUrl(item.thumbnails).ifBlank { null },
-                    releaseYear = extractYearFromText(item.name),
-                    tracks = emptyList(),
-                )
-            }
-        }.onFailure { if (it is CancellationException) throw it }.getOrDefault(emptyList())
 
         val mergedAlbums = LinkedHashMap<String, AlbumDetail>()
         searchedAlbums.forEach { mergedAlbums.putIfAbsent(it.albumId, it) }
@@ -412,6 +430,7 @@ internal object YouTubeCatalogService {
             subscriberCountText = subscriberCountText,
             topTracks = topTracks,
             albums = mergedAlbums.values.take(12),
+            relatedArtists = relatedArtists,
         )
     }
 

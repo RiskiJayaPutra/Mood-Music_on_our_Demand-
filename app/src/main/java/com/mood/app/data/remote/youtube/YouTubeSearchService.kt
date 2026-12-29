@@ -1,6 +1,7 @@
 package com.mood.app.data.remote.youtube
 
 import com.mood.app.domain.lyrics.LrcParser
+import com.mood.app.domain.lyrics.LyricRomanizer
 import com.mood.app.domain.lyrics.LyricSnippetMatcher
 import com.mood.app.domain.model.ArtistSummary
 import com.mood.app.domain.model.MoodCategory
@@ -87,10 +88,18 @@ internal object YouTubeSearchService {
         "dalam", "kini", "masih", "tetap", "luka", "air", "mata", "mimpi", "takut",
         "dirimu", "hatiku", "kukira", "bersama",
     )
-    private val STRONG_ROMAJI_MARKERS = setOf(
+    private val JAPANESE_ROMAJI_MARKERS = setOf(
         "wa", "wo", "ni", "ga", "tte", "nda", "kimi", "boku", "watashi", "kokoro",
-        "itsumo", "dareka", "sarang", "neomu", "geudae", "naega", "bogo", "sipeo",
+        "itsumo", "dareka", "anata", "sekai", "hikari", "namida", "yume", "sora",
+        "mirai", "arigatou", "sayonara", "sayounara", "daisuki", "aisuru",
+        "kitto", "zutto", "motto", "dakedo", "dakara", "nani", "doko", "doushite",
+        "onegai", "gomen", "kono", "sono", "ano", "kara", "made",
     )
+    private val KOREAN_ROMAJI_MARKERS = setOf(
+        "sarang", "saranghae", "saranghaeyo", "neomu", "geudae", "naega", "bogo", "sipeo",
+        "mianhae", "gajima", "annyeong", "oneul", "neoreul",
+    )
+    private val STRONG_ROMAJI_MARKERS = JAPANESE_ROMAJI_MARKERS + KOREAN_ROMAJI_MARKERS
     private val WEAK_ROMAJI_PARTICLES = setOf(
         "no", "de", "mo", "yo", "ne", "te", "ta",
     )
@@ -442,6 +451,30 @@ internal object YouTubeSearchService {
         return false
     }
 
+    private data class LyricSearchParallelResult(
+        val resultA: Result<List<Track>>,
+        val resultB: Result<List<Track>>,
+        val resultC: Result<List<Track>>,
+        val resultD: Result<List<Track>>,
+    )
+
+    internal fun isLikelyJapaneseRomaji(cleaned: String): Boolean {
+        val trimmed = cleaned.trim()
+        if (trimmed.length < 4 || LyricRomanizer.containsNonLatinScript(trimmed)) return false
+        val tokens = DomainTextNormalizer.normalizeBasic(trimmed)
+            .split(" ")
+            .filter { it.isNotBlank() }
+        if (tokens.size < 2) return false
+        if (tokens.any { it in INDONESIAN_LYRIC_MARKERS || it in KOREAN_ROMAJI_MARKERS }) {
+            return false
+        }
+        val strongJpCount = tokens.count { it in JAPANESE_ROMAJI_MARKERS }
+        val weakJpCount = tokens.count { it in WEAK_ROMAJI_PARTICLES }
+        if (strongJpCount < 1 && weakJpCount < 2) return false
+        val hiragana = LyricRomanizer.romajiToHiragana(trimmed)
+        return hiragana.length >= 4 && LyricRomanizer.isPureHiragana(hiragana)
+    }
+
     internal fun buildAdaptiveLyricVideoQuery(cleaned: String): String {
         val trimmed = cleaned.trim()
         if (trimmed.isBlank()) return ""
@@ -477,10 +510,16 @@ internal object YouTubeSearchService {
         }
 
         val adaptiveVideoQuery = buildAdaptiveLyricVideoQuery(cleaned)
+        val hiraganaQuery = if (isLikelyJapaneseRomaji(cleaned)) {
+            LyricRomanizer.romajiToHiragana(cleaned).takeIf { it.length >= 4 }
+        } else {
+            null
+        }
 
         // Run Query A ("<snippet> lyrics" on MUSIC_SONGS), Query B ("<snippet>" on MUSIC_SONGS),
-        // and Query C (adaptive "<snippet> lirik/lyrics romaji/lyrics" on VIDEOS) in parallel.
-        val (resultA, resultB, resultC) = coroutineScope {
+        // Query C (adaptive "<snippet> lirik/lyrics romaji/lyrics" on VIDEOS), and optional
+        // Query D (Japanese Hiragana converted from Romaji on MUSIC_SONGS) in parallel.
+        val (resultA, resultB, resultC, resultD) = coroutineScope {
             val deferredA = async {
                 runCatching {
                     executeTrackSearchPaged(
@@ -520,30 +559,55 @@ internal object YouTubeSearchService {
                     }
                 } ?: Result.success(emptyList())
             }
-            Triple(deferredA.await(), deferredB.await(), deferredC.await())
+            val deferredD = async {
+                if (hiraganaQuery != null) {
+                    withTimeoutOrNull(LYRIC_VIDEO_FALLBACK_TIMEOUT_MS) {
+                        runCatching {
+                            executeTrackSearchPaged(
+                                query = hiraganaQuery,
+                                filter = YoutubeSearchQueryHandlerFactory.MUSIC_SONGS,
+                                page = 0,
+                                pageSize = safeLimit,
+                            ).items
+                        }.onFailure { throwable ->
+                            if (throwable is CancellationException) throw throwable
+                        }
+                    } ?: Result.success(emptyList())
+                } else {
+                    Result.success(emptyList())
+                }
+            }
+            LyricSearchParallelResult(
+                resultA = deferredA.await(),
+                resultB = deferredB.await(),
+                resultC = deferredC.await(),
+                resultD = deferredD.await(),
+            )
         }
 
         val songsA = resultA.getOrDefault(emptyList())
         val songsB = resultB.getOrDefault(emptyList())
         val videosC = resultC.getOrDefault(emptyList())
+        val songsD = resultD.getOrDefault(emptyList())
 
-        if (resultA.isFailure && resultB.isFailure && videosC.isEmpty()) {
+        if (resultA.isFailure && resultB.isFailure && videosC.isEmpty() && songsD.isEmpty()) {
             throw resultA.exceptionOrNull() ?: resultB.exceptionOrNull()!!
         }
 
         // Smart Fan-to-Official Upgrade: replace up to 4 top non-official lyric videos with their Official Art Track.
         val upgradedVideosC = upgradeFanLyricVideosToOfficial(
-            existingTracks = songsA + songsB,
+            existingTracks = songsA + songsB + songsD,
             videoCandidates = videosC,
         )
 
-        // Round-robin interleave A, B, and upgraded C so upgraded official tracks from lyric videos
-        // immediately reach the top 8 candidates for Stage 3 lyrics confirmation.
-        val combined = buildList(songsA.size + songsB.size + upgradedVideosC.size) {
-            val maxTripleSize = maxOf(songsA.size, songsB.size, upgradedVideosC.size)
-            for (index in 0 until maxTripleSize) {
+        // Round-robin interleave A, B, Hiragana D, and upgraded C so native Japanese listings
+        // and upgraded official tracks immediately reach the top candidates for Stage 3 confirmation.
+        val combined = buildList(songsA.size + songsB.size + songsD.size + upgradedVideosC.size) {
+            val maxSize = maxOf(songsA.size, songsB.size, songsD.size, upgradedVideosC.size)
+            for (index in 0 until maxSize) {
                 if (index < songsA.size) add(songsA[index])
                 if (index < songsB.size) add(songsB[index])
+                if (index < songsD.size) add(songsD[index])
                 if (index < upgradedVideosC.size) add(upgradedVideosC[index])
             }
         }

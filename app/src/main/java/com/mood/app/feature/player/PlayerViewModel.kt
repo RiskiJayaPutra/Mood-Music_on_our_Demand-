@@ -2,11 +2,14 @@ package com.mood.app.feature.player
 
 import androidx.lifecycle.ViewModel
 import androidx.lifecycle.viewModelScope
+import com.google.firebase.auth.FirebaseAuth
+import com.mood.app.data.remote.cloud.MoodJamClient
 import com.mood.app.domain.lyrics.LrcParser
 import com.mood.app.domain.lyrics.LyricRomanizer
 import com.mood.app.domain.lyrics.toSelectableLines
 import com.mood.app.domain.model.DownloadState
 import com.mood.app.domain.model.EqualizerPreset
+import com.mood.app.domain.model.JamRoomState
 import com.mood.app.domain.model.LyricDisplayMode
 import com.mood.app.domain.model.LyricLine
 import com.mood.app.domain.model.LyricTranslationResult
@@ -17,6 +20,7 @@ import com.mood.app.domain.model.RepeatMode
 import com.mood.app.domain.model.ShuffleMode
 import com.mood.app.domain.model.SleepTimerState
 import com.mood.app.domain.model.Track
+import com.mood.app.domain.model.UpNextTuning
 import com.mood.app.domain.model.UserSettings
 import com.mood.app.domain.recommendation.SmartShuffleEngine
 import com.mood.app.domain.repository.AuthRepository
@@ -30,6 +34,8 @@ import com.mood.app.domain.usecase.DownloadTrackUseCase
 import com.mood.app.domain.usecase.StartTrackRadioUseCase
 import com.mood.app.domain.usecase.ToggleLikeTrackUseCase
 import com.mood.app.feature.search.SearchNavigationCoordinator
+import com.mood.app.media.audio.BluetoothAudioDeviceObserver
+import com.mood.app.media.audio.ConnectedAudioOutput
 import com.mood.app.ui.components.toReadableMessage
 import dagger.hilt.android.lifecycle.HiltViewModel
 import javax.inject.Inject
@@ -42,6 +48,7 @@ import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.SharingStarted
 import kotlinx.coroutines.flow.StateFlow
+import kotlinx.coroutines.flow.catch
 import kotlinx.coroutines.flow.combine
 import kotlinx.coroutines.flow.distinctUntilChanged
 import kotlinx.coroutines.flow.filterNotNull
@@ -55,6 +62,7 @@ import kotlinx.coroutines.flow.receiveAsFlow
 import kotlinx.coroutines.flow.stateIn
 import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.tasks.await
 import kotlin.math.abs
 
 data class PlayerUiState(
@@ -75,6 +83,10 @@ data class PlayerUiState(
     val audioSettings: UserSettings = UserSettings(),
     val isMiniPlayerDismissed: Boolean = false,
     val artistAvatarUrl: String? = null,
+    val activeBluetoothDevice: ConnectedAudioOutput? = null,
+    val jamRoomState: JamRoomState? = null,
+    val isJamBusy: Boolean = false,
+    val isJamCloudAvailable: Boolean = false,
 ) {
     val currentTrack: Track? get() = playbackState.currentTrack
     val isMiniPlayerVisible: Boolean get() = currentTrack != null && !isMiniPlayerDismissed
@@ -98,6 +110,7 @@ data class PlayerUiState(
     val smartInjectedTrackIds: Set<String> get() = playbackState.smartInjectedTrackIds
     val userQueuedTrackIds: Set<String> get() = playbackState.userQueuedTrackIds
     val autoAppendedTrackIds: Set<String> get() = playbackState.autoAppendedTrackIds
+    val upNextTuning: UpNextTuning get() = playbackState.upNextTuning
     val repeatMode: RepeatMode get() = playbackState.repeatMode
     val sleepTimer: SleepTimerState get() = playbackState.sleepTimer
 }
@@ -121,11 +134,18 @@ private data class LyricOverlayState(
     val error: String? = null,
 )
 
+private data class JamUiSnapshot(
+    val roomState: JamRoomState? = null,
+    val isBusy: Boolean = false,
+)
+
 private data class PlayerExtrasSnapshot(
     val settings: UserSettings = UserSettings(),
     val isMiniDismissed: Boolean = false,
     val lyricOverlay: LyricOverlayState = LyricOverlayState(),
     val artistAvatarUrl: String? = null,
+    val activeBluetoothDevice: ConnectedAudioOutput? = null,
+    val jam: JamUiSnapshot = JamUiSnapshot(),
 )
 
 /**
@@ -146,6 +166,8 @@ class PlayerViewModel @Inject constructor(
     private val settingsRepository: SettingsRepository?,
     private val startTrackRadioUseCase: StartTrackRadioUseCase?,
     private val musicRepository: MusicRepository?,
+    private val bluetoothAudioDeviceObserver: BluetoothAudioDeviceObserver? = null,
+    private val moodJamClient: MoodJamClient? = null,
 ) : ViewModel() {
 
     constructor(
@@ -171,6 +193,8 @@ class PlayerViewModel @Inject constructor(
         settingsRepository = settingsRepository,
         startTrackRadioUseCase = startTrackRadioUseCase,
         musicRepository = null,
+        bluetoothAudioDeviceObserver = null,
+        moodJamClient = null,
     )
 
     constructor(
@@ -194,14 +218,19 @@ class PlayerViewModel @Inject constructor(
         settingsRepository = null,
         startTrackRadioUseCase = null,
         musicRepository = null,
+        bluetoothAudioDeviceObserver = null,
+        moodJamClient = null,
     )
 
     private val scrubberState = MutableStateFlow(ScrubberState())
     private val miniPlayerDismissed = MutableStateFlow(false)
     private val lyricsRetryTrigger = MutableStateFlow(0)
     private val lyricOverlayState = MutableStateFlow(LyricOverlayState())
+    private val jamUiState = MutableStateFlow(JamUiSnapshot())
     private var pendingSeekClearJob: Job? = null
     private var lyricTranslationJob: Job? = null
+    private var jamActionJob: Job? = null
+    private var jamObserveJob: Job? = null
 
     private val _events = Channel<String>(Channel.BUFFERED)
     val events: Flow<String> = _events.receiveAsFlow()
@@ -272,17 +301,27 @@ class PlayerViewModel @Inject constructor(
             }
         }
 
+    private val deviceAndJamFlow: Flow<Pair<ConnectedAudioOutput?, JamUiSnapshot>> = combine(
+        bluetoothAudioDeviceObserver?.activeBluetoothOutput ?: flowOf(null),
+        jamUiState,
+    ) { activeDevice, jam ->
+        activeDevice to jam
+    }
+
     private val settingsAndOverlayFlow: Flow<PlayerExtrasSnapshot> = combine(
         settingsRepository?.settings ?: flowOf(UserSettings()),
         miniPlayerDismissed,
         lyricOverlayState,
         artistAvatarFlow,
-    ) { settings, dismissed, overlay, avatarUrl ->
+        deviceAndJamFlow,
+    ) { settings, dismissed, overlay, avatarUrl, (activeBluetoothDevice, jam) ->
         PlayerExtrasSnapshot(
             settings = settings,
             isMiniDismissed = dismissed,
             lyricOverlay = overlay,
             artistAvatarUrl = avatarUrl,
+            activeBluetoothDevice = activeBluetoothDevice,
+            jam = jam,
         )
     }
 
@@ -331,11 +370,17 @@ class PlayerViewModel @Inject constructor(
             audioSettings = audioSettings,
             isMiniPlayerDismissed = isMiniDismissed,
             artistAvatarUrl = extras.artistAvatarUrl,
+            activeBluetoothDevice = extras.activeBluetoothDevice,
+            jamRoomState = extras.jam.roomState,
+            isJamBusy = extras.jam.isBusy,
+            isJamCloudAvailable = moodJamClient?.isEnabled == true,
         )
     }.stateIn(
         scope = viewModelScope,
         started = SharingStarted.WhileSubscribed(5_000L),
-        initialValue = PlayerUiState(),
+        initialValue = PlayerUiState(
+            isJamCloudAvailable = moodJamClient?.isEnabled == true,
+        ),
     )
 
     init {
@@ -531,6 +576,145 @@ class PlayerViewModel @Inject constructor(
     fun onClearQueue() {
         playerRepository.clearQueue()
         _events.trySend("Antrean pemutaran dibersihkan")
+    }
+
+    fun onSelectUpNextTuning(tuning: UpNextTuning) {
+        playerRepository.setUpNextTuning(tuning)
+    }
+
+    fun onToggleBluetoothAutoSwitch(enabled: Boolean) {
+        viewModelScope.launch {
+            settingsRepository?.setBluetoothEqAutoSwitchEnabled(enabled)
+        }
+    }
+
+    fun onSelectBluetoothDevicePreset(deviceKey: String, preset: EqualizerPreset?) {
+        viewModelScope.launch {
+            settingsRepository?.setBluetoothDeviceEqPreset(deviceKey, preset)
+            val label = preset?.displayTitle ?: "Default"
+            _events.trySend("Auto-EQ perangkat diatur ke $label")
+        }
+    }
+
+    fun createJamRoom() {
+        val client = moodJamClient
+        if (client == null || !client.isEnabled) {
+            _events.trySend(JAM_CLOUD_UNCONFIGURED_MESSAGE)
+            return
+        }
+        if (jamUiState.value.isBusy) return
+        jamActionJob?.cancel()
+        jamActionJob = viewModelScope.launch {
+            jamUiState.update { it.copy(isBusy = true) }
+            val displayName = resolveJamDisplayName()
+            val authToken = resolveJamAuthToken()
+            client.createRoom(
+                displayName = displayName,
+                authToken = authToken,
+                initialTrack = uiState.value.currentTrack,
+            ).fold(
+                onSuccess = { room ->
+                    jamUiState.value = JamUiSnapshot(roomState = room, isBusy = false)
+                    _events.trySend("MOOD Jam dibuat: ${room.roomCode}")
+                    startObservingJamRoom(
+                        client = client,
+                        roomCode = room.roomCode,
+                        authToken = authToken,
+                        displayName = displayName,
+                    )
+                },
+                onFailure = { error ->
+                    jamUiState.update { it.copy(isBusy = false) }
+                    _events.trySend(error.toReadableMessage())
+                },
+            )
+        }
+    }
+
+    fun joinJamRoom(code: String) {
+        val client = moodJamClient
+        if (client == null || !client.isEnabled) {
+            _events.trySend(JAM_CLOUD_UNCONFIGURED_MESSAGE)
+            return
+        }
+        val normalizedCode = code.trim().uppercase()
+        if (normalizedCode.length < 4) {
+            _events.trySend("Masukkan kode Jam yang valid")
+            return
+        }
+        if (jamUiState.value.isBusy) return
+        jamActionJob?.cancel()
+        jamActionJob = viewModelScope.launch {
+            jamUiState.update { it.copy(isBusy = true) }
+            val displayName = resolveJamDisplayName()
+            val authToken = resolveJamAuthToken()
+            client.joinRoom(
+                roomCode = normalizedCode,
+                displayName = displayName,
+                authToken = authToken,
+            ).fold(
+                onSuccess = { room ->
+                    jamUiState.value = JamUiSnapshot(roomState = room, isBusy = false)
+                    _events.trySend("Bergabung ke MOOD Jam ${room.roomCode}")
+                    startObservingJamRoom(
+                        client = client,
+                        roomCode = room.roomCode,
+                        authToken = authToken,
+                        displayName = displayName,
+                    )
+                },
+                onFailure = { error ->
+                    jamUiState.update { it.copy(isBusy = false) }
+                    _events.trySend(error.toReadableMessage())
+                },
+            )
+        }
+    }
+
+    fun leaveJamRoom() {
+        jamActionJob?.cancel()
+        jamActionJob = null
+        jamObserveJob?.cancel()
+        jamObserveJob = null
+        val hadRoom = jamUiState.value.roomState != null
+        jamUiState.value = JamUiSnapshot()
+        if (hadRoom) {
+            _events.trySend("Keluar dari sesi MOOD Jam")
+        }
+    }
+
+    private fun startObservingJamRoom(
+        client: MoodJamClient,
+        roomCode: String,
+        authToken: String,
+        displayName: String,
+    ) {
+        jamObserveJob?.cancel()
+        jamObserveJob = viewModelScope.launch {
+            client.observeRoom(
+                roomCode = roomCode,
+                authToken = authToken,
+                displayName = displayName,
+            )
+                .catch { /* Non-fatal stream disconnect; keep last room snapshot until user leaves */ }
+                .collect { snapshot ->
+                    jamUiState.update { it.copy(roomState = snapshot) }
+                }
+        }
+    }
+
+    private fun resolveJamDisplayName(): String =
+        authRepository.currentUser.value?.displayName
+            ?.trim()
+            ?.takeIf { it.isNotEmpty() }
+            ?: "MOOD Listener"
+
+    private suspend fun resolveJamAuthToken(): String = try {
+        FirebaseAuth.getInstance().currentUser?.getIdToken(false)?.await()?.token.orEmpty()
+    } catch (ce: CancellationException) {
+        throw ce
+    } catch (_: Throwable) {
+        ""
     }
 
     fun onToggleLike() {
@@ -807,6 +991,8 @@ class PlayerViewModel @Inject constructor(
     companion object {
         private const val SEEK_CATCHUP_TOLERANCE_MS = 1_500L
         private const val PENDING_SEEK_TIMEOUT_MS = 1_500L
+        const val JAM_CLOUD_UNCONFIGURED_MESSAGE =
+            "MOOD Jam memerlukan konfigurasi Cloud Backend (MOOD_CLOUD_API_URL)"
 
         /**
          * Computes the active synced lyric index after applying the user's manual
