@@ -114,7 +114,7 @@ import com.mood.app.ui.components.share.ShareStudioTab
 import com.mood.app.ui.motion.LocalReducedMotion
 import com.mood.app.ui.navigation.LocalShowUndoSnackbar
 import com.mood.app.ui.theme.ForceDarkContent
-import com.mood.app.ui.theme.MoodColors
+import com.mood.app.ui.theme.MoodExtraTypography
 import com.mood.app.ui.theme.bestContrastInk
 import java.util.Locale
 import kotlin.math.abs
@@ -174,11 +174,11 @@ private fun NowPlayingScreenContent(
     )
 
     var showFullScreenLyrics by rememberSaveable { mutableStateOf(false) }
-    var showToolsSheet by remember { mutableStateOf(false) }
+    var showToolsSheet by rememberSaveable { mutableStateOf(false) }
     var showConfirmRemoveDownload by remember { mutableStateOf(false) }
-    var showQueueSheet by remember { mutableStateOf(false) }
-    var showJamSheet by remember { mutableStateOf(false) }
-    var showAddToPlaylistSheet by remember { mutableStateOf(false) }
+    var showQueueSheet by rememberSaveable { mutableStateOf(false) }
+    var showJamSheet by rememberSaveable { mutableStateOf(false) }
+    var showAddToPlaylistSheet by rememberSaveable { mutableStateOf(false) }
     var showSleepTimerSheet by remember { mutableStateOf(false) }
     var showAudioEffectsSheet by remember { mutableStateOf(false) }
     var showShareSheet by remember { mutableStateOf(false) }
@@ -252,10 +252,11 @@ private fun NowPlayingScreenContent(
         )
     }
 
-    val backgroundBrush = remember(paletteColors.backgroundTint) {
+    val pageBackground = MaterialTheme.colorScheme.background
+    val backgroundBrush = remember(paletteColors.backgroundTint, pageBackground) {
         smoothVerticalGradientBrush(
             from = paletteColors.backgroundTint,
-            to = MoodColors.Background,
+            to = pageBackground,
         )
     }
 
@@ -946,7 +947,7 @@ private fun NowPlayingHeaderBar(
                 Icon(
                     imageVector = Icons.Rounded.KeyboardArrowDown,
                     contentDescription = "Tutup layar pemutar",
-                    tint = MoodColors.TextPrimary,
+                    tint = MaterialTheme.colorScheme.onSurface,
                     modifier = Modifier.size(30.dp),
                 )
             }
@@ -976,8 +977,8 @@ private fun NowPlayingHeaderBar(
         ) {
             Text(
                 text = "SEDANG DIPUTAR",
-                style = MaterialTheme.typography.labelSmall,
-                color = MoodColors.TextSecondary,
+                style = MoodExtraTypography.overline,
+                color = MaterialTheme.colorScheme.onSurfaceVariant,
                 maxLines = 1,
                 overflow = TextOverflow.Ellipsis,
                 textAlign = TextAlign.Center,
@@ -986,7 +987,7 @@ private fun NowPlayingHeaderBar(
                 Text(
                     text = subtitle,
                     style = MaterialTheme.typography.labelLarge,
-                    color = MoodColors.TextPrimary,
+                    color = MaterialTheme.colorScheme.onSurface,
                     maxLines = 1,
                     overflow = TextOverflow.Ellipsis,
                     textAlign = TextAlign.Center,
@@ -1003,7 +1004,7 @@ private fun NowPlayingHeaderBar(
                     Icon(
                         imageVector = Icons.Rounded.Share,
                         contentDescription = "Bagikan lagu",
-                        tint = MoodColors.TextPrimary,
+                        tint = MaterialTheme.colorScheme.onSurface,
                     )
                 }
                 Box(
@@ -1017,7 +1018,7 @@ private fun NowPlayingHeaderBar(
                         Icon(
                             imageVector = Icons.Rounded.MoreVert,
                             contentDescription = "Alat pemutar & menu lainnya",
-                            tint = MoodColors.TextPrimary,
+                            tint = MaterialTheme.colorScheme.onSurface,
                         )
                     }
                     if (hasActiveToolBadge) {
@@ -1028,7 +1029,7 @@ private fun NowPlayingHeaderBar(
                                 .size(9.dp)
                                 .clip(CircleShape)
                                 .background(accentColor)
-                                .border(1.5.dp, MoodColors.Background, CircleShape),
+                                .border(1.5.dp, MaterialTheme.colorScheme.background, CircleShape),
                         )
                     }
                 }
@@ -1073,12 +1074,12 @@ private fun NowPlayingToolsSheet(
                     text = "Alat Pemutar",
                     style = MaterialTheme.typography.titleMedium,
                     fontWeight = FontWeight.Bold,
-                    color = MoodColors.TextPrimary,
+                    color = MaterialTheme.colorScheme.onSurface,
                 )
                 Text(
                     text = "${track.title} · ${track.artistName}",
                     style = MaterialTheme.typography.bodySmall,
-                    color = MoodColors.TextSecondary,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant,
                     maxLines = 1,
                     overflow = TextOverflow.Ellipsis,
                 )
@@ -1270,9 +1271,9 @@ private fun NowPlayingToolRow(
                         imageVector = icon,
                         contentDescription = null,
                         tint = when {
-                            !enabled -> MoodColors.TextSecondary.copy(alpha = 0.45f)
+                            !enabled -> MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.45f)
                             isActive -> accentColor
-                            else -> MoodColors.TextPrimary
+                            else -> MaterialTheme.colorScheme.onSurface
                         },
                         modifier = Modifier.size(21.dp),
                     )
@@ -1284,14 +1285,14 @@ private fun NowPlayingToolRow(
                     text = title,
                     style = MaterialTheme.typography.titleSmall,
                     fontWeight = FontWeight.SemiBold,
-                    color = if (enabled) MoodColors.TextPrimary else MoodColors.TextSecondary.copy(alpha = 0.55f),
+                    color = if (enabled) MaterialTheme.colorScheme.onSurface else MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.55f),
                     maxLines = 1,
                     overflow = TextOverflow.Ellipsis,
                 )
                 Text(
                     text = subtitle,
                     style = MaterialTheme.typography.bodySmall,
-                    color = if (enabled) MoodColors.TextSecondary else MoodColors.TextSecondary.copy(alpha = 0.45f),
+                    color = if (enabled) MaterialTheme.colorScheme.onSurfaceVariant else MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.45f),
                     maxLines = 1,
                     overflow = TextOverflow.Ellipsis,
                 )
@@ -1306,7 +1307,7 @@ private fun NowPlayingToolRow(
                         text = badgeText,
                         style = MaterialTheme.typography.labelSmall,
                         fontWeight = FontWeight.Bold,
-                        color = if (mutedBadge) MoodColors.TextPrimary else badgeContentColor,
+                        color = if (mutedBadge) MaterialTheme.colorScheme.onSurface else badgeContentColor,
                         modifier = Modifier.padding(horizontal = 9.dp, vertical = 4.dp),
                     )
                 }
@@ -1314,7 +1315,7 @@ private fun NowPlayingToolRow(
                 Icon(
                     imageVector = Icons.AutoMirrored.Rounded.KeyboardArrowRight,
                     contentDescription = null,
-                    tint = MoodColors.TextSecondary,
+                    tint = MaterialTheme.colorScheme.onSurfaceVariant,
                     modifier = Modifier.size(20.dp),
                 )
             }
@@ -1355,7 +1356,7 @@ private fun NowPlayingAboutArtistCard(
                 onClick = onOpenArtistDetail,
             ),
         shape = cardShape,
-        color = MoodColors.ElevatedSurface.copy(alpha = 0.90f),
+        color = MaterialTheme.colorScheme.surface.copy(alpha = 0.90f),
         border = BorderStroke(1.dp, Color.White.copy(alpha = 0.09f)),
     ) {
         Column(
@@ -1373,7 +1374,7 @@ private fun NowPlayingAboutArtistCard(
                     text = "Tentang artis",
                     style = MaterialTheme.typography.titleMedium,
                     fontWeight = FontWeight.Bold,
-                    color = MoodColors.TextPrimary,
+                    color = MaterialTheme.colorScheme.onSurface,
                 )
                 Surface(
                     shape = RoundedCornerShape(50),
@@ -1409,7 +1410,7 @@ private fun NowPlayingAboutArtistCard(
                         text = cleanArtistName,
                         style = MaterialTheme.typography.titleLarge,
                         fontWeight = FontWeight.Bold,
-                        color = MoodColors.TextPrimary,
+                        color = MaterialTheme.colorScheme.onSurface,
                         maxLines = 1,
                         overflow = TextOverflow.Ellipsis,
                     )
@@ -1417,7 +1418,7 @@ private fun NowPlayingAboutArtistCard(
                         text = cleanAlbumName.takeIf { it.isNotBlank() }?.let { "Dari album $it" }
                             ?: "Jelajahi lagu populer & diskografi",
                         style = MaterialTheme.typography.bodySmall,
-                        color = MoodColors.TextSecondary,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant,
                         maxLines = 1,
                         overflow = TextOverflow.Ellipsis,
                     )
@@ -1429,7 +1430,7 @@ private fun NowPlayingAboutArtistCard(
                 shape = RoundedCornerShape(50),
                 border = BorderStroke(1.dp, Color.White.copy(alpha = 0.28f)),
                 contentPadding = PaddingValues(horizontal = 18.dp, vertical = 9.dp),
-                colors = ButtonDefaults.outlinedButtonColors(contentColor = MoodColors.TextPrimary),
+                colors = ButtonDefaults.outlinedButtonColors(contentColor = MaterialTheme.colorScheme.onSurface),
             ) {
                 Text(
                     text = "Lihat profil artis",

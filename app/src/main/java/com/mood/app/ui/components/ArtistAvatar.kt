@@ -77,7 +77,18 @@ fun ArtistAvatar(
             .background(accentColor.copy(alpha = 0.16f)),
         contentAlignment = Alignment.Center,
     ) {
-        if (resolvedUrl.isNullOrBlank()) {
+        val imageRequest = remember(context, resolvedUrl, decodePx) {
+            resolvedUrl?.takeIf { it.isNotBlank() }?.let { url ->
+                ImageRequest.Builder(context)
+                    .data(url)
+                    .diskCacheKey(url)
+                    .memoryCacheKey("$url#$decodePx")
+                    .size(decodePx, decodePx)
+                    .crossfade(true)
+                    .build()
+            }
+        }
+        if (imageRequest == null) {
             Image(
                 painter = fallbackPainter,
                 contentDescription = artistName,
@@ -92,13 +103,7 @@ fun ArtistAvatar(
             )
         } else {
             AsyncImage(
-                model = ImageRequest.Builder(context)
-                    .data(resolvedUrl)
-                    .diskCacheKey(resolvedUrl)
-                    .memoryCacheKey("$resolvedUrl#$decodePx")
-                    .size(decodePx, decodePx)
-                    .crossfade(true)
-                    .build(),
+                model = imageRequest,
                 contentDescription = artistName,
                 placeholder = fallbackPainter,
                 error = fallbackPainter,

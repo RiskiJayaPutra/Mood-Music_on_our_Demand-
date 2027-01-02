@@ -45,7 +45,6 @@ import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
-import androidx.compose.material3.darkColorScheme
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.remember
 import androidx.compose.ui.Alignment
@@ -65,25 +64,11 @@ import androidx.compose.ui.window.DialogProperties
 import com.mood.app.R
 import com.mood.app.domain.model.AppUpdateDownloadState
 import com.mood.app.domain.model.AppUpdateStatus
-import com.mood.app.ui.theme.MoodTypography
+import com.mood.app.ui.theme.ForceMonochromeDarkContent
 import java.util.Locale
 
-private val ForceUpdateDarkColorScheme = darkColorScheme(
-    primary = Color(0xFFF5F7FA),
-    onPrimary = Color(0xFF090A0D),
-    secondary = Color(0xFFD2D7E0),
-    onSecondary = Color(0xFF090A0D),
-    background = Color(0xFF090A0D),
-    onBackground = Color(0xFFF5F7FA),
-    surface = Color(0xFF13161D),
-    onSurface = Color(0xFFF5F7FA),
-    surfaceVariant = Color(0xFF1B1F29),
-    onSurfaceVariant = Color(0xFFA2AAB8),
-    outline = Color(0xFF2B3140),
-)
-
 /**
- * Full-screen non-dismissible mandatory update gate styled in MOOD's dark monochrome aesthetic.
+ * Full-screen non-dismissible mandatory update gate styled in MOOD's governed monochrome dark theme.
  * Supports in-app APK downloading with live progress and SHA-256 verification.
  */
 @Composable
@@ -101,10 +86,7 @@ fun ForceUpdateScreen(
     // Prevent bypassing mandatory update via hardware/gesture back.
     BackHandler(enabled = true) {}
 
-    MaterialTheme(
-        colorScheme = ForceUpdateDarkColorScheme,
-        typography = MoodTypography,
-    ) {
+    ForceMonochromeDarkContent {
         val cs = MaterialTheme.colorScheme
         val displayTitle = update.title.ifBlank {
             "Perbarui MOOD ke v${update.latestVersionName}"

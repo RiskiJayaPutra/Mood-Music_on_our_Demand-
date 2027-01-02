@@ -85,7 +85,19 @@ fun CuratedPlaylistCard(
         ) {
             Column(modifier = Modifier.padding(10.dp)) {
                 val artShape = RoundedCornerShape(10.dp)
-                if (playlist.artworkUrl.isNullOrBlank()) {
+                val artworkUrl = playlist.artworkUrl
+                val imageRequest = remember(context, artworkUrl) {
+                    artworkUrl?.takeIf { it.isNotBlank() }?.let { url ->
+                        ImageRequest.Builder(context)
+                            .data(url)
+                            .diskCacheKey(url)
+                            .memoryCacheKey("$url#384")
+                            .size(384, 384)
+                            .crossfade(true)
+                            .build()
+                    }
+                }
+                if (imageRequest == null) {
                     Image(
                         painter = fallbackPainter,
                         contentDescription = "Sampul ${playlist.name}",
@@ -96,10 +108,7 @@ fun CuratedPlaylistCard(
                     )
                 } else {
                     AsyncImage(
-                        model = ImageRequest.Builder(context)
-                            .data(playlist.artworkUrl)
-                            .crossfade(true)
-                            .build(),
+                        model = imageRequest,
                         contentDescription = "Sampul ${playlist.name}",
                         placeholder = fallbackPainter,
                         error = fallbackPainter,

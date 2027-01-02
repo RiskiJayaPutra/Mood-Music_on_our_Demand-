@@ -767,6 +767,13 @@ private fun AuthGate(
             NotificationPermissionObserver(playerViewModel = playerViewModel)
 
             val isImeVisible = WindowInsets.ime.getBottom(LocalDensity.current) > 0
+            // MOT-002: single-owner MiniPlayer visibility (emits only when visibility boolean changes, zero 2Hz churn).
+            val miniPlayerVisibleFlow = remember(playerViewModel) {
+                playerViewModel.uiState
+                    .map { it.isMiniPlayerVisible }
+                    .distinctUntilChanged()
+            }
+            val isMiniPlayerVisible by miniPlayerVisibleFlow.collectAsStateWithLifecycle(initialValue = false)
 
             Box(modifier = Modifier.fillMaxSize()) {
                 MainScaffold(
@@ -774,7 +781,7 @@ private fun AuthGate(
                     onNavigateToTab = { route -> navController.navigateToBottomTab(route) },
                     snackbarHostState = snackbarHostState,
                     showBottomBar = !isNowPlaying && !(isSearchOverlayActive && isImeVisible),
-                    showMiniPlayer = !isNowPlaying,
+                    showMiniPlayer = !isNowPlaying && isMiniPlayerVisible,
                     isOfflineMode = isOfflineMode,
                     showOfflineBanner = isOfflineMode && !isNowPlaying,
                     onDisableOfflineMode = onDisableOfflineMode,
@@ -868,24 +875,18 @@ private fun MiniPlayerSlot(
 ) {
     val playerUiState by playerViewModel.uiState.collectAsStateWithLifecycle()
     val showUndoSnackbar = LocalShowUndoSnackbar.current
-    AnimatedVisibility(
-        visible = playerUiState.isMiniPlayerVisible,
-        enter = MoodMotion.BarEnter,
-        exit = MoodMotion.BarExit,
-    ) {
-        MiniPlayerBar(
-            uiState = playerUiState,
-            positionMsFlow = playerViewModel.displayPositionMs,
-            onOpenNowPlaying = onOpenNowPlaying,
-            onTogglePlayPause = playerViewModel::togglePlayPause,
-            onSkipNext = playerViewModel::skipNext,
-            onSkipPrevious = playerViewModel::skipPrevious,
-            onDismiss = {
-                playerViewModel.dismissMiniPlayer()
-                showUndoSnackbar?.invoke("Pemutar disembunyikan") {
-                    playerViewModel.restoreMiniPlayer()
-                }
-            },
-        )
-    }
+    MiniPlayerBar(
+        uiState = playerUiState,
+        positionMsFlow = playerViewModel.displayPositionMs,
+        onOpenNowPlaying = onOpenNowPlaying,
+        onTogglePlayPause = playerViewModel::togglePlayPause,
+        onSkipNext = playerViewModel::skipNext,
+        onSkipPrevious = playerViewModel::skipPrevious,
+        onDismiss = {
+            playerViewModel.dismissMiniPlayer()
+            showUndoSnackbar?.invoke("Pemutar disembunyikan") {
+                playerViewModel.restoreMiniPlayer()
+            }
+        },
+    )
 }

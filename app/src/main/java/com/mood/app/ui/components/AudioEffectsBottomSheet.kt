@@ -118,7 +118,10 @@ fun AudioEffectsBottomSheet(
                 Spacer(modifier = Modifier.width(4.dp))
                 MoodSwitch(
                     checked = equalizer.enabled,
-                    onCheckedChange = onToggleEqualizer,
+                    onCheckedChange = { enabled ->
+                        haptics.toggle()
+                        onToggleEqualizer(enabled)
+                    },
                     accentColor = accentColor,
                 )
             }
@@ -137,7 +140,10 @@ fun AudioEffectsBottomSheet(
                     val selected = equalizer.preset == preset && equalizer.enabled
                     FilterChip(
                         selected = selected,
-                        onClick = { onSelectPreset(preset) },
+                        onClick = {
+                            haptics.tick()
+                            onSelectPreset(preset)
+                        },
                         label = { Text(preset.displayTitle) },
                         colors = FilterChipDefaults.filterChipColors(
                             selectedContainerColor = accentColor.copy(alpha = 0.24f),
@@ -258,7 +264,10 @@ fun AudioEffectsBottomSheet(
                     val selected = abs(playbackSpeed - presetSpeed) < 0.02f
                     FilterChip(
                         selected = selected,
-                        onClick = { onSpeedChange(presetSpeed) },
+                        onClick = {
+                            haptics.tick()
+                            onSpeedChange(presetSpeed)
+                        },
                         label = { Text(formatSpeed(presetSpeed)) },
                         colors = FilterChipDefaults.filterChipColors(
                             selectedContainerColor = accentColor.copy(alpha = 0.24f),

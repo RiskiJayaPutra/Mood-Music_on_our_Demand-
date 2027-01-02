@@ -108,7 +108,6 @@ import com.mood.app.domain.model.LyricsState
 import com.mood.app.domain.model.TrackLyrics
 import com.mood.app.domain.model.UserSettings
 import com.mood.app.ui.motion.LocalReducedMotion
-import com.mood.app.ui.theme.MoodColors
 import androidx.compose.foundation.lazy.LazyRow
 import androidx.compose.foundation.lazy.items
 import androidx.compose.ui.text.font.FontStyle
@@ -232,8 +231,9 @@ internal fun NowPlayingLyricsPreviewCard(
     modifier: Modifier = Modifier,
 ) {
     val cardShape = RoundedCornerShape(24.dp)
-    val cardColor = remember(accentColor) {
-        val tintedBase = lerp(MoodColors.ElevatedSurface, accentColor, 0.36f)
+    val surfaceColor = MaterialTheme.colorScheme.surface
+    val cardColor = remember(accentColor, surfaceColor) {
+        val tintedBase = lerp(surfaceColor, accentColor, 0.36f)
         val lum = perceivedLuminance(tintedBase)
         lerp(tintedBase, Color(0xFF0C1016), (0.16f + 0.44f * lum).coerceIn(0.18f, 0.72f))
     }

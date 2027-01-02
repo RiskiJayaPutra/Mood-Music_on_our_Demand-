@@ -99,6 +99,7 @@ import com.mood.app.ui.components.TrackRow
 import com.mood.app.ui.components.formatDuration
 import com.mood.app.ui.components.rememberLazyListDragDropState
 import com.mood.app.ui.components.rememberSelectionModeState
+import com.mood.app.ui.motion.rememberMoodHaptics
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.launch
 
@@ -747,9 +748,9 @@ private fun PlaylistReorderList(
 ) {
     val scope = rememberCoroutineScope()
     val listState = rememberLazyListState()
-    val haptic = LocalHapticFeedback.current
+    val moodHaptics = rememberMoodHaptics()
     val reorderTracks = remember { mutableStateListOf<Track>() }
-    var overscrollJob by remember { mutableStateOf<Job?>(null) }
+    val overscrollJobHolder = remember { object { var job: Job? = null } }
 
     val dragDropState = rememberLazyListDragDropState(
         lazyListState = listState,
@@ -759,7 +760,7 @@ private fun PlaylistReorderList(
             if (from in reorderTracks.indices && to in reorderTracks.indices && from != to) {
                 val moved = reorderTracks.removeAt(from)
                 reorderTracks.add(to, moved)
-                haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
+                moodHaptics.tick()
             }
         },
         onCommitMove = { startIndex, endIndex ->
@@ -794,29 +795,29 @@ private fun PlaylistReorderList(
                 .pointerInput(dragDropState) {
                     detectDragGesturesAfterLongPress(
                         onDragStart = { offset ->
-                            haptic.performHapticFeedback(HapticFeedbackType.LongPress)
+                            moodHaptics.dragStart()
                             dragDropState.onDragStart(offset.y)
                         },
                         onDrag = { change, dragAmount ->
                             change.consume()
                             dragDropState.onDrag(dragAmount.y)
-                            if (overscrollJob?.isActive != true) {
+                            if (overscrollJobHolder.job?.isActive != true) {
                                 dragDropState.checkForOverScroll()
                                     .takeIf { it != 0f }
                                     ?.let { delta ->
-                                        overscrollJob = scope.launch {
+                                        overscrollJobHolder.job = scope.launch {
                                             listState.animateScrollBy(delta * 1.3f, tween(150))
                                         }
                                     }
-                                    ?: run { overscrollJob?.cancel() }
+                                    ?: run { overscrollJobHolder.job?.cancel() }
                             }
                         },
                         onDragEnd = {
-                            overscrollJob?.cancel()
+                            overscrollJobHolder.job?.cancel()
                             dragDropState.onDragInterrupted(end = true)
                         },
                         onDragCancel = {
-                            overscrollJob?.cancel()
+                            overscrollJobHolder.job?.cancel()
                             dragDropState.onDragInterrupted(end = false)
                         },
                     )

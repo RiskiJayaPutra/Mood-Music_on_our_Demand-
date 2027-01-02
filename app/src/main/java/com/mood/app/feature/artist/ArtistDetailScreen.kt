@@ -1,5 +1,11 @@
 package com.mood.app.feature.artist
 
+import androidx.compose.animation.AnimatedContent
+import androidx.compose.animation.core.animateFloatAsState
+import androidx.compose.animation.core.tween
+import androidx.compose.animation.fadeIn
+import androidx.compose.animation.fadeOut
+import androidx.compose.animation.togetherWith
 import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
@@ -20,6 +26,7 @@ import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.LazyRow
 import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.lazy.itemsIndexed
+import androidx.compose.foundation.lazy.rememberLazyListState
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
@@ -41,6 +48,7 @@ import androidx.compose.material3.Text
 import androidx.compose.material3.TopAppBar
 import androidx.compose.material3.TopAppBarDefaults
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.derivedStateOf
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
@@ -48,7 +56,7 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
-import androidx.compose.ui.graphics.Brush
+import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.semantics.heading
@@ -71,11 +79,15 @@ import com.mood.app.ui.components.AddToPlaylistSheet
 import com.mood.app.ui.components.ArtistAvatar
 import com.mood.app.ui.components.CollectUiEvents
 import com.mood.app.ui.components.MoodEmptyState
+import com.mood.app.ui.components.MoodEntityHeroBackdrop
 import com.mood.app.ui.components.MoodErrorState
+import com.mood.app.ui.components.MoodSectionHeader
 import com.mood.app.ui.components.TrackArtwork
 import com.mood.app.ui.components.TrackListSkeleton
 import com.mood.app.ui.components.TrackRow
+import com.mood.app.ui.motion.LocalReducedMotion
 import com.mood.app.ui.motion.rememberDeterministicArtworkPainter
+import com.mood.app.ui.motion.rememberMoodHaptics
 import com.mood.app.ui.navigation.LocalShowUndoSnackbar
 
 /**
@@ -94,7 +106,20 @@ fun ArtistDetailScreen(
 ) {
     val uiState by viewModel.uiState.collectAsStateWithLifecycle()
     val showUndoSnackbar = LocalShowUndoSnackbar.current
+    val reducedMotion = LocalReducedMotion.current
+    val listState = rememberLazyListState()
     var playlistTargetTrack by remember { mutableStateOf<Track?>(null) }
+
+    val showCollapsedTitle by remember {
+        derivedStateOf {
+            listState.firstVisibleItemIndex > 0 || listState.firstVisibleItemScrollOffset > 140
+        }
+    }
+    val topBarTitleAlpha by animateFloatAsState(
+        targetValue = if (showCollapsedTitle || uiState.detail == null) 1f else 0f,
+        animationSpec = tween(durationMillis = if (reducedMotion) 0 else 180),
+        label = "artistTopBarTitleAlpha",
+    )
 
     CollectUiEvents(
         events = viewModel.events,
@@ -130,6 +155,7 @@ fun ArtistDetailScreen(
                     color = MaterialTheme.colorScheme.onBackground,
                     maxLines = 1,
                     overflow = TextOverflow.Ellipsis,
+                    modifier = Modifier.graphicsLayer { alpha = topBarTitleAlpha },
                 )
             },
         )
@@ -161,6 +187,7 @@ fun ArtistDetailScreen(
             else -> {
                 val detail = uiState.detail
                 LazyColumn(
+                    state = listState,
                     modifier = Modifier.fillMaxSize(),
                     contentPadding = PaddingValues(bottom = contentPadding.calculateBottomPadding() + 28.dp),
                 ) {
@@ -188,15 +215,7 @@ fun ArtistDetailScreen(
 
                         if (detail.topTracks.isNotEmpty()) {
                             item(key = "artist-tracks-header") {
-                                Text(
-                                    text = "Lagu Populer",
-                                    style = MaterialTheme.typography.titleLarge,
-                                    fontWeight = FontWeight.Bold,
-                                    color = MaterialTheme.colorScheme.onBackground,
-                                    modifier = Modifier
-                                        .padding(start = 16.dp, end = 16.dp, top = 20.dp, bottom = 8.dp)
-                                        .semantics { heading() },
-                                )
+                                MoodSectionHeader(title = "Lagu Populer")
                             }
                             itemsIndexed(
                                 items = detail.topTracks,
@@ -235,15 +254,7 @@ fun ArtistDetailScreen(
 
                         if (detail.albums.isNotEmpty()) {
                             item(key = "artist-albums-header") {
-                                Text(
-                                    text = "Album & Rilisan",
-                                    style = MaterialTheme.typography.titleLarge,
-                                    fontWeight = FontWeight.Bold,
-                                    color = MaterialTheme.colorScheme.onBackground,
-                                    modifier = Modifier
-                                        .padding(start = 16.dp, end = 16.dp, top = 24.dp, bottom = 10.dp)
-                                        .semantics { heading() },
-                                )
+                                MoodSectionHeader(title = "Album & Rilisan")
                             }
                             item(key = "artist-albums-shelf") {
                                 LazyRow(
@@ -272,15 +283,7 @@ fun ArtistDetailScreen(
 
                         if (detail.relatedArtists.isNotEmpty()) {
                             item(key = "artist-related-header") {
-                                Text(
-                                    text = "Artis Serupa",
-                                    style = MaterialTheme.typography.titleLarge,
-                                    fontWeight = FontWeight.Bold,
-                                    color = MaterialTheme.colorScheme.onBackground,
-                                    modifier = Modifier
-                                        .padding(start = 16.dp, end = 16.dp, top = 24.dp, bottom = 10.dp)
-                                        .semantics { heading() },
-                                )
+                                MoodSectionHeader(title = "Artis Serupa")
                             }
                             item(key = "artist-related-shelf") {
                                 LazyRow(
@@ -331,114 +334,125 @@ private fun ArtistHeroHeader(
     onPlayAll: () -> Unit,
     onShuffle: () -> Unit,
 ) {
-    val heroGradient = Brush.verticalGradient(
-        colors = listOf(
-            MaterialTheme.colorScheme.primary.copy(alpha = 0.22f),
-            MaterialTheme.colorScheme.background,
-        ),
-    )
-
-    Column(
-        modifier = Modifier
-            .fillMaxWidth()
-            .background(heroGradient)
-            .padding(horizontal = 20.dp, vertical = 16.dp),
-        horizontalAlignment = Alignment.CenterHorizontally,
-    ) {
-        ArtistAvatar(
-            artistName = detail.artistName,
-            avatarUrl = detail.avatarUrl,
-            secondaryFallbackUrl = detail.topTracks.firstOrNull { it.artworkUrl.isNotBlank() }?.artworkUrl,
-            size = 124.dp,
-            highRes = true,
-        )
-
-        Spacer(modifier = Modifier.height(14.dp))
-
-        Text(
-            text = detail.artistName,
-            style = MaterialTheme.typography.headlineMedium,
-            fontWeight = FontWeight.Bold,
-            color = MaterialTheme.colorScheme.onBackground,
-            textAlign = TextAlign.Center,
-            maxLines = 2,
-            overflow = TextOverflow.Ellipsis,
-        )
-
-        if (!detail.subscriberCountText.isNullOrBlank()) {
-            Spacer(modifier = Modifier.height(4.dp))
-            Text(
-                text = detail.subscriberCountText,
-                style = MaterialTheme.typography.bodyMedium,
-                color = MaterialTheme.colorScheme.onSurfaceVariant,
-            )
-        }
-
-        Spacer(modifier = Modifier.height(12.dp))
-
-        if (isFollowed) {
-            FilledTonalButton(
-                onClick = onToggleFollow,
-                shape = RoundedCornerShape(24.dp),
-                contentPadding = PaddingValues(horizontal = 20.dp, vertical = 8.dp),
-            ) {
-                Icon(
-                    imageVector = Icons.Rounded.Check,
-                    contentDescription = null,
-                    modifier = Modifier.size(18.dp),
-                )
-                Spacer(modifier = Modifier.width(6.dp))
-                Text("Mengikuti")
-            }
-        } else {
-            OutlinedButton(
-                onClick = onToggleFollow,
-                shape = RoundedCornerShape(24.dp),
-                contentPadding = PaddingValues(horizontal = 20.dp, vertical = 8.dp),
-            ) {
-                Icon(
-                    imageVector = Icons.Rounded.PersonAdd,
-                    contentDescription = null,
-                    modifier = Modifier.size(18.dp),
-                )
-                Spacer(modifier = Modifier.width(6.dp))
-                Text("Ikuti")
-            }
-        }
-
-        Spacer(modifier = Modifier.height(14.dp))
-
-        Row(
-            modifier = Modifier.fillMaxWidth(),
-            horizontalArrangement = Arrangement.spacedBy(12.dp, Alignment.CenterHorizontally),
+    val haptics = rememberMoodHaptics()
+    val reducedMotion = LocalReducedMotion.current
+    MoodEntityHeroBackdrop {
+        Column(
+            modifier = Modifier
+                .fillMaxWidth()
+                .padding(horizontal = 20.dp, vertical = 16.dp),
+            horizontalAlignment = Alignment.CenterHorizontally,
         ) {
-            Button(
-                onClick = onPlayAll,
-                enabled = hasTracks,
-                shape = RoundedCornerShape(24.dp),
-                modifier = Modifier.weight(1f),
-            ) {
-                Icon(
-                    imageVector = Icons.Rounded.PlayArrow,
-                    contentDescription = null,
-                    modifier = Modifier.size(20.dp),
+            ArtistAvatar(
+                artistName = detail.artistName,
+                avatarUrl = detail.avatarUrl,
+                secondaryFallbackUrl = detail.topTracks.firstOrNull { it.artworkUrl.isNotBlank() }?.artworkUrl,
+                size = 124.dp,
+                highRes = true,
+            )
+
+            Spacer(modifier = Modifier.height(14.dp))
+
+            Text(
+                text = detail.artistName,
+                style = MaterialTheme.typography.headlineMedium,
+                fontWeight = FontWeight.Bold,
+                color = MaterialTheme.colorScheme.onBackground,
+                textAlign = TextAlign.Center,
+                maxLines = 2,
+                overflow = TextOverflow.Ellipsis,
+            )
+
+            if (!detail.subscriberCountText.isNullOrBlank()) {
+                Spacer(modifier = Modifier.height(4.dp))
+                Text(
+                    text = detail.subscriberCountText,
+                    style = MaterialTheme.typography.bodyMedium,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant,
                 )
-                Spacer(modifier = Modifier.width(6.dp))
-                Text("Putar Semua")
             }
-            OutlinedButton(
-                onClick = onShuffle,
-                enabled = hasTracks,
-                shape = RoundedCornerShape(24.dp),
-                modifier = Modifier.weight(1f),
+
+            Spacer(modifier = Modifier.height(12.dp))
+
+            AnimatedContent(
+                targetState = isFollowed,
+                transitionSpec = {
+                    val ms = if (reducedMotion) 0 else 180
+                    fadeIn(tween(ms)) togetherWith fadeOut(tween(ms))
+                },
+                label = "ArtistFollowMorph",
+            ) { followed ->
+                if (followed) {
+                    FilledTonalButton(
+                        onClick = {
+                            haptics.tick()
+                            onToggleFollow()
+                        },
+                        shape = RoundedCornerShape(24.dp),
+                        contentPadding = PaddingValues(horizontal = 20.dp, vertical = 8.dp),
+                    ) {
+                        Icon(
+                            imageVector = Icons.Rounded.Check,
+                            contentDescription = null,
+                            modifier = Modifier.size(18.dp),
+                        )
+                        Spacer(modifier = Modifier.width(6.dp))
+                        Text("Mengikuti")
+                    }
+                } else {
+                    OutlinedButton(
+                        onClick = {
+                            haptics.confirm()
+                            onToggleFollow()
+                        },
+                        shape = RoundedCornerShape(24.dp),
+                        contentPadding = PaddingValues(horizontal = 20.dp, vertical = 8.dp),
+                    ) {
+                        Icon(
+                            imageVector = Icons.Rounded.PersonAdd,
+                            contentDescription = null,
+                            modifier = Modifier.size(18.dp),
+                        )
+                        Spacer(modifier = Modifier.width(6.dp))
+                        Text("Ikuti")
+                    }
+                }
+            }
+
+            Spacer(modifier = Modifier.height(14.dp))
+
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                horizontalArrangement = Arrangement.spacedBy(12.dp, Alignment.CenterHorizontally),
             ) {
-                Icon(
-                    imageVector = Icons.Rounded.Shuffle,
-                    contentDescription = null,
-                    modifier = Modifier.size(18.dp),
-                )
-                Spacer(modifier = Modifier.width(6.dp))
-                Text("Acak")
+                Button(
+                    onClick = onPlayAll,
+                    enabled = hasTracks,
+                    shape = RoundedCornerShape(24.dp),
+                    modifier = Modifier.weight(1f),
+                ) {
+                    Icon(
+                        imageVector = Icons.Rounded.PlayArrow,
+                        contentDescription = null,
+                        modifier = Modifier.size(20.dp),
+                    )
+                    Spacer(modifier = Modifier.width(6.dp))
+                    Text("Putar Semua")
+                }
+                OutlinedButton(
+                    onClick = onShuffle,
+                    enabled = hasTracks,
+                    shape = RoundedCornerShape(24.dp),
+                    modifier = Modifier.weight(1f),
+                ) {
+                    Icon(
+                        imageVector = Icons.Rounded.Shuffle,
+                        contentDescription = null,
+                        modifier = Modifier.size(18.dp),
+                    )
+                    Spacer(modifier = Modifier.width(6.dp))
+                    Text("Acak")
+                }
             }
         }
     }

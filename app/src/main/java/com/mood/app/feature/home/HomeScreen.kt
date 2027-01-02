@@ -91,6 +91,7 @@ import com.mood.app.ui.components.CuratedPlaylistCard
 import com.mood.app.ui.components.MoodChipRow
 import com.mood.app.ui.components.MoodEmptyState
 import com.mood.app.ui.components.MoodErrorState
+import com.mood.app.ui.components.MoodSectionHeader
 import com.mood.app.ui.components.PlaylistCarouselSkeleton
 import com.mood.app.ui.components.TrackArtwork
 import com.mood.app.ui.components.TrackListSkeleton
@@ -102,7 +103,6 @@ import com.mood.app.ui.motion.entranceReveal
 import com.mood.app.ui.motion.pressScale
 import com.mood.app.ui.theme.LocalIsDarkTheme
 import com.mood.app.ui.theme.LocalMoodSemanticColors
-import com.mood.app.ui.theme.MoodColors
 import com.mood.app.ui.theme.accentColor
 import java.time.LocalTime
 
@@ -783,23 +783,11 @@ private fun HomeSectionHeader(
     subtitle: String,
     modifier: Modifier = Modifier,
 ) {
-    Column(
-        modifier = modifier.padding(start = 16.dp, end = 16.dp, top = 20.dp, bottom = 10.dp),
-    ) {
-        Text(
-            text = title,
-            style = MaterialTheme.typography.titleLarge,
-            color = MaterialTheme.colorScheme.onBackground,
-            modifier = Modifier.semantics { heading() },
-        )
-        Text(
-            text = subtitle,
-            style = MaterialTheme.typography.bodySmall,
-            color = MaterialTheme.colorScheme.onSurfaceVariant,
-            maxLines = 1,
-            overflow = TextOverflow.Ellipsis,
-        )
-    }
+    MoodSectionHeader(
+        title = title,
+        subtitle = subtitle,
+        modifier = modifier,
+    )
 }
 
 @Composable
@@ -875,7 +863,7 @@ private fun HomeTrackCarouselCard(
                             .align(Alignment.BottomStart)
                             .padding(6.dp)
                             .clip(RoundedCornerShape(8.dp))
-                            .background(MoodColors.Background.copy(alpha = 0.78f))
+                            .background(Color.Black.copy(alpha = 0.72f))
                             .padding(horizontal = 6.dp, vertical = 4.dp),
                     ) {
                         AnimatedEqualizerIndicator(
@@ -898,13 +886,13 @@ private fun HomeTrackCarouselCard(
                         modifier = Modifier
                             .size(30.dp)
                             .clip(CircleShape)
-                            .background(MoodColors.Background.copy(alpha = 0.62f)),
+                            .background(Color.Black.copy(alpha = 0.58f)),
                         contentAlignment = Alignment.Center,
                     ) {
                         Icon(
                             imageVector = if (isLiked) Icons.Rounded.Favorite else Icons.Rounded.FavoriteBorder,
                             contentDescription = if (isLiked) "Hapus ${track.title} dari disukai" else "Sukai ${track.title}",
-                            tint = if (isLiked) semanticColors.likedHeart else MoodColors.TextPrimary,
+                            tint = if (isLiked) semanticColors.likedHeart else Color.White,
                             modifier = Modifier
                                 .size(17.dp)
                                 .graphicsLayer {

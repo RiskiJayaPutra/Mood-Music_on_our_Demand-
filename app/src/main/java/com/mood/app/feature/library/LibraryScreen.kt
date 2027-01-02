@@ -70,6 +70,7 @@ import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
@@ -108,6 +109,8 @@ import com.mood.app.ui.components.TrackRow
 import com.mood.app.ui.components.UserPlaylistRow
 import com.mood.app.ui.components.rememberSelectionModeState
 import com.mood.app.ui.navigation.LocalShowUndoSnackbar
+import com.mood.app.ui.theme.LocalIsDarkTheme
+import com.mood.app.ui.theme.MoodSpacing
 import androidx.compose.ui.semantics.LiveRegionMode
 import androidx.compose.ui.semantics.heading
 import androidx.compose.ui.semantics.liveRegion
@@ -132,8 +135,8 @@ fun LibraryScreen(
     val uiState by viewModel.uiState.collectAsStateWithLifecycle()
     val context = LocalContext.current
     val showUndoSnackbar = LocalShowUndoSnackbar.current
-    var showCreatePlaylistDialog by remember { mutableStateOf(false) }
-    var showImportPlaylistSheet by remember { mutableStateOf(false) }
+    var showCreatePlaylistDialog by rememberSaveable { mutableStateOf(false) }
+    var showImportPlaylistSheet by rememberSaveable { mutableStateOf(false) }
     var showSignOutDialog by remember { mutableStateOf(false) }
     var showConfirmDownloadAllLiked by remember { mutableStateOf(false) }
     var showConfirmBulkDelete by remember { mutableStateOf(false) }
@@ -1219,6 +1222,11 @@ fun LibraryScreen(
             onStartImport = { rawUrl, customName ->
                 viewModel.startPlaylistImport(rawUrl, customName)
             },
+            onOpenPlaylist = { playlistId ->
+                showImportPlaylistSheet = false
+                viewModel.dismissImportProgress()
+                onPlaylistClick(playlistId, PlaylistSource.USER_LIBRARY)
+            },
             onDismiss = {
                 showImportPlaylistSheet = false
                 viewModel.dismissImportProgress()
@@ -1351,24 +1359,23 @@ private fun LibraryItemCard(
     modifier: Modifier = Modifier,
     content: @Composable () -> Unit,
 ) {
-    val surface = MaterialTheme.colorScheme.surface
-    val onSurface = MaterialTheme.colorScheme.onSurface
-    val isDark = (0.299f * surface.red + 0.587f * surface.green + 0.114f * surface.blue) < 0.5f
+    val isDark = LocalIsDarkTheme.current
+    val cs = MaterialTheme.colorScheme
     val containerColor = when {
-        isSelected -> MaterialTheme.colorScheme.primaryContainer.copy(alpha = 0.55f)
-        isDark -> lerp(surface, onSurface, 0.045f)
-        else -> surface
+        isSelected -> cs.primaryContainer.copy(alpha = 0.55f)
+        isDark -> cs.surfaceContainerLow
+        else -> cs.surface
     }
     val borderColor = if (isSelected) {
-        MaterialTheme.colorScheme.primary.copy(alpha = 0.65f)
+        cs.primary.copy(alpha = 0.65f)
     } else {
-        onSurface.copy(alpha = 0.10f)
+        cs.outlineVariant
     }
     Surface(
         modifier = modifier
             .fillMaxWidth()
-            .padding(horizontal = 14.dp, vertical = 4.dp),
-        shape = RoundedCornerShape(14.dp),
+            .padding(horizontal = MoodSpacing.sm, vertical = MoodSpacing.xxs),
+        shape = MaterialTheme.shapes.medium,
         color = containerColor,
         border = BorderStroke(1.dp, borderColor),
         tonalElevation = if (isDark) 0.dp else 1.dp,
@@ -1611,17 +1618,16 @@ private fun SmartAutoPlaylistCard(
     mix: SmartAutoPlaylist,
     onPlayClick: () -> Unit,
 ) {
-    val surface = MaterialTheme.colorScheme.surface
-    val onSurface = MaterialTheme.colorScheme.onSurface
-    val isDark = (0.299f * surface.red + 0.587f * surface.green + 0.114f * surface.blue) < 0.5f
+    val isDark = LocalIsDarkTheme.current
+    val cs = MaterialTheme.colorScheme
     Surface(
         modifier = Modifier
             .width(196.dp)
-            .clip(RoundedCornerShape(16.dp))
+            .clip(MaterialTheme.shapes.medium)
             .clickable(onClick = onPlayClick),
-        shape = RoundedCornerShape(16.dp),
-        color = if (isDark) lerp(surface, onSurface, 0.045f) else surface,
-        border = BorderStroke(1.dp, onSurface.copy(alpha = 0.10f)),
+        shape = MaterialTheme.shapes.medium,
+        color = if (isDark) cs.surfaceContainerLow else cs.surface,
+        border = BorderStroke(1.dp, cs.outlineVariant),
         tonalElevation = if (isDark) 0.dp else 1.dp,
     ) {
         Row(

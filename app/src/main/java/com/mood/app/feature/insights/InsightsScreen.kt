@@ -66,6 +66,8 @@ import com.mood.app.domain.recommendation.TimeBucketShare
 import com.mood.app.ui.components.ArtistAvatar
 import com.mood.app.ui.components.MoodEmptyState
 import com.mood.app.ui.components.MoodErrorState
+import com.mood.app.ui.components.MoodSkeletonBlock
+import com.mood.app.ui.components.ProvideMoodShimmerClock
 import com.mood.app.ui.components.TrackArtwork
 import com.mood.app.ui.components.share.ShareStudioContent
 import com.mood.app.ui.components.share.ShareStudioSheet
@@ -495,39 +497,38 @@ private fun MoodWrappedHeroCard(
 
 @Composable
 private fun InsightsSkeleton(contentPadding: PaddingValues) {
-    Column(
-        modifier = Modifier
-            .fillMaxSize()
-            .padding(
-                start = 16.dp,
-                end = 16.dp,
-                top = 8.dp,
-                bottom = contentPadding.calculateBottomPadding() + 24.dp,
-            ),
-        verticalArrangement = Arrangement.spacedBy(16.dp),
-    ) {
-        Surface(
-            shape = RoundedCornerShape(20.dp),
-            color = MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.55f),
+    ProvideMoodShimmerClock {
+        Column(
             modifier = Modifier
-                .fillMaxWidth()
-                .height(148.dp),
-        ) {}
-        Surface(
-            shape = RoundedCornerShape(16.dp),
-            color = MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.45f),
-            modifier = Modifier
-                .fillMaxWidth()
-                .height(176.dp),
-        ) {}
-        repeat(3) {
-            Surface(
-                shape = RoundedCornerShape(14.dp),
-                color = MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.35f),
+                .fillMaxSize()
+                .padding(
+                    start = 16.dp,
+                    end = 16.dp,
+                    top = 8.dp,
+                    bottom = contentPadding.calculateBottomPadding() + 24.dp,
+                ),
+            verticalArrangement = Arrangement.spacedBy(16.dp),
+        ) {
+            MoodSkeletonBlock(
+                shape = RoundedCornerShape(20.dp),
                 modifier = Modifier
                     .fillMaxWidth()
-                    .height(64.dp),
-            ) {}
+                    .height(148.dp),
+            )
+            MoodSkeletonBlock(
+                shape = RoundedCornerShape(16.dp),
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .height(112.dp),
+            )
+            repeat(3) {
+                MoodSkeletonBlock(
+                    shape = RoundedCornerShape(14.dp),
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .height(64.dp),
+                )
+            }
         }
     }
 }
@@ -537,43 +538,25 @@ private fun InsightsSummaryCard(
     displayName: String?,
     insights: ListeningInsights,
 ) {
-    val accent = MaterialTheme.colorScheme.primary
-    val surfaceColor = MaterialTheme.colorScheme.surface
-    val heroGradient = remember(accent, surfaceColor) {
-        Brush.verticalGradient(
-            colors = listOf(
-                accent.copy(alpha = 0.24f),
-                surfaceColor,
-            ),
-        )
-    }
+    val cs = MaterialTheme.colorScheme
+    // Calm utility metrics strip below the single MoodWrappedHeroCard (avoids competing twin hero gradients).
     Surface(
-        shape = RoundedCornerShape(20.dp),
-        color = surfaceColor,
-        border = BorderStroke(1.dp, accent.copy(alpha = 0.34f)),
+        shape = MaterialTheme.shapes.medium,
+        color = cs.surfaceContainerLow,
+        border = BorderStroke(1.dp, cs.outlineVariant),
         modifier = Modifier.fillMaxWidth(),
     ) {
         Column(
             modifier = Modifier
                 .fillMaxWidth()
-                .background(heroGradient)
-                .padding(20.dp),
+                .padding(16.dp),
             verticalArrangement = Arrangement.spacedBy(12.dp),
         ) {
-            Row(verticalAlignment = Alignment.CenterVertically) {
-                Icon(
-                    imageVector = Icons.Rounded.AutoAwesome,
-                    contentDescription = null,
-                    tint = MaterialTheme.colorScheme.primary,
-                    modifier = Modifier.size(20.dp),
-                )
-                Spacer(modifier = Modifier.width(8.dp))
-                Text(
-                    text = if (displayName.isNullOrBlank()) "Recap Pribadi" else "Recap ${displayName.trim()}",
-                    style = MaterialTheme.typography.labelLarge,
-                    color = MaterialTheme.colorScheme.primary,
-                )
-            }
+            Text(
+                text = if (displayName.isNullOrBlank()) "Ringkasan Aktivitas" else "Aktivitas ${displayName.trim()}",
+                style = MaterialTheme.typography.labelLarge,
+                color = cs.onSurfaceVariant,
+            )
 
             Row(
                 modifier = Modifier.fillMaxWidth(),
@@ -596,8 +579,8 @@ private fun InsightsSummaryCard(
             insights.peakBucket?.let { peak ->
                 Text(
                     text = "Waktu dengar favorit: ${peak.title}",
-                    style = MaterialTheme.typography.bodyMedium,
-                    color = MaterialTheme.colorScheme.onSurface,
+                    style = MaterialTheme.typography.bodySmall,
+                    color = cs.onSurfaceVariant,
                 )
             }
         }

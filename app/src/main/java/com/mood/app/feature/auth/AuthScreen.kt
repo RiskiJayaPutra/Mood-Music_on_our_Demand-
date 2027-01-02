@@ -153,8 +153,8 @@ private fun AuthScreenContent(
             Brush.verticalGradient(
                 colors = listOf(
                     Color(0xFF0E1D17),
-                    MoodColors.Background,
-                    Color(0xFF07090D),
+                    bgColor,
+                    bgColor,
                 ),
             )
         } else {

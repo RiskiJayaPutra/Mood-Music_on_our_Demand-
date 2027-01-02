@@ -58,6 +58,53 @@ fun ForceDarkContent(content: @Composable () -> Unit) {
     }
 }
 
+private val MonochromeDarkColorScheme = darkColorScheme(
+    primary = Color(0xFFF5F7FA),
+    onPrimary = Color(0xFF090A0D),
+    primaryContainer = Color(0xFF1E222B),
+    onPrimaryContainer = Color(0xFFF5F7FA),
+    secondary = Color(0xFFD2D7E0),
+    onSecondary = Color(0xFF090A0D),
+    background = Color(0xFF090A0D),
+    onBackground = Color(0xFFF5F7FA),
+    surface = Color(0xFF13161D),
+    onSurface = Color(0xFFF5F7FA),
+    surfaceVariant = Color(0xFF1B1F29),
+    onSurfaceVariant = Color(0xFFA2AAB8),
+    surfaceContainerLowest = Color(0xFF06070A),
+    surfaceContainerLow = Color(0xFF0F1218),
+    surfaceContainer = Color(0xFF13161D),
+    surfaceContainerHigh = Color(0xFF1B1F29),
+    surfaceContainerHighest = Color(0xFF232836),
+    surfaceTint = Color.Transparent,
+    outline = Color(0xFF5A6478),
+    outlineVariant = Color(0xFF2B3140),
+    error = MoodColors.Error,
+    onError = MoodColors.OnError,
+    errorContainer = MoodColors.DarkErrorContainer,
+    onErrorContainer = MoodColors.DarkErrorOnContainer,
+)
+
+/**
+ * Governed monochrome dark theme for critical system gates (e.g. [com.mood.app.ui.components.ForceUpdateScreen])
+ * preserving semantic status tokens (success/warning/error/info) and MOOD shapes/typography.
+ */
+@Composable
+fun ForceMonochromeDarkContent(content: @Composable () -> Unit) {
+    MaterialTheme(
+        colorScheme = MonochromeDarkColorScheme,
+        typography = MoodTypography,
+        shapes = MoodShapes,
+    ) {
+        CompositionLocalProvider(
+            LocalIsDarkTheme provides true,
+            LocalMoodSemanticColors provides MoodSemanticColors(),
+            LocalContentColor provides MonochromeDarkColorScheme.onSurface,
+            content = content,
+        )
+    }
+}
+
 @OptIn(ExperimentalMaterial3Api::class)
 private val SoftMoodRippleConfiguration = RippleConfiguration(
     rippleAlpha = RippleAlpha(

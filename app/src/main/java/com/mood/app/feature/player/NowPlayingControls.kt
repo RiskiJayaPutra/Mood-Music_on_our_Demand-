@@ -83,7 +83,6 @@ import com.mood.app.domain.model.ShuffleMode
 import com.mood.app.ui.motion.LocalReducedMotion
 import com.mood.app.ui.motion.rememberMoodHaptics
 import com.mood.app.ui.theme.LocalMoodSemanticColors
-import com.mood.app.ui.theme.MoodColors
 import kotlin.math.abs
 import kotlin.math.roundToLong
 import kotlinx.coroutines.delay
@@ -211,14 +210,14 @@ private fun NowPlayingBottomCueRow(
                 Icon(
                     imageVector = Icons.Rounded.Lyrics,
                     contentDescription = null,
-                    tint = MoodColors.TextSecondary,
+                    tint = MaterialTheme.colorScheme.onSurfaceVariant,
                     modifier = Modifier.size(18.dp),
                 )
                 Spacer(modifier = Modifier.width(6.dp))
                 Text(
                     text = "Lirik",
                     style = MaterialTheme.typography.labelLarge,
-                    color = MoodColors.TextSecondary,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant,
                 )
             }
         } else {
@@ -234,7 +233,7 @@ private fun NowPlayingBottomCueRow(
             Icon(
                 imageVector = Icons.Rounded.Radio,
                 contentDescription = null,
-                tint = MoodColors.TextSecondary,
+                tint = MaterialTheme.colorScheme.onSurfaceVariant,
                 modifier = Modifier.size(20.dp),
             )
         }
@@ -247,14 +246,14 @@ private fun NowPlayingBottomCueRow(
                 Icon(
                     imageVector = Icons.AutoMirrored.Rounded.QueueMusic,
                     contentDescription = null,
-                    tint = MoodColors.TextSecondary,
+                    tint = MaterialTheme.colorScheme.onSurfaceVariant,
                     modifier = Modifier.size(18.dp),
                 )
                 Spacer(modifier = Modifier.width(6.dp))
                 Text(
                     text = "Antrean",
                     style = MaterialTheme.typography.labelLarge,
-                    color = MoodColors.TextSecondary,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant,
                 )
             }
         } else {
@@ -295,7 +294,7 @@ private fun TrackHeaderRow(
             Text(
                 text = title,
                 style = MaterialTheme.typography.headlineMedium,
-                color = MoodColors.TextPrimary,
+                color = MaterialTheme.colorScheme.onSurface,
                 maxLines = 1,
                 overflow = TextOverflow.Ellipsis,
             )
@@ -311,7 +310,7 @@ private fun TrackHeaderRow(
                 Text(
                     text = artistName,
                     style = MaterialTheme.typography.bodyLarge,
-                    color = MoodColors.TextSecondary,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant,
                     maxLines = 1,
                     overflow = TextOverflow.Ellipsis,
                     modifier = Modifier.weight(1f, fill = false),
@@ -320,7 +319,7 @@ private fun TrackHeaderRow(
                 Icon(
                     imageVector = Icons.AutoMirrored.Rounded.KeyboardArrowRight,
                     contentDescription = null,
-                    tint = MoodColors.TextSecondary,
+                    tint = MaterialTheme.colorScheme.onSurfaceVariant,
                     modifier = Modifier.size(18.dp),
                 )
             }
@@ -343,7 +342,7 @@ private fun TrackHeaderRow(
             Icon(
                 imageVector = if (isLiked) Icons.Rounded.Favorite else Icons.Rounded.FavoriteBorder,
                 contentDescription = null,
-                tint = if (isLiked) semanticColors.likedHeart else MoodColors.TextSecondary,
+                tint = if (isLiked) semanticColors.likedHeart else MaterialTheme.colorScheme.onSurfaceVariant,
                 modifier = Modifier
                     .size(28.dp)
                     .graphicsLayer {
@@ -419,7 +418,7 @@ private fun PlaybackScrubber(
                 },
             interactionSource = thumbInteractionSource,
             colors = SliderDefaults.colors(
-                thumbColor = MoodColors.TextPrimary,
+                thumbColor = MaterialTheme.colorScheme.onSurface,
                 activeTrackColor = accentColor,
                 inactiveTrackColor = Color.White.copy(alpha = 0.26f),
             ),
@@ -444,7 +443,7 @@ private fun PlaybackScrubber(
                         .padding(vertical = 5.dp),
                     thumbSize = DpSize(12.dp, 12.dp),
                     interactionSource = thumbInteractionSource,
-                    colors = SliderDefaults.colors(thumbColor = MoodColors.TextPrimary),
+                    colors = SliderDefaults.colors(thumbColor = MaterialTheme.colorScheme.onSurface),
                 )
             },
         )
@@ -458,12 +457,12 @@ private fun PlaybackScrubber(
             Text(
                 text = formatPlaybackMillis(displayedPositionMs),
                 style = MaterialTheme.typography.labelSmall.copy(fontFeatureSettings = "tnum"),
-                color = MoodColors.TextSecondary,
+                color = MaterialTheme.colorScheme.onSurfaceVariant,
             )
             Text(
                 text = formatPlaybackMillis(durationMs.coerceAtLeast(0L)),
                 style = MaterialTheme.typography.labelSmall.copy(fontFeatureSettings = "tnum"),
-                color = MoodColors.TextSecondary,
+                color = MaterialTheme.colorScheme.onSurfaceVariant,
             )
         }
     }
@@ -521,7 +520,7 @@ private fun TransportControlsRow(
                 Icon(
                     imageVector = Icons.Rounded.Shuffle,
                     contentDescription = null,
-                    tint = if (shuffleActive) accentColor else MoodColors.TextSecondary,
+                    tint = if (shuffleActive) accentColor else MaterialTheme.colorScheme.onSurfaceVariant,
                 )
             }
             if (shuffleMode == ShuffleMode.SMART) {
@@ -559,7 +558,7 @@ private fun TransportControlsRow(
             Icon(
                 imageVector = Icons.Rounded.SkipPrevious,
                 contentDescription = null,
-                tint = MoodColors.TextPrimary,
+                tint = MaterialTheme.colorScheme.onSurface,
                 modifier = Modifier.size(34.dp),
             )
         }
@@ -574,15 +573,15 @@ private fun TransportControlsRow(
                 .semantics { contentDescription = playPauseDesc },
             shape = CircleShape,
             colors = IconButtonDefaults.filledIconButtonColors(
-                containerColor = MoodColors.TextPrimary,
-                contentColor = MoodColors.Background,
+                containerColor = MaterialTheme.colorScheme.onSurface,
+                contentColor = MaterialTheme.colorScheme.background,
             ),
         ) {
             if (isBuffering) {
                 CircularProgressIndicator(
                     modifier = Modifier.size(26.dp),
                     strokeWidth = 2.8.dp,
-                    color = MoodColors.Background,
+                    color = MaterialTheme.colorScheme.background,
                 )
             } else {
                 AnimatedContent(
@@ -625,7 +624,7 @@ private fun TransportControlsRow(
                 Icon(
                     imageVector = Icons.Rounded.SkipNext,
                     contentDescription = null,
-                    tint = MoodColors.TextPrimary,
+                    tint = MaterialTheme.colorScheme.onSurface,
                     modifier = Modifier.size(34.dp),
                 )
             }
@@ -658,7 +657,7 @@ private fun TransportControlsRow(
                     Icons.Rounded.Repeat
                 }
                 val repeatTint = if (repeatMode == RepeatMode.OFF) {
-                    MoodColors.TextSecondary
+                    MaterialTheme.colorScheme.onSurfaceVariant
                 } else {
                     accentColor
                 }

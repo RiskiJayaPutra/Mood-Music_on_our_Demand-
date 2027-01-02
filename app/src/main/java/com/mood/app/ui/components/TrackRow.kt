@@ -716,7 +716,18 @@ fun TrackArtwork(
     }
     var candidateIndex by remember(artworkUrl) { mutableIntStateOf(0) }
     val resolvedUrl = candidates.getOrNull(candidateIndex)
-    if (resolvedUrl.isNullOrBlank()) {
+    val imageRequest = remember(context, resolvedUrl) {
+        resolvedUrl?.takeIf { it.isNotBlank() }?.let { url ->
+            ImageRequest.Builder(context)
+                .data(url)
+                .diskCacheKey(url)
+                .memoryCacheKey("$url#256")
+                .size(256, 256)
+                .crossfade(true)
+                .build()
+        }
+    }
+    if (imageRequest == null) {
         Image(
             painter = fallbackPainter,
             contentDescription = contentDescription,
@@ -727,13 +738,7 @@ fun TrackArtwork(
         )
     } else {
         AsyncImage(
-            model = ImageRequest.Builder(context)
-                .data(resolvedUrl)
-                .diskCacheKey(resolvedUrl)
-                .memoryCacheKey("$resolvedUrl#256")
-                .size(256, 256)
-                .crossfade(true)
-                .build(),
+            model = imageRequest,
             contentDescription = contentDescription,
             placeholder = fallbackPainter,
             error = fallbackPainter,

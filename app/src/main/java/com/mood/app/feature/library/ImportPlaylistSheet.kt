@@ -49,6 +49,7 @@ import com.mood.app.ui.components.MoodModalBottomSheet
 fun ImportPlaylistSheet(
     importProgress: PlaylistImportProgress?,
     onStartImport: (rawUrl: String, customName: String?) -> Unit,
+    onOpenPlaylist: ((playlistId: String) -> Unit)? = null,
     onDismiss: () -> Unit,
 ) {
     var rawUrl by rememberSaveable { mutableStateOf("") }
@@ -336,15 +337,42 @@ fun ImportPlaylistSheet(
 
             Spacer(modifier = Modifier.height(2.dp))
 
-            if (isCompleted) {
-                Button(
-                    onClick = { hideThen {} },
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .height(48.dp),
-                    shape = RoundedCornerShape(24.dp),
+            val completedProgress = importProgress as? PlaylistImportProgress.Completed
+            if (completedProgress != null) {
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.spacedBy(10.dp),
                 ) {
-                    Text("Tutup")
+                    if (onOpenPlaylist != null) {
+                        OutlinedButton(
+                            onClick = { hideThen {} },
+                            modifier = Modifier
+                                .weight(0.9f)
+                                .height(48.dp),
+                            shape = RoundedCornerShape(24.dp),
+                        ) {
+                            Text("Tutup")
+                        }
+                        Button(
+                            onClick = { hideThen { onOpenPlaylist(completedProgress.playlistId) } },
+                            modifier = Modifier
+                                .weight(1.3f)
+                                .height(48.dp),
+                            shape = RoundedCornerShape(24.dp),
+                        ) {
+                            Text("Buka Playlist")
+                        }
+                    } else {
+                        Button(
+                            onClick = { hideThen {} },
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .height(48.dp),
+                            shape = RoundedCornerShape(24.dp),
+                        ) {
+                            Text("Tutup")
+                        }
+                    }
                 }
             } else {
                 Row(

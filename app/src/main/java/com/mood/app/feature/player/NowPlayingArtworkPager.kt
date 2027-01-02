@@ -58,14 +58,14 @@ import androidx.compose.ui.semantics.liveRegion
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
-import coil3.compose.SubcomposeAsyncImage
+import coil3.compose.AsyncImage
 import coil3.request.ImageRequest
 import coil3.request.crossfade
 import coil3.size.Precision
 import com.mood.app.domain.model.RepeatMode
 import com.mood.app.domain.model.Track
 import com.mood.app.ui.components.share.ArtworkUrlUpgrader
-import com.mood.app.ui.theme.MoodColors
+import com.mood.app.ui.motion.rememberDeterministicArtworkPainter
 import kotlin.math.abs
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.distinctUntilChanged
@@ -258,7 +258,7 @@ internal fun NowPlayingArtworkPager(
             val isBackward = seekFeedbackDirection == SeekDirection.BACKWARD
             Surface(
                 shape = RoundedCornerShape(999.dp),
-                color = MoodColors.Background.copy(alpha = 0.80f),
+                color = MaterialTheme.colorScheme.background.copy(alpha = 0.80f),
                 modifier = Modifier.semantics {
                     liveRegion = LiveRegionMode.Polite
                     contentDescription = if (isBackward) "Mundur 10 detik" else "Maju 10 detik"
@@ -278,7 +278,7 @@ internal fun NowPlayingArtworkPager(
                     Text(
                         text = if (isBackward) "-10d" else "+10d",
                         style = MaterialTheme.typography.titleSmall.copy(fontWeight = FontWeight.Bold),
-                        color = MoodColors.TextPrimary,
+                        color = MaterialTheme.colorScheme.onSurface,
                     )
                 }
             }
@@ -310,24 +310,34 @@ private fun ArtworkCard(
     var candidateIndex by remember(track.id, track.artworkUrl, isMetered) { mutableIntStateOf(0) }
     val currentUrl = candidates.getOrNull(candidateIndex)
 
+    val fallbackPainter = rememberDeterministicArtworkPainter(track.title)
+    val imageRequest = remember(context, currentUrl, decodePx) {
+        currentUrl?.takeIf { it.isNotBlank() }?.let { url ->
+            ImageRequest.Builder(context)
+                .data(url)
+                .diskCacheKey(url)
+                .memoryCacheKey("$url#$decodePx")
+                .size(decodePx, decodePx)
+                .precision(Precision.INEXACT)
+                .crossfade(true)
+                .build()
+        }
+    }
+
     Surface(
         modifier = modifier.shadow(elevation = 16.dp, shape = shape),
         shape = shape,
-        color = MoodColors.SurfaceVariant,
+        color = MaterialTheme.colorScheme.surfaceVariant,
     ) {
-        if (currentUrl.isNullOrBlank()) {
+        if (imageRequest == null) {
             NowPlayingArtworkPlaceholder(title = track.title)
         } else {
-            SubcomposeAsyncImage(
-                model = ImageRequest.Builder(context)
-                    .data(currentUrl)
-                    .diskCacheKey(currentUrl)
-                    .memoryCacheKey("$currentUrl#$decodePx")
-                    .size(decodePx, decodePx)
-                    .precision(Precision.INEXACT)
-                    .crossfade(true)
-                    .build(),
+            AsyncImage(
+                model = imageRequest,
                 contentDescription = "Sampul album ${track.title}",
+                placeholder = fallbackPainter,
+                error = fallbackPainter,
+                fallback = fallbackPainter,
                 contentScale = ContentScale.Crop,
                 onError = {
                     if (candidateIndex + 1 < candidates.size) {
@@ -337,8 +347,6 @@ private fun ArtworkCard(
                 modifier = Modifier
                     .fillMaxSize()
                     .clip(shape),
-                loading = { NowPlayingArtworkPlaceholder(title = track.title) },
-                error = { NowPlayingArtworkPlaceholder(title = track.title) },
             )
         }
     }

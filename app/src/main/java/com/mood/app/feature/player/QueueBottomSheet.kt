@@ -70,6 +70,7 @@ import com.mood.app.ui.components.MoodModalBottomSheet
 import com.mood.app.ui.components.TrackArtwork
 import com.mood.app.ui.components.formatDuration
 import com.mood.app.ui.components.rememberLazyListDragDropState
+import com.mood.app.ui.motion.rememberMoodHaptics
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.launch
 
@@ -143,11 +144,11 @@ fun QueueBottomSheet(
 ) {
     val scope = rememberCoroutineScope()
     val listState = rememberLazyListState()
-    val haptic = LocalHapticFeedback.current
+    val moodHaptics = rememberMoodHaptics()
     var showConfirmClearQueue by remember { mutableStateOf(false) }
 
     val uiEntries = remember { mutableStateListOf<QueueUiEntry>() }
-    var overscrollJob by remember { mutableStateOf<Job?>(null) }
+    val overscrollJobHolder = remember { object { var job: Job? = null } }
 
     val dragDropState = rememberLazyListDragDropState(
         lazyListState = listState,
@@ -157,7 +158,7 @@ fun QueueBottomSheet(
             if (from in uiEntries.indices && to in uiEntries.indices && from != to) {
                 val moved = uiEntries.removeAt(from)
                 uiEntries.add(to, moved)
-                haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
+                moodHaptics.tick()
             }
         },
         onCommitMove = { startIndex, endIndex ->
@@ -321,7 +322,7 @@ fun QueueBottomSheet(
                     FilterChip(
                         selected = selected,
                         onClick = {
-                            haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
+                            moodHaptics.tick()
                             onSelectUpNextTuning(tuning)
                         },
                         label = {
@@ -338,6 +339,15 @@ fun QueueBottomSheet(
                     )
                 }
             }
+        }
+
+        if (uiEntries.size == 1) {
+            Text(
+                text = "Geser kanan pada lagu di Beranda atau Cari untuk menambahkan ke antrean.",
+                style = MaterialTheme.typography.bodySmall,
+                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                modifier = Modifier.padding(horizontal = 20.dp, vertical = 6.dp),
+            )
         }
 
         if (uiEntries.isEmpty()) {
@@ -363,29 +373,29 @@ fun QueueBottomSheet(
                 modifier = Modifier.pointerInput(dragDropState) {
                     detectDragGesturesAfterLongPress(
                         onDragStart = { offset ->
-                            haptic.performHapticFeedback(HapticFeedbackType.LongPress)
+                            moodHaptics.dragStart()
                             dragDropState.onDragStart(offset.y)
                         },
                         onDrag = { change, dragAmount ->
                             change.consume()
                             dragDropState.onDrag(dragAmount.y)
-                            if (overscrollJob?.isActive != true) {
+                            if (overscrollJobHolder.job?.isActive != true) {
                                 dragDropState.checkForOverScroll()
                                     .takeIf { it != 0f }
                                     ?.let { delta ->
-                                        overscrollJob = scope.launch {
+                                        overscrollJobHolder.job = scope.launch {
                                             listState.animateScrollBy(delta * 1.3f, tween(150))
                                         }
                                     }
-                                    ?: run { overscrollJob?.cancel() }
+                                    ?: run { overscrollJobHolder.job?.cancel() }
                             }
                         },
                         onDragEnd = {
-                            overscrollJob?.cancel()
+                            overscrollJobHolder.job?.cancel()
                             dragDropState.onDragInterrupted(end = true)
                         },
                         onDragCancel = {
-                            overscrollJob?.cancel()
+                            overscrollJobHolder.job?.cancel()
                             dragDropState.onDragInterrupted(end = false)
                         },
                     )
