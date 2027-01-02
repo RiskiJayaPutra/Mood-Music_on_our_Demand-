@@ -39,6 +39,7 @@ import com.mood.app.domain.model.Track
 import com.mood.app.domain.repository.AuthRepository
 import com.mood.app.domain.repository.DownloadRepository
 import com.mood.app.domain.repository.LibraryRepository
+import com.mood.app.domain.repository.LocalAudioRepository
 import com.mood.app.domain.repository.MusicRepository
 import com.mood.app.feature.widget.MoodWidgetUpdater
 import com.mood.app.media.audio.CrossfadePolicy
@@ -92,6 +93,9 @@ class MoodPlaybackService : MediaLibraryService() {
 
     @Inject
     lateinit var downloadRepository: DownloadRepository
+
+    @Inject
+    lateinit var localAudioRepository: LocalAudioRepository
 
     @Inject
     lateinit var musicRepository: MusicRepository
@@ -252,7 +256,7 @@ class MoodPlaybackService : MediaLibraryService() {
                 val rootItems = if (authRepository.currentUser.value == null) {
                     listOf(MoodMediaBrowseTree.buildSignInRequiredItem())
                 } else {
-                    MoodMediaBrowseTree.buildTopLevelCategories()
+                    MoodMediaBrowseTree.buildTopLevelCategories(packageName = packageName)
                 }
                 val categories = MoodMediaBrowseTree.paginate(
                     items = rootItems,
@@ -281,7 +285,7 @@ class MoodPlaybackService : MediaLibraryService() {
             if (mediaId == MoodMediaBrowseTree.ROOT_ID) {
                 return Futures.immediateFuture(LibraryResult.ofItem(MoodMediaBrowseTree.buildRootItem(), null))
             }
-            MoodMediaBrowseTree.buildTopLevelCategories()
+            MoodMediaBrowseTree.buildTopLevelCategories(packageName = packageName)
                 .firstOrNull { it.mediaId == mediaId }
                 ?.let { return Futures.immediateFuture(LibraryResult.ofItem(it, null)) }
 
@@ -616,6 +620,17 @@ class MoodPlaybackService : MediaLibraryService() {
                 libraryRepository.observeHistory(userId).first()
                     .map(MoodMediaBrowseTree::buildPlayableTrackItem)
 
+            parentId == MoodMediaBrowseTree.NODE_LOCAL -> {
+                if (!localAudioRepository.hasReadAudioPermission()) {
+                    emptyList()
+                } else {
+                    val tracks = localAudioRepository.localTracks.value.ifEmpty {
+                        localAudioRepository.refreshLocalTracks().getOrDefault(emptyList())
+                    }
+                    tracks.map(MoodMediaBrowseTree::buildPlayableTrackItem)
+                }
+            }
+
             else -> {
                 val playlistId = MoodMediaBrowseTree.parsePlaylistId(parentId) ?: return emptyList()
                 val playlist = libraryRepository.observePlaylistDetail(userId, playlistId).first()
@@ -629,6 +644,7 @@ class MoodPlaybackService : MediaLibraryService() {
         val isFolderNode = mediaId == MoodMediaBrowseTree.NODE_FAVORITES ||
             mediaId == MoodMediaBrowseTree.NODE_DOWNLOADS ||
             mediaId == MoodMediaBrowseTree.NODE_RECENT ||
+            mediaId == MoodMediaBrowseTree.NODE_LOCAL ||
             MoodMediaBrowseTree.parsePlaylistId(mediaId) != null
         if (!isFolderNode) return null
         return loadBrowseChildren(mediaId).filter { it.mediaMetadata.isPlayable == true }

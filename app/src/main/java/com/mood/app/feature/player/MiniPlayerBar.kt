@@ -1,5 +1,6 @@
 package com.mood.app.feature.player
 
+import android.content.Context
 import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.animation.core.Animatable
 import androidx.compose.animation.core.Spring
@@ -58,6 +59,7 @@ import androidx.compose.ui.hapticfeedback.HapticFeedbackType
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.input.pointer.positionChange
 import androidx.compose.ui.layout.onSizeChanged
+import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.LocalHapticFeedback
 import androidx.compose.ui.platform.testTag
@@ -94,6 +96,22 @@ fun MiniPlayerBar(
     val track = uiState.currentTrack ?: return
     val durationMs = uiState.durationMs.coerceAtLeast(1L)
 
+    val context = LocalContext.current
+    val hintPrefs = remember(context) {
+        context.getSharedPreferences("mood_ui_hints", Context.MODE_PRIVATE)
+    }
+    var showSwipeHint by remember {
+        mutableStateOf(!hintPrefs.getBoolean("mini_player_swipe_hint_seen", false))
+    }
+    val dismissSwipeHint: () -> Unit = remember(hintPrefs) {
+        {
+            if (showSwipeHint) {
+                showSwipeHint = false
+                hintPrefs.edit().putBoolean("mini_player_swipe_hint_seen", true).apply()
+            }
+        }
+    }
+
     val offsetX = remember { Animatable(0f) }
     val offsetY = remember { Animatable(0f) }
     var containerWidthPx by remember { mutableFloatStateOf(0f) }
@@ -128,15 +146,52 @@ fun MiniPlayerBar(
         derivedStateOf { offsetX.value < 0f }
     }
 
+    Column(modifier = modifier.fillMaxWidth()) {
+        AnimatedVisibility(
+            visible = showSwipeHint,
+            enter = fadeIn(tween(180)),
+            exit = fadeOut(tween(140)),
+        ) {
+            Surface(
+                onClick = dismissSwipeHint,
+                shape = RoundedCornerShape(999.dp),
+                color = MaterialTheme.colorScheme.surfaceContainerHigh,
+                tonalElevation = 2.dp,
+                modifier = Modifier
+                    .align(Alignment.CenterHorizontally)
+                    .padding(bottom = 4.dp),
+            ) {
+                Row(
+                    modifier = Modifier.padding(horizontal = 12.dp, vertical = 4.dp),
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(6.dp),
+                ) {
+                    Text(
+                        text = "Geser kiri/kanan ganti lagu · geser bawah tutup",
+                        style = MaterialTheme.typography.labelSmall,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis,
+                    )
+                    Icon(
+                        imageVector = Icons.Rounded.Close,
+                        contentDescription = "Tutup petunjuk gestur",
+                        tint = MaterialTheme.colorScheme.onSurfaceVariant,
+                        modifier = Modifier.size(14.dp),
+                    )
+                }
+            }
+        }
+
     Box(
-        modifier = modifier
+        modifier = Modifier
             .fillMaxWidth()
             .padding(horizontal = 8.dp, vertical = 4.dp)
             .onSizeChanged { containerWidthPx = it.width.toFloat() },
         contentAlignment = Alignment.Center,
     ) {
         // Horizontal skip backdrop hint
-        AnimatedVisibility(
+        androidx.compose.animation.AnimatedVisibility(
             visible = revealSkipHint && !revealDismissHint,
             enter = fadeIn(tween(120)),
             exit = fadeOut(tween(120)),
@@ -179,7 +234,7 @@ fun MiniPlayerBar(
         }
 
         // Vertical swipe-down dismiss backdrop hint
-        AnimatedVisibility(
+        androidx.compose.animation.AnimatedVisibility(
             visible = revealDismissHint,
             enter = fadeIn(tween(120)),
             exit = fadeOut(tween(120)),
@@ -327,8 +382,14 @@ fun MiniPlayerBar(
                                         containerWidthPx = containerWidthPx,
                                     )
                                     when (action) {
-                                        SwipeTrackAction.NEXT -> currentOnSkipNext()
-                                        SwipeTrackAction.PREVIOUS -> currentOnSkipPrevious()
+                                        SwipeTrackAction.NEXT -> {
+                                            dismissSwipeHint()
+                                            currentOnSkipNext()
+                                        }
+                                        SwipeTrackAction.PREVIOUS -> {
+                                            dismissSwipeHint()
+                                            currentOnSkipPrevious()
+                                        }
                                         SwipeTrackAction.NONE -> Unit
                                     }
                                 }
@@ -371,6 +432,7 @@ fun MiniPlayerBar(
                                 )
                                 coroutineScope.launch {
                                     if (shouldDismiss) {
+                                        dismissSwipeHint()
                                         offsetY.animateTo(dismissThresholdPx * 2f, animationSpec = tween(140))
                                         currentOnDismiss?.invoke()
                                         offsetY.snapTo(0f)
@@ -483,6 +545,7 @@ fun MiniPlayerBar(
                 )
             }
         }
+    }
     }
 }
 

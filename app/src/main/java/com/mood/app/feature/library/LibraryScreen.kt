@@ -3,9 +3,16 @@ package com.mood.app.feature.library
 import android.content.Intent
 import android.net.Uri
 import android.provider.Settings
-import androidx.activity.compose.BackHandler
+import com.mood.app.ui.navigation.MoodBackHandler
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
+import androidx.compose.animation.AnimatedContent
+import androidx.compose.animation.animateColorAsState
+import androidx.compose.animation.core.animateFloatAsState
+import androidx.compose.animation.core.tween
+import androidx.compose.animation.fadeIn
+import androidx.compose.animation.fadeOut
+import androidx.compose.animation.togetherWith
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
@@ -78,6 +85,7 @@ import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.StrokeCap
 import androidx.compose.ui.graphics.lerp
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
@@ -109,8 +117,10 @@ import com.mood.app.ui.components.TrackRow
 import com.mood.app.ui.components.UserPlaylistRow
 import com.mood.app.ui.components.rememberSelectionModeState
 import com.mood.app.ui.navigation.LocalShowUndoSnackbar
+import com.mood.app.ui.motion.LocalReducedMotion
 import com.mood.app.ui.theme.LocalIsDarkTheme
 import com.mood.app.ui.theme.MoodSpacing
+import com.mood.app.ui.theme.MoodTestTags
 import androidx.compose.ui.semantics.LiveRegionMode
 import androidx.compose.ui.semantics.heading
 import androidx.compose.ui.semantics.liveRegion
@@ -146,7 +156,7 @@ fun LibraryScreen(
     var playlistTargetTracks by remember { mutableStateOf<List<Track>>(emptyList()) }
     val selection = rememberSelectionModeState()
 
-    BackHandler(enabled = selection.isActive) {
+    MoodBackHandler(enabled = selection.isActive) {
         selection.exit()
     }
 
@@ -258,7 +268,9 @@ fun LibraryScreen(
             }
 
         LazyRow(
-            modifier = Modifier.fillMaxWidth(),
+            modifier = Modifier
+                .fillMaxWidth()
+                .testTag(MoodTestTags.LIBRARY_TABS),
             contentPadding = PaddingValues(horizontal = 16.dp),
             horizontalArrangement = Arrangement.spacedBy(8.dp),
         ) {
@@ -373,9 +385,24 @@ fun LibraryScreen(
             LibraryTab.DOWNLOADS -> uiState.downloadedTracks.isEmpty() && uiState.activeDownloads.isEmpty()
             LibraryTab.LOCAL -> false
         }
+        val reducedMotion = LocalReducedMotion.current
         if (showInitialSkeleton) {
             TrackListSkeleton(itemCount = 6)
-        } else when (uiState.selectedTab) {
+        } else {
+            // MOT-005: subtle reduced-motion-aware crossfade between Library tabs
+            AnimatedContent(
+                targetState = uiState.selectedTab,
+                transitionSpec = {
+                    val ms = if (reducedMotion) 0 else 160
+                    fadeIn(tween(ms)) togetherWith fadeOut(tween(ms))
+                },
+                modifier = Modifier
+                    .weight(1f)
+                    .fillMaxWidth(),
+                label = "LibraryTabCrossfade",
+            ) { activeTab ->
+                Column(modifier = Modifier.fillMaxSize()) {
+                when (activeTab) {
             LibraryTab.LIKED -> {
                 if (uiState.likedTracks.isEmpty()) {
                     MoodEmptyState(
@@ -1055,6 +1082,9 @@ fun LibraryScreen(
                     }
                 }
             }
+            }
+            }
+        }
         }
         }
 
@@ -1423,19 +1453,29 @@ private fun ActiveDownloadQueueCard(
         else -> ""
     }
 
-    val surface = MaterialTheme.colorScheme.surface
-    val onSurface = MaterialTheme.colorScheme.onSurface
-    val isDark = (0.299f * surface.red + 0.587f * surface.green + 0.114f * surface.blue) < 0.5f
-    val cardColor = if (isDark) lerp(surface, onSurface, 0.055f) else surface
-    val cardBorderColor = if (isFailed) {
-        MaterialTheme.colorScheme.error.copy(alpha = 0.45f)
-    } else {
-        onSurface.copy(alpha = 0.12f)
-    }
+    val isDark = LocalIsDarkTheme.current
+    val cs = MaterialTheme.colorScheme
+    val reducedMotion = LocalReducedMotion.current
+    // MOT-009: elevated surfaceContainerHigh card + smooth state border & progress animation
+    val cardColor = if (isDark) cs.surfaceContainerHigh else cs.surface
+    val cardBorderColor by animateColorAsState(
+        targetValue = if (isFailed) {
+            cs.error.copy(alpha = 0.55f)
+        } else {
+            cs.outlineVariant
+        },
+        animationSpec = tween(durationMillis = if (reducedMotion) 0 else 200),
+        label = "ActiveDownloadBorderColor",
+    )
+    val animatedProgress by animateFloatAsState(
+        targetValue = progress,
+        animationSpec = tween(durationMillis = if (reducedMotion) 0 else 200),
+        label = "ActiveDownloadProgress",
+    )
 
     Surface(
         modifier = modifier.fillMaxWidth(),
-        shape = RoundedCornerShape(14.dp),
+        shape = MaterialTheme.shapes.medium,
         color = cardColor,
         border = BorderStroke(1.dp, cardBorderColor),
         tonalElevation = if (isDark) 0.dp else 2.dp,
@@ -1510,7 +1550,7 @@ private fun ActiveDownloadQueueCard(
                         .clip(RoundedCornerShape(2.dp))
                     if (progress > 0f || isWaitingForWifi) {
                         LinearProgressIndicator(
-                            progress = { progress },
+                            progress = { animatedProgress },
                             modifier = barModifier,
                             color = MaterialTheme.colorScheme.primary,
                             trackColor = MaterialTheme.colorScheme.onSurface.copy(alpha = 0.14f),

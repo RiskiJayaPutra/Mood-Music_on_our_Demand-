@@ -24,6 +24,7 @@ object MoodMediaBrowseTree {
     const val NODE_PLAYLISTS = "mood_playlists"
     const val NODE_DOWNLOADS = "mood_downloads"
     const val NODE_RECENT = "mood_recent"
+    const val NODE_LOCAL = "mood_local"
     const val NODE_SIGN_IN_REQUIRED = "mood_sign_in_required"
     const val PLAYLIST_PREFIX = "mood_playlist:"
 
@@ -45,32 +46,48 @@ object MoodMediaBrowseTree {
         mediaType = MediaMetadata.MEDIA_TYPE_FOLDER_MIXED,
     )
 
-    fun buildTopLevelCategories(): List<MediaItem> = listOf(
+    fun buildTopLevelCategories(packageName: String? = null): List<MediaItem> = listOf(
         buildFolderItem(
             mediaId = NODE_FAVORITES,
             title = "Lagu Disukai",
             subtitle = "Koleksi favoritmu",
+            artworkUrl = resourceDrawableUri(packageName, "ic_auto_favorites"),
             mediaType = MediaMetadata.MEDIA_TYPE_FOLDER_MIXED,
         ),
         buildFolderItem(
             mediaId = NODE_PLAYLISTS,
             title = "Playlist",
             subtitle = "Playlist MOOD-mu",
+            artworkUrl = resourceDrawableUri(packageName, "ic_auto_playlists"),
             mediaType = MediaMetadata.MEDIA_TYPE_FOLDER_PLAYLISTS,
         ),
         buildFolderItem(
             mediaId = NODE_DOWNLOADS,
             title = "Unduhan Offline",
             subtitle = "Siap diputar tanpa internet",
+            artworkUrl = resourceDrawableUri(packageName, "ic_auto_downloads"),
             mediaType = MediaMetadata.MEDIA_TYPE_FOLDER_MIXED,
         ),
         buildFolderItem(
             mediaId = NODE_RECENT,
             title = "Baru Diputar",
             subtitle = "Riwayat pemutaran terakhir",
+            artworkUrl = resourceDrawableUri(packageName, "ic_auto_recent"),
+            mediaType = MediaMetadata.MEDIA_TYPE_FOLDER_MIXED,
+        ),
+        buildFolderItem(
+            mediaId = NODE_LOCAL,
+            title = "Musik Lokal",
+            subtitle = "Audio tersimpan di perangkat",
+            artworkUrl = resourceDrawableUri(packageName, "ic_auto_local"),
             mediaType = MediaMetadata.MEDIA_TYPE_FOLDER_MIXED,
         ),
     )
+
+    private fun resourceDrawableUri(packageName: String?, drawableName: String): String? =
+        packageName?.takeIf { it.isNotBlank() }?.let { pkg ->
+            "android.resource://$pkg/drawable/$drawableName"
+        }
 
     fun buildSignInRequiredItem(): MediaItem = buildFolderItem(
         mediaId = NODE_SIGN_IN_REQUIRED,

@@ -1,6 +1,6 @@
 package com.mood.app.feature.player
 
-import androidx.activity.compose.BackHandler
+import com.mood.app.ui.navigation.MoodBackHandler
 import androidx.compose.animation.AnimatedContent
 import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.animation.animateColorAsState
@@ -107,6 +107,7 @@ import com.mood.app.domain.model.LyricTranslationResult
 import com.mood.app.domain.model.LyricsState
 import com.mood.app.domain.model.TrackLyrics
 import com.mood.app.domain.model.UserSettings
+import com.mood.app.ui.components.MoodPlaybackScrubber
 import com.mood.app.ui.motion.LocalReducedMotion
 import androidx.compose.foundation.lazy.LazyRow
 import androidx.compose.foundation.lazy.items
@@ -612,7 +613,7 @@ internal fun FullScreenLyricsOverlay(
     }
     val listState = rememberLazyListState()
 
-    BackHandler(enabled = true) {
+    MoodBackHandler(enabled = true) {
         if (selectionState.isActive) {
             selectionState = LyricSelectionState()
         } else {
@@ -1323,7 +1324,6 @@ private fun FullScreenLyricsStatusMessage(
     }
 }
 
-@OptIn(ExperimentalMaterial3Api::class)
 @Composable
 private fun FullScreenLyricsScrubber(
     positionMsFlow: StateFlow<Long>,
@@ -1331,106 +1331,17 @@ private fun FullScreenLyricsScrubber(
     onScrubChange: (Long) -> Unit,
     onScrubCommit: (Long) -> Unit,
 ) {
-    val safeDurationMs = durationMs.coerceAtLeast(1L)
-    val livePositionMs by positionMsFlow.collectAsStateWithLifecycle()
-    var isSliding by remember { mutableStateOf(false) }
-    var pendingCommitMs by remember { mutableStateOf<Long?>(null) }
-    var dragFraction by remember { mutableFloatStateOf(0f) }
-
-    LaunchedEffect(pendingCommitMs) {
-        val target = pendingCommitMs ?: return@LaunchedEffect
-        delay(1_500L)
-        if (pendingCommitMs == target) {
-            pendingCommitMs = null
-        }
-    }
-
-    val activePendingMs = pendingCommitMs?.takeIf { abs(livePositionMs - it) > 1_500L }
-    val displayedPositionMs = when {
-        isSliding -> (dragFraction * safeDurationMs).roundToLong().coerceIn(0L, safeDurationMs)
-        activePendingMs != null -> activePendingMs.coerceIn(0L, safeDurationMs)
-        else -> livePositionMs.coerceIn(0L, safeDurationMs)
-    }
-    val sliderFraction = if (isSliding) {
-        dragFraction
-    } else {
-        (displayedPositionMs.toFloat() / safeDurationMs.toFloat()).coerceIn(0f, 1f)
-    }
-    val formattedCurrent = formatPlaybackMillis(displayedPositionMs)
-    val formattedTotal = formatPlaybackMillis(durationMs.coerceAtLeast(0L))
-
-    val thumbInteractionSource = remember { MutableInteractionSource() }
-
-    Column(modifier = Modifier.fillMaxWidth()) {
-        Slider(
-            value = sliderFraction,
-            onValueChange = { fraction ->
-                val clamped = fraction.coerceIn(0f, 1f)
-                isSliding = true
-                pendingCommitMs = null
-                dragFraction = clamped
-                onScrubChange((clamped * safeDurationMs).roundToLong())
-            },
-            onValueChangeFinished = {
-                val targetMs = (dragFraction * safeDurationMs).roundToLong()
-                isSliding = false
-                pendingCommitMs = targetMs
-                onScrubCommit(targetMs)
-            },
-            modifier = Modifier
-                .fillMaxWidth()
-                .semantics {
-                    contentDescription = "Posisi pemutaran"
-                    stateDescription = "$formattedCurrent dari $formattedTotal"
-                },
-            interactionSource = thumbInteractionSource,
-            colors = SliderDefaults.colors(
-                thumbColor = Color.White,
-                activeTrackColor = Color.White,
-                inactiveTrackColor = Color.White.copy(alpha = 0.25f),
-            ),
-            track = { sliderState ->
-                SliderDefaults.Track(
-                    modifier = Modifier.height(4.dp),
-                    sliderState = sliderState,
-                    colors = SliderDefaults.colors(
-                        activeTrackColor = Color.White,
-                        inactiveTrackColor = Color.White.copy(alpha = 0.25f),
-                    ),
-                    thumbTrackGapSize = 0.dp,
-                    drawTick = { _, _ -> },
-                    drawStopIndicator = null,
-                )
-            },
-            thumb = {
-                SliderDefaults.Thumb(
-                    modifier = Modifier
-                        .height(20.dp)
-                        .width(12.dp)
-                        .padding(vertical = 4.dp),
-                    thumbSize = DpSize(12.dp, 12.dp),
-                    interactionSource = thumbInteractionSource,
-                    colors = SliderDefaults.colors(thumbColor = Color.White),
-                )
-            },
-        )
-
-        Row(
-            modifier = Modifier.fillMaxWidth(),
-            horizontalArrangement = Arrangement.SpaceBetween,
-        ) {
-            Text(
-                text = formatPlaybackMillis(displayedPositionMs),
-                style = MaterialTheme.typography.labelSmall.copy(fontFeatureSettings = "tnum"),
-                color = Color.White.copy(alpha = 0.78f),
-            )
-            Text(
-                text = formatPlaybackMillis(durationMs.coerceAtLeast(0L)),
-                style = MaterialTheme.typography.labelSmall.copy(fontFeatureSettings = "tnum"),
-                color = Color.White.copy(alpha = 0.78f),
-            )
-        }
-    }
+    MoodPlaybackScrubber(
+        positionMsFlow = positionMsFlow,
+        durationMs = durationMs,
+        activeTrackColor = Color.White,
+        thumbColor = Color.White,
+        inactiveTrackColor = Color.White.copy(alpha = 0.25f),
+        labelColor = Color.White.copy(alpha = 0.78f),
+        thumbContainerHeight = 20.dp,
+        onScrubChange = onScrubChange,
+        onScrubCommit = onScrubCommit,
+    )
 }
 
 @Composable

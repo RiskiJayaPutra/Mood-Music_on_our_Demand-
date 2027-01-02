@@ -20,12 +20,17 @@ import androidx.compose.foundation.layout.statusBarsPadding
 import androidx.compose.material3.LinearProgressIndicator
 import androidx.compose.material3.SnackbarHostState
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.key
 import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.produceState
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
+import androidx.core.splashscreen.SplashScreen.Companion.installSplashScreen
+import androidx.window.layout.FoldingFeature
+import androidx.window.layout.WindowInfoTracker
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.LocalDensity
@@ -72,6 +77,7 @@ import com.mood.app.ui.navigation.MoodRoute
 import com.mood.app.ui.navigation.navigateToArtistSearch
 import com.mood.app.ui.navigation.navigateToBottomTab
 import com.mood.app.ui.permissions.NotificationPermissionEffect
+import com.mood.app.ui.theme.LocalIsTabletopPosture
 import com.mood.app.ui.theme.MoodTheme
 import com.mood.app.ui.theme.accentColor
 import dagger.hilt.android.AndroidEntryPoint
@@ -477,6 +483,7 @@ class MainActivity : ComponentActivity() {
     private val sessionViewModel: MainSessionViewModel by viewModels()
 
     override fun onCreate(savedInstanceState: Bundle?) {
+        installSplashScreen()
         super.onCreate(savedInstanceState)
         enableEdgeToEdge(
             statusBarStyle = SystemBarStyle.dark(AndroidColor.TRANSPARENT),
@@ -534,10 +541,24 @@ class MainActivity : ComponentActivity() {
                 }
             }
 
-            MoodTheme(
-                activeMoodAccent = activeMood.accentColor(),
-                themeMode = themeMode,
-            ) {
+            val isTabletopPosture by produceState(initialValue = false, key1 = this@MainActivity) {
+                WindowInfoTracker.getOrCreate(this@MainActivity)
+                    .windowLayoutInfo(this@MainActivity)
+                    .collect { layoutInfo ->
+                        value = layoutInfo.displayFeatures
+                            .filterIsInstance<FoldingFeature>()
+                            .any { feature ->
+                                feature.state == FoldingFeature.State.HALF_OPENED &&
+                                    feature.orientation == FoldingFeature.Orientation.HORIZONTAL
+                            }
+                    }
+            }
+
+            CompositionLocalProvider(LocalIsTabletopPosture provides isTabletopPosture) {
+                MoodTheme(
+                    activeMoodAccent = activeMood.accentColor(),
+                    themeMode = themeMode,
+                ) {
                 MoodApp(
                     currentUser = currentUser,
                     sessionEvents = sessionViewModel.events,
@@ -573,6 +594,7 @@ class MainActivity : ComponentActivity() {
                     onDismissOptionalUpdate = sessionViewModel::dismissOptionalUpdate,
                     onSkipOptionalUpdateVersion = sessionViewModel::skipOptionalUpdateVersion,
                 )
+            }
             }
         }
     }

@@ -87,6 +87,7 @@ import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.LocalHapticFeedback
+import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
@@ -94,6 +95,7 @@ import androidx.compose.ui.unit.IntOffset
 import androidx.compose.ui.unit.Velocity
 import androidx.compose.ui.unit.dp
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
+import com.mood.app.R
 import com.mood.app.domain.lyrics.LrcParser
 import com.mood.app.domain.lyrics.toSelectableLines
 import com.mood.app.domain.model.ChannelTrustTier
@@ -114,6 +116,7 @@ import com.mood.app.ui.components.share.ShareStudioTab
 import com.mood.app.ui.motion.LocalReducedMotion
 import com.mood.app.ui.navigation.LocalShowUndoSnackbar
 import com.mood.app.ui.theme.ForceDarkContent
+import com.mood.app.ui.theme.LocalIsTabletopPosture
 import com.mood.app.ui.theme.MoodExtraTypography
 import com.mood.app.ui.theme.bestContrastInk
 import java.util.Locale
@@ -359,12 +362,82 @@ private fun NowPlayingScreenContent(
                     null
                 }
 
+                val isTabletopPosture = LocalIsTabletopPosture.current
+
                 BoxWithConstraints(modifier = Modifier.fillMaxSize()) {
                     val viewportHeight = maxHeight
-                    val isLandscape = maxWidth > maxHeight && (maxWidth >= 560.dp || maxHeight < 520.dp)
+                    val isLandscape = !isTabletopPosture && maxWidth > maxHeight && (maxWidth >= 560.dp || maxHeight < 520.dp)
                     val isCompactHeight = viewportHeight < 560.dp
 
                     when {
+                        isTabletopPosture -> {
+                            // UIUX-042: Foldable tabletop posture (top half artwork, bottom half controls)
+                            val tabletopArtworkSize = minOf(maxWidth - 64.dp, (maxHeight * 0.36f)).coerceIn(140.dp, 280.dp)
+                            Column(
+                                modifier = Modifier
+                                    .fillMaxSize()
+                                    .padding(horizontal = 24.dp),
+                                horizontalAlignment = Alignment.CenterHorizontally,
+                            ) {
+                                NowPlayingHeaderBar(
+                                    subtitle = topBarSubtitle,
+                                    accentColor = paletteColors.accent,
+                                    hasActiveToolBadge = hasActiveToolBadge,
+                                    onBack = onBack,
+                                    onSubtitleClick = openAlbum,
+                                    onShareTrack = openTrackShareStudio,
+                                    onOpenTools = { showToolsSheet = true },
+                                    modifier = pullDownModifier,
+                                )
+                                Box(
+                                    modifier = Modifier
+                                        .weight(1f)
+                                        .fillMaxWidth(),
+                                    contentAlignment = Alignment.Center,
+                                ) {
+                                    NowPlayingArtworkPager(
+                                        queue = uiState.queue,
+                                        currentIndex = uiState.currentIndex,
+                                        fallbackTrack = track,
+                                        repeatMode = uiState.repeatMode,
+                                        positionMsProvider = { viewModel.displayPositionMs.value },
+                                        durationMs = uiState.durationMs,
+                                        accentColor = paletteColors.accent,
+                                        onSwipeNext = viewModel::skipNext,
+                                        onSwipePrevious = viewModel::skipPrevious,
+                                        onJumpToQueueIndex = viewModel::onJumpToQueueIndex,
+                                        onSeekByDelta = viewModel::seekByDelta,
+                                        modifier = Modifier.size(tabletopArtworkSize),
+                                    )
+                                }
+                                Box(
+                                    modifier = Modifier
+                                        .weight(1f)
+                                        .fillMaxWidth()
+                                        .padding(bottom = 12.dp),
+                                    contentAlignment = Alignment.Center,
+                                ) {
+                                    NowPlayingControlsSection(
+                                        uiState = uiState,
+                                        positionMsFlow = viewModel.displayPositionMs,
+                                        accentColor = paletteColors.accent,
+                                        onToggleLike = viewModel::onToggleLike,
+                                        onScrubChange = viewModel::onScrubChange,
+                                        onScrubCommit = viewModel::onScrubCommit,
+                                        onToggleShuffle = viewModel::toggleShuffle,
+                                        onSkipPrevious = viewModel::skipPrevious,
+                                        onTogglePlayPause = viewModel::togglePlayPause,
+                                        onSkipNext = viewModel::skipNext,
+                                        onCycleRepeat = viewModel::cycleRepeatMode,
+                                        onStartRadioClick = viewModel::startRadioFromCurrentTrack,
+                                        onArtistClick = openArtist,
+                                        onOpenLyricsClick = { showFullScreenLyrics = true },
+                                        onOpenQueueClick = { showQueueSheet = true },
+                                        showBottomCueBar = true,
+                                    )
+                                }
+                            }
+                        }
                         isLandscape -> {
                             val artworkSize = minOf(maxHeight - 88.dp, maxWidth - 360.dp)
                                 .coerceIn(130.dp, 290.dp)
@@ -976,7 +1049,7 @@ private fun NowPlayingHeaderBar(
             horizontalAlignment = Alignment.CenterHorizontally,
         ) {
             Text(
-                text = "SEDANG DIPUTAR",
+                text = stringResource(R.string.player_now_playing_overline),
                 style = MoodExtraTypography.overline,
                 color = MaterialTheme.colorScheme.onSurfaceVariant,
                 maxLines = 1,

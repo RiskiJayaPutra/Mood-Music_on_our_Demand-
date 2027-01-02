@@ -68,6 +68,8 @@ import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.hapticfeedback.HapticFeedbackType
 import androidx.compose.ui.platform.LocalHapticFeedback
+import androidx.compose.ui.platform.testTag
+import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.semantics.LiveRegionMode
 import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.liveRegion
@@ -78,11 +80,14 @@ import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.DpSize
 import androidx.compose.ui.unit.dp
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
+import com.mood.app.R
 import com.mood.app.domain.model.RepeatMode
 import com.mood.app.domain.model.ShuffleMode
+import com.mood.app.ui.components.MoodPlaybackScrubber
 import com.mood.app.ui.motion.LocalReducedMotion
 import com.mood.app.ui.motion.rememberMoodHaptics
 import com.mood.app.ui.theme.LocalMoodSemanticColors
+import com.mood.app.ui.theme.MoodTestTags
 import kotlin.math.abs
 import kotlin.math.roundToLong
 import kotlinx.coroutines.delay
@@ -215,7 +220,7 @@ private fun NowPlayingBottomCueRow(
                 )
                 Spacer(modifier = Modifier.width(6.dp))
                 Text(
-                    text = "Lirik",
+                    text = stringResource(R.string.player_lyrics),
                     style = MaterialTheme.typography.labelLarge,
                     color = MaterialTheme.colorScheme.onSurfaceVariant,
                 )
@@ -251,7 +256,7 @@ private fun NowPlayingBottomCueRow(
                 )
                 Spacer(modifier = Modifier.width(6.dp))
                 Text(
-                    text = "Antrean",
+                    text = stringResource(R.string.player_queue),
                     style = MaterialTheme.typography.labelLarge,
                     color = MaterialTheme.colorScheme.onSurfaceVariant,
                 )
@@ -354,7 +359,6 @@ private fun TrackHeaderRow(
     }
 }
 
-@OptIn(ExperimentalMaterial3Api::class)
 @Composable
 private fun PlaybackScrubber(
     positionMsFlow: StateFlow<Long>,
@@ -363,109 +367,18 @@ private fun PlaybackScrubber(
     onScrubChange: (Long) -> Unit,
     onScrubCommit: (Long) -> Unit,
 ) {
-    val safeDurationMs = durationMs.coerceAtLeast(1L)
-    val livePositionMs by positionMsFlow.collectAsStateWithLifecycle()
-    var isSliding by remember { mutableStateOf(false) }
-    var pendingCommitMs by remember { mutableStateOf<Long?>(null) }
-    var dragFraction by remember { mutableFloatStateOf(0f) }
-
-    LaunchedEffect(pendingCommitMs) {
-        val target = pendingCommitMs ?: return@LaunchedEffect
-        delay(1_500L)
-        if (pendingCommitMs == target) {
-            pendingCommitMs = null
-        }
-    }
-
-    val activePendingMs = pendingCommitMs?.takeIf { abs(livePositionMs - it) > 1_500L }
-    val displayedPositionMs = when {
-        isSliding -> (dragFraction * safeDurationMs).roundToLong().coerceIn(0L, safeDurationMs)
-        activePendingMs != null -> activePendingMs.coerceIn(0L, safeDurationMs)
-        else -> livePositionMs.coerceIn(0L, safeDurationMs)
-    }
-    val sliderFraction = if (isSliding) {
-        dragFraction
-    } else {
-        (displayedPositionMs.toFloat() / safeDurationMs.toFloat()).coerceIn(0f, 1f)
-    }
-    val formattedCurrent = formatPlaybackMillis(displayedPositionMs)
-    val formattedTotal = formatPlaybackMillis(durationMs.coerceAtLeast(0L))
-
-    val thumbInteractionSource = remember { MutableInteractionSource() }
-
-    Column(modifier = Modifier.fillMaxWidth()) {
-        Slider(
-            value = if (durationMs > 0L) sliderFraction else 0f,
-            enabled = durationMs > 0L,
-            onValueChange = { fraction ->
-                val clamped = fraction.coerceIn(0f, 1f)
-                isSliding = true
-                pendingCommitMs = null
-                dragFraction = clamped
-                onScrubChange((clamped * safeDurationMs).roundToLong())
-            },
-            onValueChangeFinished = {
-                val targetMs = (dragFraction * safeDurationMs).roundToLong()
-                isSliding = false
-                pendingCommitMs = targetMs
-                onScrubCommit(targetMs)
-            },
-            modifier = Modifier
-                .fillMaxWidth()
-                .semantics {
-                    contentDescription = "Posisi pemutaran"
-                    stateDescription = "$formattedCurrent dari $formattedTotal"
-                },
-            interactionSource = thumbInteractionSource,
-            colors = SliderDefaults.colors(
-                thumbColor = MaterialTheme.colorScheme.onSurface,
-                activeTrackColor = accentColor,
-                inactiveTrackColor = Color.White.copy(alpha = 0.26f),
-            ),
-            track = { sliderState ->
-                SliderDefaults.Track(
-                    modifier = Modifier.height(4.dp),
-                    sliderState = sliderState,
-                    colors = SliderDefaults.colors(
-                        activeTrackColor = accentColor,
-                        inactiveTrackColor = Color.White.copy(alpha = 0.26f),
-                    ),
-                    thumbTrackGapSize = 0.dp,
-                    drawTick = { _, _ -> },
-                    drawStopIndicator = null,
-                )
-            },
-            thumb = {
-                SliderDefaults.Thumb(
-                    modifier = Modifier
-                        .height(22.dp)
-                        .width(12.dp)
-                        .padding(vertical = 5.dp),
-                    thumbSize = DpSize(12.dp, 12.dp),
-                    interactionSource = thumbInteractionSource,
-                    colors = SliderDefaults.colors(thumbColor = MaterialTheme.colorScheme.onSurface),
-                )
-            },
-        )
-
-        Spacer(modifier = Modifier.height(2.dp))
-
-        Row(
-            modifier = Modifier.fillMaxWidth(),
-            horizontalArrangement = Arrangement.SpaceBetween,
-        ) {
-            Text(
-                text = formatPlaybackMillis(displayedPositionMs),
-                style = MaterialTheme.typography.labelSmall.copy(fontFeatureSettings = "tnum"),
-                color = MaterialTheme.colorScheme.onSurfaceVariant,
-            )
-            Text(
-                text = formatPlaybackMillis(durationMs.coerceAtLeast(0L)),
-                style = MaterialTheme.typography.labelSmall.copy(fontFeatureSettings = "tnum"),
-                color = MaterialTheme.colorScheme.onSurfaceVariant,
-            )
-        }
-    }
+    MoodPlaybackScrubber(
+        positionMsFlow = positionMsFlow,
+        durationMs = durationMs,
+        activeTrackColor = accentColor,
+        thumbColor = MaterialTheme.colorScheme.onSurface,
+        inactiveTrackColor = Color.White.copy(alpha = 0.26f),
+        labelColor = MaterialTheme.colorScheme.onSurfaceVariant,
+        thumbContainerHeight = 22.dp,
+        sliderTestTag = MoodTestTags.NOW_PLAYING_SCRUBBER,
+        onScrubChange = onScrubChange,
+        onScrubCommit = onScrubCommit,
+    )
 }
 
 @Composable
@@ -570,6 +483,7 @@ private fun TransportControlsRow(
             },
             modifier = Modifier
                 .size(68.dp)
+                .testTag(MoodTestTags.NOW_PLAYING_PLAY_PAUSE)
                 .semantics { contentDescription = playPauseDesc },
             shape = CircleShape,
             colors = IconButtonDefaults.filledIconButtonColors(

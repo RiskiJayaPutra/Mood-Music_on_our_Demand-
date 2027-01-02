@@ -54,3 +54,6 @@ enum class MoodWindowWidthClass {
 }
 
 val LocalWindowWidthClass = staticCompositionLocalOf { MoodWindowWidthClass.COMPACT }
+
+/** True when a foldable device is half-opened with a horizontal hinge (tabletop posture, `UIUX-042`). */
+val LocalIsTabletopPosture = staticCompositionLocalOf { false }

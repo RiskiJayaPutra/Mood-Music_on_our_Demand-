@@ -74,6 +74,7 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.semantics.heading
 import androidx.compose.ui.semantics.semantics
@@ -91,6 +92,7 @@ import com.mood.app.ui.components.CollectUiEvents
 import com.mood.app.ui.components.MoodConfirmDialog
 import com.mood.app.ui.components.OptionalUpdateDialog
 import com.mood.app.ui.components.MoodSwitch
+import com.mood.app.ui.theme.MoodTestTags
 import java.io.ByteArrayOutputStream
 import java.io.InputStream
 import java.util.Locale
@@ -189,7 +191,8 @@ fun SettingsScreen(
                 .weight(1f)
                 .widthIn(max = 720.dp)
                 .fillMaxWidth()
-                .align(Alignment.CenterHorizontally),
+                .align(Alignment.CenterHorizontally)
+                .testTag(MoodTestTags.SETTINGS_LIST),
             contentPadding = PaddingValues(
                 bottom = contentPadding.calculateBottomPadding() + 28.dp,
             ),

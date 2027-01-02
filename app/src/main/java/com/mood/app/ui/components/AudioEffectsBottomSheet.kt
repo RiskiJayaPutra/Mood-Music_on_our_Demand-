@@ -1,5 +1,11 @@
 package com.mood.app.ui.components
 
+import androidx.compose.animation.AnimatedVisibility
+import androidx.compose.animation.core.tween
+import androidx.compose.animation.expandVertically
+import androidx.compose.animation.fadeIn
+import androidx.compose.animation.fadeOut
+import androidx.compose.animation.shrinkVertically
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.PaddingValues
@@ -43,6 +49,7 @@ import com.mood.app.domain.model.EqualizerPreset
 import com.mood.app.domain.model.EqualizerSettings
 import com.mood.app.domain.model.UserSettings
 import com.mood.app.media.audio.ConnectedAudioOutput
+import com.mood.app.ui.motion.LocalReducedMotion
 import com.mood.app.ui.motion.rememberMoodHaptics
 import java.util.Locale
 import kotlin.math.abs
@@ -126,107 +133,118 @@ fun AudioEffectsBottomSheet(
                 )
             }
 
-            Spacer(modifier = Modifier.height(10.dp))
-
-            LazyRow(
-                horizontalArrangement = Arrangement.spacedBy(8.dp),
-                contentPadding = PaddingValues(vertical = 2.dp),
+            val reducedMotion = LocalReducedMotion.current
+            val eqMotionMs = if (reducedMotion) 0 else 220
+            // MOT-006: smooth expand/collapse of 5-band Equalizer controls when EQ toggle flips
+            AnimatedVisibility(
+                visible = equalizer.enabled,
+                enter = expandVertically(tween(eqMotionMs)) + fadeIn(tween(eqMotionMs)),
+                exit = shrinkVertically(tween(eqMotionMs)) + fadeOut(tween(if (reducedMotion) 0 else 150)),
             ) {
-                items(
-                    items = EqualizerPreset.entries,
-                    key = { preset -> preset.name },
-                    contentType = { "eq_preset" },
-                ) { preset ->
-                    val selected = equalizer.preset == preset && equalizer.enabled
-                    FilterChip(
-                        selected = selected,
-                        onClick = {
-                            haptics.tick()
-                            onSelectPreset(preset)
-                        },
-                        label = { Text(preset.displayTitle) },
-                        colors = FilterChipDefaults.filterChipColors(
-                            selectedContainerColor = accentColor.copy(alpha = 0.24f),
-                            selectedLabelColor = MaterialTheme.colorScheme.onSurface,
-                        ),
-                    )
-                }
-            }
+                Column(modifier = Modifier.fillMaxWidth()) {
+                    Spacer(modifier = Modifier.height(10.dp))
 
-            Spacer(modifier = Modifier.height(12.dp))
-
-            Surface(
-                shape = RoundedCornerShape(14.dp),
-                color = MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.7f),
-                modifier = Modifier.fillMaxWidth(),
-            ) {
-                Column(modifier = Modifier.padding(horizontal = 14.dp, vertical = 10.dp)) {
-                    Row(
-                        modifier = Modifier.fillMaxWidth(),
-                        horizontalArrangement = Arrangement.SpaceBetween,
-                        verticalAlignment = Alignment.CenterVertically,
+                    LazyRow(
+                        horizontalArrangement = Arrangement.spacedBy(8.dp),
+                        contentPadding = PaddingValues(vertical = 2.dp),
                     ) {
-                        Text(
-                            text = "Bass Boost (85 Hz)",
-                            style = MaterialTheme.typography.labelLarge,
-                            color = if (equalizer.enabled) MaterialTheme.colorScheme.onSurface else MaterialTheme.colorScheme.onSurfaceVariant,
-                        )
-                        Text(
-                            text = "+${formatDb(equalizer.bassBoostDb)}",
-                            style = MaterialTheme.typography.labelMedium,
-                            color = if (equalizer.enabled) accentColor else MaterialTheme.colorScheme.onSurfaceVariant,
-                        )
-                    }
-                    Slider(
-                        value = equalizer.bassBoostDb,
-                        onValueChange = onBassBoostChange,
-                        enabled = equalizer.enabled,
-                        valueRange = 0f..EqualizerSettings.MAX_BASS_BOOST_DB,
-                        modifier = Modifier.semantics {
-                            contentDescription = "Bass Boost 85 Hertz"
-                            stateDescription = "+${formatDb(equalizer.bassBoostDb)}"
-                        },
-                        colors = highContrastSliderColors,
-                    )
-
-                    EqualizerSettings.BAND_LABELS.forEachIndexed { index, label ->
-                        val gain = equalizer.bandGainsDb.getOrElse(index) { 0f }
-                        Row(
-                            modifier = Modifier.fillMaxWidth(),
-                            verticalAlignment = Alignment.CenterVertically,
-                        ) {
-                            Text(
-                                text = label,
-                                style = MaterialTheme.typography.labelMedium,
-                                color = MaterialTheme.colorScheme.onSurfaceVariant,
-                                modifier = Modifier.width(56.dp),
-                            )
-                            Slider(
-                                value = gain,
-                                onValueChange = { newVal ->
-                                    val snapped = if (abs(newVal) < 0.35f) 0f else newVal
-                                    if (snapped == 0f && abs(gain) >= 0.35f) {
-                                        haptics.detent()
-                                    }
-                                    onBandGainChange(index, snapped)
+                        items(
+                            items = EqualizerPreset.entries,
+                            key = { preset -> preset.name },
+                            contentType = { "eq_preset" },
+                        ) { preset ->
+                            val selected = equalizer.preset == preset && equalizer.enabled
+                            FilterChip(
+                                selected = selected,
+                                onClick = {
+                                    haptics.tick()
+                                    onSelectPreset(preset)
                                 },
+                                label = { Text(preset.displayTitle) },
+                                colors = FilterChipDefaults.filterChipColors(
+                                    selectedContainerColor = accentColor.copy(alpha = 0.24f),
+                                    selectedLabelColor = MaterialTheme.colorScheme.onSurface,
+                                ),
+                            )
+                        }
+                    }
+
+                    Spacer(modifier = Modifier.height(12.dp))
+
+                    Surface(
+                        shape = RoundedCornerShape(14.dp),
+                        color = MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.7f),
+                        modifier = Modifier.fillMaxWidth(),
+                    ) {
+                        Column(modifier = Modifier.padding(horizontal = 14.dp, vertical = 10.dp)) {
+                            Row(
+                                modifier = Modifier.fillMaxWidth(),
+                                horizontalArrangement = Arrangement.SpaceBetween,
+                                verticalAlignment = Alignment.CenterVertically,
+                            ) {
+                                Text(
+                                    text = "Bass Boost (85 Hz)",
+                                    style = MaterialTheme.typography.labelLarge,
+                                    color = MaterialTheme.colorScheme.onSurface,
+                                )
+                                Text(
+                                    text = "+${formatDb(equalizer.bassBoostDb)}",
+                                    style = MaterialTheme.typography.labelMedium,
+                                    color = accentColor,
+                                )
+                            }
+                            Slider(
+                                value = equalizer.bassBoostDb,
+                                onValueChange = onBassBoostChange,
                                 enabled = equalizer.enabled,
-                                valueRange = EqualizerSettings.MIN_GAIN_DB..EqualizerSettings.MAX_GAIN_DB,
-                                modifier = Modifier
-                                    .weight(1f)
-                                    .semantics {
-                                        contentDescription = "Equalizer $label"
-                                        stateDescription = formatSignedDb(gain)
-                                    },
+                                valueRange = 0f..EqualizerSettings.MAX_BASS_BOOST_DB,
+                                modifier = Modifier.semantics {
+                                    contentDescription = "Bass Boost 85 Hertz"
+                                    stateDescription = "+${formatDb(equalizer.bassBoostDb)}"
+                                },
                                 colors = highContrastSliderColors,
                             )
-                            Text(
-                                text = formatSignedDb(gain),
-                                style = MaterialTheme.typography.labelSmall,
-                                color = if (equalizer.enabled) MaterialTheme.colorScheme.onSurface else MaterialTheme.colorScheme.onSurfaceVariant,
-                                textAlign = TextAlign.End,
-                                modifier = Modifier.width(56.dp),
-                            )
+
+                            EqualizerSettings.BAND_LABELS.forEachIndexed { index, label ->
+                                val gain = equalizer.bandGainsDb.getOrElse(index) { 0f }
+                                Row(
+                                    modifier = Modifier.fillMaxWidth(),
+                                    verticalAlignment = Alignment.CenterVertically,
+                                ) {
+                                    Text(
+                                        text = label,
+                                        style = MaterialTheme.typography.labelMedium,
+                                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                        modifier = Modifier.width(56.dp),
+                                    )
+                                    Slider(
+                                        value = gain,
+                                        onValueChange = { newVal ->
+                                            val snapped = if (abs(newVal) < 0.35f) 0f else newVal
+                                            if (snapped == 0f && abs(gain) >= 0.35f) {
+                                                haptics.detent()
+                                            }
+                                            onBandGainChange(index, snapped)
+                                        },
+                                        enabled = equalizer.enabled,
+                                        valueRange = EqualizerSettings.MIN_GAIN_DB..EqualizerSettings.MAX_GAIN_DB,
+                                        modifier = Modifier
+                                            .weight(1f)
+                                            .semantics {
+                                                contentDescription = "Equalizer $label"
+                                                stateDescription = formatSignedDb(gain)
+                                            },
+                                        colors = highContrastSliderColors,
+                                    )
+                                    Text(
+                                        text = formatSignedDb(gain),
+                                        style = MaterialTheme.typography.labelSmall,
+                                        color = MaterialTheme.colorScheme.onSurface,
+                                        textAlign = TextAlign.End,
+                                        modifier = Modifier.width(56.dp),
+                                    )
+                                }
+                            }
                         }
                     }
                 }

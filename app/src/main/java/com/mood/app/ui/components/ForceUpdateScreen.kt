@@ -1,6 +1,6 @@
 package com.mood.app.ui.components
 
-import androidx.activity.compose.BackHandler
+import com.mood.app.ui.navigation.MoodBackHandler
 import androidx.compose.animation.core.animateFloatAsState
 import androidx.compose.animation.core.tween
 import androidx.compose.foundation.BorderStroke
@@ -88,7 +88,7 @@ fun ForceUpdateScreen(
     onRecheck: () -> Unit,
 ) {
     // Prevent bypassing mandatory update via hardware/gesture back.
-    BackHandler(enabled = true) {}
+    MoodBackHandler(enabled = true) {}
 
     ForceMonochromeDarkContent {
         val cs = MaterialTheme.colorScheme

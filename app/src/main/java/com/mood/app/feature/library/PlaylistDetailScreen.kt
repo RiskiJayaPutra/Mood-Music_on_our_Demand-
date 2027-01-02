@@ -1,7 +1,7 @@
 package com.mood.app.feature.library
 
 import android.content.Intent
-import androidx.activity.compose.BackHandler
+import com.mood.app.ui.navigation.MoodBackHandler
 import androidx.compose.animation.core.animateFloatAsState
 import androidx.compose.animation.core.tween
 import androidx.compose.foundation.BorderStroke
@@ -129,7 +129,7 @@ fun PlaylistDetailScreen(
     var playlistTargetTrack by remember { mutableStateOf<Track?>(null) }
     val selection = rememberSelectionModeState()
 
-    BackHandler(enabled = selection.isActive || isReordering) {
+    MoodBackHandler(enabled = selection.isActive || isReordering) {
         if (isReordering) {
             isReordering = false
         } else {

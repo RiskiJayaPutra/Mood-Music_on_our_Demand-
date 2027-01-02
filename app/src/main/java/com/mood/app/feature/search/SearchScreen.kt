@@ -3,7 +3,7 @@ package com.mood.app.feature.search
 import android.content.Intent
 import android.net.Uri
 import android.provider.Settings
-import androidx.activity.compose.BackHandler
+import com.mood.app.ui.navigation.MoodBackHandler
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.animation.AnimatedContent
@@ -205,7 +205,7 @@ fun SearchScreen(
         isSearchActive = false
     }
 
-    BackHandler(enabled = isSearchActive) {
+    MoodBackHandler(enabled = isSearchActive) {
         exitActiveSearch()
     }
 

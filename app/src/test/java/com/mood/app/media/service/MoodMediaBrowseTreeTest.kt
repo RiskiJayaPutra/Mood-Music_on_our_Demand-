@@ -24,17 +24,23 @@ class MoodMediaBrowseTreeTest {
         assertTrue(root.mediaMetadata.isBrowsable == true)
         assertFalse(root.mediaMetadata.isPlayable == true)
 
-        val categories = MoodMediaBrowseTree.buildTopLevelCategories()
+        val categories = MoodMediaBrowseTree.buildTopLevelCategories(packageName = "com.mood.app")
         assertEquals(
             listOf(
                 MoodMediaBrowseTree.NODE_FAVORITES,
                 MoodMediaBrowseTree.NODE_PLAYLISTS,
                 MoodMediaBrowseTree.NODE_DOWNLOADS,
                 MoodMediaBrowseTree.NODE_RECENT,
+                MoodMediaBrowseTree.NODE_LOCAL,
             ),
             categories.map { it.mediaId },
         )
         assertTrue(categories.all { it.mediaMetadata.isBrowsable == true && it.mediaMetadata.isPlayable == false })
+        assertTrue(
+            categories.all {
+                it.mediaMetadata.artworkUri?.toString()?.startsWith("android.resource://com.mood.app/drawable/ic_auto_") == true
+            },
+        )
     }
 
     @Test

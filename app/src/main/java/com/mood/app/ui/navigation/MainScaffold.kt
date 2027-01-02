@@ -1,5 +1,6 @@
 package com.mood.app.ui.navigation
 
+import androidx.annotation.StringRes
 import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.animation.core.tween
 import androidx.compose.animation.fadeIn
@@ -82,24 +83,28 @@ import com.mood.app.ui.theme.MoodWindowWidthClass
 
 enum class BottomNavTab(
     val route: MoodRoute,
+    @param:StringRes val labelRes: Int,
     val label: String,
     val icon: ImageVector,
     val selectedIcon: ImageVector,
 ) {
     HOME(
         route = MoodRoute.Home,
+        labelRes = R.string.nav_home,
         label = "Beranda",
         icon = Icons.Outlined.Home,
         selectedIcon = Icons.Rounded.Home,
     ),
     SEARCH(
         route = MoodRoute.Search,
+        labelRes = R.string.nav_search,
         label = "Cari",
         icon = Icons.Outlined.Search,
         selectedIcon = Icons.Rounded.Search,
     ),
     LIBRARY(
         route = MoodRoute.Library,
+        labelRes = R.string.nav_library,
         label = "Koleksi",
         icon = Icons.Outlined.LibraryMusic,
         selectedIcon = Icons.Rounded.LibraryMusic,
@@ -209,7 +214,7 @@ fun MainScaffold(
                                             contentDescription = null,
                                         )
                                     },
-                                    label = { Text(tab.label) },
+                                    label = { Text(stringResource(tab.labelRes)) },
                                     colors = NavigationRailItemDefaults.colors(
                                         selectedIconColor = MaterialTheme.colorScheme.primary,
                                         selectedTextColor = MaterialTheme.colorScheme.primary,
@@ -304,7 +309,7 @@ fun MainScaffold(
                                                     contentDescription = null,
                                                 )
                                             },
-                                            label = { Text(tab.label) },
+                                            label = { Text(stringResource(tab.labelRes)) },
                                             colors = NavigationBarItemDefaults.colors(
                                                 selectedIconColor = MaterialTheme.colorScheme.primary,
                                                 selectedTextColor = MaterialTheme.colorScheme.primary,

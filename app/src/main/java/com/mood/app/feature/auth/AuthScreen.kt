@@ -1,6 +1,6 @@
 package com.mood.app.feature.auth
 
-import androidx.activity.compose.BackHandler
+import com.mood.app.ui.navigation.MoodBackHandler
 import androidx.compose.animation.AnimatedContent
 import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.animation.core.tween
@@ -81,6 +81,7 @@ import androidx.compose.ui.graphics.drawscope.Stroke
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalFocusManager
+import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.semantics.LiveRegionMode
 import androidx.compose.ui.semantics.liveRegion
@@ -98,7 +99,7 @@ import androidx.hilt.navigation.compose.hiltViewModel
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import com.mood.app.R
 import com.mood.app.ui.theme.LocalIsDarkTheme
-import com.mood.app.ui.theme.MoodColors
+import com.mood.app.ui.theme.MoodTestTags
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.launch
 
@@ -123,7 +124,7 @@ private fun AuthScreenContent(
     val scope = rememberCoroutineScope()
     val isDarkTheme = LocalIsDarkTheme.current
 
-    BackHandler(enabled = uiState.mode == AuthMode.REGISTER && !uiState.isLoading) {
+    MoodBackHandler(enabled = uiState.mode == AuthMode.REGISTER && !uiState.isLoading) {
         viewModel.setMode(AuthMode.LOGIN)
     }
 
@@ -302,6 +303,7 @@ private fun LoginPage(
                 keyboardActions = KeyboardActions(
                     onNext = { focusManager.moveFocus(FocusDirection.Down) },
                 ),
+                modifier = Modifier.testTag(MoodTestTags.AUTH_EMAIL_FIELD),
             )
 
             Spacer(modifier = Modifier.height(14.dp))
@@ -319,6 +321,7 @@ private fun LoginPage(
                     focusManager.clearFocus()
                     if (!uiState.isLoading) onSubmitLogin()
                 },
+                modifier = Modifier.testTag(MoodTestTags.AUTH_PASSWORD_FIELD),
             )
 
             Row(
@@ -330,7 +333,9 @@ private fun LoginPage(
                 TextButton(
                     onClick = onForgotPasswordClick,
                     enabled = !uiState.isLoading,
-                    modifier = Modifier.heightIn(min = 48.dp),
+                    modifier = Modifier
+                        .heightIn(min = 48.dp)
+                        .testTag(MoodTestTags.AUTH_FORGOT_PASSWORD_BUTTON),
                 ) {
                     Text(
                         text = "Lupa kata sandi?",
@@ -357,6 +362,7 @@ private fun LoginPage(
                     focusManager.clearFocus()
                     onSubmitLogin()
                 },
+                modifier = Modifier.testTag(MoodTestTags.AUTH_SUBMIT_BUTTON),
             )
         }
 
@@ -371,6 +377,7 @@ private fun LoginPage(
             isLoading = uiState.loadingSource == AuthLoadingSource.GOOGLE,
             enabled = !uiState.isLoading,
             onClick = onGoogleClick,
+            modifier = Modifier.testTag(MoodTestTags.AUTH_GOOGLE_BUTTON),
         )
 
         Spacer(modifier = Modifier.weight(1f, fill = true))
@@ -645,6 +652,7 @@ private fun AuthTextField(
     errorText: String? = null,
     keyboardOptions: KeyboardOptions,
     keyboardActions: KeyboardActions,
+    modifier: Modifier = Modifier,
 ) {
     val isDarkTheme = LocalIsDarkTheme.current
     OutlinedTextField(
@@ -673,7 +681,7 @@ private fun AuthTextField(
         ),
         keyboardOptions = keyboardOptions,
         keyboardActions = keyboardActions,
-        modifier = Modifier.fillMaxWidth(),
+        modifier = modifier.fillMaxWidth(),
     )
 }
 
@@ -689,6 +697,7 @@ private fun AuthPasswordField(
     onDone: () -> Unit,
     supportingText: String? = null,
     errorText: String? = null,
+    modifier: Modifier = Modifier,
 ) {
     val isDarkTheme = LocalIsDarkTheme.current
     val resolvedSupporting = errorText?.takeIf { it.isNotBlank() } ?: supportingText
@@ -754,7 +763,7 @@ private fun AuthPasswordField(
             imeAction = ImeAction.Done,
         ),
         keyboardActions = KeyboardActions(onDone = { onDone() }),
-        modifier = Modifier.fillMaxWidth(),
+        modifier = modifier.fillMaxWidth(),
     )
 }
 
@@ -919,11 +928,12 @@ private fun AuthPrimaryButton(
     isLoading: Boolean,
     enabled: Boolean,
     onClick: () -> Unit,
+    modifier: Modifier = Modifier,
 ) {
     Button(
         onClick = onClick,
         enabled = enabled && !isLoading,
-        modifier = Modifier
+        modifier = modifier
             .fillMaxWidth()
             .heightIn(min = 54.dp),
         shape = RoundedCornerShape(27.dp),
@@ -975,12 +985,13 @@ private fun GoogleSignInButton(
     isLoading: Boolean,
     enabled: Boolean,
     onClick: () -> Unit,
+    modifier: Modifier = Modifier,
 ) {
     val isDarkTheme = LocalIsDarkTheme.current
     Button(
         onClick = onClick,
         enabled = enabled && !isLoading,
-        modifier = Modifier
+        modifier = modifier
             .fillMaxWidth()
             .heightIn(min = 54.dp),
         shape = RoundedCornerShape(27.dp),
