@@ -1,5 +1,8 @@
 package com.mood.app.ui.theme
 
+import android.database.ContentObserver
+import android.os.Handler
+import android.os.Looper
 import android.provider.Settings
 import androidx.compose.animation.animateColorAsState
 import androidx.compose.animation.core.tween
@@ -14,7 +17,11 @@ import androidx.compose.material3.darkColorScheme
 import androidx.compose.material3.lightColorScheme
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.CompositionLocalProvider
+import androidx.compose.runtime.DisposableEffect
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.setValue
 import androidx.compose.runtime.staticCompositionLocalOf
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.lerp
@@ -53,10 +60,10 @@ fun ForceDarkContent(content: @Composable () -> Unit) {
 @OptIn(ExperimentalMaterial3Api::class)
 private val SoftMoodRippleConfiguration = RippleConfiguration(
     rippleAlpha = RippleAlpha(
-        draggedAlpha = 0.08f,
-        focusedAlpha = 0.08f,
-        hoveredAlpha = 0.04f,
-        pressedAlpha = 0.05f,
+        draggedAlpha = 0.14f,
+        focusedAlpha = 0.12f,
+        hoveredAlpha = 0.08f,
+        pressedAlpha = 0.12f,
     ),
 )
 
@@ -101,14 +108,28 @@ fun MoodTheme(
     content: @Composable () -> Unit,
 ) {
     val context = LocalContext.current
-    val reducedMotion = remember(context) {
+    fun readReducedMotion(): Boolean = runCatching {
+        Settings.Global.getFloat(
+            context.contentResolver,
+            Settings.Global.ANIMATOR_DURATION_SCALE,
+            1f,
+        ) == 0f
+    }.getOrDefault(false)
+
+    var reducedMotion by remember(context) { mutableStateOf(readReducedMotion()) }
+    DisposableEffect(context) {
+        val observer = object : ContentObserver(Handler(Looper.getMainLooper())) {
+            override fun onChange(selfChange: Boolean) {
+                reducedMotion = readReducedMotion()
+            }
+        }
+        val uri = Settings.Global.getUriFor(Settings.Global.ANIMATOR_DURATION_SCALE)
         runCatching {
-            Settings.Global.getFloat(
-                context.contentResolver,
-                Settings.Global.ANIMATOR_DURATION_SCALE,
-                1f,
-            ) == 0f
-        }.getOrDefault(false)
+            context.contentResolver.registerContentObserver(uri, false, observer)
+        }
+        onDispose {
+            runCatching { context.contentResolver.unregisterContentObserver(observer) }
+        }
     }
 
     val isDarkTheme = themeMode != AppThemeMode.LIGHT

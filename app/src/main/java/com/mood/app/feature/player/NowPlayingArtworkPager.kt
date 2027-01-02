@@ -17,6 +17,7 @@ import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.pager.HorizontalPager
 import androidx.compose.foundation.pager.rememberPagerState
+import androidx.compose.foundation.systemGestureExclusion
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.rounded.FastForward
@@ -201,7 +202,9 @@ internal fun NowPlayingArtworkPager(
                 val item = effectiveQueue.getOrNull(page)
                 if (item != null) "${item.id}#$page" else "page#$page"
             },
-            modifier = Modifier.fillMaxSize(),
+            modifier = Modifier
+                .fillMaxSize()
+                .systemGestureExclusion(),
         ) { page ->
             val pageTrack = effectiveQueue.getOrNull(page) ?: fallbackTrack
 

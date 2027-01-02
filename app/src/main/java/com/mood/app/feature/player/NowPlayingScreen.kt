@@ -281,8 +281,8 @@ private fun NowPlayingScreenContent(
         Box(
             modifier = Modifier
                 .fillMaxSize()
-                .offset { IntOffset(0, collapseOffsetY.value.roundToInt()) }
                 .graphicsLayer {
+                    translationY = collapseOffsetY.value
                     val progress = (collapseOffsetY.value / (collapseThresholdPx * 3f)).coerceIn(0f, 1f)
                     alpha = (1f - progress * 0.45f).coerceIn(0.55f, 1f)
                 }
@@ -342,7 +342,7 @@ private fun NowPlayingScreenContent(
 
                 BoxWithConstraints(modifier = Modifier.fillMaxSize()) {
                     val viewportHeight = maxHeight
-                    val isLandscape = maxWidth > maxHeight && maxWidth >= 600.dp
+                    val isLandscape = maxWidth > maxHeight && (maxWidth >= 560.dp || maxHeight < 520.dp)
                     val isCompactHeight = viewportHeight < 560.dp
 
                     when {
@@ -759,6 +759,7 @@ private fun NowPlayingScreenContent(
             jamRoomState = uiState.jamRoomState,
             isJamBusy = uiState.isJamBusy,
             isJamCloudAvailable = uiState.isJamCloudAvailable,
+            jamErrorMessage = uiState.jamErrorMessage,
             currentTrackTitle = track?.title,
             accentColor = paletteColors.accent,
             onCreateRoom = viewModel::createJamRoom,
@@ -769,7 +770,10 @@ private fun NowPlayingScreenContent(
                 cm?.setPrimaryClip(ClipData.newPlainText("MOOD Jam Code", code))
                 viewModel.reportMessage("Kode Jam $code disalin")
             },
-            onDismiss = { showJamSheet = false },
+            onDismiss = {
+                viewModel.clearJamError()
+                showJamSheet = false
+            },
         )
     }
 
@@ -1117,7 +1121,7 @@ private fun NowPlayingToolsSheet(
             NowPlayingToolRow(
                 icon = Icons.AutoMirrored.Rounded.PlaylistAdd,
                 title = "Tambah ke Playlist",
-                subtitle = "Simpan ke playlist kustom Anda",
+                subtitle = "Simpan ke playlist kustommu",
                 accentColor = accentColor,
                 isActive = false,
                 badgeText = null,

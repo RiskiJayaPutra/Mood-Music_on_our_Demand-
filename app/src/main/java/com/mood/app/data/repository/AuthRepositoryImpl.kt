@@ -5,6 +5,7 @@ import com.google.firebase.FirebaseNetworkException
 import com.google.firebase.FirebaseTooManyRequestsException
 import com.google.firebase.auth.FirebaseAuthInvalidCredentialsException
 import com.google.firebase.auth.FirebaseAuthInvalidUserException
+import com.google.firebase.auth.FirebaseAuthRecentLoginRequiredException
 import com.google.firebase.auth.FirebaseAuthUserCollisionException
 import com.google.firebase.auth.FirebaseAuthWeakPasswordException
 import com.mood.app.data.remote.firebase.AuthDataSource
@@ -88,6 +89,13 @@ class AuthRepositoryImpl @Inject constructor(
             authDataSource.sendPasswordResetEmail(email)
         }
 
+    override suspend fun deleteAccount(password: String?): Result<Unit> =
+        safeAuthCall {
+            remoteSyncSession?.detachRemoteListeners()
+            authDataSource.deleteAccount(password)
+            _currentUser.value = null
+        }
+
     override suspend fun signOut() {
         remoteSyncSession?.detachRemoteListeners()
         authDataSource.signOut()
@@ -119,6 +127,12 @@ class AuthRepositoryImpl @Inject constructor(
             )
             is FirebaseAuthInvalidCredentialsException -> AppError.UnknownError(
                 IllegalStateException("Email atau kata sandi kurang tepat. Coba periksa lagi.", throwable),
+            )
+            is FirebaseAuthRecentLoginRequiredException -> AppError.UnknownError(
+                IllegalStateException(
+                    "Demi keamanan, masukkan kata sandi akunmu atau keluar lalu masuk lagi sebelum menghapus akun.",
+                    throwable,
+                ),
             )
             is FirebaseTooManyRequestsException -> AppError.UnknownError(
                 IllegalStateException("Terlalu banyak percobaan. Tunggu sebentar lalu coba lagi.", throwable),

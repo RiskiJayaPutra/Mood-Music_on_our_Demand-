@@ -242,13 +242,6 @@ fun LibraryScreen(
                                 tint = MaterialTheme.colorScheme.onSurfaceVariant,
                             )
                         }
-                        IconButton(onClick = { showSignOutDialog = true }) {
-                            Icon(
-                                imageVector = Icons.AutoMirrored.Rounded.Logout,
-                                contentDescription = "Keluar akun",
-                                tint = MaterialTheme.colorScheme.onSurfaceVariant,
-                            )
-                        }
                     }
                 }
             }
@@ -1081,7 +1074,7 @@ fun LibraryScreen(
             LibraryTab.LIKED -> "Hapus ${selection.count} Lagu Favorit?" to
                 "${selection.count} lagu terpilih akan dihapus dari daftar Lagu Disukai."
             LibraryTab.PLAYLISTS -> "Hapus ${selection.count} Playlist?" to
-                "${selection.count} playlist terpilih akan dihapus permanen dari pustaka Anda."
+                "${selection.count} playlist terpilih akan dihapus permanen dari koleksimu."
             LibraryTab.ARTISTS,
             LibraryTab.LOCAL,
             -> "" to ""
@@ -1137,7 +1130,7 @@ fun LibraryScreen(
     playlistToDelete?.let { target ->
         MoodConfirmDialog(
             title = "Hapus Playlist?",
-            message = "\"${target.name}\" akan dihapus permanen dari pustaka Anda.",
+            message = "\"${target.name}\" akan dihapus permanen dari koleksimu.",
             confirmLabel = "Hapus",
             isDestructive = true,
             onConfirm = {
@@ -1151,7 +1144,7 @@ fun LibraryScreen(
     if (showSignOutDialog) {
         MoodConfirmDialog(
             title = "Keluar dari MOOD?",
-            message = "Pemutaran akan dihentikan. Pustaka yang sudah tersinkron tetap tersimpan di akun Anda.",
+            message = "Pemutaran akan dihentikan. Koleksi yang sudah tersinkron tetap tersimpan di akunmu.",
             confirmLabel = "Keluar",
             isDestructive = true,
             onConfirm = {

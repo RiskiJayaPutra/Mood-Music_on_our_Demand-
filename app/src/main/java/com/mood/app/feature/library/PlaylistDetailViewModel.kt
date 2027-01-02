@@ -443,7 +443,7 @@ class PlaylistDetailViewModel private constructor(
             libraryRepository.importSharedPlaylist(user.uid, playlist).fold(
                 onSuccess = { imported ->
                     _uiState.update { it.copy(isImportingPlaylist = false) }
-                    _events.trySend("Playlist \"${imported.name}\" disimpan ke Library Anda")
+                    _events.trySend("Playlist \"${imported.name}\" disimpan ke Koleksimu")
                 },
                 onFailure = { error ->
                     _uiState.update { it.copy(isImportingPlaylist = false) }

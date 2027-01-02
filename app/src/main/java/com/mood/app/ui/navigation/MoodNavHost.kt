@@ -183,8 +183,13 @@ fun MoodNavHost(
                 onBack = { navController.popBackStack() },
                 onOpenOfflineLibrary = {
                     pendingLibraryTab = LibraryTab.DOWNLOADS
-                    navController.popBackStack()
-                    navController.navigateToBottomTab(MoodRoute.Library)
+                    navController.navigate(MoodRoute.Library) {
+                        popUpTo(navController.graph.findStartDestination().id) {
+                            saveState = true
+                        }
+                        launchSingleTop = true
+                        restoreState = true
+                    }
                 },
                 onShowMessage = showSnackbar,
             )

@@ -10,6 +10,7 @@ import androidx.compose.animation.fadeOut
 import androidx.compose.foundation.background
 import androidx.compose.foundation.gestures.detectHorizontalDragGestures
 import androidx.compose.foundation.gestures.detectVerticalDragGestures
+import androidx.compose.foundation.systemGestureExclusion
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -219,6 +220,7 @@ fun MiniPlayerBar(
             onClick = onOpenNowPlaying,
             modifier = Modifier
                 .fillMaxWidth()
+                .systemGestureExclusion()
                 .semantics {
                     customActions = buildList {
                         add(
@@ -249,8 +251,9 @@ fun MiniPlayerBar(
                         }
                     }
                 }
-                .offset { IntOffset(offsetX.value.roundToInt(), offsetY.value.roundToInt()) }
                 .graphicsLayer {
+                    translationX = offsetX.value
+                    translationY = offsetY.value
                     val dismissAlpha = if (dismissThresholdPx > 0f && offsetY.value > 0f) {
                         (1f - (offsetY.value / (dismissThresholdPx * 2.1f))).coerceIn(0.35f, 1f)
                     } else {

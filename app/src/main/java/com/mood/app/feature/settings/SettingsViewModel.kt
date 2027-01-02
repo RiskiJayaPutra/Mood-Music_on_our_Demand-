@@ -28,7 +28,10 @@ import com.mood.app.domain.repository.PlayerRepository
 import com.mood.app.domain.repository.SettingsRepository
 import com.mood.app.domain.usecase.LibraryBackupUseCase
 import com.mood.app.domain.usecase.SignOutUseCase
+import com.mood.app.media.audio.BluetoothAudioDeviceObserver
+import com.mood.app.media.audio.ConnectedAudioOutput
 import com.mood.app.media.download.WifiOfflineSyncScheduler
+import com.mood.app.ui.components.toReadableMessage
 import dagger.hilt.android.lifecycle.HiltViewModel
 import javax.inject.Inject
 import kotlinx.coroutines.CancellationException
@@ -66,9 +69,15 @@ data class SettingsUiState(
     val isCheckingUpdate: Boolean = false,
     val availableUpdate: AppUpdateStatus.UpdateAvailable? = null,
     val updateDownloadState: AppUpdateDownloadState = AppUpdateDownloadState.Idle,
-    val isBackupBusy: Boolean = false,
+    val isExportingBackup: Boolean = false,
+    val isImportingBackup: Boolean = false,
     val pendingBackupImport: PendingBackupImport? = null,
-)
+    val activeBluetoothDevice: ConnectedAudioOutput? = null,
+    val isDeletingAccount: Boolean = false,
+    val deleteAccountError: String? = null,
+) {
+    val isBackupBusy: Boolean get() = isExportingBackup || isImportingBackup
+}
 
 /**
  * Manages playback, streaming quality, Wi-Fi download, storage inspection, backup/sync, diagnostics, update checks, and sign-out on Settings.
@@ -86,6 +95,7 @@ class SettingsViewModel private constructor(
     private val playerRepository: PlayerRepository?,
     private val downloadRepository: DownloadRepository?,
     private val wifiOfflineSyncScheduler: WifiOfflineSyncScheduler?,
+    private val bluetoothAudioDeviceObserver: BluetoothAudioDeviceObserver?,
     private val lastCrashLogProvider: () -> String?,
     @Suppress("UNUSED_PARAMETER") internalMarker: Unit,
 ) : ViewModel() {
@@ -103,6 +113,7 @@ class SettingsViewModel private constructor(
         playerRepository: PlayerRepository,
         downloadRepository: DownloadRepository,
         wifiOfflineSyncScheduler: WifiOfflineSyncScheduler,
+        bluetoothAudioDeviceObserver: BluetoothAudioDeviceObserver,
     ) : this(
         settingsRepository = settingsRepository,
         authRepository = authRepository,
@@ -114,6 +125,7 @@ class SettingsViewModel private constructor(
         playerRepository = playerRepository,
         downloadRepository = downloadRepository,
         wifiOfflineSyncScheduler = wifiOfflineSyncScheduler,
+        bluetoothAudioDeviceObserver = bluetoothAudioDeviceObserver,
         lastCrashLogProvider = { MoodApplication.readLastCrashLog(context.filesDir) },
         internalMarker = Unit,
     )
@@ -138,6 +150,7 @@ class SettingsViewModel private constructor(
         playerRepository = playerRepository,
         downloadRepository = downloadRepository,
         wifiOfflineSyncScheduler = null,
+        bluetoothAudioDeviceObserver = null,
         lastCrashLogProvider = { null },
         internalMarker = Unit,
     )
@@ -158,6 +171,7 @@ class SettingsViewModel private constructor(
         playerRepository = null,
         downloadRepository = null,
         wifiOfflineSyncScheduler = null,
+        bluetoothAudioDeviceObserver = null,
         lastCrashLogProvider = { null },
         internalMarker = Unit,
     )
@@ -182,6 +196,7 @@ class SettingsViewModel private constructor(
         playerRepository = null,
         downloadRepository = null,
         wifiOfflineSyncScheduler = null,
+        bluetoothAudioDeviceObserver = null,
         lastCrashLogProvider = { null },
         internalMarker = Unit,
     )
@@ -213,6 +228,12 @@ class SettingsViewModel private constructor(
         appUpdateInstaller?.downloadState
             ?.onEach { downloadState ->
                 _uiState.update { it.copy(updateDownloadState = downloadState) }
+            }
+            ?.launchIn(viewModelScope)
+
+        bluetoothAudioDeviceObserver?.activeBluetoothOutput
+            ?.onEach { device ->
+                _uiState.update { it.copy(activeBluetoothDevice = device) }
             }
             ?.launchIn(viewModelScope)
 
@@ -371,6 +392,20 @@ class SettingsViewModel private constructor(
         }
     }
 
+    fun setBluetoothEqAutoSwitchEnabled(enabled: Boolean) {
+        viewModelScope.launch {
+            settingsRepository.setBluetoothEqAutoSwitchEnabled(enabled)
+        }
+    }
+
+    fun setBluetoothDeviceEqPreset(deviceKey: String, preset: EqualizerPreset?) {
+        viewModelScope.launch {
+            settingsRepository.setBluetoothDeviceEqPreset(deviceKey, preset)
+            val label = preset?.displayTitle ?: "Default"
+            _events.trySend("Auto-EQ perangkat diatur ke $label")
+        }
+    }
+
     fun setCrossDeviceResumeEnabled(enabled: Boolean) {
         viewModelScope.launch {
             settingsRepository.setCrossDeviceResumeEnabled(enabled)
@@ -424,7 +459,7 @@ class SettingsViewModel private constructor(
         }
         if (_uiState.value.isBackupBusy) return
         viewModelScope.launch {
-            _uiState.update { it.copy(isBackupBusy = true) }
+            _uiState.update { it.copy(isExportingBackup = true) }
             try {
                 val result = withContext(Dispatchers.IO) {
                     useCase.exportBackupJson(uid).fold(
@@ -433,17 +468,17 @@ class SettingsViewModel private constructor(
                     )
                 }
                 result.fold(
-                    onSuccess = { _events.trySend("Backup .mood.json berhasil disimpan") },
+                    onSuccess = { _events.trySend("Cadangan pustaka berhasil disimpan") },
                     onFailure = { err ->
-                        _events.trySend(err.message ?: "Gagal menyimpan file backup")
+                        _events.trySend(err.message ?: "Gagal menyimpan file cadangan")
                     },
                 )
             } catch (ce: CancellationException) {
                 throw ce
             } catch (t: Throwable) {
-                _events.trySend(t.message ?: "Gagal menyimpan file backup")
+                _events.trySend(t.message ?: "Gagal menyimpan file cadangan")
             } finally {
-                _uiState.update { it.copy(isBackupBusy = false) }
+                _uiState.update { it.copy(isExportingBackup = false) }
             }
         }
     }
@@ -451,17 +486,17 @@ class SettingsViewModel private constructor(
     fun prepareImportBackup(readContent: suspend () -> Result<String>) {
         val useCase = libraryBackupUseCase
         if (useCase == null) {
-            _events.trySend("Fitur backup belum tersedia")
+            _events.trySend("Fitur cadangan belum tersedia")
             return
         }
         val uid = authRepository.currentUser.value?.uid
         if (uid.isNullOrBlank()) {
-            _events.trySend("Masuk terlebih dahulu untuk mengimpor backup")
+            _events.trySend("Masuk terlebih dahulu untuk mengimpor cadangan")
             return
         }
         if (_uiState.value.isBackupBusy) return
         viewModelScope.launch {
-            _uiState.update { it.copy(isBackupBusy = true) }
+            _uiState.update { it.copy(isImportingBackup = true) }
             try {
                 val previewResult = withContext(Dispatchers.IO) {
                     readContent().fold(
@@ -478,11 +513,11 @@ class SettingsViewModel private constructor(
                         _uiState.update { it.copy(pendingBackupImport = pending) }
                     },
                     onFailure = { err ->
-                        _events.trySend(err.message ?: "File backup tidak valid")
+                        _events.trySend(err.message ?: "File cadangan tidak valid")
                     },
                 )
             } finally {
-                _uiState.update { it.copy(isBackupBusy = false) }
+                _uiState.update { it.copy(isImportingBackup = false) }
             }
         }
     }
@@ -500,17 +535,17 @@ class SettingsViewModel private constructor(
     fun importBackup(readContent: suspend () -> Result<String>) {
         val useCase = libraryBackupUseCase
         if (useCase == null) {
-            _events.trySend("Fitur backup belum tersedia")
+            _events.trySend("Fitur cadangan belum tersedia")
             return
         }
         val uid = authRepository.currentUser.value?.uid
         if (uid.isNullOrBlank()) {
-            _events.trySend("Masuk terlebih dahulu untuk mengimpor backup")
+            _events.trySend("Masuk terlebih dahulu untuk mengimpor cadangan")
             return
         }
         if (_uiState.value.isBackupBusy) return
         viewModelScope.launch {
-            _uiState.update { it.copy(isBackupBusy = true) }
+            _uiState.update { it.copy(isImportingBackup = true) }
             try {
                 val result = withContext(Dispatchers.IO) {
                     readContent().fold(
@@ -529,11 +564,11 @@ class SettingsViewModel private constructor(
                         _events.trySend("Impor selesai: ${parts.joinToString(", ")}")
                     },
                     onFailure = { err ->
-                        _events.trySend(err.message ?: "File backup tidak valid")
+                        _events.trySend(err.message ?: "File cadangan tidak valid")
                     },
                 )
             } finally {
-                _uiState.update { it.copy(isBackupBusy = false) }
+                _uiState.update { it.copy(isImportingBackup = false) }
             }
         }
     }
@@ -654,6 +689,38 @@ class SettingsViewModel private constructor(
                 signOutUseCase.invoke()
             } else {
                 authRepository.signOut()
+            }
+        }
+    }
+
+    fun clearDeleteAccountError() {
+        _uiState.update { it.copy(deleteAccountError = null) }
+    }
+
+    fun deleteAccount(password: String?) {
+        if (_uiState.value.isDeletingAccount) return
+        viewModelScope.launch {
+            _uiState.update { it.copy(isDeletingAccount = true, deleteAccountError = null) }
+            try {
+                playerRepository?.stopAndClearOnLogout()
+                authRepository.deleteAccount(password).fold(
+                    onSuccess = {
+                        _uiState.update { it.copy(isDeletingAccount = false, deleteAccountError = null) }
+                        _events.trySend("Akun berhasil dihapus.")
+                    },
+                    onFailure = { err ->
+                        _uiState.update {
+                            it.copy(
+                                isDeletingAccount = false,
+                                deleteAccountError = err.toReadableMessage(),
+                            )
+                        }
+                    },
+                )
+            } finally {
+                if (_uiState.value.isDeletingAccount) {
+                    _uiState.update { it.copy(isDeletingAccount = false) }
+                }
             }
         }
     }

@@ -87,6 +87,7 @@ data class PlayerUiState(
     val jamRoomState: JamRoomState? = null,
     val isJamBusy: Boolean = false,
     val isJamCloudAvailable: Boolean = false,
+    val jamErrorMessage: String? = null,
 ) {
     val currentTrack: Track? get() = playbackState.currentTrack
     val isMiniPlayerVisible: Boolean get() = currentTrack != null && !isMiniPlayerDismissed
@@ -138,6 +139,7 @@ private data class LyricOverlayState(
 private data class JamUiSnapshot(
     val roomState: JamRoomState? = null,
     val isBusy: Boolean = false,
+    val errorMessage: String? = null,
 )
 
 private data class PlayerExtrasSnapshot(
@@ -407,6 +409,7 @@ class PlayerViewModel @Inject constructor(
             jamRoomState = extras.jam.roomState,
             isJamBusy = extras.jam.isBusy,
             isJamCloudAvailable = moodJamClient?.isEnabled == true,
+            jamErrorMessage = extras.jam.errorMessage,
         )
     }.stateIn(
         scope = viewModelScope,
@@ -644,7 +647,7 @@ class PlayerViewModel @Inject constructor(
         if (jamUiState.value.isBusy) return
         jamActionJob?.cancel()
         jamActionJob = viewModelScope.launch {
-            jamUiState.update { it.copy(isBusy = true) }
+            jamUiState.update { it.copy(isBusy = true, errorMessage = null) }
             val displayName = resolveJamDisplayName()
             val authToken = resolveJamAuthToken()
             client.createRoom(
@@ -653,7 +656,7 @@ class PlayerViewModel @Inject constructor(
                 initialTrack = uiState.value.currentTrack,
             ).fold(
                 onSuccess = { room ->
-                    jamUiState.value = JamUiSnapshot(roomState = room, isBusy = false)
+                    jamUiState.value = JamUiSnapshot(roomState = room, isBusy = false, errorMessage = null)
                     _events.trySend("MOOD Jam dibuat: ${room.roomCode}")
                     startObservingJamRoom(
                         client = client,
@@ -663,8 +666,9 @@ class PlayerViewModel @Inject constructor(
                     )
                 },
                 onFailure = { error ->
-                    jamUiState.update { it.copy(isBusy = false) }
-                    _events.trySend(error.toReadableMessage())
+                    val readable = error.toReadableMessage()
+                    jamUiState.update { it.copy(isBusy = false, errorMessage = readable) }
+                    _events.trySend(readable)
                 },
             )
         }
@@ -673,18 +677,21 @@ class PlayerViewModel @Inject constructor(
     fun joinJamRoom(code: String) {
         val client = moodJamClient
         if (client == null || !client.isEnabled) {
+            jamUiState.update { it.copy(errorMessage = JAM_CLOUD_UNCONFIGURED_MESSAGE) }
             _events.trySend(JAM_CLOUD_UNCONFIGURED_MESSAGE)
             return
         }
         val normalizedCode = code.trim().uppercase()
         if (normalizedCode.length < 4) {
-            _events.trySend("Masukkan kode Jam yang valid")
+            val msg = "Masukkan kode Jam yang valid"
+            jamUiState.update { it.copy(errorMessage = msg) }
+            _events.trySend(msg)
             return
         }
         if (jamUiState.value.isBusy) return
         jamActionJob?.cancel()
         jamActionJob = viewModelScope.launch {
-            jamUiState.update { it.copy(isBusy = true) }
+            jamUiState.update { it.copy(isBusy = true, errorMessage = null) }
             val displayName = resolveJamDisplayName()
             val authToken = resolveJamAuthToken()
             client.joinRoom(
@@ -693,7 +700,7 @@ class PlayerViewModel @Inject constructor(
                 authToken = authToken,
             ).fold(
                 onSuccess = { room ->
-                    jamUiState.value = JamUiSnapshot(roomState = room, isBusy = false)
+                    jamUiState.value = JamUiSnapshot(roomState = room, isBusy = false, errorMessage = null)
                     _events.trySend("Bergabung ke MOOD Jam ${room.roomCode}")
                     startObservingJamRoom(
                         client = client,
@@ -703,11 +710,16 @@ class PlayerViewModel @Inject constructor(
                     )
                 },
                 onFailure = { error ->
-                    jamUiState.update { it.copy(isBusy = false) }
-                    _events.trySend(error.toReadableMessage())
+                    val readable = error.toReadableMessage()
+                    jamUiState.update { it.copy(isBusy = false, errorMessage = readable) }
+                    _events.trySend(readable)
                 },
             )
         }
+    }
+
+    fun clearJamError() {
+        jamUiState.update { it.copy(errorMessage = null) }
     }
 
     fun leaveJamRoom() {
@@ -735,9 +747,16 @@ class PlayerViewModel @Inject constructor(
                 authToken = authToken,
                 displayName = displayName,
             )
-                .catch { /* Non-fatal stream disconnect; keep last room snapshot until user leaves */ }
+                .catch { throwable ->
+                    if (throwable is CancellationException) throw throwable
+                    jamUiState.update {
+                        it.copy(
+                            errorMessage = "Koneksi sinkronisasi Jam terputus. Coba gabung ulang jika pemutaran tidak sinkron.",
+                        )
+                    }
+                }
                 .collect { snapshot ->
-                    jamUiState.update { it.copy(roomState = snapshot) }
+                    jamUiState.update { it.copy(roomState = snapshot, errorMessage = null) }
                 }
         }
     }

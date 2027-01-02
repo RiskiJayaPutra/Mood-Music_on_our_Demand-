@@ -363,7 +363,7 @@ fun PlaylistDetailScreen(
                                     ) {
                                         Text(
                                             text = when {
-                                                uiState.isEditable -> "Playlist Anda"
+                                                uiState.isEditable -> "Playlist Kamu"
                                                 uiState.isSharedSnapshot -> "Playlist Dibagikan"
                                                 else -> "Playlist Pilihan"
                                             },
@@ -586,7 +586,7 @@ fun PlaylistDetailScreen(
         MoodConfirmDialog(
             title = "Unduh Semua Lagu Playlist?",
             message = if (eligibleCount > 0) {
-                "$eligibleCount lagu akan diunduh ke penyimpanan offline. Pastikan jaringan Wi-Fi atau kuota Anda mencukupi."
+                "$eligibleCount lagu akan diunduh ke penyimpanan offline. Pastikan jaringan Wi-Fi atau kuotamu mencukupi."
             } else {
                 "Semua lagu yang memenuhi syarat sudah tersimpan offline atau sedang diunduh."
             },
@@ -653,7 +653,7 @@ fun PlaylistDetailScreen(
     if (showDeleteDialog && uiState.isEditable && uiState.playlist != null) {
         MoodConfirmDialog(
             title = "Hapus Playlist?",
-            message = "\"${uiState.playlist?.name}\" akan dihapus permanen dari pustaka Anda.",
+            message = "\"${uiState.playlist?.name}\" akan dihapus permanen dari koleksimu.",
             confirmLabel = "Hapus",
             isDestructive = true,
             onConfirm = {

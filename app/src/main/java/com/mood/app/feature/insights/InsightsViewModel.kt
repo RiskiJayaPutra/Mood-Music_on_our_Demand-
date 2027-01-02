@@ -24,6 +24,7 @@ import kotlinx.coroutines.coroutineScope
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
+import kotlinx.coroutines.flow.catch
 import kotlinx.coroutines.flow.combine
 import kotlinx.coroutines.flow.flatMapLatest
 import kotlinx.coroutines.flow.flowOf
@@ -40,6 +41,7 @@ data class InsightsUiState(
     val insights: ListeningInsights = ListeningInsights(),
     val artistAvatarUrls: Map<String, String> = emptyMap(),
     val isLoading: Boolean = true,
+    val errorMessage: String? = null,
 )
 
 /**
@@ -77,18 +79,28 @@ class InsightsViewModel internal constructor(
     )
 
     private val _selectedPeriod = MutableStateFlow(InsightsPeriod.ALL_TIME)
+    private val _retryTrigger = MutableStateFlow(0)
     private val _uiState = MutableStateFlow(InsightsUiState(isLoading = true))
     val uiState: StateFlow<InsightsUiState> = _uiState.asStateFlow()
     private var avatarResolveJob: Job? = null
 
     init {
-        val affinitiesFlow = authRepository.currentUser
+        val affinitiesFlow = combine(authRepository.currentUser, _retryTrigger) { user, _ -> user }
             .flatMapLatest { user ->
                 if (user == null) {
                     flowOf(null to emptyList())
                 } else {
                     libraryRepository.observeAllTrackAffinities(user.uid)
                         .map { list -> user.displayName to list }
+                        .catch { throwable ->
+                            if (throwable is CancellationException) throw throwable
+                            _uiState.update {
+                                it.copy(
+                                    isLoading = false,
+                                    errorMessage = "Gagal memuat statistik dengar. Coba muat ulang.",
+                                )
+                            }
+                        }
                 }
             }
 
@@ -104,6 +116,15 @@ class InsightsViewModel internal constructor(
             )
         }
             .flowOn(computeDispatcher)
+            .catch { throwable ->
+                if (throwable is CancellationException) throw throwable
+                _uiState.update {
+                    it.copy(
+                        isLoading = false,
+                        errorMessage = "Terjadi kendala saat menghitung statistik dengar.",
+                    )
+                }
+            }
             .onEach { (displayName, period, computed) ->
                 _uiState.update {
                     it.copy(
@@ -111,11 +132,17 @@ class InsightsViewModel internal constructor(
                         selectedPeriod = period,
                         insights = computed,
                         isLoading = false,
+                        errorMessage = null,
                     )
                 }
                 resolveTopArtistAvatars(computed.topArtists.map { it.artistName })
             }
             .launchIn(viewModelScope)
+    }
+
+    fun retry() {
+        _uiState.update { it.copy(isLoading = true, errorMessage = null) }
+        _retryTrigger.update { it + 1 }
     }
 
     fun selectPeriod(period: InsightsPeriod) {

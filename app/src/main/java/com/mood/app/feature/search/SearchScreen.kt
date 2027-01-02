@@ -1,5 +1,8 @@
 package com.mood.app.feature.search
 
+import android.content.Intent
+import android.net.Uri
+import android.provider.Settings
 import androidx.activity.compose.BackHandler
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
@@ -103,6 +106,7 @@ import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalFocusManager
 import androidx.compose.ui.semantics.contentDescription
+import androidx.compose.ui.semantics.heading
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.platform.LocalSoftwareKeyboardController
 import androidx.compose.ui.text.font.FontStyle
@@ -112,6 +116,7 @@ import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 import androidx.hilt.navigation.compose.hiltViewModel
+import androidx.lifecycle.compose.LifecycleResumeEffect
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import coil3.compose.AsyncImage
 import coil3.request.ImageRequest
@@ -200,10 +205,28 @@ fun SearchScreen(
         exitActiveSearch()
     }
 
+    val context = LocalContext.current
+    var audioPermissionDeniedOnce by rememberSaveable { mutableStateOf(false) }
     val audioPermissionLauncher = rememberLauncherForActivityResult(
         contract = ActivityResultContracts.RequestPermission(),
     ) { granted ->
+        if (!granted) {
+            audioPermissionDeniedOnce = true
+        }
         viewModel.onLocalAudioPermissionResult(granted)
+    }
+
+    LifecycleResumeEffect(viewModel) {
+        viewModel.syncLocalAudioPermission()
+        onPauseOrDispose {}
+    }
+
+    val openAppAudioSettings: () -> Unit = {
+        val intent = Intent(
+            Settings.ACTION_APPLICATION_DETAILS_SETTINGS,
+            Uri.fromParts("package", context.packageName, null),
+        )
+        runCatching { context.startActivity(intent) }
     }
 
     CollectUiEvents(
@@ -293,7 +316,16 @@ fun SearchScreen(
                     onClearAllRecent = viewModel::clearRecentSearches,
                     onRetry = viewModel::retry,
                     onRequestLocalPermission = {
-                        audioPermissionLauncher.launch(LocalAudioPermissionHelper.requiredPermission())
+                        if (audioPermissionDeniedOnce) {
+                            openAppAudioSettings()
+                        } else {
+                            audioPermissionLauncher.launch(LocalAudioPermissionHelper.requiredPermission())
+                        }
+                    },
+                    localPermissionActionLabel = if (audioPermissionDeniedOnce) {
+                        "Buka Pengaturan Aplikasi"
+                    } else {
+                        "Izinkan Akses Audio"
                     },
                     onPlayTrack = viewModel::playTrack,
                     onPlayLyricResult = viewModel::playLyricResult,
@@ -433,6 +465,7 @@ private fun SearchBrowseModeContent(
                     text = "Jelajahi Suasana",
                     style = MaterialTheme.typography.titleMedium,
                     color = MaterialTheme.colorScheme.onBackground,
+                    modifier = Modifier.semantics { heading() },
                 )
                 MoodCategory.entries.chunked(2).forEach { pair ->
                     Row(
@@ -465,6 +498,7 @@ private fun SearchBrowseModeContent(
                         text = "Rekomendasi Resmi Untukmu",
                         style = MaterialTheme.typography.titleMedium,
                         color = MaterialTheme.colorScheme.onBackground,
+                        modifier = Modifier.semantics { heading() },
                     )
                     Text(
                         text = "Lagu pilihan dari channel resmi sesuai seleramu",
@@ -582,6 +616,7 @@ private fun SearchActiveModeContent(
     onClearAllRecent: () -> Unit,
     onRetry: () -> Unit,
     onRequestLocalPermission: () -> Unit,
+    localPermissionActionLabel: String = "Izinkan Akses Audio",
     onPlayTrack: (Track) -> Unit,
     onPlayLyricResult: (LyricSearchMatch) -> Unit,
     onPlayLocalTrack: (Track) -> Unit,
@@ -751,7 +786,7 @@ private fun SearchActiveModeContent(
                             title = "Izin Audio Diperlukan",
                             subtitle = "Izinkan MOOD membaca file MP3, FLAC, dan M4A di perangkat untuk pencarian lokal.",
                             icon = Icons.Rounded.FolderOpen,
-                            actionLabel = "Izinkan Akses Audio",
+                            actionLabel = localPermissionActionLabel,
                             onAction = onRequestLocalPermission,
                         )
                     }
@@ -836,7 +871,7 @@ private fun SearchActiveModeContent(
                         MoodEmptyState(
                             title = "Tidak ada ${uiState.selectedFilter.label.lowercase()} yang cocok",
                             subtitle = if (typoSuggestion != null) {
-                                "Mungkin maksud Anda \"$typoSuggestion\"?"
+                                "Mungkin maksudmu \"$typoSuggestion\"?"
                             } else if (uiState.selectedFilter == SearchFilterType.LYRICS) {
                                 "Coba ketik penggalan lirik yang sedikit lebih panjang atau berbeda."
                             } else {
@@ -1527,7 +1562,7 @@ private fun DidYouMeanBanner(
             )
             Spacer(modifier = Modifier.width(8.dp))
             Text(
-                text = "Mungkin maksud Anda: ",
+                text = "Mungkin maksudmu: ",
                 style = MaterialTheme.typography.bodySmall,
                 color = MaterialTheme.colorScheme.onSurfaceVariant,
             )

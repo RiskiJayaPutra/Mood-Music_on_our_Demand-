@@ -16,6 +16,7 @@ import androidx.compose.foundation.layout.WindowInsets
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
@@ -32,6 +33,7 @@ import androidx.compose.material.icons.rounded.BlurOn
 import androidx.compose.material.icons.rounded.BugReport
 import androidx.compose.material.icons.rounded.CloudOff
 import androidx.compose.material.icons.rounded.CloudSync
+import androidx.compose.material.icons.rounded.DeleteForever
 import androidx.compose.material.icons.rounded.DeleteSweep
 import androidx.compose.material.icons.rounded.DownloadDone
 import androidx.compose.material.icons.rounded.Equalizer
@@ -55,6 +57,7 @@ import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedButton
+import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.RadioButton
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
@@ -71,6 +74,9 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.semantics.Role
+import androidx.compose.ui.semantics.heading
+import androidx.compose.ui.semantics.semantics
+import androidx.compose.ui.text.input.PasswordVisualTransformation
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.hilt.navigation.compose.hiltViewModel
@@ -103,6 +109,7 @@ fun SettingsScreen(
     val uiState by viewModel.uiState.collectAsStateWithLifecycle()
     val context = LocalContext.current
     var showSignOutDialog by remember { mutableStateOf(false) }
+    var showDeleteAccountDialog by remember { mutableStateOf(false) }
     var showClearCacheDialog by remember { mutableStateOf(false) }
     var showAudioEffectsSheet by remember { mutableStateOf(false) }
 
@@ -193,40 +200,78 @@ fun SettingsScreen(
                     .fillMaxWidth()
                     .padding(horizontal = 16.dp),
             ) {
-                Row(
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .padding(16.dp),
-                    verticalAlignment = Alignment.CenterVertically,
-                    horizontalArrangement = Arrangement.SpaceBetween,
-                ) {
-                    Column(modifier = Modifier.weight(1f)) {
-                        Text(
-                            text = uiState.userDisplayName?.takeIf { it.isNotBlank() } ?: "MOOD Listener",
-                            style = MaterialTheme.typography.titleMedium,
-                            color = MaterialTheme.colorScheme.onSurface,
-                            maxLines = 1,
-                            overflow = TextOverflow.Ellipsis,
-                        )
-                        if (!uiState.userEmail.isNullOrBlank()) {
+                Column(modifier = Modifier.fillMaxWidth()) {
+                    Row(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .padding(16.dp),
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.SpaceBetween,
+                    ) {
+                        Column(modifier = Modifier.weight(1f)) {
                             Text(
-                                text = uiState.userEmail.orEmpty(),
-                                style = MaterialTheme.typography.bodySmall,
-                                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                text = uiState.userDisplayName?.takeIf { it.isNotBlank() } ?: "MOOD Listener",
+                                style = MaterialTheme.typography.titleMedium,
+                                color = MaterialTheme.colorScheme.onSurface,
                                 maxLines = 1,
                                 overflow = TextOverflow.Ellipsis,
                             )
+                            if (!uiState.userEmail.isNullOrBlank()) {
+                                Text(
+                                    text = uiState.userEmail.orEmpty(),
+                                    style = MaterialTheme.typography.bodySmall,
+                                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                    maxLines = 1,
+                                    overflow = TextOverflow.Ellipsis,
+                                )
+                            }
+                        }
+                        Spacer(modifier = Modifier.width(12.dp))
+                        OutlinedButton(
+                            onClick = { showSignOutDialog = true },
+                            modifier = Modifier.heightIn(min = 48.dp),
+                        ) {
+                            Icon(
+                                imageVector = Icons.AutoMirrored.Rounded.Logout,
+                                contentDescription = null,
+                                modifier = Modifier.size(18.dp),
+                            )
+                            Spacer(modifier = Modifier.width(6.dp))
+                            Text("Keluar")
                         }
                     }
-                    Spacer(modifier = Modifier.width(12.dp))
-                    OutlinedButton(onClick = { showSignOutDialog = true }) {
+
+                    SettingsDivider()
+
+                    Row(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .clickable(enabled = !uiState.isDeletingAccount) {
+                                viewModel.clearDeleteAccountError()
+                                showDeleteAccountDialog = true
+                            }
+                            .padding(horizontal = 16.dp, vertical = 14.dp),
+                        verticalAlignment = Alignment.CenterVertically,
+                    ) {
                         Icon(
-                            imageVector = Icons.AutoMirrored.Rounded.Logout,
+                            imageVector = Icons.Rounded.DeleteForever,
                             contentDescription = null,
-                            modifier = Modifier.size(18.dp),
+                            tint = MaterialTheme.colorScheme.error,
+                            modifier = Modifier.size(20.dp),
                         )
-                        Spacer(modifier = Modifier.width(6.dp))
-                        Text("Keluar")
+                        Spacer(modifier = Modifier.width(12.dp))
+                        Column(modifier = Modifier.weight(1f)) {
+                            Text(
+                                text = "Hapus Akun",
+                                style = MaterialTheme.typography.bodyLarge,
+                                color = MaterialTheme.colorScheme.error,
+                            )
+                            Text(
+                                text = "Hapus akun MOOD dan seluruh data tersinkron secara permanen",
+                                style = MaterialTheme.typography.bodySmall,
+                                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                            )
+                        }
                     }
                 }
             }
@@ -693,7 +738,7 @@ fun SettingsScreen(
                     SettingsToggleRow(
                         icon = Icons.Rounded.CloudSync,
                         title = "Lanjutkan Pemutaran Lintas Perangkat",
-                        subtitle = "Sinkronkan lagu terakhir dan posisi putar ke akun MOOD Anda",
+                        subtitle = "Sinkronkan lagu terakhir dan posisi putar ke akun MOOD-mu",
                         checked = uiState.settings.crossDeviceResumeEnabled,
                         onCheckedChange = viewModel::setCrossDeviceResumeEnabled,
                     )
@@ -728,7 +773,7 @@ fun SettingsScreen(
                                 color = MaterialTheme.colorScheme.onSurfaceVariant,
                             )
                         }
-                        if (uiState.isBackupBusy) {
+                        if (uiState.isExportingBackup) {
                             Spacer(modifier = Modifier.width(12.dp))
                             CircularProgressIndicator(
                                 modifier = Modifier.size(18.dp),
@@ -765,6 +810,13 @@ fun SettingsScreen(
                                 text = "Pulihkan pustaka & preferensi dari file cadangan tanpa duplikasi",
                                 style = MaterialTheme.typography.bodySmall,
                                 color = MaterialTheme.colorScheme.onSurfaceVariant,
+                            )
+                        }
+                        if (uiState.isImportingBackup) {
+                            Spacer(modifier = Modifier.width(12.dp))
+                            CircularProgressIndicator(
+                                modifier = Modifier.size(18.dp),
+                                strokeWidth = 2.dp,
                             )
                         }
                     }
@@ -926,7 +978,7 @@ fun SettingsScreen(
     if (showSignOutDialog) {
         MoodConfirmDialog(
             title = "Keluar dari MOOD?",
-            message = "Pemutaran akan dihentikan. Lagu dan pustaka tersinkron tetap tersimpan aman di akun Anda.",
+            message = "Pemutaran akan dihentikan. Lagu dan pustaka tersinkron tetap tersimpan aman di akunmu.",
             confirmLabel = "Keluar",
             isDestructive = true,
             onConfirm = {
@@ -934,6 +986,21 @@ fun SettingsScreen(
                 viewModel.signOut()
             },
             onDismiss = { showSignOutDialog = false },
+        )
+    }
+
+    if (showDeleteAccountDialog) {
+        DeleteAccountDialog(
+            userEmail = uiState.userEmail,
+            isDeleting = uiState.isDeletingAccount,
+            errorMessage = uiState.deleteAccountError,
+            onConfirmDelete = { password -> viewModel.deleteAccount(password) },
+            onDismiss = {
+                if (!uiState.isDeletingAccount) {
+                    showDeleteAccountDialog = false
+                    viewModel.clearDeleteAccountError()
+                }
+            },
         )
     }
 
@@ -951,9 +1018,131 @@ fun SettingsScreen(
             onSpeedChange = viewModel::setPlaybackSpeed,
             onPitchChange = viewModel::setPlaybackPitch,
             onResetSpeedAndPitch = viewModel::resetSpeedAndPitch,
+            activeBluetoothDevice = uiState.activeBluetoothDevice,
+            bluetoothEqAutoSwitchEnabled = uiState.settings.bluetoothEqAutoSwitchEnabled,
+            bluetoothEqPresets = uiState.settings.bluetoothEqPresets,
+            onToggleBluetoothAutoSwitch = viewModel::setBluetoothEqAutoSwitchEnabled,
+            onSelectBluetoothDevicePreset = viewModel::setBluetoothDeviceEqPreset,
             onDismiss = { showAudioEffectsSheet = false },
         )
     }
+}
+
+@Composable
+private fun DeleteAccountDialog(
+    userEmail: String?,
+    isDeleting: Boolean,
+    errorMessage: String?,
+    onConfirmDelete: (password: String?) -> Unit,
+    onDismiss: () -> Unit,
+) {
+    var step by remember { mutableStateOf(1) }
+    var confirmationText by remember { mutableStateOf("") }
+    var passwordInput by remember { mutableStateOf("") }
+    val canConfirm = confirmationText.trim().equals("HAPUS", ignoreCase = true)
+
+    AlertDialog(
+        onDismissRequest = onDismiss,
+        title = {
+            Text(
+                text = if (step == 1) "Hapus Akun MOOD?" else "Konfirmasi Penghapusan",
+                color = MaterialTheme.colorScheme.error,
+            )
+        },
+        text = {
+            Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
+                if (step == 1) {
+                    Text(
+                        text = "Tindakan ini permanen dan tidak bisa dibatalkan. Akun, daftar lagu disukai, dan playlist yang tersinkron di cloud akan dihapus.",
+                        style = MaterialTheme.typography.bodyMedium,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    )
+                    if (!userEmail.isNullOrBlank()) {
+                        Text(
+                            text = "Akun: $userEmail",
+                            style = MaterialTheme.typography.labelMedium,
+                            color = MaterialTheme.colorScheme.onSurface,
+                        )
+                    }
+                } else {
+                    Text(
+                        text = "Ketik HAPUS untuk mengonfirmasi penghapusan akun secara permanen.",
+                        style = MaterialTheme.typography.bodyMedium,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    )
+                    OutlinedTextField(
+                        value = confirmationText,
+                        onValueChange = { confirmationText = it },
+                        label = { Text("Ketik HAPUS") },
+                        singleLine = true,
+                        enabled = !isDeleting,
+                        modifier = Modifier.fillMaxWidth(),
+                    )
+                    if (!userEmail.isNullOrBlank()) {
+                        OutlinedTextField(
+                            value = passwordInput,
+                            onValueChange = { passwordInput = it },
+                            label = { Text("Kata sandi (opsional untuk akun email)") },
+                            singleLine = true,
+                            enabled = !isDeleting,
+                            visualTransformation = PasswordVisualTransformation(),
+                            modifier = Modifier.fillMaxWidth(),
+                        )
+                    }
+                    if (!errorMessage.isNullOrBlank()) {
+                        Text(
+                            text = errorMessage,
+                            style = MaterialTheme.typography.bodySmall,
+                            color = MaterialTheme.colorScheme.error,
+                        )
+                    }
+                }
+            }
+        },
+        confirmButton = {
+            if (step == 1) {
+                Button(
+                    onClick = { step = 2 },
+                    colors = ButtonDefaults.buttonColors(
+                        containerColor = MaterialTheme.colorScheme.error,
+                        contentColor = MaterialTheme.colorScheme.onError,
+                    ),
+                    modifier = Modifier.heightIn(min = 48.dp),
+                ) {
+                    Text("Lanjutkan")
+                }
+            } else {
+                Button(
+                    onClick = { onConfirmDelete(passwordInput.takeIf { it.isNotBlank() }) },
+                    enabled = canConfirm && !isDeleting,
+                    colors = ButtonDefaults.buttonColors(
+                        containerColor = MaterialTheme.colorScheme.error,
+                        contentColor = MaterialTheme.colorScheme.onError,
+                    ),
+                    modifier = Modifier.heightIn(min = 48.dp),
+                ) {
+                    if (isDeleting) {
+                        CircularProgressIndicator(
+                            modifier = Modifier.size(16.dp),
+                            strokeWidth = 2.dp,
+                            color = MaterialTheme.colorScheme.onError,
+                        )
+                        Spacer(modifier = Modifier.width(8.dp))
+                    }
+                    Text("Hapus Permanen")
+                }
+            }
+        },
+        dismissButton = {
+            TextButton(
+                onClick = onDismiss,
+                enabled = !isDeleting,
+                modifier = Modifier.heightIn(min = 48.dp),
+            ) {
+                Text("Batal")
+            }
+        },
+    )
 }
 
 @Composable
@@ -970,7 +1159,9 @@ private fun SettingsSectionLabel(title: String) {
         text = title,
         style = MaterialTheme.typography.labelLarge,
         color = MaterialTheme.colorScheme.primary,
-        modifier = Modifier.padding(start = 16.dp, end = 16.dp, top = 18.dp, bottom = 8.dp),
+        modifier = Modifier
+            .padding(start = 16.dp, end = 16.dp, top = 18.dp, bottom = 8.dp)
+            .semantics { heading() },
     )
 }
 

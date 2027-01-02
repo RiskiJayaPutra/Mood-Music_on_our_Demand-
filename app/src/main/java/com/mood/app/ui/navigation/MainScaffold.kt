@@ -15,14 +15,20 @@ import androidx.compose.foundation.layout.fillMaxHeight
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.navigationBarsPadding
 import androidx.compose.foundation.layout.only
+import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.layout.statusBarsPadding
 import androidx.compose.foundation.layout.systemBars
 import androidx.compose.foundation.layout.union
+import androidx.compose.foundation.layout.width
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.outlined.Home
 import androidx.compose.material.icons.outlined.LibraryMusic
 import androidx.compose.material.icons.outlined.Search
+import androidx.compose.material.icons.rounded.CloudOff
 import androidx.compose.material.icons.rounded.Home
 import androidx.compose.material.icons.rounded.LibraryMusic
 import androidx.compose.material.icons.rounded.Search
@@ -37,14 +43,21 @@ import androidx.compose.material3.NavigationRailItemDefaults
 import androidx.compose.material3.Scaffold
 import androidx.compose.material3.SnackbarHost
 import androidx.compose.material3.SnackbarHostState
+import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
+import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.movableContentOf
 import androidx.compose.runtime.remember
+import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.vector.ImageVector
+import androidx.compose.ui.semantics.LiveRegionMode
 import androidx.compose.ui.semantics.isTraversalGroup
+import androidx.compose.ui.semantics.liveRegion
 import androidx.compose.ui.semantics.semantics
+import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.navigation.NavDestination
 import androidx.navigation.NavDestination.Companion.hasRoute
@@ -90,6 +103,8 @@ fun MainScaffold(
     snackbarHostState: SnackbarHostState,
     showBottomBar: Boolean = true,
     showMiniPlayer: Boolean = true,
+    isOfflineMode: Boolean = false,
+    onDisableOfflineMode: (() -> Unit)? = null,
     miniPlayerContent: @Composable () -> Unit = {},
     content: @Composable (PaddingValues) -> Unit,
 ) {
@@ -153,6 +168,12 @@ fun MainScaffold(
                     containerColor = MaterialTheme.colorScheme.background,
                     contentWindowInsets = wideScaffoldInsets,
                     snackbarHost = { SnackbarHost(hostState = snackbarHostState) },
+                    topBar = {
+                        OfflineModeBanner(
+                            visible = isOfflineMode,
+                            onDisableOfflineMode = onDisableOfflineMode,
+                        )
+                    },
                     bottomBar = {
                         AnimatedVisibility(
                             visible = showMiniPlayer,
@@ -177,6 +198,12 @@ fun MainScaffold(
                 containerColor = MaterialTheme.colorScheme.background,
                 contentWindowInsets = baseInsets,
                 snackbarHost = { SnackbarHost(hostState = snackbarHostState) },
+                topBar = {
+                    OfflineModeBanner(
+                        visible = isOfflineMode,
+                        onDisableOfflineMode = onDisableOfflineMode,
+                    )
+                },
                 bottomBar = {
                     Column(modifier = Modifier.fillMaxWidth()) {
                         AnimatedVisibility(
@@ -229,6 +256,61 @@ fun MainScaffold(
                 },
                 content = movableContent,
             )
+        }
+    }
+}
+
+@Composable
+private fun OfflineModeBanner(
+    visible: Boolean,
+    onDisableOfflineMode: (() -> Unit)?,
+) {
+    AnimatedVisibility(visible = visible) {
+        Surface(
+            color = MaterialTheme.colorScheme.surfaceVariant,
+            contentColor = MaterialTheme.colorScheme.onSurface,
+            tonalElevation = 2.dp,
+            modifier = Modifier
+                .fillMaxWidth()
+                .semantics { liveRegion = LiveRegionMode.Polite },
+        ) {
+            Row(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .statusBarsPadding()
+                    .padding(start = 16.dp, end = 8.dp, top = 4.dp, bottom = 4.dp),
+                verticalAlignment = Alignment.CenterVertically,
+            ) {
+                Icon(
+                    imageVector = Icons.Rounded.CloudOff,
+                    contentDescription = null,
+                    tint = MaterialTheme.colorScheme.primary,
+                    modifier = Modifier.size(18.dp),
+                )
+                Spacer(modifier = Modifier.width(10.dp))
+                Text(
+                    text = "Mode Offline aktif · hanya lagu tersimpan & lokal",
+                    style = MaterialTheme.typography.labelMedium,
+                    fontWeight = FontWeight.Medium,
+                    color = MaterialTheme.colorScheme.onSurface,
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis,
+                    modifier = Modifier.weight(1f),
+                )
+                if (onDisableOfflineMode != null) {
+                    TextButton(
+                        onClick = onDisableOfflineMode,
+                        modifier = Modifier.heightIn(min = 48.dp),
+                    ) {
+                        Text(
+                            text = "Matikan",
+                            style = MaterialTheme.typography.labelLarge,
+                            fontWeight = FontWeight.Bold,
+                            color = MaterialTheme.colorScheme.primary,
+                        )
+                    }
+                }
+            }
         }
     }
 }

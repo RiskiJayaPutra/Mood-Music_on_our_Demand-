@@ -68,6 +68,8 @@ fun MoodJamBottomSheet(
     onLeaveRoom: () -> Unit,
     onCopyRoomCode: (String) -> Unit,
     onDismiss: () -> Unit,
+    jamErrorMessage: String? = null,
+    isCurrentUserHost: Boolean? = null,
 ) {
     var joinCodeInput by rememberSaveable { mutableStateOf("") }
 
@@ -120,10 +122,26 @@ fun MoodJamBottomSheet(
                 }
             }
 
+            if (!jamErrorMessage.isNullOrBlank()) {
+                Surface(
+                    shape = RoundedCornerShape(12.dp),
+                    color = MaterialTheme.colorScheme.errorContainer,
+                    modifier = Modifier.fillMaxWidth(),
+                ) {
+                    Text(
+                        text = jamErrorMessage,
+                        style = MaterialTheme.typography.bodySmall,
+                        color = MaterialTheme.colorScheme.onErrorContainer,
+                        modifier = Modifier.padding(horizontal = 14.dp, vertical = 10.dp),
+                    )
+                }
+            }
+
             if (jamRoomState != null) {
                 ActiveJamRoomContent(
                     roomState = jamRoomState,
                     accentColor = accentColor,
+                    isCurrentUserHost = isCurrentUserHost,
                     onCopyRoomCode = onCopyRoomCode,
                     onLeaveRoom = onLeaveRoom,
                 )
@@ -277,6 +295,7 @@ fun MoodJamBottomSheet(
 private fun ActiveJamRoomContent(
     roomState: JamRoomState,
     accentColor: Color,
+    isCurrentUserHost: Boolean?,
     onCopyRoomCode: (String) -> Unit,
     onLeaveRoom: () -> Unit,
 ) {
@@ -386,6 +405,11 @@ private fun ActiveJamRoomContent(
 
     Spacer(modifier = Modifier.height(2.dp))
 
+    val leaveLabel = when (isCurrentUserHost) {
+        true -> "Akhiri Sesi Jam"
+        false -> "Keluar dari Room"
+        null -> "Keluar dari Sesi Jam"
+    }
     OutlinedButton(
         onClick = onLeaveRoom,
         border = BorderStroke(1.dp, MaterialTheme.colorScheme.error.copy(alpha = 0.65f)),
@@ -394,7 +418,7 @@ private fun ActiveJamRoomContent(
         ),
         modifier = Modifier.fillMaxWidth(),
     ) {
-        Text("Akhiri Jam")
+        Text(leaveLabel)
     }
 }
 

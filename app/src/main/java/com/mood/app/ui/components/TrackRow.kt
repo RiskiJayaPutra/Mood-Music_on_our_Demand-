@@ -26,13 +26,16 @@ import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.rounded.PlaylistAdd
 import androidx.compose.material.icons.automirrored.rounded.PlaylistPlay
 import androidx.compose.material.icons.automirrored.rounded.QueueMusic
+import androidx.compose.material.icons.rounded.Album
 import androidx.compose.material.icons.rounded.CheckCircle
 import androidx.compose.material.icons.rounded.DeleteOutline
 import androidx.compose.material.icons.rounded.Download
+import androidx.compose.material.icons.rounded.ErrorOutline
 import androidx.compose.material.icons.rounded.Favorite
 import androidx.compose.material.icons.rounded.FavoriteBorder
 import androidx.compose.material.icons.rounded.MoreVert
 import androidx.compose.material.icons.rounded.MusicNote
+import androidx.compose.material.icons.rounded.Person
 import androidx.compose.material.icons.rounded.Radio
 import androidx.compose.material.icons.rounded.Smartphone
 import androidx.compose.material3.Checkbox
@@ -101,13 +104,19 @@ fun TrackRow(
     onStartRadioClick: (() -> Unit)? = null,
     onAddToPlaylistClick: (() -> Unit)? = null,
     onRemoveFromPlaylistClick: (() -> Unit)? = null,
+    onOpenArtistClick: (() -> Unit)? = null,
+    onOpenAlbumClick: (() -> Unit)? = null,
     selectionMode: Boolean = false,
     isSelected: Boolean = false,
     onLongClick: (() -> Unit)? = null,
     isCurrentTrack: Boolean = false,
     isPlaying: Boolean = false,
+    isOfflineMode: Boolean = false,
     modifier: Modifier = Modifier,
 ) {
+    val isUnavailableOffline = isOfflineMode &&
+        !track.isLocalDeviceTrack &&
+        downloadState !is DownloadState.Completed
     var showActionSheet by remember { mutableStateOf(false) }
     var showConfirmRemoveDownload by remember { mutableStateOf(false) }
     var likePopTrigger by remember { mutableStateOf(false) }
@@ -136,6 +145,7 @@ fun TrackRow(
         Row(
             modifier = contentModifier
                 .fillMaxWidth()
+                .graphicsLayer { alpha = if (isUnavailableOffline) 0.48f else 1f }
                 .pressScale(interactionSource = rowInteractionSource, pressedScale = 0.985f)
                 .clip(rowShape)
                 .then(
@@ -147,8 +157,9 @@ fun TrackRow(
                 )
                 .background(baseBackground)
                 .semantics {
-                    if (isCurrentTrack) {
-                        stateDescription = if (isPlaying) "Sedang diputar" else "Dijeda"
+                    when {
+                        isUnavailableOffline -> stateDescription = "Tidak tersedia saat Mode Offline"
+                        isCurrentTrack -> stateDescription = if (isPlaying) "Sedang diputar" else "Dijeda"
                     }
                     if (!selectionMode) {
                         customActions = buildList {
@@ -245,11 +256,19 @@ fun TrackRow(
                         downloadState = downloadState,
                     )
                     Text(
-                        text = "${track.artistName} • ${formatDuration(track.durationSec)}",
+                        text = track.artistName,
                         style = MaterialTheme.typography.bodyMedium,
                         color = MaterialTheme.colorScheme.onSurfaceVariant,
                         maxLines = 1,
                         overflow = TextOverflow.Ellipsis,
+                        modifier = Modifier.weight(1f, fill = false),
+                    )
+                    Text(
+                        text = "• ${formatDuration(track.durationSec)}",
+                        style = MaterialTheme.typography.bodyMedium.copy(fontFeatureSettings = "tnum"),
+                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                        maxLines = 1,
+                        softWrap = false,
                     )
                 }
             }
@@ -358,6 +377,8 @@ fun TrackRow(
             onStartRadioClick = onStartRadioClick,
             onAddToPlaylistClick = onAddToPlaylistClick,
             onRemoveFromPlaylistClick = onRemoveFromPlaylistClick,
+            onOpenArtistClick = onOpenArtistClick,
+            onOpenAlbumClick = onOpenAlbumClick,
             onDismiss = { showActionSheet = false },
         )
     }
@@ -404,6 +425,14 @@ private fun InlineTrackStatusBadge(
                 modifier = Modifier.size(14.dp),
             )
         }
+        downloadState is DownloadState.Failed -> {
+            Icon(
+                imageVector = Icons.Rounded.ErrorOutline,
+                contentDescription = downloadState.reason?.takeIf { it.isNotBlank() } ?: "Unduhan gagal",
+                tint = MaterialTheme.colorScheme.error,
+                modifier = Modifier.size(14.dp),
+            )
+        }
         downloadState is DownloadState.Queued || downloadState is DownloadState.Downloading -> {
             val progress = when (downloadState) {
                 is DownloadState.Downloading -> downloadState.progress.coerceIn(0f, 1f)
@@ -439,6 +468,8 @@ private fun TrackActionBottomSheet(
     onStartRadioClick: (() -> Unit)?,
     onAddToPlaylistClick: (() -> Unit)?,
     onRemoveFromPlaylistClick: (() -> Unit)?,
+    onOpenArtistClick: (() -> Unit)? = null,
+    onOpenAlbumClick: (() -> Unit)? = null,
     onDismiss: () -> Unit,
 ) {
     val semanticColors = LocalMoodSemanticColors.current
@@ -516,6 +547,22 @@ private fun TrackActionBottomSheet(
                 icon = Icons.AutoMirrored.Rounded.PlaylistAdd,
                 label = "Tambahkan ke Playlist",
                 onClick = { hideThen(onAddToPlaylistClick) },
+            )
+        }
+
+        if (onOpenArtistClick != null && track.artistName.isNotBlank()) {
+            TrackSheetActionRow(
+                icon = Icons.Rounded.Person,
+                label = "Buka Artis",
+                onClick = { hideThen(onOpenArtistClick) },
+            )
+        }
+
+        if (onOpenAlbumClick != null && track.albumId.isNotBlank()) {
+            TrackSheetActionRow(
+                icon = Icons.Rounded.Album,
+                label = "Buka Album",
+                onClick = { hideThen(onOpenAlbumClick) },
             )
         }
 

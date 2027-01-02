@@ -63,6 +63,7 @@ import com.mood.app.domain.recommendation.ListeningInsights
 import com.mood.app.domain.recommendation.TimeBucketShare
 import com.mood.app.ui.components.ArtistAvatar
 import com.mood.app.ui.components.MoodEmptyState
+import com.mood.app.ui.components.MoodErrorState
 import com.mood.app.ui.components.TrackArtwork
 import com.mood.app.ui.components.share.ShareStudioContent
 import com.mood.app.ui.components.share.ShareStudioSheet
@@ -129,6 +130,18 @@ fun InsightsScreen(
 
         if (uiState.isLoading) {
             InsightsSkeleton(contentPadding = contentPadding)
+        } else if (uiState.errorMessage != null) {
+            Box(
+                modifier = Modifier
+                    .fillMaxSize()
+                    .padding(bottom = contentPadding.calculateBottomPadding()),
+                contentAlignment = Alignment.Center,
+            ) {
+                MoodErrorState(
+                    message = uiState.errorMessage.orEmpty(),
+                    onRetry = viewModel::retry,
+                )
+            }
         } else if (insights.totalTracksPlayed == 0) {
             Box(
                 modifier = Modifier

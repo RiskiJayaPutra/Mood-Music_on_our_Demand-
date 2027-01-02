@@ -105,6 +105,7 @@ import com.mood.app.domain.model.LyricTranslationResult
 import com.mood.app.domain.model.LyricsState
 import com.mood.app.domain.model.TrackLyrics
 import com.mood.app.domain.model.UserSettings
+import com.mood.app.ui.motion.LocalReducedMotion
 import com.mood.app.ui.theme.MoodColors
 import androidx.compose.foundation.lazy.LazyRow
 import androidx.compose.foundation.lazy.items
@@ -876,14 +877,16 @@ internal fun FullScreenLyricsOverlay(
                                             ),
                                             label = "fsLyricLineScale",
                                         )
+                                        val reducedMotion = LocalReducedMotion.current
+                                        val lyricAnimDuration = if (reducedMotion) 0 else 340
                                         val lineTranslationY by animateFloatAsState(
                                             targetValue = when {
-                                                selectionState.isActive || !isSynced || isActive -> 0f
+                                                reducedMotion || selectionState.isActive || !isSynced || isActive -> 0f
                                                 isPassed -> -4f
                                                 else -> 4f
                                             },
                                             animationSpec = tween(
-                                                durationMillis = 340,
+                                                durationMillis = lyricAnimDuration,
                                                 easing = FastOutSlowInEasing,
                                             ),
                                             label = "fsLyricLineOffsetY",
@@ -898,7 +901,7 @@ internal fun FullScreenLyricsOverlay(
                                                 else -> 0.90f
                                             },
                                             animationSpec = tween(
-                                                durationMillis = 340,
+                                                durationMillis = lyricAnimDuration,
                                                 easing = FastOutSlowInEasing,
                                             ),
                                             label = "fsLyricLineAlpha",
@@ -1379,12 +1382,12 @@ private fun FullScreenLyricsScrubber(
         ) {
             Text(
                 text = formatPlaybackMillis(displayedPositionMs),
-                style = MaterialTheme.typography.labelSmall,
+                style = MaterialTheme.typography.labelSmall.copy(fontFeatureSettings = "tnum"),
                 color = Color.White.copy(alpha = 0.78f),
             )
             Text(
                 text = formatPlaybackMillis(durationMs.coerceAtLeast(0L)),
-                style = MaterialTheme.typography.labelSmall,
+                style = MaterialTheme.typography.labelSmall.copy(fontFeatureSettings = "tnum"),
                 color = Color.White.copy(alpha = 0.78f),
             )
         }

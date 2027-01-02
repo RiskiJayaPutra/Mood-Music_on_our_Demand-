@@ -22,5 +22,8 @@ interface AuthRepository {
     suspend fun sendPasswordResetEmail(email: String): Result<Unit> =
         Result.failure(UnsupportedOperationException("Password reset is not supported"))
 
+    suspend fun deleteAccount(password: String? = null): Result<Unit> =
+        Result.failure(UnsupportedOperationException("Account deletion is not supported"))
+
     suspend fun signOut()
 }

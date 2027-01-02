@@ -5,10 +5,12 @@ import android.graphics.Bitmap
 import android.graphics.Color as AndroidColor
 import androidx.annotation.DrawableRes
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.setValue
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.DpSize
@@ -140,11 +142,22 @@ class MoodPlaybackWidget : GlanceAppWidget() {
                 ?: remember { mutableStateOf(emptySet()) })
             val activeTrackId = playbackState.currentTrack?.id ?: cachedSnapshot?.trackId
             val isLiked = activeTrackId != null && activeTrackId in likedIds
+            val activeArtworkUrl = playbackState.currentTrack?.artworkUrl?.takeIf { it.isNotBlank() }
+                ?: cachedSnapshot?.artworkUrl?.takeIf { it.isNotBlank() }
+            var currentArtworkBitmap by remember { mutableStateOf(artworkBitmap) }
+
+            LaunchedEffect(activeArtworkUrl) {
+                if (activeArtworkUrl != artworkUrl) {
+                    currentArtworkBitmap = MoodWidgetArtworkLoader.loadDownsampledBitmap(context, activeArtworkUrl)
+                } else {
+                    currentArtworkBitmap = artworkBitmap
+                }
+            }
 
             MoodWidgetContent(
                 playbackState = playbackState,
                 cachedSnapshot = cachedSnapshot,
-                artworkBitmap = artworkBitmap,
+                artworkBitmap = currentArtworkBitmap,
                 isLiked = isLiked,
             )
         }

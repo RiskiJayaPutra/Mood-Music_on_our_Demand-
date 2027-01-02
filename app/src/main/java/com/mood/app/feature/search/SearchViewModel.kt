@@ -1378,6 +1378,17 @@ class SearchViewModel @Inject constructor(
         }
     }
 
+    fun syncLocalAudioPermission() {
+        val hasPermission = localAudioRepository.hasReadAudioPermission()
+        val previouslyHad = _uiState.value.hasLocalAudioPermission
+        if (hasPermission != previouslyHad) {
+            _uiState.update { it.copy(hasLocalAudioPermission = hasPermission) }
+            if (hasPermission && _uiState.value.selectedFilter == SearchFilterType.LOCAL) {
+                retry()
+            }
+        }
+    }
+
     fun onLocalAudioPermissionResult(granted: Boolean) {
         val effective = granted && localAudioRepository.hasReadAudioPermission()
         _uiState.update { it.copy(hasLocalAudioPermission = effective) }

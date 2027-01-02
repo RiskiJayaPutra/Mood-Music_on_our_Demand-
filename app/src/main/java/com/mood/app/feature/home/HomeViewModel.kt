@@ -68,6 +68,7 @@ data class HomeUiState(
     val isLoading: Boolean = false,
     val isLoadingMore: Boolean = false,
     val hasMore: Boolean = true,
+    val loadMoreError: String? = null,
     val errorMessage: String? = null,
 )
 
@@ -460,6 +461,7 @@ class HomeViewModel @Inject constructor(
                 it.copy(
                     isLoading = true,
                     isLoadingMore = false,
+                    loadMoreError = null,
                     errorMessage = null,
                 )
             }
@@ -512,15 +514,28 @@ class HomeViewModel @Inject constructor(
                         }
                     },
                     onFailure = { error ->
-                        rawMoodTracks = emptyList()
-                        _uiState.update {
-                            it.copy(
-                                tracks = emptyList(),
-                                curatedPlaylists = updatedPlaylists,
-                                isLoading = false,
-                                hasMore = false,
-                                errorMessage = error.toReadableMessage(),
-                            )
+                        val readable = error.toReadableMessage()
+                        val preserveLoadedTracks = _uiState.value.selectedMood == mood && _uiState.value.tracks.isNotEmpty()
+                        if (preserveLoadedTracks) {
+                            _uiState.update {
+                                it.copy(
+                                    curatedPlaylists = updatedPlaylists,
+                                    isLoading = false,
+                                    errorMessage = null,
+                                )
+                            }
+                            _events.trySend(readable)
+                        } else {
+                            rawMoodTracks = emptyList()
+                            _uiState.update {
+                                it.copy(
+                                    tracks = emptyList(),
+                                    curatedPlaylists = updatedPlaylists,
+                                    isLoading = false,
+                                    hasMore = false,
+                                    errorMessage = readable,
+                                )
+                            }
                         }
                     },
                 )
@@ -536,7 +551,7 @@ class HomeViewModel @Inject constructor(
         val nextPage = currentPage + 1
         loadMoreJob?.cancel()
         loadMoreJob = viewModelScope.launch {
-            _uiState.update { it.copy(isLoadingMore = true) }
+            _uiState.update { it.copy(isLoadingMore = true, loadMoreError = null) }
             getTracksByMoodUseCase.paged(
                 mood = requestedMood,
                 page = nextPage,
@@ -556,13 +571,15 @@ class HomeViewModel @Inject constructor(
                             tracks = merged,
                             isLoadingMore = false,
                             hasMore = paged.hasNextPage,
+                            loadMoreError = null,
                         )
                     }
                 },
                 onFailure = { error ->
                     if (_uiState.value.selectedMood != requestedMood) return@launch
-                    _uiState.update { it.copy(isLoadingMore = false) }
-                    _events.trySend(error.toReadableMessage())
+                    val readable = error.toReadableMessage()
+                    _uiState.update { it.copy(isLoadingMore = false, loadMoreError = readable) }
+                    _events.trySend(readable)
                 },
             )
         }

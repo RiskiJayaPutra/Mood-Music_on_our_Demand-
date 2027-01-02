@@ -1,5 +1,6 @@
 package com.mood.app.data.remote.firebase
 
+import com.google.firebase.auth.EmailAuthProvider
 import com.google.firebase.auth.FirebaseAuth
 import com.google.firebase.auth.FirebaseUser
 import com.google.firebase.auth.GoogleAuthProvider
@@ -67,6 +68,17 @@ class FirebaseAuthDataSource @Inject constructor(
 
     override suspend fun sendPasswordResetEmail(email: String) {
         firebaseAuth.sendPasswordResetEmail(email.trim()).await()
+    }
+
+    override suspend fun deleteAccount(reauthPassword: String?) {
+        val user = firebaseAuth.currentUser ?: throw AppError.NotAuthenticated
+        val password = reauthPassword?.takeIf { it.isNotBlank() }
+        val email = user.email?.trim()?.takeIf { it.isNotEmpty() }
+        if (password != null && email != null) {
+            val credential = EmailAuthProvider.getCredential(email, password)
+            user.reauthenticate(credential).await()
+        }
+        user.delete().await()
     }
 
     override suspend fun signOut() {

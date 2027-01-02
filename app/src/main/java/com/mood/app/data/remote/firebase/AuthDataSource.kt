@@ -25,5 +25,9 @@ interface AuthDataSource {
         throw UnsupportedOperationException("Password reset is not supported")
     }
 
+    suspend fun deleteAccount(reauthPassword: String? = null) {
+        throw UnsupportedOperationException("Account deletion is not supported")
+    }
+
     suspend fun signOut()
 }

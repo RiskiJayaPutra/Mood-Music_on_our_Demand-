@@ -137,6 +137,22 @@ class MainSessionViewModel @Inject constructor(
             initialValue = 0,
         )
 
+    val offlineModeEnabled: StateFlow<Boolean> = settingsRepository.settings
+        .map { it.offlineModeEnabled }
+        .distinctUntilChanged()
+        .stateIn(
+            scope = viewModelScope,
+            started = SharingStarted.WhileSubscribed(5_000L),
+            initialValue = false,
+        )
+
+    fun disableOfflineMode() {
+        viewModelScope.launch {
+            settingsRepository.setOfflineModeEnabled(false)
+            _events.trySend("Mode Offline dimatikan")
+        }
+    }
+
     private val _activeMood = MutableStateFlow(MoodCategory.CHILL)
     val activeMood: StateFlow<MoodCategory> = _activeMood.asStateFlow()
 
@@ -451,6 +467,7 @@ class MainActivity : ComponentActivity() {
             val isCheckingUpdate by sessionViewModel.isCheckingUpdate.collectAsStateWithLifecycle()
             val optionalUpdateDismissed by sessionViewModel.optionalUpdateDismissed.collectAsStateWithLifecycle()
             val skippedUpdateVersionCode by sessionViewModel.skippedUpdateVersionCode.collectAsStateWithLifecycle()
+            val offlineModeEnabled by sessionViewModel.offlineModeEnabled.collectAsStateWithLifecycle()
             val updateDownloadState by sessionViewModel.updateDownloadState.collectAsStateWithLifecycle()
             val isMandatoryUpdateBlocking = pendingAppUpdate?.isMandatory == true
             var isNowPlayingRoute by remember { mutableStateOf(false) }
@@ -496,6 +513,8 @@ class MainActivity : ComponentActivity() {
                     onConsumeOpenNowPlaying = sessionViewModel::consumePendingOpenNowPlaying,
                     onMoodChanged = sessionViewModel::onMoodChanged,
                     onNowPlayingRouteChanged = { isNowPlayingRoute = it },
+                    isOfflineMode = offlineModeEnabled,
+                    onDisableOfflineMode = sessionViewModel::disableOfflineMode,
                     pendingUpdate = pendingAppUpdate,
                     isCheckingUpdate = isCheckingUpdate,
                     optionalDismissed = optionalUpdateDismissed,
@@ -556,6 +575,8 @@ private fun MoodApp(
     onConsumeOpenNowPlaying: () -> Unit,
     onMoodChanged: (MoodCategory) -> Unit,
     onNowPlayingRouteChanged: (Boolean) -> Unit,
+    isOfflineMode: Boolean,
+    onDisableOfflineMode: () -> Unit,
     pendingUpdate: AppUpdateStatus.UpdateAvailable?,
     isCheckingUpdate: Boolean,
     optionalDismissed: Boolean,
@@ -596,6 +617,8 @@ private fun MoodApp(
         onConsumeOpenNowPlaying = onConsumeOpenNowPlaying,
         onMoodChanged = onMoodChanged,
         onNowPlayingRouteChanged = onNowPlayingRouteChanged,
+        isOfflineMode = isOfflineMode,
+        onDisableOfflineMode = onDisableOfflineMode,
     )
 
     if (
@@ -630,6 +653,8 @@ private fun AuthGate(
     onConsumeOpenNowPlaying: () -> Unit,
     onMoodChanged: (MoodCategory) -> Unit,
     onNowPlayingRouteChanged: (Boolean) -> Unit,
+    isOfflineMode: Boolean,
+    onDisableOfflineMode: () -> Unit,
 ) {
     if (currentUser == null) {
         AuthScreen()
@@ -719,6 +744,8 @@ private fun AuthGate(
                 snackbarHostState = snackbarHostState,
                 showBottomBar = !isNowPlaying && !isSearchOverlayActive,
                 showMiniPlayer = !isNowPlaying,
+                isOfflineMode = isOfflineMode && !isNowPlaying,
+                onDisableOfflineMode = onDisableOfflineMode,
                 miniPlayerContent = {
                     MiniPlayerSlot(
                         playerViewModel = playerViewModel,

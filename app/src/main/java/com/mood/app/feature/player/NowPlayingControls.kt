@@ -1,8 +1,10 @@
 package com.mood.app.feature.player
 
+import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.animation.core.Spring
 import androidx.compose.animation.core.animateFloatAsState
 import androidx.compose.animation.core.spring
+import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.interaction.MutableInteractionSource
 import androidx.compose.foundation.layout.Arrangement
@@ -42,6 +44,7 @@ import androidx.compose.material3.IconButtonDefaults
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Slider
 import androidx.compose.material3.SliderDefaults
+import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
@@ -58,9 +61,12 @@ import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.hapticfeedback.HapticFeedbackType
 import androidx.compose.ui.platform.LocalHapticFeedback
+import androidx.compose.ui.semantics.LiveRegionMode
 import androidx.compose.ui.semantics.contentDescription
+import androidx.compose.ui.semantics.liveRegion
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.semantics.stateDescription
+import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.DpSize
 import androidx.compose.ui.unit.dp
@@ -98,6 +104,41 @@ internal fun NowPlayingControlsSection(
     showBottomCueBar: Boolean = true,
 ) {
     val track = uiState.currentTrack ?: return
+    val playbackError = uiState.playbackState.errorMessage?.takeIf { it.isNotBlank() }
+    AnimatedVisibility(visible = playbackError != null) {
+        Surface(
+            onClick = onTogglePlayPause,
+            shape = RoundedCornerShape(12.dp),
+            color = MaterialTheme.colorScheme.errorContainer,
+            modifier = Modifier
+                .fillMaxWidth()
+                .padding(bottom = 10.dp)
+                .semantics { liveRegion = LiveRegionMode.Polite },
+        ) {
+            Row(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .padding(horizontal = 12.dp, vertical = 10.dp),
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.spacedBy(10.dp),
+            ) {
+                Text(
+                    text = playbackError.orEmpty(),
+                    style = MaterialTheme.typography.bodySmall,
+                    color = MaterialTheme.colorScheme.onErrorContainer,
+                    maxLines = 2,
+                    overflow = TextOverflow.Ellipsis,
+                    modifier = Modifier.weight(1f),
+                )
+                Text(
+                    text = "Coba lagi",
+                    style = MaterialTheme.typography.labelMedium,
+                    fontWeight = FontWeight.Bold,
+                    color = MaterialTheme.colorScheme.onErrorContainer,
+                )
+            }
+        }
+    }
     TrackHeaderRow(
         title = track.title,
         artistName = track.artistName,
@@ -346,7 +387,8 @@ private fun PlaybackScrubber(
 
     Column(modifier = Modifier.fillMaxWidth()) {
         Slider(
-            value = sliderFraction,
+            value = if (durationMs > 0L) sliderFraction else 0f,
+            enabled = durationMs > 0L,
             onValueChange = { fraction ->
                 val clamped = fraction.coerceIn(0f, 1f)
                 isSliding = true
@@ -406,12 +448,12 @@ private fun PlaybackScrubber(
         ) {
             Text(
                 text = formatPlaybackMillis(displayedPositionMs),
-                style = MaterialTheme.typography.labelSmall,
+                style = MaterialTheme.typography.labelSmall.copy(fontFeatureSettings = "tnum"),
                 color = MoodColors.TextSecondary,
             )
             Text(
                 text = formatPlaybackMillis(durationMs.coerceAtLeast(0L)),
-                style = MaterialTheme.typography.labelSmall,
+                style = MaterialTheme.typography.labelSmall.copy(fontFeatureSettings = "tnum"),
                 color = MoodColors.TextSecondary,
             )
         }
@@ -477,6 +519,16 @@ private fun TransportControlsRow(
                         .align(Alignment.TopEnd)
                         .padding(top = 6.dp, end = 5.dp)
                         .size(13.dp),
+                )
+            }
+            if (shuffleActive) {
+                Box(
+                    modifier = Modifier
+                        .align(Alignment.BottomCenter)
+                        .padding(bottom = 5.dp)
+                        .size(4.dp)
+                        .clip(CircleShape)
+                        .background(accentColor),
                 )
             }
         }
@@ -548,30 +600,45 @@ private fun TransportControlsRow(
             RepeatMode.ALL -> "Semua lagu"
             RepeatMode.ONE -> "Satu lagu"
         }
-        IconButton(
-            onClick = onCycleRepeat,
-            modifier = Modifier
-                .size(48.dp)
-                .semantics {
-                    contentDescription = "Mode ulangi"
-                    stateDescription = repeatStateText
-                },
+        Box(
+            modifier = Modifier.size(48.dp),
+            contentAlignment = Alignment.Center,
         ) {
-            val repeatIcon = if (repeatMode == RepeatMode.ONE) {
-                Icons.Rounded.RepeatOne
-            } else {
-                Icons.Rounded.Repeat
+            IconButton(
+                onClick = onCycleRepeat,
+                modifier = Modifier
+                    .size(48.dp)
+                    .semantics {
+                        contentDescription = "Mode ulangi"
+                        stateDescription = repeatStateText
+                    },
+            ) {
+                val repeatIcon = if (repeatMode == RepeatMode.ONE) {
+                    Icons.Rounded.RepeatOne
+                } else {
+                    Icons.Rounded.Repeat
+                }
+                val repeatTint = if (repeatMode == RepeatMode.OFF) {
+                    MoodColors.TextSecondary
+                } else {
+                    accentColor
+                }
+                Icon(
+                    imageVector = repeatIcon,
+                    contentDescription = null,
+                    tint = repeatTint,
+                )
             }
-            val repeatTint = if (repeatMode == RepeatMode.OFF) {
-                MoodColors.TextSecondary
-            } else {
-                accentColor
+            if (repeatMode != RepeatMode.OFF) {
+                Box(
+                    modifier = Modifier
+                        .align(Alignment.BottomCenter)
+                        .padding(bottom = 5.dp)
+                        .size(4.dp)
+                        .clip(CircleShape)
+                        .background(accentColor),
+                )
             }
-            Icon(
-                imageVector = repeatIcon,
-                contentDescription = null,
-                tint = repeatTint,
-            )
         }
     }
 }
