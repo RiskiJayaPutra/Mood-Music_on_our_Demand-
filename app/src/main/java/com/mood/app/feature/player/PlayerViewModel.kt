@@ -523,6 +523,10 @@ class PlayerViewModel @Inject constructor(
         miniPlayerDismissed.value = true
     }
 
+    fun restoreMiniPlayer() {
+        miniPlayerDismissed.value = false
+    }
+
     fun seekByDelta(deltaMs: Long) {
         val state = uiState.value
         val duration = state.durationMs.coerceAtLeast(0L)
@@ -613,6 +617,16 @@ class PlayerViewModel @Inject constructor(
 
     fun onRemoveQueueItem(index: Int) {
         playerRepository.removeQueueItem(index)
+    }
+
+    fun onRestoreRemovedQueueItem(track: Track, targetIndex: Int) {
+        playerRepository.addToQueue(track)
+        val updatedQueue = playerRepository.playbackState.value.queue
+        val addedIndex = updatedQueue.indexOfLast { it.id == track.id }
+        val clampedTarget = targetIndex.coerceIn(0, updatedQueue.lastIndex.coerceAtLeast(0))
+        if (addedIndex >= 0 && addedIndex != clampedTarget) {
+            playerRepository.moveQueueItem(addedIndex, clampedTarget)
+        }
     }
 
     fun onClearQueue() {

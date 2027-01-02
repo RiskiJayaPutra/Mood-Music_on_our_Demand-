@@ -84,7 +84,10 @@ import androidx.compose.ui.hapticfeedback.HapticFeedbackType
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalHapticFeedback
+import androidx.compose.ui.semantics.LiveRegionMode
 import androidx.compose.ui.semantics.Role
+import androidx.compose.ui.semantics.liveRegion
+import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.Dp
@@ -684,6 +687,7 @@ fun ShareStudioSheet(
                                                 text = "Bagikan HD",
                                                 fontWeight = FontWeight.Bold,
                                                 maxLines = 1,
+                                                overflow = TextOverflow.Ellipsis,
                                             )
                                         }
                                     }
@@ -729,6 +733,7 @@ fun ShareStudioSheet(
                                                 text = "IG Story",
                                                 fontWeight = FontWeight.SemiBold,
                                                 maxLines = 1,
+                                                overflow = TextOverflow.Ellipsis,
                                             )
                                         }
                                     }
@@ -993,6 +998,7 @@ private fun InlineLyricPickerStage(
                 ?: "Ketuk 1–5 baris berurutan untuk kartu lirik (${selectionState.selectedCount}/${LyricSelectionPolicy.MAX_LINES})",
             style = MaterialTheme.typography.labelMedium,
             color = if (selectionState.limitFeedback != null) accentColor else MaterialTheme.colorScheme.onSurfaceVariant,
+            modifier = Modifier.semantics { liveRegion = LiveRegionMode.Polite },
         )
 
         Surface(

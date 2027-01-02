@@ -5,9 +5,6 @@ import kotlinx.serialization.Serializable
 /** Type-safe Navigation Compose destinations for MOOD. */
 sealed interface MoodRoute {
     @Serializable
-    data object Auth : MoodRoute
-
-    @Serializable
     data object Home : MoodRoute
 
     @Serializable

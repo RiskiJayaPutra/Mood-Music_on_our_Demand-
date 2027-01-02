@@ -85,6 +85,7 @@ import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.semantics.LiveRegionMode
 import androidx.compose.ui.semantics.liveRegion
 import androidx.compose.ui.semantics.semantics
+import com.mood.app.ui.motion.LocalReducedMotion
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.input.ImeAction
 import androidx.compose.ui.text.input.KeyboardCapitalization
@@ -194,14 +195,19 @@ private fun AuthScreenContent(
             .windowInsetsPadding(WindowInsets.safeDrawing),
         contentAlignment = Alignment.TopCenter,
     ) {
+        val reducedMotion = LocalReducedMotion.current
         AnimatedContent(
             targetState = uiState.mode,
             transitionSpec = {
-                val forward = targetState == AuthMode.REGISTER
-                val inOffset: (Int) -> Int = { fullWidth -> if (forward) fullWidth / 4 else -fullWidth / 4 }
-                val outOffset: (Int) -> Int = { fullWidth -> if (forward) -fullWidth / 4 else fullWidth / 4 }
-                (slideInHorizontally(tween(260), inOffset) + fadeIn(tween(220))) togetherWith
-                    (slideOutHorizontally(tween(220), outOffset) + fadeOut(tween(180)))
+                if (reducedMotion) {
+                    fadeIn(tween(120)) togetherWith fadeOut(tween(100))
+                } else {
+                    val forward = targetState == AuthMode.REGISTER
+                    val inOffset: (Int) -> Int = { fullWidth -> if (forward) fullWidth / 4 else -fullWidth / 4 }
+                    val outOffset: (Int) -> Int = { fullWidth -> if (forward) -fullWidth / 4 else fullWidth / 4 }
+                    (slideInHorizontally(tween(260), inOffset) + fadeIn(tween(220))) togetherWith
+                        (slideOutHorizontally(tween(220), outOffset) + fadeOut(tween(180)))
+                }
             },
             label = "MoodAuthPageTransition",
             modifier = Modifier

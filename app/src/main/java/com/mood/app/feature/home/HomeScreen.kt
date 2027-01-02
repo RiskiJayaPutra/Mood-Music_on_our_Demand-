@@ -71,6 +71,7 @@ import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.graphics.lerp
 import androidx.compose.ui.hapticfeedback.HapticFeedbackType
 import androidx.compose.ui.platform.LocalHapticFeedback
+import androidx.compose.ui.semantics.heading
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.semantics.stateDescription
 import androidx.compose.ui.text.style.TextOverflow
@@ -119,6 +120,8 @@ fun HomeScreen(
     onMoodChanged: (MoodCategory) -> Unit,
     onShowMessage: (String) -> Unit,
     onOpenSettings: () -> Unit = {},
+    onOpenArtistDetail: ((artistName: String, channelId: String?) -> Unit)? = null,
+    onOpenAlbumDetail: ((albumId: String, albumTitle: String, artistName: String) -> Unit)? = null,
     contentPadding: PaddingValues = PaddingValues(),
     viewModel: HomeViewModel = hiltViewModel(),
 ) {
@@ -475,6 +478,13 @@ fun HomeScreen(
                             onAddToQueueClick = { viewModel.addToQueue(track) },
                             onStartRadioClick = { viewModel.startTrackRadio(track) },
                             onAddToPlaylistClick = { playlistTargetTrack = track },
+                            onOpenArtistClick = onOpenArtistDetail?.takeIf {
+                                track.artistName.isNotBlank() &&
+                                    !track.artistName.equals("Unknown Artist", ignoreCase = true)
+                            }?.let { open -> { open(track.artistName, track.channelId) } },
+                            onOpenAlbumClick = onOpenAlbumDetail?.takeIf { track.albumId.isNotBlank() }?.let { open ->
+                                { open(track.albumId, track.albumName.ifBlank { track.title }, track.artistName) }
+                            },
                             modifier = Modifier.animateItem(),
                         )
                     }
@@ -560,11 +570,8 @@ private fun HomeAmbientGlow(
     modifier: Modifier = Modifier,
 ) {
     val pageBackground = MaterialTheme.colorScheme.background
-    val animatedGlow by animateColorAsState(
-        targetValue = glowColor,
-        animationSpec = tween(durationMillis = 480),
-        label = "HomeAmbientGlowColor",
-    )
+    // glowColor is already animated upstream by rememberAnimatedArtworkPalette / MoodTheme;
+    // draw directly without a second nested animateColorAsState.
     Box(
         modifier = modifier
             .graphicsLayer {
@@ -579,7 +586,7 @@ private fun HomeAmbientGlow(
             }
             .drawWithCache {
                 val brush = smoothVerticalGradientBrush(
-                    from = animatedGlow,
+                    from = glowColor,
                     to = pageBackground,
                     steps = 24,
                 )
@@ -783,6 +790,7 @@ private fun HomeSectionHeader(
             text = title,
             style = MaterialTheme.typography.titleLarge,
             color = MaterialTheme.colorScheme.onBackground,
+            modifier = Modifier.semantics { heading() },
         )
         Text(
             text = subtitle,

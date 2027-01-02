@@ -163,6 +163,7 @@ fun SearchScreen(
     onShowMessage: (String) -> Unit,
     onPlaylistClick: (String, PlaylistSource) -> Unit = { _, _ -> },
     onOpenArtistDetail: ((artistName: String, channelId: String?) -> Unit)? = null,
+    onOpenAlbumDetail: ((albumId: String, albumTitle: String, artistName: String) -> Unit)? = null,
     onSearchActiveChanged: (Boolean) -> Unit = {},
     contentPadding: PaddingValues = PaddingValues(),
     viewModel: SearchViewModel = hiltViewModel(),
@@ -285,6 +286,8 @@ fun SearchScreen(
                     onPlayNextClick = viewModel::playNext,
                     onAddToQueueClick = viewModel::addToQueue,
                     onAddToPlaylistClick = { track -> playlistTargetTrack = track },
+                    onOpenArtistDetail = onOpenArtistDetail,
+                    onOpenAlbumDetail = onOpenAlbumDetail,
                 )
             } else {
                 SearchActiveModeContent(
@@ -316,6 +319,7 @@ fun SearchScreen(
                     onDeleteRecentQuery = viewModel::deleteRecentSearch,
                     onClearAllRecent = viewModel::clearRecentSearches,
                     onRetry = viewModel::retry,
+                    onRetryLoadMore = viewModel::loadMore,
                     onRequestLocalPermission = {
                         if (audioPermissionDeniedOnce) {
                             openAppAudioSettings()
@@ -337,6 +341,8 @@ fun SearchScreen(
                     onPlayNextClick = viewModel::playNext,
                     onAddToQueueClick = viewModel::addToQueue,
                     onAddToPlaylistClick = { track -> playlistTargetTrack = track },
+                    onOpenArtistDetail = onOpenArtistDetail,
+                    onOpenAlbumDetail = onOpenAlbumDetail,
                     onPlaylistClick = { playlist ->
                         viewModel.recordCurrentQueryIfPresent()
                         onPlaylistClick(playlist.id, playlist.source)
@@ -382,6 +388,8 @@ private fun SearchBrowseModeContent(
     onPlayNextClick: (Track) -> Unit,
     onAddToQueueClick: (Track) -> Unit,
     onAddToPlaylistClick: (Track) -> Unit,
+    onOpenArtistDetail: ((artistName: String, channelId: String?) -> Unit)? = null,
+    onOpenAlbumDetail: ((albumId: String, albumTitle: String, artistName: String) -> Unit)? = null,
 ) {
     val pillShape = RoundedCornerShape(24.dp)
     val pillInteraction = remember { MutableInteractionSource() }
@@ -530,6 +538,13 @@ private fun SearchBrowseModeContent(
                         onPlayNextClick = { onPlayNextClick(track) },
                         onAddToQueueClick = { onAddToQueueClick(track) },
                         onAddToPlaylistClick = { onAddToPlaylistClick(track) },
+                        onOpenArtistClick = onOpenArtistDetail?.takeIf {
+                            track.artistName.isNotBlank() &&
+                                !track.artistName.equals("Unknown Artist", ignoreCase = true)
+                        }?.let { open -> { open(track.artistName, track.channelId) } },
+                        onOpenAlbumClick = onOpenAlbumDetail?.takeIf { track.albumId.isNotBlank() }?.let { open ->
+                            { open(track.albumId, track.albumName.ifBlank { track.title }, track.artistName) }
+                        },
                         modifier = Modifier.animateItem(),
                     )
                 }
@@ -617,6 +632,7 @@ private fun SearchActiveModeContent(
     onDeleteRecentQuery: (String) -> Unit,
     onClearAllRecent: () -> Unit,
     onRetry: () -> Unit,
+    onRetryLoadMore: () -> Unit = {},
     onRequestLocalPermission: () -> Unit,
     localPermissionActionLabel: String = "Izinkan Akses Audio",
     onPlayTrack: (Track) -> Unit,
@@ -628,6 +644,8 @@ private fun SearchActiveModeContent(
     onPlayNextClick: (Track) -> Unit,
     onAddToQueueClick: (Track) -> Unit,
     onAddToPlaylistClick: (Track) -> Unit,
+    onOpenArtistDetail: ((artistName: String, channelId: String?) -> Unit)? = null,
+    onOpenAlbumDetail: ((albumId: String, albumTitle: String, artistName: String) -> Unit)? = null,
     onPlaylistClick: (Playlist) -> Unit,
     onArtistClick: (ArtistSummary) -> Unit,
 ) {
@@ -749,10 +767,12 @@ private fun SearchActiveModeContent(
             onFilterSelected = onFilterSelected,
         )
 
+        // Keep pinned chrome <= 2 tiers once text search results are displayed (unless a mood filter is active).
         AnimatedVisibility(
             visible = uiState.selectedFilter != SearchFilterType.LYRICS &&
                 uiState.selectedFilter != SearchFilterType.ARTISTS &&
-                uiState.selectedFilter != SearchFilterType.LOCAL,
+                uiState.selectedFilter != SearchFilterType.LOCAL &&
+                (!uiState.hasSearched || uiState.selectedMood != null),
         ) {
             MoodChipRow(
                 selectedMood = uiState.selectedMood,
@@ -858,6 +878,8 @@ private fun SearchActiveModeContent(
                         onPlayNextClick = onPlayNextClick,
                         onAddToQueueClick = onAddToQueueClick,
                         onAddToPlaylistClick = onAddToPlaylistClick,
+                        onOpenArtistDetail = onOpenArtistDetail,
+                        onOpenAlbumDetail = onOpenAlbumDetail,
                     )
                 }
                 uiState.hasSearched && !uiState.hasAnyResultsForActiveFilter -> {
@@ -958,6 +980,14 @@ private fun SearchActiveModeContent(
                                             onPlayNextClick = { onPlayNextClick(track) },
                                             onAddToQueueClick = { onAddToQueueClick(track) },
                                             onAddToPlaylistClick = { onAddToPlaylistClick(track) },
+                                            onOpenArtistClick = onOpenArtistDetail?.takeIf {
+                                                track.artistName.isNotBlank() &&
+                                                    !track.artistName.equals("Unknown Artist", ignoreCase = true)
+                                            }?.let { open -> { open(track.artistName, track.channelId) } },
+                                            onOpenAlbumClick = onOpenAlbumDetail?.takeIf { track.albumId.isNotBlank() }
+                                                ?.let { open ->
+                                                    { open(track.albumId, track.albumName.ifBlank { track.title }, track.artistName) }
+                                                },
                                         )
                                         if (!matchedSnippet.isNullOrBlank()) {
                                             LyricSnippetQuotePill(
@@ -989,6 +1019,14 @@ private fun SearchActiveModeContent(
                                             onPlayNextClick = { onPlayNextClick(track) },
                                             onAddToQueueClick = { onAddToQueueClick(track) },
                                             onAddToPlaylistClick = { onAddToPlaylistClick(track) },
+                                            onOpenArtistClick = onOpenArtistDetail?.takeIf {
+                                                track.artistName.isNotBlank() &&
+                                                    !track.artistName.equals("Unknown Artist", ignoreCase = true)
+                                            }?.let { open -> { open(track.artistName, track.channelId) } },
+                                            onOpenAlbumClick = onOpenAlbumDetail?.takeIf { track.albumId.isNotBlank() }
+                                                ?.let { open ->
+                                                    { open(track.albumId, track.albumName.ifBlank { track.title }, track.artistName) }
+                                                },
                                         )
                                         if (!matchedSnippet.isNullOrBlank()) {
                                             LyricSnippetQuotePill(
@@ -1041,6 +1079,10 @@ private fun SearchActiveModeContent(
                                         onPlayNextClick = { onPlayNextClick(track) },
                                         onAddToQueueClick = { onAddToQueueClick(track) },
                                         onAddToPlaylistClick = { onAddToPlaylistClick(track) },
+                                        onOpenArtistClick = onOpenArtistDetail?.takeIf {
+                                            track.artistName.isNotBlank() &&
+                                                !track.artistName.equals("Unknown Artist", ignoreCase = true)
+                                        }?.let { open -> { open(track.artistName, track.channelId) } },
                                         modifier = Modifier.animateItem(),
                                     )
                                 }
@@ -1056,6 +1098,26 @@ private fun SearchActiveModeContent(
                                     contentAlignment = Alignment.Center,
                                 ) {
                                     CircularProgressIndicator(modifier = Modifier.size(24.dp))
+                                }
+                            }
+                        } else if (uiState.loadMoreError != null && uiState.hasMore) {
+                            item(key = "search-load-more-retry", contentType = "loading-more-error") {
+                                Row(
+                                    modifier = Modifier
+                                        .fillMaxWidth()
+                                        .padding(horizontal = 16.dp, vertical = 12.dp),
+                                    horizontalArrangement = Arrangement.Center,
+                                    verticalAlignment = Alignment.CenterVertically,
+                                ) {
+                                    Text(
+                                        text = "Gagal memuat hasil lainnya",
+                                        style = MaterialTheme.typography.bodySmall,
+                                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                    )
+                                    Spacer(modifier = Modifier.width(8.dp))
+                                    TextButton(onClick = onRetryLoadMore) {
+                                        Text("Coba Lagi")
+                                    }
                                 }
                             }
                         }
@@ -1216,6 +1278,8 @@ private fun SearchHistoryAndQuickRecSection(
     onPlayNextClick: (Track) -> Unit,
     onAddToQueueClick: (Track) -> Unit,
     onAddToPlaylistClick: (Track) -> Unit,
+    onOpenArtistDetail: ((artistName: String, channelId: String?) -> Unit)? = null,
+    onOpenAlbumDetail: ((albumId: String, albumTitle: String, artistName: String) -> Unit)? = null,
 ) {
     var showConfirmClearHistory by remember { mutableStateOf(false) }
 
@@ -1352,6 +1416,13 @@ private fun SearchHistoryAndQuickRecSection(
                         onPlayNextClick = { onPlayNextClick(track) },
                         onAddToQueueClick = { onAddToQueueClick(track) },
                         onAddToPlaylistClick = { onAddToPlaylistClick(track) },
+                        onOpenArtistClick = onOpenArtistDetail?.takeIf {
+                            track.artistName.isNotBlank() &&
+                                !track.artistName.equals("Unknown Artist", ignoreCase = true)
+                        }?.let { open -> { open(track.artistName, track.channelId) } },
+                        onOpenAlbumClick = onOpenAlbumDetail?.takeIf { track.albumId.isNotBlank() }?.let { open ->
+                            { open(track.albumId, track.albumName.ifBlank { track.title }, track.artistName) }
+                        },
                         modifier = Modifier.animateItem(),
                     )
                 }

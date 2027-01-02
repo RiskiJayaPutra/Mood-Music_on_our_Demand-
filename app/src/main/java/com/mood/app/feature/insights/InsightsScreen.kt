@@ -52,6 +52,8 @@ import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.semantics.heading
+import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
@@ -198,6 +200,7 @@ fun InsightsScreen(
                             text = "Top Artis Kamu",
                             style = MaterialTheme.typography.titleMedium,
                             color = MaterialTheme.colorScheme.onBackground,
+                            modifier = Modifier.semantics { heading() },
                         )
                     }
                     itemsIndexed(
@@ -227,6 +230,7 @@ fun InsightsScreen(
                             text = "Lagu Paling Sering Diputar",
                             style = MaterialTheme.typography.titleMedium,
                             color = MaterialTheme.colorScheme.onBackground,
+                            modifier = Modifier.semantics { heading() },
                         )
                     }
                     itemsIndexed(
@@ -336,6 +340,7 @@ private fun InsightsPeriodSelectorRow(
                             fontWeight = if (isSelected) FontWeight.SemiBold else FontWeight.Medium,
                         ),
                         maxLines = 1,
+                        overflow = TextOverflow.Ellipsis,
                     )
                 },
                 colors = FilterChipDefaults.filterChipColors(
@@ -630,6 +635,7 @@ private fun TimeDistributionCard(shares: List<TimeBucketShare>) {
                 text = "Distribusi Waktu Dengar",
                 style = MaterialTheme.typography.titleMedium,
                 color = MaterialTheme.colorScheme.onSurface,
+                modifier = Modifier.semantics { heading() },
             )
             shares.forEach { entry ->
                 val pct = (entry.shareFraction * 100f).roundToInt()

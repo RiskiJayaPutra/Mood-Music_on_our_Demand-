@@ -23,10 +23,12 @@ import androidx.compose.foundation.gestures.animateScrollBy
 import androidx.compose.foundation.interaction.MutableInteractionSource
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.BoxWithConstraints
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.fillMaxHeight
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
@@ -365,45 +367,52 @@ internal fun NowPlayingLyricsPreviewCard(
                             }
 
                             if (isSynced) {
+                                val reducedMotion = LocalReducedMotion.current
+                                // Key AnimatedContent strictly on windowStart so advancing activeSelectableIndex
+                                // inside the same 5-line window never triggers a duplicate slide-out/in flicker.
                                 AnimatedContent(
-                                    targetState = windowStart to activeSelectableIndex,
+                                    targetState = windowStart,
                                     transitionSpec = {
-                                        val isForward = targetState.second >= initialState.second
-                                        val enter = slideInVertically(
-                                            animationSpec = tween(
-                                                durationMillis = 380,
-                                                easing = FastOutSlowInEasing,
-                                            ),
-                                        ) { height ->
-                                            val delta = (height * 0.28f).toInt()
-                                            if (isForward) delta else -delta
-                                        } + fadeIn(
-                                            animationSpec = tween(
-                                                durationMillis = 300,
-                                                easing = FastOutSlowInEasing,
-                                            ),
-                                        )
-                                        val exit = slideOutVertically(
-                                            animationSpec = tween(
-                                                durationMillis = 320,
-                                                easing = FastOutSlowInEasing,
-                                            ),
-                                        ) { height ->
-                                            val delta = (height * 0.28f).toInt()
-                                            if (isForward) -delta else delta
-                                        } + fadeOut(
-                                            animationSpec = tween(
-                                                durationMillis = 220,
-                                                easing = FastOutSlowInEasing,
-                                            ),
-                                        )
-                                        enter togetherWith exit
+                                        if (reducedMotion) {
+                                            fadeIn(tween(120)) togetherWith fadeOut(tween(100))
+                                        } else {
+                                            val isForward = targetState >= initialState
+                                            val enter = slideInVertically(
+                                                animationSpec = tween(
+                                                    durationMillis = 360,
+                                                    easing = FastOutSlowInEasing,
+                                                ),
+                                            ) { height ->
+                                                val delta = (height * 0.24f).toInt()
+                                                if (isForward) delta else -delta
+                                            } + fadeIn(
+                                                animationSpec = tween(
+                                                    durationMillis = 280,
+                                                    easing = FastOutSlowInEasing,
+                                                ),
+                                            )
+                                            val exit = slideOutVertically(
+                                                animationSpec = tween(
+                                                    durationMillis = 300,
+                                                    easing = FastOutSlowInEasing,
+                                                ),
+                                            ) { height ->
+                                                val delta = (height * 0.24f).toInt()
+                                                if (isForward) -delta else delta
+                                            } + fadeOut(
+                                                animationSpec = tween(
+                                                    durationMillis = 200,
+                                                    easing = FastOutSlowInEasing,
+                                                ),
+                                            )
+                                            enter togetherWith exit
+                                        }
                                     },
                                     modifier = Modifier
                                         .fillMaxWidth()
                                         .clipToBounds(),
                                     label = "LyricsPreviewWindowSlide",
-                                ) { (targetStart, targetActiveIdx) ->
+                                ) { targetStart ->
                                     val safeStart = targetStart.coerceIn(0, selectableLines.lastIndex)
                                     val safeEnd = (safeStart + 4).coerceAtMost(selectableLines.lastIndex)
                                     val previewLines = selectableLines.subList(safeStart, safeEnd + 1)
@@ -414,32 +423,35 @@ internal fun NowPlayingLyricsPreviewCard(
                                     ) {
                                         previewLines.forEachIndexed { offset, line ->
                                             val absoluteIndex = safeStart + offset
-                                            val isActive = absoluteIndex == targetActiveIdx
+                                            val isActive = absoluteIndex == activeSelectableIndex
+                                            val animMs = if (reducedMotion) 0 else 280
                                             val lineAlpha by animateFloatAsState(
                                                 targetValue = when {
                                                     isActive -> 1f
-                                                    targetActiveIdx >= 0 && absoluteIndex < targetActiveIdx -> 0.50f
+                                                    activeSelectableIndex >= 0 && absoluteIndex < activeSelectableIndex -> 0.50f
                                                     else -> 0.78f
                                                 },
                                                 animationSpec = tween(
-                                                    durationMillis = 320,
+                                                    durationMillis = animMs,
                                                     easing = FastOutSlowInEasing,
                                                 ),
                                                 label = "previewLyricLineAlpha",
                                             )
                                             val lineScale by animateFloatAsState(
-                                                targetValue = if (isActive) 1f else 0.96f,
+                                                targetValue = if (isActive) 1f else 0.90f,
                                                 animationSpec = tween(
-                                                    durationMillis = 320,
+                                                    durationMillis = animMs,
                                                     easing = FastOutSlowInEasing,
                                                 ),
                                                 label = "previewLyricLineScale",
                                             )
+                                            // Keep fontSize & lineHeight constant so active-line transitions scale smoothly
+                                            // in graphicsLayer without triggering text reflow jitter.
                                             Text(
                                                 text = line.text,
                                                 style = MaterialTheme.typography.titleMedium.copy(
-                                                    fontSize = if (isActive) 19.sp else 17.sp,
-                                                    lineHeight = if (isActive) 25.sp else 23.sp,
+                                                    fontSize = 19.sp,
+                                                    lineHeight = 25.sp,
                                                     fontWeight = if (isActive) FontWeight.ExtraBold else FontWeight.Bold,
                                                 ),
                                                 color = Color.White,
@@ -636,7 +648,7 @@ internal fun FullScreenLyricsOverlay(
         }
     }
 
-    Box(
+    BoxWithConstraints(
         modifier = modifier
             .fillMaxSize()
             .background(backdropBrush)
@@ -647,10 +659,10 @@ internal fun FullScreenLyricsOverlay(
             )
             .padding(contentPadding),
     ) {
+        val isLandscapeTwoPane = maxWidth > maxHeight && maxWidth >= 560.dp
         var showTimingOffsetBar by remember { mutableStateOf(false) }
 
-        Column(modifier = Modifier.fillMaxSize()) {
-            // Top Bar: Collapse chevron + centered Track/Artist + optional timing offset button
+        val topBarSlot: @Composable () -> Unit = {
             Row(
                 modifier = Modifier
                     .fillMaxWidth()
@@ -725,8 +737,9 @@ internal fun FullScreenLyricsOverlay(
                     Spacer(modifier = Modifier.width(48.dp))
                 }
             }
+        }
 
-            // Expandable accessible timing adjustment controls (48dp targets)
+        val controlsMetadataSlot: @Composable () -> Unit = {
             AnimatedVisibility(visible = isSynced && !selectionState.isActive && showTimingOffsetBar) {
                 LyricTimingOffsetBar(
                     offsetMs = lyricTimingOffsetMs,
@@ -737,7 +750,6 @@ internal fun FullScreenLyricsOverlay(
                 )
             }
 
-            // Romanization & Indonesian Translation mode selector bar
             if (availableLyrics != null && !availableLyrics.isInstrumental && selectableLines.isNotEmpty() && !selectionState.isActive) {
                 LyricDisplayModeBar(
                     modes = availableDisplayModes,
@@ -749,7 +761,6 @@ internal fun FullScreenLyricsOverlay(
                 )
             }
 
-            // Selection mode guidance banner
             AnimatedVisibility(
                 visible = selectionState.isActive,
                 enter = fadeIn(tween(180)),
@@ -780,13 +791,10 @@ internal fun FullScreenLyricsOverlay(
                     )
                 }
             }
+        }
 
-            // Center Full-Height Lyrics Viewport
-            Box(
-                modifier = Modifier
-                    .weight(1f)
-                    .fillMaxWidth(),
-            ) {
+        val lyricsViewportSlot: @Composable (Modifier) -> Unit = { viewportModifier ->
+            Box(modifier = viewportModifier) {
                 when (lyricsState) {
                     is LyricsState.Loading -> {
                         Box(
@@ -865,20 +873,20 @@ internal fun FullScreenLyricsOverlay(
                                             activeSelectableIndex >= 0 &&
                                             index < activeSelectableIndex
 
+                                        val reducedMotion = LocalReducedMotion.current
+                                        val lyricAnimDuration = if (reducedMotion) 0 else 300
                                         val lineScale by animateFloatAsState(
                                             targetValue = if (selectionState.isActive || !isSynced || isActive) {
                                                 1f
                                             } else {
-                                                0.94f
+                                                0.92f
                                             },
                                             animationSpec = tween(
-                                                durationMillis = 340,
+                                                durationMillis = lyricAnimDuration,
                                                 easing = FastOutSlowInEasing,
                                             ),
                                             label = "fsLyricLineScale",
                                         )
-                                        val reducedMotion = LocalReducedMotion.current
-                                        val lyricAnimDuration = if (reducedMotion) 0 else 340
                                         val lineTranslationY by animateFloatAsState(
                                             targetValue = when {
                                                 reducedMotion || selectionState.isActive || !isSynced || isActive -> 0f
@@ -912,6 +920,7 @@ internal fun FullScreenLyricsOverlay(
                                             } else {
                                                 Color.Transparent
                                             },
+                                            animationSpec = tween(durationMillis = if (reducedMotion) 0 else 200),
                                             label = "fsLyricRowBg",
                                         )
                                         val rowBorderColor by animateColorAsState(
@@ -920,6 +929,7 @@ internal fun FullScreenLyricsOverlay(
                                             } else {
                                                 Color.Transparent
                                             },
+                                            animationSpec = tween(durationMillis = if (reducedMotion) 0 else 200),
                                             label = "fsLyricRowBorder",
                                         )
 
@@ -1025,19 +1035,13 @@ internal fun FullScreenLyricsOverlay(
                                                     },
                                                 verticalArrangement = Arrangement.spacedBy(3.dp),
                                             ) {
+                                                // Keep fontSize & lineHeight constant so active-line highlights never
+                                                // cause vertical reflow jitter; prominence scales in graphicsLayer.
                                                 Text(
                                                     text = line.text,
                                                     style = MaterialTheme.typography.headlineSmall.copy(
-                                                        fontSize = when {
-                                                            isSelected -> 23.sp
-                                                            !selectionState.isActive && isActive -> 24.sp
-                                                            else -> 22.sp
-                                                        },
-                                                        lineHeight = when {
-                                                            isSelected -> 31.sp
-                                                            !selectionState.isActive && isActive -> 32.sp
-                                                            else -> 30.sp
-                                                        },
+                                                        fontSize = 24.sp,
+                                                        lineHeight = 32.sp,
                                                         fontWeight = when {
                                                             isSelected || (!selectionState.isActive && isActive) -> FontWeight.ExtraBold
                                                             else -> FontWeight.Bold
@@ -1081,8 +1085,9 @@ internal fun FullScreenLyricsOverlay(
                     }
                 }
             }
+        }
 
-            // Bottom Control Bar: Normal playback + Share OR Multi-Line Selection CTA
+        val bottomBarSlot: @Composable () -> Unit = {
             AnimatedContent(
                 targetState = selectionState.isActive,
                 transitionSpec = { fadeIn(tween(180)) togetherWith fadeOut(tween(140)) },
@@ -1224,6 +1229,40 @@ internal fun FullScreenLyricsOverlay(
                         }
                     }
                 }
+            }
+        }
+
+        if (isLandscapeTwoPane) {
+            Row(modifier = Modifier.fillMaxSize()) {
+                Column(
+                    modifier = Modifier
+                        .weight(0.38f)
+                        .fillMaxHeight()
+                        .padding(end = 8.dp),
+                    verticalArrangement = Arrangement.SpaceBetween,
+                ) {
+                    Column(modifier = Modifier.fillMaxWidth()) {
+                        topBarSlot()
+                        controlsMetadataSlot()
+                    }
+                    bottomBarSlot()
+                }
+                lyricsViewportSlot(
+                    Modifier
+                        .weight(0.62f)
+                        .fillMaxHeight(),
+                )
+            }
+        } else {
+            Column(modifier = Modifier.fillMaxSize()) {
+                topBarSlot()
+                controlsMetadataSlot()
+                lyricsViewportSlot(
+                    Modifier
+                        .weight(1f)
+                        .fillMaxWidth(),
+                )
+                bottomBarSlot()
             }
         }
     }

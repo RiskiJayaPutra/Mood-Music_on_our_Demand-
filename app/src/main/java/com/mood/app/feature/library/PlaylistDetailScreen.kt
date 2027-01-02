@@ -37,6 +37,7 @@ import androidx.compose.material.icons.rounded.Edit
 import androidx.compose.material.icons.rounded.KeyboardArrowDown
 import androidx.compose.material.icons.rounded.KeyboardArrowUp
 import androidx.compose.material.icons.rounded.LibraryAdd
+import androidx.compose.material.icons.rounded.MoreVert
 import androidx.compose.material.icons.rounded.PlayArrow
 import androidx.compose.material.icons.rounded.Share
 import androidx.compose.material.icons.rounded.Shuffle
@@ -44,6 +45,8 @@ import androidx.compose.material.icons.rounded.SwapVert
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Button
 import androidx.compose.material3.CircularProgressIndicator
+import androidx.compose.material3.DropdownMenu
+import androidx.compose.material3.DropdownMenuItem
 import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
@@ -108,6 +111,8 @@ import kotlinx.coroutines.launch
 fun PlaylistDetailScreen(
     onBack: () -> Unit,
     onShowMessage: (String) -> Unit,
+    onOpenArtistDetail: ((artistName: String, channelId: String?) -> Unit)? = null,
+    onOpenAlbumDetail: ((albumId: String, albumTitle: String, artistName: String) -> Unit)? = null,
     contentPadding: PaddingValues = PaddingValues(),
     viewModel: PlaylistDetailViewModel = hiltViewModel(),
 ) {
@@ -116,6 +121,7 @@ fun PlaylistDetailScreen(
     val listState = rememberLazyListState()
     var showRenameDialog by remember { mutableStateOf(false) }
     var showDeleteDialog by remember { mutableStateOf(false) }
+    var showOverflowMenu by remember { mutableStateOf(false) }
     var showConfirmDownloadAll by remember { mutableStateOf(false) }
     var showConfirmBulkRemove by remember { mutableStateOf(false) }
     var isReordering by remember { mutableStateOf(false) }
@@ -240,14 +246,7 @@ fun PlaylistDetailScreen(
                                 Text("Selesai")
                             }
                         } else if (uiState.playlist != null) {
-                            if (uiState.isEditable && uiState.playlist!!.tracks.size > 1) {
-                                IconButton(onClick = { isReordering = true }) {
-                                    Icon(
-                                        imageVector = Icons.Rounded.SwapVert,
-                                        contentDescription = "Urutkan lagu",
-                                    )
-                                }
-                            }
+                            val currentPlaylist = uiState.playlist
                             IconButton(
                                 onClick = {
                                     viewModel.sharePlaylistLink { title, shareText ->
@@ -280,17 +279,65 @@ fun PlaylistDetailScreen(
                                 }
                             }
                             if (uiState.isEditable) {
-                                IconButton(onClick = { showRenameDialog = true }) {
-                                    Icon(
-                                        imageVector = Icons.Rounded.Edit,
-                                        contentDescription = "Ubah nama playlist",
-                                    )
-                                }
-                                IconButton(onClick = { showDeleteDialog = true }) {
-                                    Icon(
-                                        imageVector = Icons.Rounded.DeleteOutline,
-                                        contentDescription = "Hapus playlist",
-                                    )
+                                Box {
+                                    IconButton(onClick = { showOverflowMenu = true }) {
+                                        Icon(
+                                            imageVector = Icons.Rounded.MoreVert,
+                                            contentDescription = "Opsi playlist lainnya",
+                                        )
+                                    }
+                                    DropdownMenu(
+                                        expanded = showOverflowMenu,
+                                        onDismissRequest = { showOverflowMenu = false },
+                                    ) {
+                                        if ((currentPlaylist?.tracks?.size ?: 0) > 1) {
+                                            DropdownMenuItem(
+                                                text = { Text("Urutkan lagu") },
+                                                leadingIcon = {
+                                                    Icon(
+                                                        imageVector = Icons.Rounded.SwapVert,
+                                                        contentDescription = null,
+                                                    )
+                                                },
+                                                onClick = {
+                                                    showOverflowMenu = false
+                                                    isReordering = true
+                                                },
+                                            )
+                                        }
+                                        DropdownMenuItem(
+                                            text = { Text("Ubah nama playlist") },
+                                            leadingIcon = {
+                                                Icon(
+                                                    imageVector = Icons.Rounded.Edit,
+                                                    contentDescription = null,
+                                                )
+                                            },
+                                            onClick = {
+                                                showOverflowMenu = false
+                                                showRenameDialog = true
+                                            },
+                                        )
+                                        DropdownMenuItem(
+                                            text = {
+                                                Text(
+                                                    text = "Hapus playlist",
+                                                    color = MaterialTheme.colorScheme.error,
+                                                )
+                                            },
+                                            leadingIcon = {
+                                                Icon(
+                                                    imageVector = Icons.Rounded.DeleteOutline,
+                                                    contentDescription = null,
+                                                    tint = MaterialTheme.colorScheme.error,
+                                                )
+                                            },
+                                            onClick = {
+                                                showOverflowMenu = false
+                                                showDeleteDialog = true
+                                            },
+                                        )
+                                    }
                                 }
                             }
                         }
@@ -531,6 +578,14 @@ fun PlaylistDetailScreen(
                                     onPlayNextClick = { viewModel.playNext(track) },
                                     onAddToQueueClick = { viewModel.addToQueue(track) },
                                     onAddToPlaylistClick = { playlistTargetTrack = track },
+                                    onOpenArtistClick = onOpenArtistDetail?.takeIf {
+                                        track.artistName.isNotBlank() &&
+                                            !track.artistName.equals("Unknown Artist", ignoreCase = true)
+                                    }?.let { open -> { open(track.artistName, track.channelId) } },
+                                    onOpenAlbumClick = onOpenAlbumDetail?.takeIf { track.albumId.isNotBlank() }
+                                        ?.let { open ->
+                                            { open(track.albumId, track.albumName.ifBlank { track.title }, track.artistName) }
+                                        },
                                     onRemoveFromPlaylistClick = if (uiState.isEditable) {
                                         { viewModel.removeTrack(track.id) }
                                     } else {
@@ -624,21 +679,30 @@ fun PlaylistDetailScreen(
             onDismissRequest = { showRenameDialog = false },
             title = { Text("Ubah Nama Playlist") },
             text = {
+                val trimmed = newName.trim()
+                val renameError = when {
+                    trimmed.isEmpty() -> "Nama playlist tidak boleh kosong"
+                    trimmed.length > 80 -> "Maksimal 80 karakter"
+                    else -> null
+                }
                 OutlinedTextField(
                     value = newName,
                     onValueChange = { newName = it },
                     label = { Text("Nama playlist") },
+                    isError = renameError != null,
+                    supportingText = renameError?.let { err -> { Text(err) } },
                     singleLine = true,
                     modifier = Modifier.fillMaxWidth(),
                 )
             },
             confirmButton = {
+                val trimmed = newName.trim()
                 Button(
                     onClick = {
-                        viewModel.renamePlaylist(newName)
+                        viewModel.renamePlaylist(trimmed)
                         showRenameDialog = false
                     },
-                    enabled = newName.trim().isNotEmpty(),
+                    enabled = trimmed.isNotEmpty() && trimmed.length <= 80,
                 ) {
                     Text("Simpan")
                 }

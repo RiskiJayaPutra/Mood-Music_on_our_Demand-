@@ -242,6 +242,7 @@ fun QueueBottomSheet(
                             fontWeight = FontWeight.SemiBold,
                             color = if (isJamActive) accentColor else MaterialTheme.colorScheme.onSurface,
                             maxLines = 1,
+                            overflow = TextOverflow.Ellipsis,
                         )
                     }
                 }
@@ -327,6 +328,7 @@ fun QueueBottomSheet(
                             Text(
                                 text = tuning.label,
                                 maxLines = 1,
+                                overflow = TextOverflow.Ellipsis,
                             )
                         },
                         colors = FilterChipDefaults.filterChipColors(
@@ -608,6 +610,7 @@ private fun QueueTrackRow(
                             MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.78f)
                         },
                         maxLines = 1,
+                        overflow = TextOverflow.Ellipsis,
                     )
                 }
             }

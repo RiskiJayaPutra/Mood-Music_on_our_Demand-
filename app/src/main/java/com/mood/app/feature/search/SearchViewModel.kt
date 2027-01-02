@@ -82,6 +82,7 @@ data class SearchUiState(
     val userPlaylists: List<Playlist> = emptyList(),
     val isLoading: Boolean = false,
     val isLoadingMore: Boolean = false,
+    val loadMoreError: String? = null,
     val hasMore: Boolean = false,
     val hasSearched: Boolean = false,
     val errorMessage: String? = null,
@@ -1213,7 +1214,7 @@ class SearchViewModel @Inject constructor(
         val nextPage = currentPage + 1
         loadMoreJob?.cancel()
         loadMoreJob = viewModelScope.launch {
-            _uiState.update { it.copy(isLoadingMore = true) }
+            _uiState.update { it.copy(isLoadingMore = true, loadMoreError = null) }
             when (requestedFilter) {
                 SearchFilterType.SONGS -> {
                     searchTracksUseCase.paged(
@@ -1270,6 +1271,7 @@ class SearchViewModel @Inject constructor(
                                 it.copy(
                                     results = it.results + appendedNewItems,
                                     isLoadingMore = false,
+                                    loadMoreError = null,
                                     hasMore = paged.hasNextPage,
                                 )
                             }
@@ -1281,8 +1283,9 @@ class SearchViewModel @Inject constructor(
                             ) {
                                 return@launch
                             }
-                            _uiState.update { it.copy(isLoadingMore = false) }
-                            _events.trySend(error.toReadableMessage())
+                            val readable = error.toReadableMessage()
+                            _uiState.update { it.copy(isLoadingMore = false, loadMoreError = readable) }
+                            _events.trySend(readable)
                         },
                     )
                 }
@@ -1309,6 +1312,7 @@ class SearchViewModel @Inject constructor(
                                 it.copy(
                                     playlistResults = merged,
                                     isLoadingMore = false,
+                                    loadMoreError = null,
                                     hasMore = tokenHasMore ?: (morePlaylists.size >= PAGE_SIZE),
                                 )
                             }
@@ -1320,8 +1324,9 @@ class SearchViewModel @Inject constructor(
                             ) {
                                 return@launch
                             }
-                            _uiState.update { it.copy(isLoadingMore = false) }
-                            _events.trySend(error.toReadableMessage())
+                            val readable = error.toReadableMessage()
+                            _uiState.update { it.copy(isLoadingMore = false, loadMoreError = readable) }
+                            _events.trySend(readable)
                         },
                     )
                 }
@@ -1352,6 +1357,7 @@ class SearchViewModel @Inject constructor(
                                 it.copy(
                                     artistResults = merged,
                                     isLoadingMore = false,
+                                    loadMoreError = null,
                                     hasMore = tokenHasMore ?: (moreArtists.size >= PAGE_SIZE),
                                 )
                             }
@@ -1363,8 +1369,9 @@ class SearchViewModel @Inject constructor(
                             ) {
                                 return@launch
                             }
-                            _uiState.update { it.copy(isLoadingMore = false) }
-                            _events.trySend(error.toReadableMessage())
+                            val readable = error.toReadableMessage()
+                            _uiState.update { it.copy(isLoadingMore = false, loadMoreError = readable) }
+                            _events.trySend(readable)
                         },
                     )
                 }

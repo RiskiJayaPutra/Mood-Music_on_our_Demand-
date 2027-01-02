@@ -111,6 +111,8 @@ import com.mood.app.ui.components.MoodModalBottomSheet
 import com.mood.app.ui.components.share.ShareStudioContent
 import com.mood.app.ui.components.share.ShareStudioSheet
 import com.mood.app.ui.components.share.ShareStudioTab
+import com.mood.app.ui.motion.LocalReducedMotion
+import com.mood.app.ui.navigation.LocalShowUndoSnackbar
 import com.mood.app.ui.theme.ForceDarkContent
 import com.mood.app.ui.theme.MoodColors
 import com.mood.app.ui.theme.bestContrastInk
@@ -131,6 +133,7 @@ fun NowPlayingScreen(
     onBack: () -> Unit,
     onOpenArtistSearch: () -> Unit = {},
     onOpenArtistDetail: ((artistName: String, channelId: String?) -> Unit)? = null,
+    onOpenAlbumDetail: ((albumId: String, albumTitle: String, artistName: String) -> Unit)? = null,
     modifier: Modifier = Modifier,
     contentPadding: PaddingValues = PaddingValues(0.dp),
 ) {
@@ -140,6 +143,7 @@ fun NowPlayingScreen(
             onBack = onBack,
             onOpenArtistSearch = onOpenArtistSearch,
             onOpenArtistDetail = onOpenArtistDetail,
+            onOpenAlbumDetail = onOpenAlbumDetail,
             modifier = modifier,
             contentPadding = contentPadding,
         )
@@ -152,6 +156,7 @@ private fun NowPlayingScreenContent(
     onBack: () -> Unit,
     onOpenArtistSearch: () -> Unit,
     onOpenArtistDetail: ((artistName: String, channelId: String?) -> Unit)?,
+    onOpenAlbumDetail: ((albumId: String, albumTitle: String, artistName: String) -> Unit)?,
     modifier: Modifier,
     contentPadding: PaddingValues,
 ) {
@@ -160,6 +165,7 @@ private fun NowPlayingScreenContent(
     val context = LocalContext.current
     val haptic = LocalHapticFeedback.current
     val coroutineScope = rememberCoroutineScope()
+    val showUndoSnackbar = LocalShowUndoSnackbar.current
 
     val paletteColors = rememberAnimatedArtworkPalette(
         artworkUrl = track?.artworkUrl,
@@ -340,6 +346,18 @@ private fun NowPlayingScreenContent(
                     }
                 }
 
+                val openAlbum: (() -> Unit)? = if (onOpenAlbumDetail != null && track.albumId.isNotBlank()) {
+                    {
+                        onOpenAlbumDetail(
+                            track.albumId,
+                            track.albumName.ifBlank { topBarSubtitle.ifBlank { track.title } },
+                            track.artistName,
+                        )
+                    }
+                } else {
+                    null
+                }
+
                 BoxWithConstraints(modifier = Modifier.fillMaxSize()) {
                     val viewportHeight = maxHeight
                     val isLandscape = maxWidth > maxHeight && (maxWidth >= 560.dp || maxHeight < 520.dp)
@@ -360,6 +378,7 @@ private fun NowPlayingScreenContent(
                                     accentColor = paletteColors.accent,
                                     hasActiveToolBadge = hasActiveToolBadge,
                                     onBack = onBack,
+                                    onSubtitleClick = openAlbum,
                                     onShareTrack = openTrackShareStudio,
                                     onOpenTools = { showToolsSheet = true },
                                     modifier = pullDownModifier,
@@ -559,6 +578,7 @@ private fun NowPlayingScreenContent(
                                         accentColor = paletteColors.accent,
                                         hasActiveToolBadge = hasActiveToolBadge,
                                         onBack = onBack,
+                                        onSubtitleClick = openAlbum,
                                         onShareTrack = openTrackShareStudio,
                                         onOpenTools = { showToolsSheet = true },
                                         modifier = pullDownModifier,
@@ -639,16 +659,25 @@ private fun NowPlayingScreenContent(
         }
 
         // Full-Screen Immersive Lyrics Overlay (edge-to-edge palette-tinted backdrop)
+        val reducedMotion = LocalReducedMotion.current
         AnimatedVisibility(
             visible = showFullScreenLyrics && track != null,
-            enter = slideInVertically(
-                animationSpec = tween(durationMillis = 300, easing = FastOutSlowInEasing),
-                initialOffsetY = { it },
-            ) + fadeIn(animationSpec = tween(durationMillis = 200)),
-            exit = slideOutVertically(
-                animationSpec = tween(durationMillis = 240, easing = FastOutSlowInEasing),
-                targetOffsetY = { it },
-            ) + fadeOut(animationSpec = tween(durationMillis = 160)),
+            enter = if (reducedMotion) {
+                fadeIn(animationSpec = tween(durationMillis = 120))
+            } else {
+                slideInVertically(
+                    animationSpec = tween(durationMillis = 300, easing = FastOutSlowInEasing),
+                    initialOffsetY = { it },
+                ) + fadeIn(animationSpec = tween(durationMillis = 200))
+            },
+            exit = if (reducedMotion) {
+                fadeOut(animationSpec = tween(durationMillis = 100))
+            } else {
+                slideOutVertically(
+                    animationSpec = tween(durationMillis = 240, easing = FastOutSlowInEasing),
+                    targetOffsetY = { it },
+                ) + fadeOut(animationSpec = tween(durationMillis = 160))
+            },
         ) {
             if (track != null) {
                 FullScreenLyricsOverlay(
@@ -748,7 +777,15 @@ private fun NowPlayingScreenContent(
             onOpenJamSheet = { showJamSheet = true },
             onSelectIndex = { index -> viewModel.onJumpToQueueIndex(index) },
             onMoveItem = { from, to -> viewModel.onMoveQueueItem(from, to) },
-            onRemoveIndex = { index -> viewModel.onRemoveQueueItem(index) },
+            onRemoveIndex = { index ->
+                val removed = uiState.queue.getOrNull(index)
+                viewModel.onRemoveQueueItem(index)
+                if (removed != null) {
+                    showUndoSnackbar?.invoke("Dihapus dari antrean: ${removed.title}") {
+                        viewModel.onRestoreRemovedQueueItem(removed, index)
+                    }
+                }
+            },
             onClearQueue = viewModel::onClearQueue,
             onDismiss = { showQueueSheet = false },
         )
@@ -889,6 +926,7 @@ private fun NowPlayingHeaderBar(
     accentColor: Color,
     hasActiveToolBadge: Boolean,
     onBack: () -> Unit,
+    onSubtitleClick: (() -> Unit)? = null,
     onShareTrack: (() -> Unit)? = null,
     onOpenTools: (() -> Unit)? = null,
     modifier: Modifier = Modifier,
@@ -920,7 +958,20 @@ private fun NowPlayingHeaderBar(
         Column(
             modifier = Modifier
                 .weight(1f)
-                .padding(horizontal = 4.dp),
+                .padding(horizontal = 4.dp)
+                .then(
+                    if (onSubtitleClick != null && subtitle.isNotBlank()) {
+                        Modifier
+                            .clip(RoundedCornerShape(10.dp))
+                            .clickable(
+                                onClickLabel = "Buka album $subtitle",
+                                onClick = onSubtitleClick,
+                            )
+                            .padding(horizontal = 6.dp, vertical = 4.dp)
+                    } else {
+                        Modifier
+                    },
+                ),
             horizontalAlignment = Alignment.CenterHorizontally,
         ) {
             Text(

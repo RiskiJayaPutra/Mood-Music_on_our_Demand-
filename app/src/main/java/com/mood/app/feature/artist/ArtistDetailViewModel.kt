@@ -125,7 +125,7 @@ class ArtistDetailViewModel @Inject constructor(
             .launchIn(viewModelScope)
     }
 
-    fun toggleFollow() {
+    fun toggleFollow(emitUnfollowEvent: Boolean = true) {
         val user = authRepository.currentUser.value ?: return
         if (followJob?.isActive == true) return
         val detail = _uiState.value.detail
@@ -141,13 +141,11 @@ class ArtistDetailViewModel @Inject constructor(
             ).fold(
                 onSuccess = { nowFollowed ->
                     _uiState.update { it.copy(isFollowed = nowFollowed) }
-                    _events.trySend(
-                        if (nowFollowed) {
-                            "Mengikuti $resolvedName"
-                        } else {
-                            "Berhenti mengikuti $resolvedName"
-                        },
-                    )
+                    if (nowFollowed) {
+                        _events.trySend("Mengikuti $resolvedName")
+                    } else if (emitUnfollowEvent) {
+                        _events.trySend("Berhenti mengikuti $resolvedName")
+                    }
                 },
                 onFailure = { error ->
                     _events.trySend(error.toReadableMessage())

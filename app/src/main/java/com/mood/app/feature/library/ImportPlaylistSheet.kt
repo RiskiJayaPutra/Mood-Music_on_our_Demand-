@@ -95,11 +95,24 @@ fun ImportPlaylistSheet(
             }
 
             if (!isCompleted) {
+                val trimmedUrl = rawUrl.trim()
+                val looksLikeSupportedUrl = trimmedUrl.isEmpty() ||
+                    trimmedUrl.startsWith("http://", ignoreCase = true) ||
+                    trimmedUrl.startsWith("https://", ignoreCase = true) ||
+                    trimmedUrl.contains("spotify.com", ignoreCase = true) ||
+                    trimmedUrl.contains("youtube.com", ignoreCase = true) ||
+                    trimmedUrl.contains("youtu.be", ignoreCase = true)
                 OutlinedTextField(
                     value = rawUrl,
                     onValueChange = { rawUrl = it },
                     label = { Text("Link playlist") },
                     placeholder = { Text("https://open.spotify.com/playlist/...") },
+                    isError = !looksLikeSupportedUrl,
+                    supportingText = if (!looksLikeSupportedUrl) {
+                        { Text("Gunakan tautan playlist Spotify atau YouTube / YouTube Music yang valid") }
+                    } else {
+                        null
+                    },
                     singleLine = true,
                     enabled = !isRunning,
                     modifier = Modifier.fillMaxWidth(),

@@ -56,6 +56,8 @@ import com.mood.app.ui.components.MoodErrorState
 import com.mood.app.ui.components.TrackArtwork
 import com.mood.app.ui.components.TrackListSkeleton
 import com.mood.app.ui.components.TrackRow
+import androidx.compose.ui.semantics.heading
+import androidx.compose.ui.semantics.semantics
 
 /**
  * Dedicated Album Detail screen with square cover hero, Play All / Shuffle controls,
@@ -203,6 +205,14 @@ fun AlbumDetailScreen(
                                         onPlayNextClick = { viewModel.playNext(track) },
                                         onAddToQueueClick = { viewModel.addToQueue(track) },
                                         onAddToPlaylistClick = { playlistTargetTrack = track },
+                                        onOpenArtistClick = if (
+                                            track.artistName.isNotBlank() &&
+                                            !track.artistName.equals("Unknown Artist", ignoreCase = true)
+                                        ) {
+                                            { onArtistClick(track.artistName, track.channelId) }
+                                        } else {
+                                            null
+                                        },
                                         modifier = Modifier.weight(1f),
                                     )
                                 }
@@ -263,6 +273,7 @@ private fun AlbumHeroHeader(
             textAlign = TextAlign.Center,
             maxLines = 2,
             overflow = TextOverflow.Ellipsis,
+            modifier = Modifier.semantics { heading() },
         )
 
         Spacer(modifier = Modifier.height(4.dp))

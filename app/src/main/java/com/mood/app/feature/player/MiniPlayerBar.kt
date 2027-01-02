@@ -8,8 +8,10 @@ import androidx.compose.animation.core.tween
 import androidx.compose.animation.fadeIn
 import androidx.compose.animation.fadeOut
 import androidx.compose.foundation.background
-import androidx.compose.foundation.gestures.detectHorizontalDragGestures
-import androidx.compose.foundation.gestures.detectVerticalDragGestures
+import androidx.compose.foundation.gestures.awaitEachGesture
+import androidx.compose.foundation.gestures.awaitFirstDown
+import androidx.compose.foundation.gestures.awaitTouchSlopOrCancellation
+import androidx.compose.foundation.gestures.drag
 import androidx.compose.foundation.systemGestureExclusion
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
@@ -54,6 +56,7 @@ import androidx.compose.ui.graphics.StrokeCap
 import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.hapticfeedback.HapticFeedbackType
 import androidx.compose.ui.input.pointer.pointerInput
+import androidx.compose.ui.input.pointer.positionChange
 import androidx.compose.ui.layout.onSizeChanged
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.LocalHapticFeedback
@@ -261,104 +264,124 @@ fun MiniPlayerBar(
                     }
                     alpha = dismissAlpha
                 }
-                .pointerInput(track.id) {
-                    detectHorizontalDragGestures(
-                        onDragStart = { skipHapticFired = false },
-                        onHorizontalDrag = { change, dragAmount ->
-                            change.consume()
-                            val maxTravel = (containerWidthPx * 0.34f).coerceAtLeast(110f)
-                            val nextValue = (offsetX.value + dragAmount).coerceIn(-maxTravel, maxTravel)
-                            val crossed = PlayerGesturePolicy.evaluateMiniPlayerSwipe(
-                                offsetX = nextValue,
-                                containerWidthPx = containerWidthPx,
-                            ) != SwipeTrackAction.NONE
-                            if (crossed && !skipHapticFired) {
-                                skipHapticFired = true
-                                haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
-                            } else if (!crossed) {
-                                skipHapticFired = false
-                            }
-                            coroutineScope.launch { offsetX.snapTo(nextValue) }
-                        },
-                        onDragCancel = {
-                            skipHapticFired = false
-                            coroutineScope.launch {
-                                offsetX.animateTo(
-                                    targetValue = 0f,
-                                    animationSpec = spring(stiffness = Spring.StiffnessMediumLow),
-                                )
-                            }
-                        },
-                        onDragEnd = {
-                            skipHapticFired = false
-                            val action = PlayerGesturePolicy.evaluateMiniPlayerSwipe(
-                                offsetX = offsetX.value,
-                                containerWidthPx = containerWidthPx,
-                            )
-                            when (action) {
-                                SwipeTrackAction.NEXT -> currentOnSkipNext()
-                                SwipeTrackAction.PREVIOUS -> currentOnSkipPrevious()
-                                SwipeTrackAction.NONE -> Unit
-                            }
-                            coroutineScope.launch {
-                                offsetX.animateTo(
-                                    targetValue = 0f,
-                                    animationSpec = spring(stiffness = Spring.StiffnessMediumLow),
-                                )
-                            }
-                        },
-                    )
-                }
-                .pointerInput(track.id, onDismiss != null) {
-                    if (currentOnDismiss == null) return@pointerInput
-                    detectVerticalDragGestures(
-                        onDragStart = { dismissHapticFired = false },
-                        onVerticalDrag = { change, dragAmount ->
-                            val candidate = (offsetY.value + dragAmount).coerceIn(0f, dismissThresholdPx * 1.8f)
-                            if (candidate > 0f || offsetY.value > 0f) {
-                                change.consume()
-                                val crossed = PlayerGesturePolicy.evaluatePullDownCollapse(
-                                    offsetY = candidate,
-                                    thresholdPx = dismissThresholdPx,
-                                )
-                                if (crossed && !dismissHapticFired) {
-                                    dismissHapticFired = true
-                                    haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
-                                } else if (!crossed) {
-                                    dismissHapticFired = false
+                .pointerInput(track.id, hasDismiss) {
+                    // Single axis-locked gesture detector so diagonal drags never slide X and Y at once.
+                    awaitEachGesture {
+                        val down = awaitFirstDown(requireUnconsumed = false)
+                        var lockedHorizontal: Boolean? = null
+                        var initialDeltaX = 0f
+                        var initialDeltaY = 0f
+
+                        val dragStart = awaitTouchSlopOrCancellation(down.id) { change, over ->
+                            val absX = abs(over.x)
+                            val absY = abs(over.y)
+                            val canDragVertical = hasDismiss && currentOnDismiss != null && over.y > 0f
+                            when {
+                                absX >= absY -> {
+                                    lockedHorizontal = true
+                                    initialDeltaX = over.x
+                                    change.consume()
                                 }
-                                coroutineScope.launch { offsetY.snapTo(candidate) }
+                                canDragVertical -> {
+                                    lockedHorizontal = false
+                                    initialDeltaY = over.y
+                                    change.consume()
+                                }
+                                else -> return@awaitTouchSlopOrCancellation
                             }
-                        },
-                        onDragCancel = {
-                            dismissHapticFired = false
-                            coroutineScope.launch {
-                                offsetY.animateTo(
-                                    targetValue = 0f,
-                                    animationSpec = spring(stiffness = Spring.StiffnessMediumLow),
-                                )
-                            }
-                        },
-                        onDragEnd = {
-                            dismissHapticFired = false
-                            val shouldDismiss = PlayerGesturePolicy.evaluatePullDownCollapse(
-                                offsetY = offsetY.value,
-                                thresholdPx = dismissThresholdPx,
-                            )
-                            coroutineScope.launch {
-                                if (shouldDismiss) {
-                                    offsetY.animateTo(dismissThresholdPx * 2f, animationSpec = tween(140))
-                                    currentOnDismiss?.invoke()
-                                    offsetY.snapTo(0f)
-                                } else {
-                                    offsetY.animateTo(
+                        } ?: return@awaitEachGesture
+
+                        when (lockedHorizontal) {
+                            true -> {
+                                skipHapticFired = false
+                                val maxTravel = (containerWidthPx * 0.34f).coerceAtLeast(110f)
+                                val applyHorizontal: (Float) -> Unit = { deltaX ->
+                                    val nextValue = (offsetX.value + deltaX).coerceIn(-maxTravel, maxTravel)
+                                    val crossed = PlayerGesturePolicy.evaluateMiniPlayerSwipe(
+                                        offsetX = nextValue,
+                                        containerWidthPx = containerWidthPx,
+                                    ) != SwipeTrackAction.NONE
+                                    if (crossed && !skipHapticFired) {
+                                        skipHapticFired = true
+                                        haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
+                                    } else if (!crossed) {
+                                        skipHapticFired = false
+                                    }
+                                    coroutineScope.launch { offsetX.snapTo(nextValue) }
+                                }
+                                applyHorizontal(initialDeltaX)
+                                val completed = drag(dragStart.id) { change ->
+                                    val dx = change.positionChange().x
+                                    if (dx != 0f) {
+                                        change.consume()
+                                        applyHorizontal(dx)
+                                    }
+                                }
+                                skipHapticFired = false
+                                if (completed) {
+                                    val action = PlayerGesturePolicy.evaluateMiniPlayerSwipe(
+                                        offsetX = offsetX.value,
+                                        containerWidthPx = containerWidthPx,
+                                    )
+                                    when (action) {
+                                        SwipeTrackAction.NEXT -> currentOnSkipNext()
+                                        SwipeTrackAction.PREVIOUS -> currentOnSkipPrevious()
+                                        SwipeTrackAction.NONE -> Unit
+                                    }
+                                }
+                                coroutineScope.launch {
+                                    offsetX.animateTo(
                                         targetValue = 0f,
                                         animationSpec = spring(stiffness = Spring.StiffnessMediumLow),
                                     )
                                 }
                             }
-                        },
-                    )
+                            false -> {
+                                dismissHapticFired = false
+                                val applyVertical: (Float) -> Unit = { deltaY ->
+                                    val candidate = (offsetY.value + deltaY).coerceIn(0f, dismissThresholdPx * 1.8f)
+                                    val crossed = PlayerGesturePolicy.evaluatePullDownCollapse(
+                                        offsetY = candidate,
+                                        thresholdPx = dismissThresholdPx,
+                                    )
+                                    if (crossed && !dismissHapticFired) {
+                                        dismissHapticFired = true
+                                        haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
+                                    } else if (!crossed) {
+                                        dismissHapticFired = false
+                                    }
+                                    coroutineScope.launch { offsetY.snapTo(candidate) }
+                                }
+                                applyVertical(initialDeltaY)
+                                val completed = drag(dragStart.id) { change ->
+                                    val dy = change.positionChange().y
+                                    val candidate = (offsetY.value + dy).coerceIn(0f, dismissThresholdPx * 1.8f)
+                                    if (candidate > 0f || offsetY.value > 0f) {
+                                        change.consume()
+                                        applyVertical(dy)
+                                    }
+                                }
+                                dismissHapticFired = false
+                                val shouldDismiss = completed && PlayerGesturePolicy.evaluatePullDownCollapse(
+                                    offsetY = offsetY.value,
+                                    thresholdPx = dismissThresholdPx,
+                                )
+                                coroutineScope.launch {
+                                    if (shouldDismiss) {
+                                        offsetY.animateTo(dismissThresholdPx * 2f, animationSpec = tween(140))
+                                        currentOnDismiss?.invoke()
+                                        offsetY.snapTo(0f)
+                                    } else {
+                                        offsetY.animateTo(
+                                            targetValue = 0f,
+                                            animationSpec = spring(stiffness = Spring.StiffnessMediumLow),
+                                        )
+                                    }
+                                }
+                            }
+                            null -> Unit
+                        }
+                    }
                 },
             shape = RoundedCornerShape(14.dp),
             color = MaterialTheme.colorScheme.surface,

@@ -51,6 +51,8 @@ import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.semantics.heading
+import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
@@ -74,6 +76,7 @@ import com.mood.app.ui.components.TrackArtwork
 import com.mood.app.ui.components.TrackListSkeleton
 import com.mood.app.ui.components.TrackRow
 import com.mood.app.ui.motion.rememberDeterministicArtworkPainter
+import com.mood.app.ui.navigation.LocalShowUndoSnackbar
 
 /**
  * Dedicated Artist Profile screen featuring a circular hero avatar, Play All / Shuffle controls,
@@ -90,6 +93,7 @@ fun ArtistDetailScreen(
     viewModel: ArtistDetailViewModel = hiltViewModel(),
 ) {
     val uiState by viewModel.uiState.collectAsStateWithLifecycle()
+    val showUndoSnackbar = LocalShowUndoSnackbar.current
     var playlistTargetTrack by remember { mutableStateOf<Track?>(null) }
 
     CollectUiEvents(
@@ -166,7 +170,17 @@ fun ArtistDetailScreen(
                                 detail = detail,
                                 isFollowed = uiState.isFollowed,
                                 hasTracks = detail.topTracks.isNotEmpty(),
-                                onToggleFollow = viewModel::toggleFollow,
+                                onToggleFollow = {
+                                    val wasFollowed = uiState.isFollowed
+                                    if (wasFollowed && showUndoSnackbar != null) {
+                                        viewModel.toggleFollow(emitUnfollowEvent = false)
+                                        showUndoSnackbar("Berhenti mengikuti ${detail.artistName}") {
+                                            viewModel.toggleFollow(emitUnfollowEvent = false)
+                                        }
+                                    } else {
+                                        viewModel.toggleFollow()
+                                    }
+                                },
                                 onPlayAll = { viewModel.playAll(shuffle = false) },
                                 onShuffle = { viewModel.playAll(shuffle = true) },
                             )
@@ -179,7 +193,9 @@ fun ArtistDetailScreen(
                                     style = MaterialTheme.typography.titleLarge,
                                     fontWeight = FontWeight.Bold,
                                     color = MaterialTheme.colorScheme.onBackground,
-                                    modifier = Modifier.padding(start = 16.dp, end = 16.dp, top = 20.dp, bottom = 8.dp),
+                                    modifier = Modifier
+                                        .padding(start = 16.dp, end = 16.dp, top = 20.dp, bottom = 8.dp)
+                                        .semantics { heading() },
                                 )
                             }
                             itemsIndexed(
@@ -199,6 +215,11 @@ fun ArtistDetailScreen(
                                     onPlayNextClick = { viewModel.playNext(track) },
                                     onAddToQueueClick = { viewModel.addToQueue(track) },
                                     onAddToPlaylistClick = { playlistTargetTrack = track },
+                                    onOpenAlbumClick = if (track.albumId.isNotBlank()) {
+                                        { onAlbumClick(track.albumId, track.albumName.ifBlank { track.title }, track.artistName) }
+                                    } else {
+                                        null
+                                    },
                                 )
                             }
                         } else {
@@ -219,7 +240,9 @@ fun ArtistDetailScreen(
                                     style = MaterialTheme.typography.titleLarge,
                                     fontWeight = FontWeight.Bold,
                                     color = MaterialTheme.colorScheme.onBackground,
-                                    modifier = Modifier.padding(start = 16.dp, end = 16.dp, top = 24.dp, bottom = 10.dp),
+                                    modifier = Modifier
+                                        .padding(start = 16.dp, end = 16.dp, top = 24.dp, bottom = 10.dp)
+                                        .semantics { heading() },
                                 )
                             }
                             item(key = "artist-albums-shelf") {
@@ -254,7 +277,9 @@ fun ArtistDetailScreen(
                                     style = MaterialTheme.typography.titleLarge,
                                     fontWeight = FontWeight.Bold,
                                     color = MaterialTheme.colorScheme.onBackground,
-                                    modifier = Modifier.padding(start = 16.dp, end = 16.dp, top = 24.dp, bottom = 10.dp),
+                                    modifier = Modifier
+                                        .padding(start = 16.dp, end = 16.dp, top = 24.dp, bottom = 10.dp)
+                                        .semantics { heading() },
                                 )
                             }
                             item(key = "artist-related-shelf") {
@@ -508,6 +533,7 @@ private fun ArtistAlbumCard(
                     style = MaterialTheme.typography.labelSmall,
                     color = MaterialTheme.colorScheme.onSurfaceVariant,
                     maxLines = 1,
+                    overflow = TextOverflow.Ellipsis,
                 )
             }
         }

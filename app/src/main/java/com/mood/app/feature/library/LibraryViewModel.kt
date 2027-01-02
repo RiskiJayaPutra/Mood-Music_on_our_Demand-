@@ -364,7 +364,7 @@ class LibraryViewModel private constructor(
         _uiState.update { it.copy(selectedLocalFolder = folderName) }
     }
 
-    fun toggleExcludeLocalFolder(folderName: String) {
+    fun toggleExcludeLocalFolder(folderName: String, emitEvent: Boolean = true) {
         val trimmed = folderName.trim()
         if (trimmed.isEmpty()) return
         val repo = settingsRepository ?: return
@@ -377,13 +377,15 @@ class LibraryViewModel private constructor(
         }
         viewModelScope.launch {
             repo.setExcludedLocalFolders(updated)
-            _events.trySend(
-                if (existingMatch != null) {
-                    "Folder \"$trimmed\" ditampilkan kembali"
-                } else {
-                    "Folder \"$trimmed\" dikecualikan"
-                },
-            )
+            if (emitEvent) {
+                _events.trySend(
+                    if (existingMatch != null) {
+                        "Folder \"$trimmed\" ditampilkan kembali"
+                    } else {
+                        "Folder \"$trimmed\" dikecualikan"
+                    },
+                )
+            }
         }
     }
 
@@ -452,18 +454,34 @@ class LibraryViewModel private constructor(
     private val inFlightLikeTrackIds = mutableSetOf<String>()
     private val inFlightDownloadTrackIds = mutableSetOf<String>()
 
-    fun unfollowArtist(artist: FollowedArtist) {
+    fun unfollowArtist(artist: FollowedArtist, emitEvent: Boolean = true) {
         val user = authRepository.currentUser.value ?: return
         if (!inFlightArtistUnfollows.add(artist.artistKey)) return
         viewModelScope.launch {
             try {
                 libraryRepository.unfollowArtist(user.uid, artist.artistKey).fold(
-                    onSuccess = { _events.trySend("Berhenti mengikuti ${artist.artistName}") },
+                    onSuccess = {
+                        if (emitEvent) {
+                            _events.trySend("Berhenti mengikuti ${artist.artistName}")
+                        }
+                    },
                     onFailure = { _events.trySend(it.toReadableMessage()) },
                 )
             } finally {
                 inFlightArtistUnfollows.remove(artist.artistKey)
             }
+        }
+    }
+
+    fun followArtist(artist: FollowedArtist) {
+        val user = authRepository.currentUser.value ?: return
+        viewModelScope.launch {
+            libraryRepository.toggleFollowArtist(
+                userId = user.uid,
+                artistName = artist.artistName,
+                channelId = artist.channelId,
+                avatarUrl = artist.avatarUrl,
+            )
         }
     }
 

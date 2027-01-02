@@ -38,17 +38,20 @@ import androidx.compose.ui.geometry.Size
 import androidx.compose.ui.geometry.toRect
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
-import androidx.compose.ui.graphics.Paint
 import androidx.compose.ui.graphics.drawscope.ContentDrawScope
 import androidx.compose.ui.graphics.drawscope.DrawScope
 import androidx.compose.ui.graphics.drawscope.scale
-import androidx.compose.ui.graphics.drawscope.translate
 import androidx.compose.ui.graphics.painter.Painter
+import androidx.compose.ui.layout.Measurable
+import androidx.compose.ui.layout.MeasureResult
+import androidx.compose.ui.layout.MeasureScope
 import androidx.compose.ui.node.CompositionLocalConsumerModifierNode
 import androidx.compose.ui.node.DrawModifierNode
+import androidx.compose.ui.node.LayoutModifierNode
 import androidx.compose.ui.node.ModifierNodeElement
 import androidx.compose.ui.node.currentValueOf
 import androidx.compose.ui.platform.InspectorInfo
+import androidx.compose.ui.unit.Constraints
 import androidx.compose.ui.unit.dp
 import com.mood.app.feature.player.deterministicTitlePalette
 import kotlin.math.PI
@@ -290,9 +293,8 @@ private data class EntranceRevealElement(
 private class EntranceRevealNode(
     private var staggerIndex: Int,
     private var enabled: Boolean,
-) : Modifier.Node(), DrawModifierNode, CompositionLocalConsumerModifierNode {
+) : Modifier.Node(), LayoutModifierNode, CompositionLocalConsumerModifierNode {
     private val progress = Animatable(if (enabled) 0f else 1f)
-    private val layerPaint = Paint()
     private var animJob: Job? = null
     private var hasPlayed = false
 
@@ -348,25 +350,21 @@ private class EntranceRevealNode(
         }
     }
 
-    override fun ContentDrawScope.draw() {
-        if (!enabled || currentValueOf(LocalReducedMotion)) {
-            drawContent()
-            return
-        }
-        val p = progress.value
-        if (p >= 1f) {
-            drawContent()
-            return
-        }
-        if (p <= 0f) return
-        val offsetY = (1f - p) * 14.dp.toPx()
-        translate(top = offsetY) {
-            layerPaint.alpha = p
-            drawContext.canvas.saveLayer(size.toRect(), layerPaint)
-            try {
-                this@draw.drawContent()
-            } finally {
-                drawContext.canvas.restore()
+    override fun MeasureScope.measure(
+        measurable: Measurable,
+        constraints: Constraints,
+    ): MeasureResult {
+        val placeable = measurable.measure(constraints)
+        return layout(placeable.width, placeable.height) {
+            if (!enabled || currentValueOf(LocalReducedMotion)) {
+                placeable.place(0, 0)
+            } else {
+                // Read progress strictly inside the placement/layer block (zero per-frame saveLayer).
+                placeable.placeWithLayer(0, 0) {
+                    val p = progress.value
+                    alpha = p
+                    translationY = if (p < 1f) (1f - p) * 14.dp.toPx() else 0f
+                }
             }
         }
     }

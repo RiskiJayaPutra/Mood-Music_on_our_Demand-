@@ -21,6 +21,14 @@
 # Keep BuildConfig fields read by runtime diagnostics/config
 -keep class com.mood.app.BuildConfig { *; }
 
+# Keep Jetpack Glance widget, receiver, entry point, and action callbacks instantiated via reflection
+-keep class com.mood.app.feature.widget.MoodPlaybackWidget { *; }
+-keep class com.mood.app.feature.widget.MoodPlaybackWidgetReceiver { *; }
+-keep class com.mood.app.feature.widget.MoodWidgetEntryPoint { *; }
+-keep class * implements androidx.glance.appwidget.action.ActionCallback {
+    public <init>();
+}
+
 # Strip verbose/debug/info logs from minified release builds
 -assumenosideeffects class android.util.Log {
     public static boolean isLoggable(java.lang.String, int);

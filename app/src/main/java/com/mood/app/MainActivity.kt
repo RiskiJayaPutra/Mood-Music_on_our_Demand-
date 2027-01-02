@@ -11,6 +11,13 @@ import androidx.activity.compose.setContent
 import androidx.activity.enableEdgeToEdge
 import androidx.activity.viewModels
 import androidx.compose.animation.AnimatedVisibility
+import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.WindowInsets
+import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.ime
+import androidx.compose.foundation.layout.statusBarsPadding
+import androidx.compose.material3.LinearProgressIndicator
 import androidx.compose.material3.SnackbarHostState
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
@@ -19,6 +26,9 @@ import androidx.compose.runtime.key
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
+import androidx.compose.ui.Alignment
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.platform.LocalDensity
 import androidx.hilt.navigation.compose.hiltViewModel
 import androidx.lifecycle.Lifecycle
 import androidx.lifecycle.ViewModel
@@ -55,6 +65,7 @@ import com.mood.app.media.download.DownloadCommandDispatcher
 import com.mood.app.ui.components.ForceUpdateScreen
 import com.mood.app.ui.components.OptionalUpdateDialog
 import com.mood.app.ui.motion.MoodMotion
+import com.mood.app.ui.navigation.LocalShowUndoSnackbar
 import com.mood.app.ui.navigation.MainScaffold
 import com.mood.app.ui.navigation.MoodNavHost
 import com.mood.app.ui.navigation.MoodRoute
@@ -166,6 +177,8 @@ class MainSessionViewModel @Inject constructor(
     val pendingOpenNowPlaying: StateFlow<Boolean> = _pendingOpenNowPlaying.asStateFlow()
     private val _pendingAppUpdate = MutableStateFlow<AppUpdateStatus.UpdateAvailable?>(null)
     val pendingAppUpdate: StateFlow<AppUpdateStatus.UpdateAvailable?> = _pendingAppUpdate.asStateFlow()
+    private val _isResolvingDeepLink = MutableStateFlow(false)
+    val isResolvingDeepLink: StateFlow<Boolean> = _isResolvingDeepLink.asStateFlow()
     private val _isCheckingUpdate = MutableStateFlow(false)
     val isCheckingUpdate: StateFlow<Boolean> = _isCheckingUpdate.asStateFlow()
     private val _optionalUpdateDismissed = MutableStateFlow(false)
@@ -296,51 +309,61 @@ class MainSessionViewModel @Inject constructor(
             _events.trySend("MOOD Cloud belum dikonfigurasi untuk membuka playlist bersama.")
             return
         }
-        moodJamClient.fetchSharedPlaylist(shareId).fold(
-            onSuccess = { snapshot ->
-                val playlistToImport = Playlist(
-                    id = snapshot.shareId,
-                    name = snapshot.title.ifBlank { "Shared Playlist" },
-                    description = snapshot.description.ifBlank {
-                        snapshot.creatorName.trim().takeIf { it.isNotEmpty() }
-                            ?.let { "Dibagikan oleh $it" }
-                            .orEmpty()
-                    },
-                    artworkUrl = snapshot.tracks.firstOrNull()?.artworkUrl?.takeIf { it.isNotBlank() },
-                    source = PlaylistSource.USER_LIBRARY,
-                    tracks = snapshot.tracks,
-                    trackCount = snapshot.tracks.size,
-                )
-                libraryRepository.importSharedPlaylist(userId, playlistToImport).fold(
-                    onSuccess = { saved ->
-                        _events.trySend("Playlist \"${saved.name}\" (${saved.trackCount} lagu) disimpan ke Koleksi.")
-                        _pendingImportedPlaylistId.value = saved.id
-                    },
-                    onFailure = {
-                        _events.trySend("Gagal menyimpan playlist \"${playlistToImport.name}\" ke Koleksi.")
-                    },
-                )
-            },
-            onFailure = {
-                _events.trySend("Gagal memuat playlist bersama. Tautan mungkin tidak valid atau kedaluwarsa.")
-            },
-        )
+        _isResolvingDeepLink.value = true
+        try {
+            moodJamClient.fetchSharedPlaylist(shareId).fold(
+                onSuccess = { snapshot ->
+                    val playlistToImport = Playlist(
+                        id = snapshot.shareId,
+                        name = snapshot.title.ifBlank { "Shared Playlist" },
+                        description = snapshot.description.ifBlank {
+                            snapshot.creatorName.trim().takeIf { it.isNotEmpty() }
+                                ?.let { "Dibagikan oleh $it" }
+                                .orEmpty()
+                        },
+                        artworkUrl = snapshot.tracks.firstOrNull()?.artworkUrl?.takeIf { it.isNotBlank() },
+                        source = PlaylistSource.USER_LIBRARY,
+                        tracks = snapshot.tracks,
+                        trackCount = snapshot.tracks.size,
+                    )
+                    libraryRepository.importSharedPlaylist(userId, playlistToImport).fold(
+                        onSuccess = { saved ->
+                            _events.trySend("Playlist \"${saved.name}\" (${saved.trackCount} lagu) disimpan ke Koleksi.")
+                            _pendingImportedPlaylistId.value = saved.id
+                        },
+                        onFailure = {
+                            _events.trySend("Gagal menyimpan playlist \"${playlistToImport.name}\" ke Koleksi.")
+                        },
+                    )
+                },
+                onFailure = {
+                    _events.trySend("Gagal memuat playlist bersama. Tautan mungkin tidak valid atau kedaluwarsa.")
+                },
+            )
+        } finally {
+            _isResolvingDeepLink.value = false
+        }
     }
 
     private suspend fun openSharedTrack(trackId: String) {
-        musicRepository.getTrackById(trackId).fold(
-            onSuccess = { track ->
-                if (track != null) {
-                    playerRepository.playQueue(listOf(track), startIndex = 0)
-                    _events.trySend("Memutar \"${track.title}\"")
-                } else {
-                    _events.trySend("Lagu yang dibagikan tidak ditemukan.")
-                }
-            },
-            onFailure = {
-                _events.trySend("Gagal membuka tautan lagu.")
-            },
-        )
+        _isResolvingDeepLink.value = true
+        try {
+            musicRepository.getTrackById(trackId).fold(
+                onSuccess = { track ->
+                    if (track != null) {
+                        playerRepository.playQueue(listOf(track), startIndex = 0)
+                        _events.trySend("Memutar \"${track.title}\"")
+                    } else {
+                        _events.trySend("Lagu yang dibagikan tidak ditemukan.")
+                    }
+                },
+                onFailure = {
+                    _events.trySend("Gagal membuka tautan lagu.")
+                },
+            )
+        } finally {
+            _isResolvingDeepLink.value = false
+        }
     }
 
     fun onMoodChanged(mood: MoodCategory) {
@@ -468,6 +491,7 @@ class MainActivity : ComponentActivity() {
             val optionalUpdateDismissed by sessionViewModel.optionalUpdateDismissed.collectAsStateWithLifecycle()
             val skippedUpdateVersionCode by sessionViewModel.skippedUpdateVersionCode.collectAsStateWithLifecycle()
             val offlineModeEnabled by sessionViewModel.offlineModeEnabled.collectAsStateWithLifecycle()
+            val isResolvingDeepLink by sessionViewModel.isResolvingDeepLink.collectAsStateWithLifecycle()
             val updateDownloadState by sessionViewModel.updateDownloadState.collectAsStateWithLifecycle()
             val isMandatoryUpdateBlocking = pendingAppUpdate?.isMandatory == true
             var isNowPlayingRoute by remember { mutableStateOf(false) }
@@ -514,6 +538,7 @@ class MainActivity : ComponentActivity() {
                     onMoodChanged = sessionViewModel::onMoodChanged,
                     onNowPlayingRouteChanged = { isNowPlayingRoute = it },
                     isOfflineMode = offlineModeEnabled,
+                    isResolvingDeepLink = isResolvingDeepLink,
                     onDisableOfflineMode = sessionViewModel::disableOfflineMode,
                     pendingUpdate = pendingAppUpdate,
                     isCheckingUpdate = isCheckingUpdate,
@@ -576,6 +601,7 @@ private fun MoodApp(
     onMoodChanged: (MoodCategory) -> Unit,
     onNowPlayingRouteChanged: (Boolean) -> Unit,
     isOfflineMode: Boolean,
+    isResolvingDeepLink: Boolean,
     onDisableOfflineMode: () -> Unit,
     pendingUpdate: AppUpdateStatus.UpdateAvailable?,
     isCheckingUpdate: Boolean,
@@ -618,6 +644,7 @@ private fun MoodApp(
         onMoodChanged = onMoodChanged,
         onNowPlayingRouteChanged = onNowPlayingRouteChanged,
         isOfflineMode = isOfflineMode,
+        isResolvingDeepLink = isResolvingDeepLink,
         onDisableOfflineMode = onDisableOfflineMode,
     )
 
@@ -654,6 +681,7 @@ private fun AuthGate(
     onMoodChanged: (MoodCategory) -> Unit,
     onNowPlayingRouteChanged: (Boolean) -> Unit,
     isOfflineMode: Boolean,
+    isResolvingDeepLink: Boolean,
     onDisableOfflineMode: () -> Unit,
 ) {
     if (currentUser == null) {
@@ -738,57 +766,83 @@ private fun AuthGate(
 
             NotificationPermissionObserver(playerViewModel = playerViewModel)
 
-            MainScaffold(
-                currentDestination = currentDestination,
-                onNavigateToTab = { route -> navController.navigateToBottomTab(route) },
-                snackbarHostState = snackbarHostState,
-                showBottomBar = !isNowPlaying && !isSearchOverlayActive,
-                showMiniPlayer = !isNowPlaying,
-                isOfflineMode = isOfflineMode && !isNowPlaying,
-                onDisableOfflineMode = onDisableOfflineMode,
-                miniPlayerContent = {
-                    MiniPlayerSlot(
-                        playerViewModel = playerViewModel,
-                        onOpenNowPlaying = {
-                            navController.navigate(MoodRoute.NowPlaying) {
-                                launchSingleTop = true
-                            }
-                        },
-                    )
-                },
-            ) { innerPadding ->
-                MoodNavHost(
-                    navController = navController,
-                    innerPadding = innerPadding,
+            val isImeVisible = WindowInsets.ime.getBottom(LocalDensity.current) > 0
+
+            Box(modifier = Modifier.fillMaxSize()) {
+                MainScaffold(
+                    currentDestination = currentDestination,
+                    onNavigateToTab = { route -> navController.navigateToBottomTab(route) },
                     snackbarHostState = snackbarHostState,
-                    onMoodChanged = onMoodChanged,
-                    onSearchActiveChanged = { active -> isSearchOverlayActive = active },
-                    onOpenNowPlaying = {
-                        navController.navigate(MoodRoute.NowPlaying) {
-                            launchSingleTop = true
-                        }
-                    },
-                    nowPlayingContent = { contentPadding, onBack ->
-                        NowPlayingScreen(
-                            viewModel = playerViewModel,
-                            contentPadding = contentPadding,
-                            onBack = onBack,
-                            onOpenArtistSearch = {
-                                navController.navigateToArtistSearch()
-                            },
-                            onOpenArtistDetail = { artistName, channelId ->
-                                navController.navigate(
-                                    MoodRoute.ArtistDetail(
-                                        artistName = artistName,
-                                        channelId = channelId,
-                                    ),
-                                ) {
+                    showBottomBar = !isNowPlaying && !(isSearchOverlayActive && isImeVisible),
+                    showMiniPlayer = !isNowPlaying,
+                    isOfflineMode = isOfflineMode,
+                    showOfflineBanner = isOfflineMode && !isNowPlaying,
+                    onDisableOfflineMode = onDisableOfflineMode,
+                    miniPlayerContent = {
+                        MiniPlayerSlot(
+                            playerViewModel = playerViewModel,
+                            onOpenNowPlaying = {
+                                navController.navigate(MoodRoute.NowPlaying) {
                                     launchSingleTop = true
                                 }
                             },
                         )
                     },
-                )
+                ) { innerPadding ->
+                    MoodNavHost(
+                        navController = navController,
+                        innerPadding = innerPadding,
+                        snackbarHostState = snackbarHostState,
+                        onMoodChanged = onMoodChanged,
+                        onSearchActiveChanged = { active -> isSearchOverlayActive = active },
+                        onOpenNowPlaying = {
+                            navController.navigate(MoodRoute.NowPlaying) {
+                                launchSingleTop = true
+                            }
+                        },
+                        nowPlayingContent = { contentPadding, onBack ->
+                            NowPlayingScreen(
+                                viewModel = playerViewModel,
+                                contentPadding = contentPadding,
+                                onBack = onBack,
+                                onOpenArtistSearch = {
+                                    navController.navigateToArtistSearch()
+                                },
+                                onOpenArtistDetail = { artistName, channelId ->
+                                    navController.navigate(
+                                        MoodRoute.ArtistDetail(
+                                            artistName = artistName,
+                                            channelId = channelId,
+                                        ),
+                                    ) {
+                                        launchSingleTop = true
+                                    }
+                                },
+                                onOpenAlbumDetail = { albumId, albumTitle, artistName ->
+                                    navController.navigate(
+                                        MoodRoute.AlbumDetail(
+                                            albumId = albumId,
+                                            albumTitle = albumTitle,
+                                            artistName = artistName,
+                                        ),
+                                    ) {
+                                        launchSingleTop = true
+                                    }
+                                },
+                            )
+                        },
+                    )
+                }
+
+                AnimatedVisibility(
+                    visible = isResolvingDeepLink,
+                    modifier = Modifier
+                        .align(Alignment.TopCenter)
+                        .fillMaxWidth()
+                        .statusBarsPadding(),
+                ) {
+                    LinearProgressIndicator(modifier = Modifier.fillMaxWidth())
+                }
             }
         }
     }
@@ -813,6 +867,7 @@ private fun MiniPlayerSlot(
     onOpenNowPlaying: () -> Unit,
 ) {
     val playerUiState by playerViewModel.uiState.collectAsStateWithLifecycle()
+    val showUndoSnackbar = LocalShowUndoSnackbar.current
     AnimatedVisibility(
         visible = playerUiState.isMiniPlayerVisible,
         enter = MoodMotion.BarEnter,
@@ -825,7 +880,12 @@ private fun MiniPlayerSlot(
             onTogglePlayPause = playerViewModel::togglePlayPause,
             onSkipNext = playerViewModel::skipNext,
             onSkipPrevious = playerViewModel::skipPrevious,
-            onDismiss = playerViewModel::dismissMiniPlayer,
+            onDismiss = {
+                playerViewModel.dismissMiniPlayer()
+                showUndoSnackbar?.invoke("Pemutar disembunyikan") {
+                    playerViewModel.restoreMiniPlayer()
+                }
+            },
         )
     }
 }

@@ -3,6 +3,7 @@ package com.mood.app.feature.widget
 import android.content.Context
 import android.graphics.Bitmap
 import android.graphics.Color as AndroidColor
+import android.util.Log
 import androidx.annotation.DrawableRes
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
@@ -91,6 +92,16 @@ class MoodPlaybackWidget : GlanceAppWidget() {
             SIZE_EXPANDED_4X3,
         ),
     )
+
+    override fun onCompositionError(
+        context: Context,
+        glanceId: GlanceId,
+        appWidgetId: Int,
+        throwable: Throwable,
+    ) {
+        Log.e("MoodPlaybackWidget", "Widget composition failed for id=$appWidgetId", throwable)
+        super.onCompositionError(context, glanceId, appWidgetId, throwable)
+    }
 
     override suspend fun provideGlance(context: Context, id: GlanceId) {
         val entryPoint = EntryPointAccessors.fromApplication(
@@ -403,7 +414,7 @@ private fun MoodWidgetContent(
                             text = if (playbackState.isPlaying) "SEDANG DIPUTAR" else "MOOD MUSIC",
                             style = TextStyle(
                                 color = accentTint,
-                                fontSize = 10.sp,
+                                fontSize = 11.sp,
                                 fontWeight = FontWeight.Bold,
                             ),
                             maxLines = 1,

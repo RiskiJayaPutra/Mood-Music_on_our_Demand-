@@ -1,6 +1,9 @@
 package com.mood.app.ui.navigation
 
 import androidx.compose.animation.AnimatedVisibility
+import androidx.compose.animation.core.tween
+import androidx.compose.animation.fadeIn
+import androidx.compose.animation.fadeOut
 import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.BoxWithConstraints
@@ -42,8 +45,10 @@ import androidx.compose.material3.NavigationRail
 import androidx.compose.material3.NavigationRailItem
 import androidx.compose.material3.NavigationRailItemDefaults
 import androidx.compose.material3.Scaffold
+import androidx.compose.material3.SnackbarDuration
 import androidx.compose.material3.SnackbarHost
 import androidx.compose.material3.SnackbarHostState
+import androidx.compose.material3.SnackbarResult
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
@@ -51,6 +56,9 @@ import androidx.compose.runtime.Composable
 import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.movableContentOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberCoroutineScope
+import androidx.compose.runtime.staticCompositionLocalOf
+import kotlinx.coroutines.launch
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.vector.ImageVector
@@ -63,6 +71,7 @@ import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.navigation.NavDestination
 import androidx.navigation.NavDestination.Companion.hasRoute
+import com.mood.app.ui.motion.LocalReducedMotion
 import com.mood.app.ui.motion.MoodMotion
 import com.mood.app.ui.theme.LocalWindowWidthClass
 import com.mood.app.ui.theme.MoodWindowWidthClass
@@ -95,6 +104,23 @@ enum class BottomNavTab(
 
 private val WIDE_SCREEN_BREAKPOINT = 600.dp
 
+/** Propagates user Offline Mode state so list rows dim unavailable streaming tracks without prop drilling. */
+val LocalOfflineMode = staticCompositionLocalOf { false }
+
+/** Shows a short snackbar with an "Urungkan" action for reversible destructive operations. */
+val LocalShowUndoSnackbar = staticCompositionLocalOf<((message: String, onUndo: () -> Unit) -> Unit)?> { null }
+
+private fun NavDestination?.matchesBottomTab(tab: BottomNavTab): Boolean {
+    if (this == null) return false
+    return when (tab) {
+        BottomNavTab.HOME -> hasRoute(MoodRoute.Home::class)
+        BottomNavTab.SEARCH -> hasRoute(MoodRoute.Search::class)
+        BottomNavTab.LIBRARY -> hasRoute(MoodRoute.Library::class) ||
+            hasRoute(MoodRoute.Insights::class) ||
+            hasRoute(MoodRoute.Settings::class)
+    }
+}
+
 /**
  * Authenticated app scaffold that adapts between a bottom [NavigationBar] on compact phones
  * and a start-edge Material 3 [NavigationRail] on tablets/foldables (`maxWidth >= 600.dp`),
@@ -108,6 +134,7 @@ fun MainScaffold(
     showBottomBar: Boolean = true,
     showMiniPlayer: Boolean = true,
     isOfflineMode: Boolean = false,
+    showOfflineBanner: Boolean = isOfflineMode,
     onDisableOfflineMode: (() -> Unit)? = null,
     miniPlayerContent: @Composable () -> Unit = {},
     content: @Composable (PaddingValues) -> Unit,
@@ -115,7 +142,27 @@ fun MainScaffold(
     val movableContent = remember(content) {
         movableContentOf(content)
     }
+    val snackbarScope = rememberCoroutineScope()
+    val showUndoSnackbar: (String, () -> Unit) -> Unit = remember(snackbarHostState, snackbarScope) {
+        { message, onUndo ->
+            snackbarScope.launch {
+                snackbarHostState.currentSnackbarData?.dismiss()
+                val result = snackbarHostState.showSnackbar(
+                    message = message,
+                    actionLabel = "Urungkan",
+                    withDismissAction = true,
+                    duration = SnackbarDuration.Short,
+                )
+                if (result == SnackbarResult.ActionPerformed) {
+                    onUndo()
+                }
+            }
+        }
+    }
     val baseInsets = WindowInsets.systemBars.union(WindowInsets.displayCutout)
+    val reducedMotion = LocalReducedMotion.current
+    val barEnter = if (reducedMotion) fadeIn(tween(120)) else MoodMotion.BarEnter
+    val barExit = if (reducedMotion) fadeOut(tween(100)) else MoodMotion.BarExit
 
     BoxWithConstraints(
         modifier = Modifier
@@ -125,7 +172,11 @@ fun MainScaffold(
         val windowWidthClass = MoodWindowWidthClass.fromWidth(maxWidth)
         val useNavigationRail = maxWidth >= WIDE_SCREEN_BREAKPOINT
 
-        CompositionLocalProvider(LocalWindowWidthClass provides windowWidthClass) {
+        CompositionLocalProvider(
+            LocalWindowWidthClass provides windowWidthClass,
+            LocalOfflineMode provides isOfflineMode,
+            LocalShowUndoSnackbar provides showUndoSnackbar,
+        ) {
             if (useNavigationRail) {
                 val wideScaffoldInsets = if (showBottomBar) {
                     baseInsets.only(WindowInsetsSides.Vertical + WindowInsetsSides.End)
@@ -144,7 +195,7 @@ fun MainScaffold(
                         ) {
                             Spacer(modifier = Modifier.height(12.dp))
                             BottomNavTab.entries.forEach { tab ->
-                                val selected = currentDestination?.hasRoute(tab.route::class) == true
+                                val selected = currentDestination.matchesBottomTab(tab)
                                 NavigationRailItem(
                                     selected = selected,
                                     onClick = { onNavigateToTab(tab.route) },
@@ -176,15 +227,15 @@ fun MainScaffold(
                         snackbarHost = { SnackbarHost(hostState = snackbarHostState) },
                         topBar = {
                             OfflineModeBanner(
-                                visible = isOfflineMode,
+                                visible = showOfflineBanner,
                                 onDisableOfflineMode = onDisableOfflineMode,
                             )
                         },
                         bottomBar = {
                             AnimatedVisibility(
                                 visible = showMiniPlayer,
-                                enter = MoodMotion.BarEnter,
-                                exit = MoodMotion.BarExit,
+                                enter = barEnter,
+                                exit = barExit,
                             ) {
                                 Box(
                                     modifier = Modifier
@@ -217,8 +268,8 @@ fun MainScaffold(
                         Column(modifier = Modifier.fillMaxWidth()) {
                             AnimatedVisibility(
                                 visible = showMiniPlayer,
-                                enter = MoodMotion.BarEnter,
-                                exit = MoodMotion.BarExit,
+                                enter = barEnter,
+                                exit = barExit,
                             ) {
                                 Box(
                                     modifier = Modifier
@@ -230,8 +281,8 @@ fun MainScaffold(
                             }
                             AnimatedVisibility(
                                 visible = showBottomBar,
-                                enter = MoodMotion.BarEnter,
-                                exit = MoodMotion.BarExit,
+                                enter = barEnter,
+                                exit = barExit,
                             ) {
                                 NavigationBar(
                                     modifier = Modifier.semantics { isTraversalGroup = true },
@@ -239,7 +290,7 @@ fun MainScaffold(
                                     contentColor = MaterialTheme.colorScheme.onSurface,
                                 ) {
                                     BottomNavTab.entries.forEach { tab ->
-                                        val selected = currentDestination?.hasRoute(tab.route::class) == true
+                                        val selected = currentDestination.matchesBottomTab(tab)
                                         NavigationBarItem(
                                             selected = selected,
                                             onClick = { onNavigateToTab(tab.route) },
