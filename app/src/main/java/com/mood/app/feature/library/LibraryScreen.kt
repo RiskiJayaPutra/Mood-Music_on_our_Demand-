@@ -73,6 +73,7 @@ import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
+import androidx.compose.material3.VerticalDivider
 import androidx.compose.material3.pulltorefresh.PullToRefreshBox
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
@@ -124,6 +125,7 @@ import com.mood.app.ui.components.rememberSelectionModeState
 import com.mood.app.ui.navigation.LocalShowUndoSnackbar
 import com.mood.app.ui.motion.LocalReducedMotion
 import com.mood.app.ui.theme.LocalIsDarkTheme
+import com.mood.app.ui.theme.LocalWindowWidthClass
 import com.mood.app.ui.theme.MoodSpacing
 import com.mood.app.ui.theme.MoodTestTags
 import androidx.compose.ui.semantics.LiveRegionMode
@@ -520,6 +522,17 @@ fun LibraryScreen(
                     }
                 }
 
+                val useTwoPanePlaylists = LocalWindowWidthClass.current.isExpanded && !selection.isActive
+                LaunchedEffect(useTwoPanePlaylists, uiState.playlists, uiState.selectedTabletPlaylistId) {
+                    if (useTwoPanePlaylists) {
+                        val currentId = uiState.selectedTabletPlaylistId
+                        val stillExists = currentId != null && uiState.playlists.any { it.id == currentId }
+                        if (!stillExists) {
+                            viewModel.selectTabletPlaylist(uiState.playlists.firstOrNull()?.id)
+                        }
+                    }
+                }
+
                 if (uiState.playlists.isEmpty() && uiState.smartAutoPlaylists.isEmpty()) {
                     MoodEmptyState(
                         title = "Belum ada playlist",
@@ -529,92 +542,133 @@ fun LibraryScreen(
                         onAction = { showCreatePlaylistDialog = true },
                     )
                 } else {
-                    LazyColumn(
-                        modifier = Modifier.fillMaxSize(),
-                        contentPadding = PaddingValues(bottom = listBottomPadding),
-                    ) {
-                        if (uiState.smartAutoPlaylists.isNotEmpty() && !selection.isActive) {
-                            item(key = "smart-auto-playlists-header") {
-                                Row(
-                                    modifier = Modifier
-                                        .fillMaxWidth()
-                                        .padding(horizontal = 16.dp, vertical = 6.dp),
-                                    verticalAlignment = Alignment.CenterVertically,
-                                    horizontalArrangement = Arrangement.spacedBy(6.dp),
-                                ) {
-                                    Icon(
-                                        imageVector = Icons.Rounded.AutoMode,
-                                        contentDescription = null,
-                                        tint = MaterialTheme.colorScheme.primary,
-                                        modifier = Modifier.size(18.dp),
-                                    )
-                                    Text(
-                                        text = "Mix Pintar MOOD",
-                                        style = MaterialTheme.typography.titleMedium,
-                                        fontWeight = FontWeight.Bold,
-                                        color = MaterialTheme.colorScheme.onBackground,
-                                        modifier = Modifier.semantics { heading() },
-                                    )
+                    val masterPlaylistsList: @Composable (Modifier) -> Unit = { listModifier ->
+                        LazyColumn(
+                            modifier = listModifier,
+                            contentPadding = PaddingValues(bottom = listBottomPadding),
+                        ) {
+                            if (uiState.smartAutoPlaylists.isNotEmpty() && !selection.isActive) {
+                                item(key = "smart-auto-playlists-header") {
+                                    Row(
+                                        modifier = Modifier
+                                            .fillMaxWidth()
+                                            .padding(horizontal = 16.dp, vertical = 6.dp),
+                                        verticalAlignment = Alignment.CenterVertically,
+                                        horizontalArrangement = Arrangement.spacedBy(6.dp),
+                                    ) {
+                                        Icon(
+                                            imageVector = Icons.Rounded.AutoMode,
+                                            contentDescription = null,
+                                            tint = MaterialTheme.colorScheme.primary,
+                                            modifier = Modifier.size(18.dp),
+                                        )
+                                        Text(
+                                            text = "Mix Pintar MOOD",
+                                            style = MaterialTheme.typography.titleMedium,
+                                            fontWeight = FontWeight.Bold,
+                                            color = MaterialTheme.colorScheme.onBackground,
+                                            modifier = Modifier.semantics { heading() },
+                                        )
+                                    }
+                                }
+                                item(key = "smart-auto-playlists-row") {
+                                    LazyRow(
+                                        contentPadding = PaddingValues(horizontal = 16.dp),
+                                        horizontalArrangement = Arrangement.spacedBy(12.dp),
+                                        modifier = Modifier.padding(bottom = 14.dp),
+                                    ) {
+                                        items(
+                                            items = uiState.smartAutoPlaylists,
+                                            key = { mix -> mix.id },
+                                            contentType = { "smart-mix" },
+                                        ) { mix ->
+                                            SmartAutoPlaylistCard(
+                                                mix = mix,
+                                                onPlayClick = {
+                                                    viewModel.playTrackList(mix.tracks, startIndex = 0)
+                                                    onShowMessage("Memutar ${mix.title}")
+                                                },
+                                            )
+                                        }
+                                    }
                                 }
                             }
-                            item(key = "smart-auto-playlists-row") {
-                                LazyRow(
-                                    contentPadding = PaddingValues(horizontal = 16.dp),
-                                    horizontalArrangement = Arrangement.spacedBy(12.dp),
-                                    modifier = Modifier.padding(bottom = 14.dp),
-                                ) {
-                                    items(
-                                        items = uiState.smartAutoPlaylists,
-                                        key = { mix -> mix.id },
-                                        contentType = { "smart-mix" },
-                                    ) { mix ->
-                                        SmartAutoPlaylistCard(
-                                            mix = mix,
-                                            onPlayClick = {
-                                                viewModel.playTrackList(mix.tracks, startIndex = 0)
-                                                onShowMessage("Memutar ${mix.title}")
+
+                            if (uiState.playlists.isEmpty()) {
+                                item(key = "user-playlists-empty-hint") {
+                                    MoodEmptyState(
+                                        title = "Belum ada playlist kustom",
+                                        subtitle = "Buat playlist kustom untuk mengumpulkan lagu favoritmu.",
+                                        icon = Icons.AutoMirrored.Rounded.QueueMusic,
+                                        actionLabel = "Buat Playlist",
+                                        onAction = { showCreatePlaylistDialog = true },
+                                    )
+                                }
+                            } else {
+                                items(
+                                    items = uiState.playlists,
+                                    key = { playlist -> playlist.id },
+                                    contentType = { "playlist-row" },
+                                ) { playlist ->
+                                    val isSelected = if (selection.isActive) {
+                                        selection.isSelected(playlist.id)
+                                    } else {
+                                        useTwoPanePlaylists && uiState.selectedTabletPlaylistId == playlist.id
+                                    }
+                                    LibraryItemCard(isSelected = isSelected) {
+                                        UserPlaylistRow(
+                                            playlist = playlist,
+                                            selectionMode = selection.isActive,
+                                            isSelected = isSelected,
+                                            onClick = {
+                                                if (selection.isActive) {
+                                                    selection.toggle(playlist.id)
+                                                } else if (useTwoPanePlaylists) {
+                                                    viewModel.selectTabletPlaylist(playlist.id)
+                                                } else {
+                                                    onPlaylistClick(playlist.id, PlaylistSource.USER_LIBRARY)
+                                                }
                                             },
+                                            onLongClick = { selection.start(playlist.id) },
+                                            onDeleteClick = { playlistToDelete = playlist },
                                         )
                                     }
                                 }
                             }
                         }
+                    }
 
-                        if (uiState.playlists.isEmpty()) {
-                            item(key = "user-playlists-empty-hint") {
-                                MoodEmptyState(
-                                    title = "Belum ada playlist kustom",
-                                    subtitle = "Buat playlist kustom untuk mengumpulkan lagu favoritmu.",
-                                    icon = Icons.AutoMirrored.Rounded.QueueMusic,
-                                    actionLabel = "Buat Playlist",
-                                    onAction = { showCreatePlaylistDialog = true },
-                                )
-                            }
-                        } else {
-                            items(
-                                items = uiState.playlists,
-                                key = { playlist -> playlist.id },
-                                contentType = { "playlist-row" },
-                            ) { playlist ->
-                                val isSelected = selection.isActive && selection.isSelected(playlist.id)
-                                LibraryItemCard(isSelected = isSelected) {
-                                    UserPlaylistRow(
-                                        playlist = playlist,
-                                        selectionMode = selection.isActive,
-                                        isSelected = isSelected,
-                                        onClick = {
-                                            if (selection.isActive) {
-                                                selection.toggle(playlist.id)
-                                            } else {
-                                                onPlaylistClick(playlist.id, PlaylistSource.USER_LIBRARY)
-                                            }
-                                        },
-                                        onLongClick = { selection.start(playlist.id) },
-                                        onDeleteClick = { playlistToDelete = playlist },
-                                    )
-                                }
-                            }
+                    if (useTwoPanePlaylists) {
+                        Row(modifier = Modifier.fillMaxSize()) {
+                            masterPlaylistsList(Modifier.weight(0.42f).fillMaxSize())
+                            VerticalDivider(
+                                color = MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.5f),
+                            )
+                            LibraryTabletPlaylistDetailPane(
+                                playlist = uiState.selectedTabletPlaylist,
+                                likedTrackIds = uiState.likedTrackIds,
+                                downloadStates = uiState.downloadStates,
+                                listBottomPadding = listBottomPadding,
+                                onPlayTrackAt = { tracks, index -> viewModel.playTrackList(tracks, index) },
+                                onShufflePlay = { tracks ->
+                                    val shuffled = tracks.shuffled()
+                                    viewModel.playTrackList(shuffled, startIndex = 0)
+                                },
+                                onOpenFullDetail = { playlistId ->
+                                    onPlaylistClick(playlistId, PlaylistSource.USER_LIBRARY)
+                                },
+                                onToggleLike = viewModel::toggleLike,
+                                onDownloadClick = viewModel::downloadOrRemove,
+                                onPlayNext = viewModel::playNext,
+                                onAddToQueue = viewModel::addToQueue,
+                                onAddToPlaylist = { track -> playlistTargetTracks = listOf(track) },
+                                onOpenArtistDetail = onOpenArtistDetail,
+                                onOpenAlbumDetail = onOpenAlbumDetail,
+                                modifier = Modifier.weight(0.58f),
+                            )
                         }
+                    } else {
+                        masterPlaylistsList(Modifier.fillMaxSize())
                     }
                 }
             }

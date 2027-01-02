@@ -53,6 +53,7 @@ import androidx.compose.material3.SnackbarResult
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
+import androidx.compose.material3.adaptive.currentWindowAdaptiveInfo
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.movableContentOf
@@ -173,13 +174,21 @@ fun MainScaffold(
     val barEnter = if (reducedMotion) fadeIn(tween(120)) else MoodMotion.BarEnter
     val barExit = if (reducedMotion) fadeOut(tween(100)) else MoodMotion.BarExit
 
+    val adaptiveWindowWidthClass = MoodWindowWidthClass.fromAdaptiveInfo(currentWindowAdaptiveInfo())
+
     BoxWithConstraints(
         modifier = Modifier
             .fillMaxSize()
             .background(MaterialTheme.colorScheme.background),
     ) {
-        val windowWidthClass = MoodWindowWidthClass.fromWidth(maxWidth)
-        val useNavigationRail = maxWidth >= WIDE_SCREEN_BREAKPOINT
+        val containerWidthClass = MoodWindowWidthClass.fromWidth(maxWidth)
+        // Respect whichever is narrower so multi-window / split-screen containers never overflow.
+        val windowWidthClass = if (containerWidthClass.ordinal < adaptiveWindowWidthClass.ordinal) {
+            containerWidthClass
+        } else {
+            adaptiveWindowWidthClass
+        }
+        val useNavigationRail = windowWidthClass.isWide && maxWidth >= WIDE_SCREEN_BREAKPOINT
 
         CompositionLocalProvider(
             LocalWindowWidthClass provides windowWidthClass,

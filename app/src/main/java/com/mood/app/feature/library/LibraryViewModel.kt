@@ -60,6 +60,8 @@ data class LibraryUiState(
     val likedTracks: List<Track> = emptyList(),
     val likedTrackIds: Set<String> = emptySet(),
     val playlists: List<Playlist> = emptyList(),
+    val selectedTabletPlaylistId: String? = null,
+    val selectedTabletPlaylist: Playlist? = null,
     val followedArtists: List<FollowedArtist> = emptyList(),
     val importProgress: PlaylistImportProgress? = null,
     val smartAutoPlaylists: List<SmartAutoPlaylist> = emptyList(),
@@ -227,12 +229,42 @@ class LibraryViewModel private constructor(
     )
     val uiState: StateFlow<LibraryUiState> = _uiState.asStateFlow()
 
+    private val _selectedTabletPlaylistId = MutableStateFlow<String?>(null)
+
     private val _events = Channel<String>(Channel.BUFFERED)
     val events: Flow<String> = _events.receiveAsFlow()
 
     init {
         observeLibraryData()
         observeLocalTracks()
+        observeSelectedTabletPlaylist()
+    }
+
+    fun selectTabletPlaylist(playlistId: String?) {
+        _selectedTabletPlaylistId.value = playlistId
+        _uiState.update { it.copy(selectedTabletPlaylistId = playlistId) }
+    }
+
+    private fun observeSelectedTabletPlaylist() {
+        combine(
+            authRepository.currentUser,
+            _selectedTabletPlaylistId,
+        ) { user, playlistId ->
+            user?.uid to playlistId
+        }
+            .flatMapLatest { (uid, playlistId) ->
+                if (uid == null || playlistId.isNullOrBlank()) {
+                    flowOf(null)
+                } else {
+                    libraryRepository.observePlaylistDetail(uid, playlistId)
+                }
+            }
+            .onEach { detail ->
+                _uiState.update { current ->
+                    current.copy(selectedTabletPlaylist = detail)
+                }
+            }
+            .launchIn(viewModelScope)
     }
 
     private fun observeLocalTracks() {

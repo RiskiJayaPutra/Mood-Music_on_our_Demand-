@@ -1,12 +1,15 @@
 package com.mood.app.ui.theme
 
+import androidx.compose.material3.adaptive.WindowAdaptiveInfo
 import androidx.compose.runtime.staticCompositionLocalOf
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
+import androidx.window.core.layout.WindowSizeClass
 
 /**
- * Lightweight Material 3 window width size classes for adaptive layouts across phones,
- * foldables, and tablets without external library overhead.
+ * Material 3 adaptive window width size classes backed by `androidx.compose.material3.adaptive`
+ * [WindowAdaptiveInfo] (`WindowSizeClass.isWidthAtLeastBreakpoint`) with a width-based fallback
+ * for unit tests and isolated previews.
  */
 enum class MoodWindowWidthClass {
     COMPACT,
@@ -15,6 +18,9 @@ enum class MoodWindowWidthClass {
 
     val isWide: Boolean
         get() = this != COMPACT
+
+    val isExpanded: Boolean
+        get() = this == EXPANDED
 
     val horizontalGutter: Dp
         get() = when (this) {
@@ -45,6 +51,15 @@ enum class MoodWindowWidthClass {
         }
 
     companion object {
+        fun fromAdaptiveInfo(adaptiveInfo: WindowAdaptiveInfo): MoodWindowWidthClass {
+            val sizeClass = adaptiveInfo.windowSizeClass
+            return when {
+                sizeClass.isWidthAtLeastBreakpoint(WindowSizeClass.WIDTH_DP_EXPANDED_LOWER_BOUND) -> EXPANDED
+                sizeClass.isWidthAtLeastBreakpoint(WindowSizeClass.WIDTH_DP_MEDIUM_LOWER_BOUND) -> MEDIUM
+                else -> COMPACT
+            }
+        }
+
         fun fromWidth(maxWidth: Dp): MoodWindowWidthClass = when {
             maxWidth >= 840.dp -> EXPANDED
             maxWidth >= 600.dp -> MEDIUM
