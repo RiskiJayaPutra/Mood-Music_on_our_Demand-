@@ -1,6 +1,7 @@
 package com.mood.app.media.service
 
 import android.net.Uri
+import android.os.Bundle
 import androidx.annotation.OptIn
 import androidx.media3.common.MediaItem
 import androidx.media3.common.MediaMetadata
@@ -23,7 +24,13 @@ object MoodMediaBrowseTree {
     const val NODE_PLAYLISTS = "mood_playlists"
     const val NODE_DOWNLOADS = "mood_downloads"
     const val NODE_RECENT = "mood_recent"
+    const val NODE_SIGN_IN_REQUIRED = "mood_sign_in_required"
     const val PLAYLIST_PREFIX = "mood_playlist:"
+
+    private const val EXTRA_CONTENT_STYLE_BROWSABLE = "android.media.browse.CONTENT_STYLE_BROWSABLE_HINT"
+    private const val EXTRA_CONTENT_STYLE_PLAYABLE = "android.media.browse.CONTENT_STYLE_PLAYABLE_HINT"
+    private const val CONTENT_STYLE_LIST = 1
+    private const val CONTENT_STYLE_GRID = 2
 
     fun playlistNodeId(playlistId: String): String = "$PLAYLIST_PREFIX$playlistId"
 
@@ -42,13 +49,13 @@ object MoodMediaBrowseTree {
         buildFolderItem(
             mediaId = NODE_FAVORITES,
             title = "Lagu Disukai",
-            subtitle = "Koleksi favorit Anda",
+            subtitle = "Koleksi favoritmu",
             mediaType = MediaMetadata.MEDIA_TYPE_FOLDER_MIXED,
         ),
         buildFolderItem(
             mediaId = NODE_PLAYLISTS,
             title = "Playlist",
-            subtitle = "Playlist MOOD Anda",
+            subtitle = "Playlist MOOD-mu",
             mediaType = MediaMetadata.MEDIA_TYPE_FOLDER_PLAYLISTS,
         ),
         buildFolderItem(
@@ -63,6 +70,13 @@ object MoodMediaBrowseTree {
             subtitle = "Riwayat pemutaran terakhir",
             mediaType = MediaMetadata.MEDIA_TYPE_FOLDER_MIXED,
         ),
+    )
+
+    fun buildSignInRequiredItem(): MediaItem = buildFolderItem(
+        mediaId = NODE_SIGN_IN_REQUIRED,
+        title = "Masuk ke MOOD di ponsel",
+        subtitle = "Buka aplikasi MOOD untuk mengakses koleksimu",
+        mediaType = MediaMetadata.MEDIA_TYPE_FOLDER_MIXED,
     )
 
     fun buildPlaylistFolderItem(playlist: Playlist): MediaItem {
@@ -111,11 +125,19 @@ object MoodMediaBrowseTree {
         artworkUrl: String? = null,
         mediaType: Int,
     ): MediaItem {
+        val styleExtras = Bundle().apply {
+            putInt(
+                EXTRA_CONTENT_STYLE_BROWSABLE,
+                if (mediaType == MediaMetadata.MEDIA_TYPE_FOLDER_PLAYLISTS) CONTENT_STYLE_GRID else CONTENT_STYLE_LIST,
+            )
+            putInt(EXTRA_CONTENT_STYLE_PLAYABLE, CONTENT_STYLE_LIST)
+        }
         val metadataBuilder = MediaMetadata.Builder()
             .setTitle(title)
             .setIsBrowsable(true)
             .setIsPlayable(false)
             .setMediaType(mediaType)
+            .setExtras(styleExtras)
 
         if (!subtitle.isNullOrBlank()) {
             metadataBuilder.setSubtitle(subtitle)

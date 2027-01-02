@@ -81,7 +81,7 @@ class MoodDownloadService : DownloadService(
         notMetRequirements: Int,
     ): Notification = downloadNotificationHelper.buildProgressNotification(
         this,
-        android.R.drawable.stat_sys_download,
+        R.drawable.ic_launcher_monochrome,
         createMainActivityPendingIntent(),
         null,
         downloads,

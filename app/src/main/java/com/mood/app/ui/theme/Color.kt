@@ -18,9 +18,9 @@ object MoodColors {
     val DarkSurfaceContainer = Color(0xFF171A21)
     val DarkSurfaceContainerHigh = Color(0xFF1E222B)
     val DarkSurfaceContainerHighest = Color(0xFF262B37)
-    // Default brand accent (preserved in P0; brand refresh tracked in Wave P3)
-    val DefaultAccent = Color(0xFF1DB954)
-    val OnAccent = Color(0xFF06130B)
+    // MOOD signature electric seafoam accent (Wave P3 brand identity refresh, GATE-2 = B)
+    val DefaultAccent = Color(0xFF22C997)
+    val OnAccent = Color(0xFF04140F)
     val TextPrimary = Color(0xFFF3F5F8)
     val TextSecondary = Color(0xFFA2AAB8)
     val OutlineSubtle = Color(0xFF2D3340)
@@ -95,7 +95,7 @@ object MoodColors {
     val OnInfoContainerLight = Color(0xFF0C4A6E)
 
     // Curated WCAG AA (>= 4.5:1 vs both #FFFFFF and #F6F7FA) Light-mode mood primaries
-    val LightMoodChill = Color(0xFF0F7A35)
+    val LightMoodChill = Color(0xFF0B7A5C)
     val LightMoodFocus = Color(0xFF0369A1)
     val LightMoodHappy = Color(0xFF946200)
     val LightMoodSad = Color(0xFF4F46E5)
@@ -155,7 +155,7 @@ fun MoodCategory.accentColor(isLight: Boolean = false): Color = if (isLight) {
     }
 } else {
     when (this) {
-        MoodCategory.CHILL -> Color(0xFF1DB954)
+        MoodCategory.CHILL -> Color(0xFF22C997)
         MoodCategory.FOCUS -> Color(0xFF38BDF8)
         MoodCategory.HAPPY -> Color(0xFFFBBF24)
         MoodCategory.SAD -> Color(0xFF818CF8)

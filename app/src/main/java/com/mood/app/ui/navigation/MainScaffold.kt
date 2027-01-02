@@ -24,6 +24,7 @@ import androidx.compose.foundation.layout.statusBarsPadding
 import androidx.compose.foundation.layout.systemBars
 import androidx.compose.foundation.layout.union
 import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.layout.widthIn
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.outlined.Home
 import androidx.compose.material.icons.outlined.LibraryMusic
@@ -47,6 +48,7 @@ import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.movableContentOf
 import androidx.compose.runtime.remember
 import androidx.compose.ui.Alignment
@@ -62,6 +64,8 @@ import androidx.compose.ui.unit.dp
 import androidx.navigation.NavDestination
 import androidx.navigation.NavDestination.Companion.hasRoute
 import com.mood.app.ui.motion.MoodMotion
+import com.mood.app.ui.theme.LocalWindowWidthClass
+import com.mood.app.ui.theme.MoodWindowWidthClass
 
 enum class BottomNavTab(
     val route: MoodRoute,
@@ -118,55 +122,90 @@ fun MainScaffold(
             .fillMaxSize()
             .background(MaterialTheme.colorScheme.background),
     ) {
+        val windowWidthClass = MoodWindowWidthClass.fromWidth(maxWidth)
         val useNavigationRail = maxWidth >= WIDE_SCREEN_BREAKPOINT
 
-        if (useNavigationRail) {
-            val wideScaffoldInsets = if (showBottomBar) {
-                baseInsets.only(WindowInsetsSides.Vertical + WindowInsetsSides.End)
-            } else {
-                baseInsets
-            }
-            Row(modifier = Modifier.fillMaxSize()) {
-                AnimatedVisibility(visible = showBottomBar) {
-                    NavigationRail(
-                        modifier = Modifier
-                            .fillMaxHeight()
-                            .semantics { isTraversalGroup = true },
-                        containerColor = MaterialTheme.colorScheme.surface,
-                        contentColor = MaterialTheme.colorScheme.onSurface,
-                        windowInsets = baseInsets.only(WindowInsetsSides.Vertical + WindowInsetsSides.Start),
-                    ) {
-                        Spacer(modifier = Modifier.height(12.dp))
-                        BottomNavTab.entries.forEach { tab ->
-                            val selected = currentDestination?.hasRoute(tab.route::class) == true
-                            NavigationRailItem(
-                                selected = selected,
-                                onClick = { onNavigateToTab(tab.route) },
-                                icon = {
-                                    Icon(
-                                        imageVector = if (selected) tab.selectedIcon else tab.icon,
-                                        contentDescription = null,
-                                    )
-                                },
-                                label = { Text(tab.label) },
-                                colors = NavigationRailItemDefaults.colors(
-                                    selectedIconColor = MaterialTheme.colorScheme.primary,
-                                    selectedTextColor = MaterialTheme.colorScheme.primary,
-                                    indicatorColor = MaterialTheme.colorScheme.primary.copy(alpha = 0.14f),
-                                    unselectedIconColor = MaterialTheme.colorScheme.onSurfaceVariant,
-                                    unselectedTextColor = MaterialTheme.colorScheme.onSurfaceVariant,
-                                ),
-                            )
+        CompositionLocalProvider(LocalWindowWidthClass provides windowWidthClass) {
+            if (useNavigationRail) {
+                val wideScaffoldInsets = if (showBottomBar) {
+                    baseInsets.only(WindowInsetsSides.Vertical + WindowInsetsSides.End)
+                } else {
+                    baseInsets
+                }
+                Row(modifier = Modifier.fillMaxSize()) {
+                    AnimatedVisibility(visible = showBottomBar) {
+                        NavigationRail(
+                            modifier = Modifier
+                                .fillMaxHeight()
+                                .semantics { isTraversalGroup = true },
+                            containerColor = MaterialTheme.colorScheme.surface,
+                            contentColor = MaterialTheme.colorScheme.onSurface,
+                            windowInsets = baseInsets.only(WindowInsetsSides.Vertical + WindowInsetsSides.Start),
+                        ) {
+                            Spacer(modifier = Modifier.height(12.dp))
+                            BottomNavTab.entries.forEach { tab ->
+                                val selected = currentDestination?.hasRoute(tab.route::class) == true
+                                NavigationRailItem(
+                                    selected = selected,
+                                    onClick = { onNavigateToTab(tab.route) },
+                                    icon = {
+                                        Icon(
+                                            imageVector = if (selected) tab.selectedIcon else tab.icon,
+                                            contentDescription = null,
+                                        )
+                                    },
+                                    label = { Text(tab.label) },
+                                    colors = NavigationRailItemDefaults.colors(
+                                        selectedIconColor = MaterialTheme.colorScheme.primary,
+                                        selectedTextColor = MaterialTheme.colorScheme.primary,
+                                        indicatorColor = MaterialTheme.colorScheme.primary.copy(alpha = 0.14f),
+                                        unselectedIconColor = MaterialTheme.colorScheme.onSurfaceVariant,
+                                        unselectedTextColor = MaterialTheme.colorScheme.onSurfaceVariant,
+                                    ),
+                                )
+                            }
                         }
                     }
-                }
 
+                    Scaffold(
+                        modifier = Modifier
+                            .weight(1f)
+                            .semantics { isTraversalGroup = true },
+                        containerColor = MaterialTheme.colorScheme.background,
+                        contentWindowInsets = wideScaffoldInsets,
+                        snackbarHost = { SnackbarHost(hostState = snackbarHostState) },
+                        topBar = {
+                            OfflineModeBanner(
+                                visible = isOfflineMode,
+                                onDisableOfflineMode = onDisableOfflineMode,
+                            )
+                        },
+                        bottomBar = {
+                            AnimatedVisibility(
+                                visible = showMiniPlayer,
+                                enter = MoodMotion.BarEnter,
+                                exit = MoodMotion.BarExit,
+                            ) {
+                                Box(
+                                    modifier = Modifier
+                                        .fillMaxWidth()
+                                        .navigationBarsPadding(),
+                                    contentAlignment = Alignment.Center,
+                                ) {
+                                    Box(modifier = Modifier.widthIn(max = 680.dp).fillMaxWidth()) {
+                                        miniPlayerContent()
+                                    }
+                                }
+                            }
+                        },
+                        content = movableContent,
+                    )
+                }
+            } else {
                 Scaffold(
-                    modifier = Modifier
-                        .weight(1f)
-                        .semantics { isTraversalGroup = true },
+                    modifier = Modifier.semantics { isTraversalGroup = true },
                     containerColor = MaterialTheme.colorScheme.background,
-                    contentWindowInsets = wideScaffoldInsets,
+                    contentWindowInsets = baseInsets,
                     snackbarHost = { SnackbarHost(hostState = snackbarHostState) },
                     topBar = {
                         OfflineModeBanner(
@@ -175,87 +214,58 @@ fun MainScaffold(
                         )
                     },
                     bottomBar = {
-                        AnimatedVisibility(
-                            visible = showMiniPlayer,
-                            enter = MoodMotion.BarEnter,
-                            exit = MoodMotion.BarExit,
-                        ) {
-                            Box(
-                                modifier = Modifier
-                                    .fillMaxWidth()
-                                    .navigationBarsPadding(),
+                        Column(modifier = Modifier.fillMaxWidth()) {
+                            AnimatedVisibility(
+                                visible = showMiniPlayer,
+                                enter = MoodMotion.BarEnter,
+                                exit = MoodMotion.BarExit,
                             ) {
-                                miniPlayerContent()
+                                Box(
+                                    modifier = Modifier
+                                        .fillMaxWidth()
+                                        .then(if (!showBottomBar) Modifier.navigationBarsPadding() else Modifier),
+                                ) {
+                                    miniPlayerContent()
+                                }
+                            }
+                            AnimatedVisibility(
+                                visible = showBottomBar,
+                                enter = MoodMotion.BarEnter,
+                                exit = MoodMotion.BarExit,
+                            ) {
+                                NavigationBar(
+                                    modifier = Modifier.semantics { isTraversalGroup = true },
+                                    containerColor = MaterialTheme.colorScheme.surface,
+                                    contentColor = MaterialTheme.colorScheme.onSurface,
+                                ) {
+                                    BottomNavTab.entries.forEach { tab ->
+                                        val selected = currentDestination?.hasRoute(tab.route::class) == true
+                                        NavigationBarItem(
+                                            selected = selected,
+                                            onClick = { onNavigateToTab(tab.route) },
+                                            icon = {
+                                                Icon(
+                                                    imageVector = if (selected) tab.selectedIcon else tab.icon,
+                                                    contentDescription = null,
+                                                )
+                                            },
+                                            label = { Text(tab.label) },
+                                            colors = NavigationBarItemDefaults.colors(
+                                                selectedIconColor = MaterialTheme.colorScheme.primary,
+                                                selectedTextColor = MaterialTheme.colorScheme.primary,
+                                                indicatorColor = MaterialTheme.colorScheme.primary.copy(alpha = 0.14f),
+                                                unselectedIconColor = MaterialTheme.colorScheme.onSurfaceVariant,
+                                                unselectedTextColor = MaterialTheme.colorScheme.onSurfaceVariant,
+                                            ),
+                                        )
+                                    }
+                                }
                             }
                         }
                     },
                     content = movableContent,
                 )
             }
-        } else {
-            Scaffold(
-                modifier = Modifier.semantics { isTraversalGroup = true },
-                containerColor = MaterialTheme.colorScheme.background,
-                contentWindowInsets = baseInsets,
-                snackbarHost = { SnackbarHost(hostState = snackbarHostState) },
-                topBar = {
-                    OfflineModeBanner(
-                        visible = isOfflineMode,
-                        onDisableOfflineMode = onDisableOfflineMode,
-                    )
-                },
-                bottomBar = {
-                    Column(modifier = Modifier.fillMaxWidth()) {
-                        AnimatedVisibility(
-                            visible = showMiniPlayer,
-                            enter = MoodMotion.BarEnter,
-                            exit = MoodMotion.BarExit,
-                        ) {
-                            Box(
-                                modifier = Modifier
-                                    .fillMaxWidth()
-                                    .then(if (!showBottomBar) Modifier.navigationBarsPadding() else Modifier),
-                            ) {
-                                miniPlayerContent()
-                            }
-                        }
-                        AnimatedVisibility(
-                            visible = showBottomBar,
-                            enter = MoodMotion.BarEnter,
-                            exit = MoodMotion.BarExit,
-                        ) {
-                            NavigationBar(
-                                modifier = Modifier.semantics { isTraversalGroup = true },
-                                containerColor = MaterialTheme.colorScheme.surface,
-                                contentColor = MaterialTheme.colorScheme.onSurface,
-                            ) {
-                                BottomNavTab.entries.forEach { tab ->
-                                    val selected = currentDestination?.hasRoute(tab.route::class) == true
-                                    NavigationBarItem(
-                                        selected = selected,
-                                        onClick = { onNavigateToTab(tab.route) },
-                                        icon = {
-                                            Icon(
-                                                imageVector = if (selected) tab.selectedIcon else tab.icon,
-                                                contentDescription = null,
-                                            )
-                                        },
-                                        label = { Text(tab.label) },
-                                        colors = NavigationBarItemDefaults.colors(
-                                            selectedIconColor = MaterialTheme.colorScheme.primary,
-                                            selectedTextColor = MaterialTheme.colorScheme.primary,
-                                            indicatorColor = MaterialTheme.colorScheme.primary.copy(alpha = 0.14f),
-                                            unselectedIconColor = MaterialTheme.colorScheme.onSurfaceVariant,
-                                            unselectedTextColor = MaterialTheme.colorScheme.onSurfaceVariant,
-                                        ),
-                                    )
-                                }
-                            }
-                        }
-                    }
-                },
-                content = movableContent,
-            )
         }
     }
 }

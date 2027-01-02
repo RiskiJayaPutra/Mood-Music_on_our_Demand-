@@ -44,7 +44,7 @@ internal object ArtworkPaletteSampler {
     const val COLOR_OLED_BLACK = 0xFF000000.toInt()
     const val COLOR_INK_LIGHT = 0xFFF6F7FA.toInt()
     const val COLOR_INK_DARK = 0xFF101218.toInt()
-    const val DEFAULT_ACCENT = 0xFF1DB954.toInt()
+    const val DEFAULT_ACCENT = 0xFF22C997.toInt()
 
     fun resolvePalette(preset: ShareCardThemePreset, rawAccent: Int): CardPalette {
         val accent = normalizeAccent(rawAccent)

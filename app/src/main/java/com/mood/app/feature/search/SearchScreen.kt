@@ -138,6 +138,7 @@ import com.mood.app.ui.components.MoodConfirmDialog
 import com.mood.app.ui.components.MoodEmptyState
 import com.mood.app.ui.components.MoodErrorState
 import com.mood.app.ui.components.TrackArtwork
+import com.mood.app.ui.theme.LocalWindowWidthClass
 import com.mood.app.ui.components.TrackListSkeleton
 import com.mood.app.ui.components.TrackRow
 import com.mood.app.ui.motion.MoodMotion
@@ -467,19 +468,20 @@ private fun SearchBrowseModeContent(
                     color = MaterialTheme.colorScheme.onBackground,
                     modifier = Modifier.semantics { heading() },
                 )
-                MoodCategory.entries.chunked(2).forEach { pair ->
+                val gridColumns = LocalWindowWidthClass.current.browseGridColumns
+                MoodCategory.entries.chunked(gridColumns).forEach { rowItems ->
                     Row(
                         modifier = Modifier.fillMaxWidth(),
                         horizontalArrangement = Arrangement.spacedBy(10.dp),
                     ) {
-                        pair.forEach { mood ->
+                        rowItems.forEach { mood ->
                             MoodBrowseTile(
                                 mood = mood,
                                 onClick = { onSelectMoodTile(mood) },
                                 modifier = Modifier.weight(1f),
                             )
                         }
-                        if (pair.size == 1) {
+                        repeat((gridColumns - rowItems.size).coerceAtLeast(0)) {
                             Spacer(modifier = Modifier.weight(1f))
                         }
                     }

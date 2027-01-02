@@ -215,7 +215,7 @@ private fun MoodWidgetContent(
     val hasTrack = track != null || cachedSnapshot != null
     val primaryText = ColorProvider(Color(0xFFF3F5F8))
     val secondaryText = ColorProvider(Color(0xFFA2AAB8))
-    val accentTint = ColorProvider(Color(0xFF1DB954))
+    val accentTint = ColorProvider(Color(0xFF22C997))
     val disabledTint = ColorProvider(Color(0x55A2AAB8))
 
     val openAppAction = if (hasTrack) {
