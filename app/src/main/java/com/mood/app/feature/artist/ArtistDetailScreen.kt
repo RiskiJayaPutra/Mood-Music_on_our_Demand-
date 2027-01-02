@@ -143,7 +143,9 @@ fun ArtistDetailScreen(
             }
             uiState.errorMessage != null && uiState.detail == null -> {
                 Box(
-                    modifier = Modifier.fillMaxSize(),
+                    modifier = Modifier
+                        .fillMaxSize()
+                        .padding(bottom = contentPadding.calculateBottomPadding()),
                     contentAlignment = Alignment.Center,
                 ) {
                     MoodErrorState(

@@ -27,9 +27,13 @@ import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.WindowInsets
+import androidx.compose.foundation.layout.asPaddingValues
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.heightIn
+import androidx.compose.foundation.layout.ime
 import androidx.compose.foundation.layout.imePadding
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
@@ -98,6 +102,8 @@ import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalFocusManager
+import androidx.compose.ui.semantics.contentDescription
+import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.platform.LocalSoftwareKeyboardController
 import androidx.compose.ui.text.font.FontStyle
 import androidx.compose.ui.text.font.FontWeight
@@ -371,7 +377,7 @@ private fun SearchBrowseModeContent(
                     Surface(
                         modifier = Modifier
                             .fillMaxWidth()
-                            .height(48.dp)
+                            .heightIn(min = 48.dp)
                             .sharedBounds(
                                 sharedContentState = rememberSharedContentState(key = SEARCH_BAR_SHARED_KEY),
                                 animatedVisibilityScope = animatedVisibilityScope,
@@ -511,7 +517,7 @@ private fun MoodBrowseTile(
 
     Box(
         modifier = modifier
-            .height(72.dp)
+            .heightIn(min = 72.dp)
             .pressScale(interactionSource = interactionSource, pressedScale = 0.96f)
             .clip(shape)
             .background(Brush.linearGradient(colors = listOf(startColor, endColor)))
@@ -614,7 +620,7 @@ private fun SearchActiveModeContent(
                 modifier = Modifier
                     .fillMaxWidth()
                     .padding(horizontal = 16.dp, vertical = 10.dp)
-                    .height(48.dp)
+                    .heightIn(min = 48.dp)
                     .sharedBounds(
                         sharedContentState = rememberSharedContentState(key = SEARCH_BAR_SHARED_KEY),
                         animatedVisibilityScope = animatedVisibilityScope,
@@ -676,7 +682,8 @@ private fun SearchActiveModeContent(
                             },
                             modifier = Modifier
                                 .fillMaxWidth()
-                                .focusRequester(focusRequester),
+                                .focusRequester(focusRequester)
+                                .semantics { contentDescription = "Kolom pencarian" },
                         )
                     }
 
@@ -727,7 +734,12 @@ private fun SearchActiveModeContent(
                 .fillMaxWidth()
                 .imePadding(),
         ) {
-            val activeBottomPadding = contentPadding.calculateBottomPadding()
+            val isImeVisible = WindowInsets.ime.asPaddingValues().calculateBottomPadding() > 0.dp
+            val activeBottomPadding = if (isImeVisible) {
+                8.dp
+            } else {
+                contentPadding.calculateBottomPadding()
+            }
             when {
                 uiState.selectedFilter == SearchFilterType.LOCAL && !uiState.hasLocalAudioPermission -> {
                     Box(

@@ -382,7 +382,7 @@ class PlaylistDetailViewModel private constructor(
         if (tracks.isEmpty()) return header
         val maxListed = 25
         val lines = tracks.take(maxListed).mapIndexed { index, track ->
-            "${index + 1}. ${track.title} — ${track.artistName}"
+            "${index + 1}. ${track.title} - ${track.artistName}"
         }
         val remaining = tracks.size - maxListed
         return buildString {

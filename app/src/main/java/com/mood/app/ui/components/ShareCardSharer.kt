@@ -207,13 +207,13 @@ object ShareCardSharer {
                     }
                     val resolver = context.contentResolver
                     val uri = resolver.insert(MediaStore.Images.Media.EXTERNAL_CONTENT_URI, values)
-                        ?: error("MediaStore gagal membuat entri gambar")
+                        ?: error("Gagal menyiapkan penyimpanan galeri.")
                     try {
                         resolver.openOutputStream(uri)?.use { out ->
                             check(bitmap.compress(Bitmap.CompressFormat.PNG, 100, out)) {
-                                "Gagal menyimpan PNG lossless"
+                                "Gagal menyimpan gambar ke galeri."
                             }
-                        } ?: error("Gagal membuka OutputStream MediaStore")
+                        } ?: error("Gagal menyimpan gambar ke galeri.")
                         values.clear()
                         values.put(MediaStore.Images.Media.IS_PENDING, 0)
                         resolver.update(uri, values, null, null)

@@ -2437,7 +2437,7 @@ class PlayerControllerManager internal constructor(
         private const val NEXT_TRACK_UNAVAILABLE_ERROR =
             "Tidak dapat memuat lagu berikutnya. Periksa koneksi internet."
         private const val OFFLINE_MODE_TRACK_UNAVAILABLE_ERROR =
-            "Offline mode is on — only downloaded or local tracks can be played"
+            "Mode Offline aktif. Hanya lagu tersimpan atau musik lokal yang dapat diputar."
 
         @androidx.annotation.OptIn(UnstableApi::class)
         internal fun describePlaybackErrorCause(error: PlaybackException): String =

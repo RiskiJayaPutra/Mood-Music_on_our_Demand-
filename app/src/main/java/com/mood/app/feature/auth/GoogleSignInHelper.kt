@@ -1,6 +1,7 @@
 package com.mood.app.feature.auth
 
 import android.content.Context
+import android.util.Log
 import androidx.credentials.CredentialManager
 import androidx.credentials.CustomCredential
 import androidx.credentials.GetCredentialRequest
@@ -36,13 +37,17 @@ object GoogleSignInHelper {
 
     suspend fun requestGoogleIdToken(activityContext: Context): Result<String> {
         val webClientId = resolveWebClientId(activityContext)
-            ?: return Result.failure(
-                IllegalStateException(
-                    "Login Google belum aktif di Firebase (Web Client ID belum ditemukan di google-services.json). " +
-                        "Aktifkan Google Sign-In + SHA-1 di Firebase Console lalu unduh ulang google-services.json, " +
-                        "atau masuk menggunakan email.",
-                ),
-            )
+            ?: run {
+                Log.w(
+                    "GoogleSignInHelper",
+                    "Google Sign-In unavailable: default_web_client_id / GOOGLE_WEB_CLIENT_ID is not configured.",
+                )
+                return Result.failure(
+                    IllegalStateException(
+                        "Masuk dengan Google sedang tidak tersedia saat ini. Gunakan email untuk masuk.",
+                    ),
+                )
+            }
 
         return try {
             val googleIdOption = GetGoogleIdOption.Builder()

@@ -12,6 +12,7 @@ import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
@@ -19,9 +20,11 @@ import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.rounded.KeyboardArrowRight
+import androidx.compose.material.icons.automirrored.rounded.QueueMusic
 import androidx.compose.material.icons.rounded.AutoAwesome
 import androidx.compose.material.icons.rounded.Favorite
 import androidx.compose.material.icons.rounded.FavoriteBorder
+import androidx.compose.material.icons.rounded.Lyrics
 import androidx.compose.material.icons.rounded.Pause
 import androidx.compose.material.icons.rounded.PlayArrow
 import androidx.compose.material.icons.rounded.Radio
@@ -40,6 +43,7 @@ import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Slider
 import androidx.compose.material3.SliderDefaults
 import androidx.compose.material3.Text
+import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
@@ -54,9 +58,13 @@ import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.hapticfeedback.HapticFeedbackType
 import androidx.compose.ui.platform.LocalHapticFeedback
+import androidx.compose.ui.semantics.contentDescription
+import androidx.compose.ui.semantics.semantics
+import androidx.compose.ui.semantics.stateDescription
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.DpSize
 import androidx.compose.ui.unit.dp
+import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import com.mood.app.domain.model.RepeatMode
 import com.mood.app.domain.model.ShuffleMode
 import com.mood.app.ui.theme.LocalMoodSemanticColors
@@ -64,6 +72,7 @@ import com.mood.app.ui.theme.MoodColors
 import kotlin.math.abs
 import kotlin.math.roundToLong
 import kotlinx.coroutines.delay
+import kotlinx.coroutines.flow.StateFlow
 
 /**
  * Complete controls section for [NowPlayingScreen]: track header with spring-pop Like,
@@ -72,6 +81,7 @@ import kotlinx.coroutines.delay
 @Composable
 internal fun NowPlayingControlsSection(
     uiState: PlayerUiState,
+    positionMsFlow: StateFlow<Long>,
     accentColor: Color,
     onToggleLike: () -> Unit,
     onScrubChange: (Long) -> Unit,
@@ -83,6 +93,9 @@ internal fun NowPlayingControlsSection(
     onCycleRepeat: () -> Unit,
     onStartRadioClick: () -> Unit,
     onArtistClick: () -> Unit,
+    onOpenLyricsClick: (() -> Unit)? = null,
+    onOpenQueueClick: (() -> Unit)? = null,
+    showBottomCueBar: Boolean = true,
 ) {
     val track = uiState.currentTrack ?: return
     TrackHeaderRow(
@@ -90,14 +103,13 @@ internal fun NowPlayingControlsSection(
         artistName = track.artistName,
         isLiked = uiState.isLiked,
         onToggleLike = onToggleLike,
-        onStartRadioClick = onStartRadioClick,
         onArtistClick = onArtistClick,
     )
 
     Spacer(modifier = Modifier.height(14.dp))
 
     PlaybackScrubber(
-        positionMs = uiState.displayPositionMs,
+        positionMsFlow = positionMsFlow,
         durationMs = uiState.durationMs,
         accentColor = accentColor,
         onScrubChange = onScrubChange,
@@ -119,6 +131,86 @@ internal fun NowPlayingControlsSection(
         onSkipNext = onSkipNext,
         onCycleRepeat = onCycleRepeat,
     )
+
+    if (showBottomCueBar && (onOpenLyricsClick != null || onOpenQueueClick != null)) {
+        Spacer(modifier = Modifier.height(8.dp))
+        NowPlayingBottomCueRow(
+            onOpenLyrics = onOpenLyricsClick,
+            onStartRadio = onStartRadioClick,
+            onOpenQueue = onOpenQueueClick,
+        )
+    }
+}
+
+@Composable
+private fun NowPlayingBottomCueRow(
+    onOpenLyrics: (() -> Unit)?,
+    onStartRadio: () -> Unit,
+    onOpenQueue: (() -> Unit)?,
+) {
+    Row(
+        modifier = Modifier.fillMaxWidth(),
+        horizontalArrangement = Arrangement.SpaceBetween,
+        verticalAlignment = Alignment.CenterVertically,
+    ) {
+        if (onOpenLyrics != null) {
+            TextButton(
+                onClick = onOpenLyrics,
+                modifier = Modifier.heightIn(min = 48.dp),
+            ) {
+                Icon(
+                    imageVector = Icons.Rounded.Lyrics,
+                    contentDescription = null,
+                    tint = MoodColors.TextSecondary,
+                    modifier = Modifier.size(18.dp),
+                )
+                Spacer(modifier = Modifier.width(6.dp))
+                Text(
+                    text = "Lirik",
+                    style = MaterialTheme.typography.labelLarge,
+                    color = MoodColors.TextSecondary,
+                )
+            }
+        } else {
+            Spacer(modifier = Modifier.width(48.dp))
+        }
+
+        IconButton(
+            onClick = onStartRadio,
+            modifier = Modifier
+                .size(48.dp)
+                .semantics { contentDescription = "Mulai MOOD Radio dari lagu ini" },
+        ) {
+            Icon(
+                imageVector = Icons.Rounded.Radio,
+                contentDescription = null,
+                tint = MoodColors.TextSecondary,
+                modifier = Modifier.size(20.dp),
+            )
+        }
+
+        if (onOpenQueue != null) {
+            TextButton(
+                onClick = onOpenQueue,
+                modifier = Modifier.heightIn(min = 48.dp),
+            ) {
+                Icon(
+                    imageVector = Icons.AutoMirrored.Rounded.QueueMusic,
+                    contentDescription = null,
+                    tint = MoodColors.TextSecondary,
+                    modifier = Modifier.size(18.dp),
+                )
+                Spacer(modifier = Modifier.width(6.dp))
+                Text(
+                    text = "Antrean",
+                    style = MaterialTheme.typography.labelLarge,
+                    color = MoodColors.TextSecondary,
+                )
+            }
+        } else {
+            Spacer(modifier = Modifier.width(48.dp))
+        }
+    }
 }
 
 @Composable
@@ -127,7 +219,6 @@ private fun TrackHeaderRow(
     artistName: String,
     isLiked: Boolean,
     onToggleLike: () -> Unit,
-    onStartRadioClick: () -> Unit,
     onArtistClick: () -> Unit,
 ) {
     val semanticColors = LocalMoodSemanticColors.current
@@ -149,7 +240,7 @@ private fun TrackHeaderRow(
     ) {
         Column(
             modifier = Modifier.weight(1f),
-            verticalArrangement = Arrangement.spacedBy(4.dp),
+            verticalArrangement = Arrangement.spacedBy(2.dp),
         ) {
             Text(
                 text = title,
@@ -160,9 +251,11 @@ private fun TrackHeaderRow(
             )
             Row(
                 modifier = Modifier
+                    .heightIn(min = 48.dp)
                     .clip(RoundedCornerShape(8.dp))
                     .clickable(onClick = onArtistClick)
-                    .padding(vertical = 2.dp),
+                    .semantics { contentDescription = "Buka halaman artis $artistName" }
+                    .padding(vertical = 4.dp),
                 verticalAlignment = Alignment.CenterVertically,
             ) {
                 Text(
@@ -176,24 +269,14 @@ private fun TrackHeaderRow(
                 Spacer(modifier = Modifier.width(2.dp))
                 Icon(
                     imageVector = Icons.AutoMirrored.Rounded.KeyboardArrowRight,
-                    contentDescription = "Cari artis $artistName",
+                    contentDescription = null,
                     tint = MoodColors.TextSecondary,
                     modifier = Modifier.size(18.dp),
                 )
             }
         }
 
-        IconButton(
-            onClick = onStartRadioClick,
-            modifier = Modifier.size(48.dp),
-        ) {
-            Icon(
-                imageVector = Icons.Rounded.Radio,
-                contentDescription = "Mulai MOOD Radio dari $title",
-                tint = MoodColors.TextSecondary,
-                modifier = Modifier.size(24.dp),
-            )
-        }
+        Spacer(modifier = Modifier.width(8.dp))
 
         IconButton(
             onClick = {
@@ -201,11 +284,15 @@ private fun TrackHeaderRow(
                 likePopTrigger = true
                 onToggleLike()
             },
-            modifier = Modifier.size(48.dp),
+            modifier = Modifier
+                .size(48.dp)
+                .semantics {
+                    contentDescription = if (isLiked) "Hapus $title dari disukai" else "Sukai $title"
+                },
         ) {
             Icon(
                 imageVector = if (isLiked) Icons.Rounded.Favorite else Icons.Rounded.FavoriteBorder,
-                contentDescription = if (isLiked) "Hapus $title dari disukai" else "Sukai $title",
+                contentDescription = null,
                 tint = if (isLiked) semanticColors.likedHeart else MoodColors.TextSecondary,
                 modifier = Modifier
                     .size(28.dp)
@@ -221,16 +308,17 @@ private fun TrackHeaderRow(
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
 private fun PlaybackScrubber(
-    positionMs: Long,
+    positionMsFlow: StateFlow<Long>,
     durationMs: Long,
     accentColor: Color,
     onScrubChange: (Long) -> Unit,
     onScrubCommit: (Long) -> Unit,
 ) {
     val safeDurationMs = durationMs.coerceAtLeast(1L)
+    val livePositionMs by positionMsFlow.collectAsStateWithLifecycle()
     var isSliding by remember { mutableStateOf(false) }
     var pendingCommitMs by remember { mutableStateOf<Long?>(null) }
-    var sliderFraction by remember { mutableFloatStateOf(0f) }
+    var dragFraction by remember { mutableFloatStateOf(0f) }
 
     LaunchedEffect(pendingCommitMs) {
         val target = pendingCommitMs ?: return@LaunchedEffect
@@ -240,23 +328,19 @@ private fun PlaybackScrubber(
         }
     }
 
-    LaunchedEffect(positionMs, safeDurationMs, isSliding, pendingCommitMs) {
-        val pending = pendingCommitMs
-        if (pending != null) {
-            if (!isSliding && abs(positionMs - pending) <= 1_500L) {
-                pendingCommitMs = null
-                sliderFraction = (positionMs.toFloat() / safeDurationMs.toFloat()).coerceIn(0f, 1f)
-            }
-        } else if (!isSliding) {
-            sliderFraction = (positionMs.toFloat() / safeDurationMs.toFloat()).coerceIn(0f, 1f)
-        }
-    }
-
+    val activePendingMs = pendingCommitMs?.takeIf { abs(livePositionMs - it) > 1_500L }
     val displayedPositionMs = when {
-        isSliding -> (sliderFraction * safeDurationMs).roundToLong().coerceIn(0L, safeDurationMs)
-        pendingCommitMs != null -> (pendingCommitMs ?: positionMs).coerceIn(0L, safeDurationMs)
-        else -> positionMs.coerceIn(0L, safeDurationMs)
+        isSliding -> (dragFraction * safeDurationMs).roundToLong().coerceIn(0L, safeDurationMs)
+        activePendingMs != null -> activePendingMs.coerceIn(0L, safeDurationMs)
+        else -> livePositionMs.coerceIn(0L, safeDurationMs)
     }
+    val sliderFraction = if (isSliding) {
+        dragFraction
+    } else {
+        (displayedPositionMs.toFloat() / safeDurationMs.toFloat()).coerceIn(0f, 1f)
+    }
+    val formattedCurrent = formatPlaybackMillis(displayedPositionMs)
+    val formattedTotal = formatPlaybackMillis(durationMs.coerceAtLeast(0L))
 
     val thumbInteractionSource = remember { MutableInteractionSource() }
 
@@ -267,16 +351,21 @@ private fun PlaybackScrubber(
                 val clamped = fraction.coerceIn(0f, 1f)
                 isSliding = true
                 pendingCommitMs = null
-                sliderFraction = clamped
+                dragFraction = clamped
                 onScrubChange((clamped * safeDurationMs).roundToLong())
             },
             onValueChangeFinished = {
-                val targetMs = (sliderFraction * safeDurationMs).roundToLong()
+                val targetMs = (dragFraction * safeDurationMs).roundToLong()
                 isSliding = false
                 pendingCommitMs = targetMs
                 onScrubCommit(targetMs)
             },
-            modifier = Modifier.fillMaxWidth(),
+            modifier = Modifier
+                .fillMaxWidth()
+                .semantics {
+                    contentDescription = "Posisi pemutaran"
+                    stateDescription = "$formattedCurrent dari $formattedTotal"
+                },
             interactionSource = thumbInteractionSource,
             colors = SliderDefaults.colors(
                 thumbColor = MoodColors.TextPrimary,
@@ -349,22 +438,33 @@ private fun TransportControlsRow(
         verticalAlignment = Alignment.CenterVertically,
     ) {
         val shuffleActive = shuffleMode != ShuffleMode.OFF
-        val shuffleDescription = when (shuffleMode) {
-            ShuffleMode.OFF -> "Mode acak: Mati"
-            ShuffleMode.BALANCED -> "Mode acak: Acak Seimbang"
-            ShuffleMode.SMART -> "Mode acak: Smart Shuffle"
+        val shuffleStateText = when (shuffleMode) {
+            ShuffleMode.OFF -> "Mati"
+            ShuffleMode.BALANCED -> "Acak Seimbang"
+            ShuffleMode.SMART -> "Smart Shuffle"
         }
+        val playPauseDesc = when {
+            isBuffering -> "Memuat pemutaran"
+            isPlaying -> "Jeda"
+            else -> "Putar"
+        }
+        val skipNextDesc = if (isPreparingNextTrack) "Menyiapkan lagu berikutnya" else "Lagu berikutnya"
         Box(
             modifier = Modifier.size(48.dp),
             contentAlignment = Alignment.Center,
         ) {
             IconButton(
                 onClick = onToggleShuffle,
-                modifier = Modifier.size(48.dp),
+                modifier = Modifier
+                    .size(48.dp)
+                    .semantics {
+                        contentDescription = "Mode acak"
+                        stateDescription = shuffleStateText
+                    },
             ) {
                 Icon(
                     imageVector = Icons.Rounded.Shuffle,
-                    contentDescription = shuffleDescription,
+                    contentDescription = null,
                     tint = if (shuffleActive) accentColor else MoodColors.TextSecondary,
                 )
             }
@@ -383,11 +483,13 @@ private fun TransportControlsRow(
 
         IconButton(
             onClick = onSkipPrevious,
-            modifier = Modifier.size(48.dp),
+            modifier = Modifier
+                .size(48.dp)
+                .semantics { contentDescription = "Lagu sebelumnya" },
         ) {
             Icon(
                 imageVector = Icons.Rounded.SkipPrevious,
-                contentDescription = "Lagu sebelumnya",
+                contentDescription = null,
                 tint = MoodColors.TextPrimary,
                 modifier = Modifier.size(34.dp),
             )
@@ -395,7 +497,9 @@ private fun TransportControlsRow(
 
         FilledIconButton(
             onClick = onTogglePlayPause,
-            modifier = Modifier.size(68.dp),
+            modifier = Modifier
+                .size(68.dp)
+                .semantics { contentDescription = playPauseDesc },
             shape = CircleShape,
             colors = IconButtonDefaults.filledIconButtonColors(
                 containerColor = MoodColors.TextPrimary,
@@ -411,7 +515,7 @@ private fun TransportControlsRow(
             } else {
                 Icon(
                     imageVector = if (isPlaying) Icons.Rounded.Pause else Icons.Rounded.PlayArrow,
-                    contentDescription = if (isPlaying) "Jeda" else "Putar",
+                    contentDescription = null,
                     modifier = Modifier.size(36.dp),
                 )
             }
@@ -419,7 +523,9 @@ private fun TransportControlsRow(
 
         IconButton(
             onClick = onSkipNext,
-            modifier = Modifier.size(48.dp),
+            modifier = Modifier
+                .size(48.dp)
+                .semantics { contentDescription = skipNextDesc },
         ) {
             if (isPreparingNextTrack) {
                 CircularProgressIndicator(
@@ -430,16 +536,26 @@ private fun TransportControlsRow(
             } else {
                 Icon(
                     imageVector = Icons.Rounded.SkipNext,
-                    contentDescription = "Lagu berikutnya",
+                    contentDescription = null,
                     tint = MoodColors.TextPrimary,
                     modifier = Modifier.size(34.dp),
                 )
             }
         }
 
+        val repeatStateText = when (repeatMode) {
+            RepeatMode.OFF -> "Mati"
+            RepeatMode.ALL -> "Semua lagu"
+            RepeatMode.ONE -> "Satu lagu"
+        }
         IconButton(
             onClick = onCycleRepeat,
-            modifier = Modifier.size(48.dp),
+            modifier = Modifier
+                .size(48.dp)
+                .semantics {
+                    contentDescription = "Mode ulangi"
+                    stateDescription = repeatStateText
+                },
         ) {
             val repeatIcon = if (repeatMode == RepeatMode.ONE) {
                 Icons.Rounded.RepeatOne
@@ -451,14 +567,9 @@ private fun TransportControlsRow(
             } else {
                 accentColor
             }
-            val repeatDescription = when (repeatMode) {
-                RepeatMode.OFF -> "Mode ulangi: Mati"
-                RepeatMode.ALL -> "Mode ulangi: Semua"
-                RepeatMode.ONE -> "Mode ulangi: Satu lagu"
-            }
             Icon(
                 imageVector = repeatIcon,
-                contentDescription = repeatDescription,
+                contentDescription = null,
                 tint = repeatTint,
             )
         }

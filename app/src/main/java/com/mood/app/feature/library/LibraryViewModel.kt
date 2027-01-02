@@ -409,7 +409,7 @@ class LibraryViewModel private constructor(
         if (effectiveGranted) {
             refreshLocalAudio(silent = false)
         } else {
-            _events.trySend("Izin audio ditolak — aktifkan di Pengaturan jika ingin memutar musik lokal")
+            _events.trySend("Izin audio ditolak. Aktifkan di Pengaturan jika ingin memutar musik lokal.")
         }
     }
 
@@ -683,7 +683,7 @@ class LibraryViewModel private constructor(
         val user = authRepository.currentUser.value ?: return
         viewModelScope.launch {
             libraryRepository.addTrackToPlaylist(user.uid, playlistId, track).fold(
-                onSuccess = { _events.trySend("Added \"${track.title}\" to playlist") },
+                onSuccess = { _events.trySend("\"${track.title}\" ditambahkan ke playlist") },
                 onFailure = { _events.trySend(it.toReadableMessage()) },
             )
         }

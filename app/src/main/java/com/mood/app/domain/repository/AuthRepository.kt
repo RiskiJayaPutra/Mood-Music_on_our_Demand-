@@ -19,5 +19,8 @@ interface AuthRepository {
 
     suspend fun signInWithGoogleIdToken(idToken: String): Result<UserProfile>
 
+    suspend fun sendPasswordResetEmail(email: String): Result<Unit> =
+        Result.failure(UnsupportedOperationException("Password reset is not supported"))
+
     suspend fun signOut()
 }

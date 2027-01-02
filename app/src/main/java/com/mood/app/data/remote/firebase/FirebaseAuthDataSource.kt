@@ -65,6 +65,10 @@ class FirebaseAuthDataSource @Inject constructor(
         return result.user?.toUserProfile() ?: throw AppError.NotAuthenticated
     }
 
+    override suspend fun sendPasswordResetEmail(email: String) {
+        firebaseAuth.sendPasswordResetEmail(email.trim()).await()
+    }
+
     override suspend fun signOut() {
         firebaseAuth.signOut()
     }

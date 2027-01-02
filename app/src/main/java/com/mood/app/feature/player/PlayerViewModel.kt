@@ -125,6 +125,7 @@ private data class UserLibrarySnapshot(
     val likedTrackIds: Set<String> = emptySet(),
     val downloadStates: Map<String, DownloadState> = emptyMap(),
     val playlists: List<Playlist> = emptyList(),
+    val hasActiveDownload: Boolean = false,
 )
 
 private data class LyricOverlayState(
@@ -252,10 +253,14 @@ class PlayerViewModel @Inject constructor(
                         likedTrackIds = likedIds,
                         downloadStates = downloadStates,
                         playlists = playlists,
+                        hasActiveDownload = downloadStates.values.any { state ->
+                            state is DownloadState.Queued || state is DownloadState.Downloading
+                        },
                     )
                 }
             }
         }
+        .distinctUntilChanged()
 
     private val lyricsFlow: Flow<LyricsState> = combine(
         playerRepository.playbackState
@@ -325,38 +330,66 @@ class PlayerViewModel @Inject constructor(
         )
     }
 
-    val uiState: StateFlow<PlayerUiState> = combine(
-        playerRepository.playbackState,
-        userSnapshotFlow,
+    /**
+     * Live playback position stream isolated from [uiState] so 500ms progress ticks
+     * only recompose leaf scrubbers and the 2.5dp mini-player progress bar.
+     */
+    val displayPositionMs: StateFlow<Long> = combine(
+        playerRepository.playbackState
+            .map { it.positionMs }
+            .distinctUntilChanged(),
         scrubberState,
-        lyricsFlow,
-        settingsAndOverlayFlow,
-    ) { playback, userSnapshot, scrubber, lyricsState, extras ->
-        val audioSettings = extras.settings
-        val isMiniDismissed = extras.isMiniDismissed
-        val lyricOverlay = extras.lyricOverlay
-        val trackId = playback.currentTrack?.id
-        val hasActiveDownload = userSnapshot.downloadStates.values.any { state ->
-            state is DownloadState.Queued || state is DownloadState.Downloading
-        }
-        val effectivePositionMs = when {
+    ) { positionMs, scrubber ->
+        when {
             scrubber.isDragging -> scrubber.dragPositionMs
             scrubber.pendingSeekTargetMs != null -> scrubber.pendingSeekTargetMs
-            else -> playback.positionMs
+            else -> positionMs
         }
+    }.stateIn(
+        scope = viewModelScope,
+        started = SharingStarted.WhileSubscribed(5_000L),
+        initialValue = 0L,
+    )
+
+    private val playbackMetadataFlow: Flow<PlaybackState> = playerRepository.playbackState
+        .map { it.copy(positionMs = 0L) }
+        .distinctUntilChanged()
+
+    private val lyricsWithActiveIndexFlow: Flow<Pair<LyricsState, Int>> = combine(
+        lyricsFlow,
+        displayPositionMs,
+        settingsRepository?.settings
+            ?.map { it.lyricTimingOffsetMs }
+            ?.distinctUntilChanged()
+            ?: flowOf(0),
+    ) { lyricsState, effectivePositionMs, offsetMs ->
         val activeLyricIndex = (lyricsState as? LyricsState.Available)?.let { available ->
             computeActiveLyricIndex(
                 lines = available.lyrics.syncedLines,
                 positionMs = effectivePositionMs,
-                offsetMs = audioSettings.lyricTimingOffsetMs,
+                offsetMs = offsetMs,
             )
         } ?: -1
+        lyricsState to activeLyricIndex
+    }.distinctUntilChanged()
+
+    val uiState: StateFlow<PlayerUiState> = combine(
+        playbackMetadataFlow,
+        userSnapshotFlow,
+        scrubberState,
+        lyricsWithActiveIndexFlow,
+        settingsAndOverlayFlow,
+    ) { playback, userSnapshot, scrubber, (lyricsState, activeLyricIndex), extras ->
+        val audioSettings = extras.settings
+        val isMiniDismissed = extras.isMiniDismissed
+        val lyricOverlay = extras.lyricOverlay
+        val trackId = playback.currentTrack?.id
         val matchingTranslation = lyricOverlay.translation?.takeIf { it.trackId == trackId }
         PlayerUiState(
             playbackState = playback,
             isLiked = trackId != null && trackId in userSnapshot.likedTrackIds,
             downloadState = trackId?.let { userSnapshot.downloadStates[it] } ?: DownloadState.NotDownloaded,
-            hasActiveDownload = hasActiveDownload,
+            hasActiveDownload = userSnapshot.hasActiveDownload,
             userPlaylists = userSnapshot.playlists,
             isDraggingScrubber = scrubber.isDragging,
             dragPositionMs = scrubber.dragPositionMs,
@@ -491,7 +524,13 @@ class PlayerViewModel @Inject constructor(
         val state = uiState.value
         val duration = state.durationMs.coerceAtLeast(0L)
         if (duration <= 0L) return
-        val target = (state.displayPositionMs + deltaMs).coerceIn(0L, duration)
+        val currentScrubber = scrubberState.value
+        val currentPos = when {
+            currentScrubber.isDragging -> currentScrubber.dragPositionMs
+            currentScrubber.pendingSeekTargetMs != null -> currentScrubber.pendingSeekTargetMs
+            else -> playerRepository.playbackState.value.positionMs
+        }
+        val target = (currentPos + deltaMs).coerceIn(0L, duration)
         onScrubCommit(target)
     }
 
@@ -508,7 +547,7 @@ class PlayerViewModel @Inject constructor(
         playerRepository.toggleShuffle()
         val feedback = when (nextMode) {
             ShuffleMode.BALANCED -> "Acak Seimbang aktif"
-            ShuffleMode.SMART -> "Smart Shuffle aktif — menyisipkan lagu se-vibe"
+            ShuffleMode.SMART -> "Smart Shuffle aktif, menyisipkan lagu se-vibe"
             ShuffleMode.OFF -> "Mode acak dimatikan"
         }
         _events.trySend(feedback)
@@ -992,7 +1031,7 @@ class PlayerViewModel @Inject constructor(
         private const val SEEK_CATCHUP_TOLERANCE_MS = 1_500L
         private const val PENDING_SEEK_TIMEOUT_MS = 1_500L
         const val JAM_CLOUD_UNCONFIGURED_MESSAGE =
-            "MOOD Jam memerlukan konfigurasi Cloud Backend (MOOD_CLOUD_API_URL)"
+            "MOOD Jam belum tersedia saat ini. Coba lagi nanti."
 
         /**
          * Computes the active synced lyric index after applying the user's manual

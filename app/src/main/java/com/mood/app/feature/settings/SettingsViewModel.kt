@@ -389,7 +389,7 @@ class SettingsViewModel private constructor(
             settingsRepository.setOfflineModeEnabled(enabled)
             _events.trySend(
                 if (enabled) {
-                    "Mode Offline aktif — hanya memutar lagu tersimpan & lokal"
+                    "Mode Offline aktif. Hanya memutar lagu tersimpan & lokal."
                 } else {
                     "Mode Offline dimatikan"
                 },

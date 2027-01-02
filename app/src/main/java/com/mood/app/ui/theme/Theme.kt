@@ -20,8 +20,10 @@ import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.lerp
 import androidx.compose.ui.platform.LocalContext
 import com.mood.app.domain.model.AppThemeMode
+import com.mood.app.domain.model.MoodCategory
 import com.mood.app.ui.motion.LocalReducedMotion
 
+val LocalIsDarkTheme = staticCompositionLocalOf { true }
 val LocalMoodSemanticColors = staticCompositionLocalOf { MoodSemanticColors() }
 val LocalForcedDarkColorScheme = staticCompositionLocalOf<ColorScheme?> { null }
 private val LocalForcedDarkSemanticColors = staticCompositionLocalOf { MoodSemanticColors() }
@@ -40,6 +42,7 @@ fun ForceDarkContent(content: @Composable () -> Unit) {
         typography = MoodTypography,
     ) {
         CompositionLocalProvider(
+            LocalIsDarkTheme provides true,
             LocalMoodSemanticColors provides darkSemantic,
             LocalContentColor provides darkScheme.onSurface,
             content = content,
@@ -56,6 +59,35 @@ private val SoftMoodRippleConfiguration = RippleConfiguration(
         pressedAlpha = 0.05f,
     ),
 )
+
+/**
+ * Resolves a WCAG AA (>= 4.5:1 against both `#FFFFFF` and [MoodColors.LightBackground]) primary
+ * color for [AppThemeMode.LIGHT], preferring curated [MoodCategory] light tokens when matched.
+ */
+private fun resolveLightPrimary(accent: Color): Color {
+    MoodCategory.entries.firstOrNull { it.accentColor(isLight = false) == accent }
+        ?.let { return it.accentColor(isLight = true) }
+
+    val minContrast = 4.5f
+    fun meetsAa(candidate: Color): Boolean =
+        candidate.contrastRatioWith(Color.White) >= minContrast &&
+            candidate.contrastRatioWith(MoodColors.LightBackground) >= minContrast
+
+    if (meetsAa(accent)) return accent
+
+    var lo = 0f
+    var hi = 1f
+    repeat(12) {
+        val mid = (lo + hi) * 0.5f
+        val candidate = lerp(accent, Color.Black, mid)
+        if (meetsAa(candidate)) {
+            hi = mid
+        } else {
+            lo = mid
+        }
+    }
+    return lerp(accent, Color.Black, hi)
+}
 
 /**
  * Material 3 theme for MOOD supporting DARK (default), true OLED AMOLED (#000000), and LIGHT modes,
@@ -79,30 +111,52 @@ fun MoodTheme(
         }.getOrDefault(false)
     }
 
+    val isDarkTheme = themeMode != AppThemeMode.LIGHT
+    val transitionDuration = if (reducedMotion) 0 else 350
+
     val animatedAccent = animateColorAsState(
         targetValue = activeMoodAccent,
-        animationSpec = tween(durationMillis = if (reducedMotion) 0 else 350),
+        animationSpec = tween(durationMillis = transitionDuration),
         label = "MoodAccentColor",
+    ).value
+
+    val targetLightPrimary = remember(activeMoodAccent) {
+        resolveLightPrimary(activeMoodAccent)
+    }
+    val animatedLightPrimary = animateColorAsState(
+        targetValue = targetLightPrimary,
+        animationSpec = tween(durationMillis = transitionDuration),
+        label = "MoodLightPrimaryColor",
     ).value
 
     val darkFallbackScheme = run {
         val adaptivePrimaryContainer = lerp(MoodColors.SurfaceVariant, animatedAccent, 0.24f)
+        val darkSecondary = lerp(animatedAccent, MoodColors.TextPrimary, 0.15f)
         darkColorScheme(
             primary = animatedAccent,
-            onPrimary = MoodColors.OnAccent,
+            onPrimary = animatedAccent.bestContrastInk(),
             primaryContainer = adaptivePrimaryContainer,
             onPrimaryContainer = MoodColors.TextPrimary,
-            secondary = animatedAccent.copy(alpha = 0.85f),
-            onSecondary = MoodColors.OnAccent,
+            secondary = darkSecondary,
+            onSecondary = darkSecondary.bestContrastInk(),
             background = MoodColors.Background,
             onBackground = MoodColors.TextPrimary,
             surface = MoodColors.ElevatedSurface,
             onSurface = MoodColors.TextPrimary,
             surfaceVariant = MoodColors.SurfaceVariant,
             onSurfaceVariant = MoodColors.TextSecondary,
-            outline = MoodColors.OutlineSubtle,
+            surfaceContainerLowest = MoodColors.DarkSurfaceContainerLowest,
+            surfaceContainerLow = MoodColors.DarkSurfaceContainerLow,
+            surfaceContainer = MoodColors.DarkSurfaceContainer,
+            surfaceContainerHigh = MoodColors.DarkSurfaceContainerHigh,
+            surfaceContainerHighest = MoodColors.DarkSurfaceContainerHighest,
+            surfaceTint = Color.Transparent,
+            outline = MoodColors.OutlineControlDark,
+            outlineVariant = MoodColors.OutlineVariantDark,
             error = MoodColors.Error,
             onError = MoodColors.OnError,
+            errorContainer = MoodColors.DarkErrorContainer,
+            onErrorContainer = MoodColors.DarkErrorOnContainer,
         )
     }
 
@@ -111,35 +165,45 @@ fun MoodTheme(
 
         AppThemeMode.AMOLED -> {
             val adaptivePrimaryContainer = lerp(MoodColors.AmoledSurfaceVariant, animatedAccent, 0.24f)
+            val amoledSecondary = lerp(animatedAccent, MoodColors.TextPrimary, 0.15f)
             darkColorScheme(
                 primary = animatedAccent,
-                onPrimary = MoodColors.OnAccent,
+                onPrimary = animatedAccent.bestContrastInk(),
                 primaryContainer = adaptivePrimaryContainer,
                 onPrimaryContainer = MoodColors.TextPrimary,
-                secondary = animatedAccent.copy(alpha = 0.85f),
-                onSecondary = MoodColors.OnAccent,
+                secondary = amoledSecondary,
+                onSecondary = amoledSecondary.bestContrastInk(),
                 background = MoodColors.AmoledBackground,
                 onBackground = MoodColors.TextPrimary,
                 surface = MoodColors.AmoledElevatedSurface,
                 onSurface = MoodColors.TextPrimary,
                 surfaceVariant = MoodColors.AmoledSurfaceVariant,
                 onSurfaceVariant = MoodColors.TextSecondary,
-                outline = MoodColors.AmoledOutlineSubtle,
+                surfaceContainerLowest = MoodColors.AmoledSurfaceContainerLowest,
+                surfaceContainerLow = MoodColors.AmoledSurfaceContainerLow,
+                surfaceContainer = MoodColors.AmoledSurfaceContainer,
+                surfaceContainerHigh = MoodColors.AmoledSurfaceContainerHigh,
+                surfaceContainerHighest = MoodColors.AmoledSurfaceContainerHighest,
+                surfaceTint = Color.Transparent,
+                outline = MoodColors.OutlineControlAmoled,
+                outlineVariant = MoodColors.OutlineVariantAmoled,
                 error = MoodColors.Error,
                 onError = MoodColors.OnError,
+                errorContainer = MoodColors.AmoledErrorContainer,
+                onErrorContainer = MoodColors.DarkErrorOnContainer,
             )
         }
 
         AppThemeMode.LIGHT -> {
-            // Deepen bright dark-surface accents slightly so text/icons stay crisp on white cards.
-            val lightPrimary = lerp(animatedAccent, Color.Black, 0.16f)
-            val lightPrimaryContainer = lerp(MoodColors.LightElevatedSurface, animatedAccent, 0.20f)
+            val lightPrimary = animatedLightPrimary
+            val lightPrimaryContainer = lerp(MoodColors.LightElevatedSurface, lightPrimary, 0.14f)
+            val lightSecondary = lerp(lightPrimary, Color.Black, 0.12f)
             lightColorScheme(
                 primary = lightPrimary,
                 onPrimary = Color.White,
                 primaryContainer = lightPrimaryContainer,
                 onPrimaryContainer = MoodColors.LightTextPrimary,
-                secondary = lightPrimary.copy(alpha = 0.85f),
+                secondary = lightSecondary,
                 onSecondary = Color.White,
                 background = MoodColors.LightBackground,
                 onBackground = MoodColors.LightTextPrimary,
@@ -147,9 +211,18 @@ fun MoodTheme(
                 onSurface = MoodColors.LightTextPrimary,
                 surfaceVariant = MoodColors.LightSurfaceVariant,
                 onSurfaceVariant = MoodColors.LightTextSecondary,
-                outline = MoodColors.LightOutlineSubtle,
+                surfaceContainerLowest = MoodColors.LightSurfaceContainerLowest,
+                surfaceContainerLow = MoodColors.LightSurfaceContainerLow,
+                surfaceContainer = MoodColors.LightSurfaceContainer,
+                surfaceContainerHigh = MoodColors.LightSurfaceContainerHigh,
+                surfaceContainerHighest = MoodColors.LightSurfaceContainerHighest,
+                surfaceTint = Color.Transparent,
+                outline = MoodColors.OutlineControlLight,
+                outlineVariant = MoodColors.OutlineVariantLight,
                 error = MoodColors.LightError,
                 onError = MoodColors.LightOnError,
+                errorContainer = MoodColors.LightErrorContainer,
+                onErrorContainer = MoodColors.LightErrorOnContainer,
             )
         }
     }
@@ -181,6 +254,7 @@ fun MoodTheme(
     }
 
     CompositionLocalProvider(
+        LocalIsDarkTheme provides isDarkTheme,
         LocalMoodSemanticColors provides semanticColors,
         LocalForcedDarkColorScheme provides forcedDarkScheme,
         LocalForcedDarkSemanticColors provides forcedDarkSemanticColors,

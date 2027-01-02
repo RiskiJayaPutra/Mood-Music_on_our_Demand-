@@ -264,7 +264,7 @@ private fun MoodWidgetContent(
                     contentDescription = if (playbackState.isPlaying) "Jeda" else "Putar",
                     enabled = hasTrack,
                     tint = if (hasTrack) accentTint else disabledTint,
-                    modifier = GlanceModifier.size(40.dp),
+                    modifier = GlanceModifier.size(48.dp),
                     iconSize = 24.dp,
                     onClickAction = actionRunCallback<WidgetPlayPauseAction>(),
                 )
@@ -273,7 +273,7 @@ private fun MoodWidgetContent(
                     contentDescription = "Lagu berikutnya",
                     enabled = hasTrack,
                     tint = if (hasTrack) primaryText else disabledTint,
-                    modifier = GlanceModifier.size(40.dp),
+                    modifier = GlanceModifier.size(48.dp),
                     iconSize = 22.dp,
                     onClickAction = actionRunCallback<WidgetNextAction>(),
                 )
@@ -334,7 +334,7 @@ private fun MoodWidgetContent(
                     WidgetLikeButton(
                         isLiked = isLiked,
                         enabled = hasTrack,
-                        modifier = GlanceModifier.size(38.dp),
+                        modifier = GlanceModifier.size(44.dp),
                     )
                     Spacer(modifier = GlanceModifier.defaultWeight())
                     WidgetTransportButton(
@@ -342,7 +342,7 @@ private fun MoodWidgetContent(
                         contentDescription = if (playbackState.isPlaying) "Jeda" else "Putar",
                         enabled = hasTrack,
                         tint = if (hasTrack) accentTint else disabledTint,
-                        modifier = GlanceModifier.size(40.dp),
+                        modifier = GlanceModifier.size(44.dp),
                         iconSize = 24.dp,
                         onClickAction = actionRunCallback<WidgetPlayPauseAction>(),
                     )
@@ -352,7 +352,7 @@ private fun MoodWidgetContent(
                         contentDescription = "Lagu berikutnya",
                         enabled = hasTrack,
                         tint = if (hasTrack) primaryText else disabledTint,
-                        modifier = GlanceModifier.size(38.dp),
+                        modifier = GlanceModifier.size(44.dp),
                         iconSize = 22.dp,
                         onClickAction = actionRunCallback<WidgetNextAction>(),
                     )
@@ -507,7 +507,7 @@ private fun WidgetFullControlRow(
             contentDescription = "Lagu sebelumnya",
             enabled = hasTrack,
             tint = if (hasTrack) primaryText else disabledTint,
-            modifier = GlanceModifier.size(44.dp),
+            modifier = GlanceModifier.size(48.dp),
             onClickAction = actionRunCallback<WidgetPrevAction>(),
         )
         Spacer(modifier = GlanceModifier.defaultWeight())
@@ -526,14 +526,14 @@ private fun WidgetFullControlRow(
             contentDescription = "Lagu berikutnya",
             enabled = hasTrack,
             tint = if (hasTrack) primaryText else disabledTint,
-            modifier = GlanceModifier.size(44.dp),
+            modifier = GlanceModifier.size(48.dp),
             onClickAction = actionRunCallback<WidgetNextAction>(),
         )
         Spacer(modifier = GlanceModifier.defaultWeight())
         WidgetLikeButton(
             isLiked = isLiked,
             enabled = hasTrack,
-            modifier = GlanceModifier.size(44.dp),
+            modifier = GlanceModifier.size(48.dp),
         )
     }
 }

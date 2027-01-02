@@ -3,6 +3,7 @@ package com.mood.app
 import android.content.Intent
 import android.graphics.Color as AndroidColor
 import android.net.Uri
+import android.os.Build
 import android.os.Bundle
 import androidx.activity.ComponentActivity
 import androidx.activity.SystemBarStyle
@@ -19,8 +20,11 @@ import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.hilt.navigation.compose.hiltViewModel
+import androidx.lifecycle.Lifecycle
 import androidx.lifecycle.ViewModel
+import androidx.lifecycle.compose.LocalLifecycleOwner
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
+import androidx.lifecycle.repeatOnLifecycle
 import androidx.lifecycle.viewModelScope
 import androidx.navigation.NavDestination.Companion.hasRoute
 import androidx.navigation.compose.currentBackStackEntryAsState
@@ -428,6 +432,9 @@ class MainActivity : ComponentActivity() {
             statusBarStyle = SystemBarStyle.dark(AndroidColor.TRANSPARENT),
             navigationBarStyle = SystemBarStyle.dark(AndroidColor.TRANSPARENT),
         )
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) {
+            window.isNavigationBarContrastEnforced = false
+        }
         // Process launch intent only on fresh creation so screen rotation / config changes never
         // replay an old ACTION_VIEW deep link and interrupt active playback.
         if (savedInstanceState == null) {
@@ -446,9 +453,21 @@ class MainActivity : ComponentActivity() {
             val skippedUpdateVersionCode by sessionViewModel.skippedUpdateVersionCode.collectAsStateWithLifecycle()
             val updateDownloadState by sessionViewModel.updateDownloadState.collectAsStateWithLifecycle()
             val isMandatoryUpdateBlocking = pendingAppUpdate?.isMandatory == true
+            var isNowPlayingRoute by remember { mutableStateOf(false) }
 
-            LaunchedEffect(themeMode, isMandatoryUpdateBlocking) {
-                val barStyle = if (themeMode == AppThemeMode.LIGHT && !isMandatoryUpdateBlocking) {
+            LaunchedEffect(currentUser?.uid) {
+                if (currentUser == null) {
+                    isNowPlayingRoute = false
+                }
+            }
+
+            // Force dark system bars whenever a dark-surface route (NowPlaying or ForceUpdate) is active.
+            val useLightSystemBars = themeMode == AppThemeMode.LIGHT &&
+                !isMandatoryUpdateBlocking &&
+                !isNowPlayingRoute
+
+            LaunchedEffect(useLightSystemBars) {
+                val barStyle = if (useLightSystemBars) {
                     SystemBarStyle.light(AndroidColor.TRANSPARENT, AndroidColor.TRANSPARENT)
                 } else {
                     SystemBarStyle.dark(AndroidColor.TRANSPARENT)
@@ -457,6 +476,9 @@ class MainActivity : ComponentActivity() {
                     statusBarStyle = barStyle,
                     navigationBarStyle = barStyle,
                 )
+                if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) {
+                    window.isNavigationBarContrastEnforced = false
+                }
             }
 
             MoodTheme(
@@ -473,6 +495,7 @@ class MainActivity : ComponentActivity() {
                     pendingOpenNowPlaying = pendingOpenNowPlaying,
                     onConsumeOpenNowPlaying = sessionViewModel::consumePendingOpenNowPlaying,
                     onMoodChanged = sessionViewModel::onMoodChanged,
+                    onNowPlayingRouteChanged = { isNowPlayingRoute = it },
                     pendingUpdate = pendingAppUpdate,
                     isCheckingUpdate = isCheckingUpdate,
                     optionalDismissed = optionalUpdateDismissed,
@@ -532,6 +555,7 @@ private fun MoodApp(
     pendingOpenNowPlaying: Boolean,
     onConsumeOpenNowPlaying: () -> Unit,
     onMoodChanged: (MoodCategory) -> Unit,
+    onNowPlayingRouteChanged: (Boolean) -> Unit,
     pendingUpdate: AppUpdateStatus.UpdateAvailable?,
     isCheckingUpdate: Boolean,
     optionalDismissed: Boolean,
@@ -571,9 +595,11 @@ private fun MoodApp(
         pendingOpenNowPlaying = pendingOpenNowPlaying,
         onConsumeOpenNowPlaying = onConsumeOpenNowPlaying,
         onMoodChanged = onMoodChanged,
+        onNowPlayingRouteChanged = onNowPlayingRouteChanged,
     )
 
     if (
+        currentUser != null &&
         pendingUpdate != null &&
         !optionalDismissed &&
         pendingUpdate.latestVersionCode > skippedUpdateVersionCode
@@ -603,6 +629,7 @@ private fun AuthGate(
     pendingOpenNowPlaying: Boolean,
     onConsumeOpenNowPlaying: () -> Unit,
     onMoodChanged: (MoodCategory) -> Unit,
+    onNowPlayingRouteChanged: (Boolean) -> Unit,
 ) {
     if (currentUser == null) {
         AuthScreen()
@@ -615,25 +642,37 @@ private fun AuthGate(
             val isNowPlaying = currentDestination?.hasRoute(MoodRoute.NowPlaying::class) == true
             val isOnSearchTab = currentDestination?.hasRoute(MoodRoute.Search::class) == true
             var isSearchOverlayActive by remember { mutableStateOf(false) }
+
+            LaunchedEffect(isNowPlaying) {
+                onNowPlayingRouteChanged(isNowPlaying)
+            }
             LaunchedEffect(isOnSearchTab) {
                 if (!isOnSearchTab) {
                     isSearchOverlayActive = false
                 }
             }
             val playerViewModel: PlayerViewModel = hiltViewModel()
-            val playerUiState by playerViewModel.uiState.collectAsStateWithLifecycle()
+            val lifecycleOwner = LocalLifecycleOwner.current
 
-            LaunchedEffect(playerViewModel) {
-                playerViewModel.events.collect { message ->
-                    snackbarHostState.currentSnackbarData?.dismiss()
-                    snackbarHostState.showSnackbar(message)
+            LaunchedEffect(playerViewModel, lifecycleOwner) {
+                lifecycleOwner.lifecycle.repeatOnLifecycle(Lifecycle.State.STARTED) {
+                    playerViewModel.events.collect { message ->
+                        launch {
+                            snackbarHostState.currentSnackbarData?.dismiss()
+                            snackbarHostState.showSnackbar(message)
+                        }
+                    }
                 }
             }
 
-            LaunchedEffect(sessionEvents) {
-                sessionEvents.collect { message ->
-                    snackbarHostState.currentSnackbarData?.dismiss()
-                    snackbarHostState.showSnackbar(message)
+            LaunchedEffect(sessionEvents, lifecycleOwner) {
+                lifecycleOwner.lifecycle.repeatOnLifecycle(Lifecycle.State.STARTED) {
+                    sessionEvents.collect { message ->
+                        launch {
+                            snackbarHostState.currentSnackbarData?.dismiss()
+                            snackbarHostState.showSnackbar(message)
+                        }
+                    }
                 }
             }
 
@@ -672,9 +711,7 @@ private fun AuthGate(
                 }
             }
 
-            NotificationPermissionEffect(
-                shouldRequest = playerUiState.isPlaying || playerUiState.hasActiveDownload,
-            )
+            NotificationPermissionObserver(playerViewModel = playerViewModel)
 
             MainScaffold(
                 currentDestination = currentDestination,
@@ -683,24 +720,14 @@ private fun AuthGate(
                 showBottomBar = !isNowPlaying && !isSearchOverlayActive,
                 showMiniPlayer = !isNowPlaying,
                 miniPlayerContent = {
-                    AnimatedVisibility(
-                        visible = playerUiState.isMiniPlayerVisible && !isNowPlaying,
-                        enter = MoodMotion.BarEnter,
-                        exit = MoodMotion.BarExit,
-                    ) {
-                        MiniPlayerBar(
-                            uiState = playerUiState,
-                            onOpenNowPlaying = {
-                                navController.navigate(MoodRoute.NowPlaying) {
-                                    launchSingleTop = true
-                                }
-                            },
-                            onTogglePlayPause = playerViewModel::togglePlayPause,
-                            onSkipNext = playerViewModel::skipNext,
-                            onSkipPrevious = playerViewModel::skipPrevious,
-                            onDismiss = playerViewModel::dismissMiniPlayer,
-                        )
-                    }
+                    MiniPlayerSlot(
+                        playerViewModel = playerViewModel,
+                        onOpenNowPlaying = {
+                            navController.navigate(MoodRoute.NowPlaying) {
+                                launchSingleTop = true
+                            }
+                        },
+                    )
                 },
             ) { innerPadding ->
                 MoodNavHost(
@@ -737,5 +764,41 @@ private fun AuthGate(
                 )
             }
         }
+    }
+}
+
+@Composable
+private fun NotificationPermissionObserver(
+    playerViewModel: PlayerViewModel,
+) {
+    val shouldRequestFlow = remember(playerViewModel) {
+        playerViewModel.uiState
+            .map { it.isPlaying || it.hasActiveDownload }
+            .distinctUntilChanged()
+    }
+    val shouldRequest by shouldRequestFlow.collectAsStateWithLifecycle(initialValue = false)
+    NotificationPermissionEffect(shouldRequest = shouldRequest)
+}
+
+@Composable
+private fun MiniPlayerSlot(
+    playerViewModel: PlayerViewModel,
+    onOpenNowPlaying: () -> Unit,
+) {
+    val playerUiState by playerViewModel.uiState.collectAsStateWithLifecycle()
+    AnimatedVisibility(
+        visible = playerUiState.isMiniPlayerVisible,
+        enter = MoodMotion.BarEnter,
+        exit = MoodMotion.BarExit,
+    ) {
+        MiniPlayerBar(
+            uiState = playerUiState,
+            positionMsFlow = playerViewModel.displayPositionMs,
+            onOpenNowPlaying = onOpenNowPlaying,
+            onTogglePlayPause = playerViewModel::togglePlayPause,
+            onSkipNext = playerViewModel::skipNext,
+            onSkipPrevious = playerViewModel::skipPrevious,
+            onDismiss = playerViewModel::dismissMiniPlayer,
+        )
     }
 }

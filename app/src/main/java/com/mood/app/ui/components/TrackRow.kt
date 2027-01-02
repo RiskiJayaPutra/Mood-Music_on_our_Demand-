@@ -63,6 +63,10 @@ import androidx.compose.ui.hapticfeedback.HapticFeedbackType
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalHapticFeedback
+import androidx.compose.ui.semantics.CustomAccessibilityAction
+import androidx.compose.ui.semantics.customActions
+import androidx.compose.ui.semantics.semantics
+import androidx.compose.ui.semantics.stateDescription
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import coil3.compose.AsyncImage
@@ -142,6 +146,37 @@ fun TrackRow(
                     },
                 )
                 .background(baseBackground)
+                .semantics {
+                    if (isCurrentTrack) {
+                        stateDescription = if (isPlaying) "Sedang diputar" else "Dijeda"
+                    }
+                    if (!selectionMode) {
+                        customActions = buildList {
+                            if (onAddToQueueClick != null) {
+                                add(
+                                    CustomAccessibilityAction(label = "Tambah ke antrean") {
+                                        onAddToQueueClick()
+                                        true
+                                    },
+                                )
+                            }
+                            add(
+                                CustomAccessibilityAction(
+                                    label = if (isLiked) "Hapus suka" else "Sukai",
+                                ) {
+                                    onToggleLike()
+                                    true
+                                },
+                            )
+                            add(
+                                CustomAccessibilityAction(label = "Opsi lainnya") {
+                                    showActionSheet = true
+                                    true
+                                },
+                            )
+                        }
+                    }
+                }
                 .combinedClickable(
                     interactionSource = rowInteractionSource,
                     indication = LocalIndication.current,
@@ -169,7 +204,7 @@ fun TrackRow(
             Box(contentAlignment = Alignment.Center) {
                 TrackArtwork(
                     artworkUrl = track.artworkUrl,
-                    contentDescription = "Sampul ${track.title}",
+                    contentDescription = null,
                     fallbackTitle = track.title,
                 )
                 if (isCurrentTrack) {

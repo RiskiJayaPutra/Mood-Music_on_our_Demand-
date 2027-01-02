@@ -145,7 +145,7 @@ class InAppApkUpdater internal constructor(
         val expectedSha256 = update.sha256.trim().lowercase()
         if (!AppUpdatePolicy.isValidSha256Hex(expectedSha256)) {
             val error = AppUpdateDownloadState.Error(
-                message = "Checksum SHA-256 wajib tersedia dan valid untuk unduhan in-app.",
+                message = "Berkas pembaruan tidak memiliki data keamanan yang valid. Coba unduh lewat browser.",
                 fallbackUrl = fallbackUrl,
             )
             _downloadState.value = error
@@ -224,7 +224,7 @@ class InAppApkUpdater internal constructor(
                         "APK integrity/SHA-256 verification failed for v${update.latestVersionName}",
                     )
                     val mismatchError = AppUpdateDownloadState.Error(
-                        message = "Verifikasi keamanan SHA-256 gagal. Berkas dihapus otomatis.",
+                        message = "Verifikasi keamanan berkas gagal. Berkas dihapus otomatis.",
                         fallbackUrl = fallbackUrl,
                     )
                     _downloadState.value = mismatchError
@@ -298,9 +298,9 @@ class InAppApkUpdater internal constructor(
 
             if (!response.isSuccessful) {
                 val errorMessage = if (response.code == 404) {
-                    "Berkas pembaruan belum tersedia di server (HTTP 404). Coba lagi sebentar atau unduh lewat browser."
+                    "Berkas pembaruan belum tersedia di server. Coba lagi sebentar atau unduh lewat browser."
                 } else {
-                    "Server menolak unduhan (HTTP ${response.code})"
+                    "Gagal mengunduh pembaruan dari server. Coba lagi sebentar."
                 }
                 throw IOException(errorMessage)
             }

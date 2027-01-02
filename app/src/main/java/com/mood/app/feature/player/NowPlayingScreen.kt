@@ -113,6 +113,7 @@ import com.mood.app.ui.components.share.ShareStudioSheet
 import com.mood.app.ui.components.share.ShareStudioTab
 import com.mood.app.ui.theme.ForceDarkContent
 import com.mood.app.ui.theme.MoodColors
+import com.mood.app.ui.theme.bestContrastInk
 import java.util.Locale
 import kotlin.math.abs
 import kotlin.math.ceil
@@ -274,7 +275,7 @@ private fun NowPlayingScreenContent(
     }
     val isDownloadInProgress = uiState.downloadState is DownloadState.Queued ||
         uiState.downloadState is DownloadState.Downloading
-    val hasActiveToolBadge = sleepTimerActive || audioEffectsActive || isDownloadInProgress
+    val hasActiveToolBadge = sleepTimerActive || audioEffectsActive || isDownloadInProgress || uiState.jamRoomState != null
 
     Box(modifier = modifier.fillMaxSize()) {
         Box(
@@ -376,7 +377,7 @@ private fun NowPlayingScreenContent(
                                         currentIndex = uiState.currentIndex,
                                         fallbackTrack = track,
                                         repeatMode = uiState.repeatMode,
-                                        positionMsProvider = { viewModel.uiState.value.displayPositionMs },
+                                        positionMsProvider = { viewModel.displayPositionMs.value },
                                         durationMs = uiState.durationMs,
                                         accentColor = paletteColors.accent,
                                         onSwipeNext = viewModel::skipNext,
@@ -401,6 +402,7 @@ private fun NowPlayingScreenContent(
                                         ) {
                                             NowPlayingControlsSection(
                                                 uiState = uiState,
+                                                positionMsFlow = viewModel.displayPositionMs,
                                                 accentColor = paletteColors.accent,
                                                 onToggleLike = viewModel::onToggleLike,
                                                 onScrubChange = viewModel::onScrubChange,
@@ -412,6 +414,8 @@ private fun NowPlayingScreenContent(
                                                 onCycleRepeat = viewModel::cycleRepeatMode,
                                                 onStartRadioClick = viewModel::startRadioFromCurrentTrack,
                                                 onArtistClick = openArtist,
+                                                onOpenLyricsClick = { showFullScreenLyrics = true },
+                                                onOpenQueueClick = { showQueueSheet = true },
                                             )
                                         }
                                         NowPlayingLyricsPreviewCard(
@@ -533,8 +537,8 @@ private fun NowPlayingScreenContent(
                                     .padding(horizontal = 24.dp),
                                 horizontalAlignment = Alignment.CenterHorizontally,
                             ) {
-                                // First viewport page: fills full screen height so Lyrics Preview stays
-                                // cleanly hidden below the fold until the user scrolls down.
+                                // First viewport page: fills at least full screen height so Lyrics Preview stays
+                                // cleanly hidden below the fold while allowing expansion at large font scales.
                                 val heroPageModifier = if (isCompactHeight) {
                                     Modifier
                                         .fillMaxWidth()
@@ -543,8 +547,8 @@ private fun NowPlayingScreenContent(
                                 } else {
                                     Modifier
                                         .fillMaxWidth()
-                                        .height(viewportHeight)
-                                        .padding(bottom = 24.dp)
+                                        .heightIn(min = viewportHeight)
+                                        .padding(bottom = 20.dp)
                                 }
                                 Column(
                                     modifier = heroPageModifier,
@@ -571,7 +575,7 @@ private fun NowPlayingScreenContent(
                                         currentIndex = uiState.currentIndex,
                                         fallbackTrack = track,
                                         repeatMode = uiState.repeatMode,
-                                        positionMsProvider = { viewModel.uiState.value.displayPositionMs },
+                                        positionMsProvider = { viewModel.displayPositionMs.value },
                                         durationMs = uiState.durationMs,
                                         accentColor = paletteColors.accent,
                                         onSwipeNext = viewModel::skipNext,
@@ -589,6 +593,7 @@ private fun NowPlayingScreenContent(
 
                                     NowPlayingControlsSection(
                                         uiState = uiState,
+                                        positionMsFlow = viewModel.displayPositionMs,
                                         accentColor = paletteColors.accent,
                                         onToggleLike = viewModel::onToggleLike,
                                         onScrubChange = viewModel::onScrubChange,
@@ -600,6 +605,9 @@ private fun NowPlayingScreenContent(
                                         onCycleRepeat = viewModel::cycleRepeatMode,
                                         onStartRadioClick = viewModel::startRadioFromCurrentTrack,
                                         onArtistClick = openArtist,
+                                        onOpenLyricsClick = { showFullScreenLyrics = true },
+                                        onOpenQueueClick = { showQueueSheet = true },
+                                        showBottomCueBar = !isCompactHeight,
                                     )
                                 }
 
@@ -648,7 +656,7 @@ private fun NowPlayingScreenContent(
                     artistName = track.artistName,
                     lyricsState = uiState.lyricsState,
                     activeLyricIndex = uiState.activeLyricIndex,
-                    positionMs = uiState.displayPositionMs,
+                    positionMsFlow = viewModel.displayPositionMs,
                     durationMs = uiState.durationMs,
                     isPlaying = uiState.isPlaying,
                     isBuffering = uiState.isBuffering,
@@ -834,7 +842,7 @@ private fun NowPlayingScreenContent(
             }
         }
         val sharePositionSnapshotMs = remember(showShareSheet, track.id) {
-            uiState.displayPositionMs
+            viewModel.displayPositionMs.value
         }
         ShareStudioSheet(
             content = ShareStudioContent.TrackOrLyric(
@@ -1145,11 +1153,7 @@ private fun NowPlayingToolRow(
     onClick: () -> Unit,
 ) {
     val rowShape = RoundedCornerShape(14.dp)
-    val badgeContentColor = if (perceivedLuminance(accentColor) > 0.54f) {
-        Color(0xFF0A0D12)
-    } else {
-        Color.White
-    }
+    val badgeContentColor = accentColor.bestContrastInk()
     Surface(
         modifier = Modifier
             .fillMaxWidth()
@@ -1391,7 +1395,7 @@ private fun NowPlayingAboutArtistCard(
 private fun shareTrackLink(context: Context, track: Track) {
     val shareIntent = Intent(Intent.ACTION_SEND).apply {
         type = "text/plain"
-        putExtra(Intent.EXTRA_SUBJECT, "${track.title} — ${track.artistName}")
+        putExtra(Intent.EXTRA_SUBJECT, "${track.title} - ${track.artistName}")
         putExtra(Intent.EXTRA_TEXT, TrackShareHelper.formatShareText(track))
     }
     val chooser = Intent.createChooser(shareIntent, "Bagikan lagu via")

@@ -4,6 +4,7 @@ import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
@@ -129,15 +130,22 @@ fun InsightsScreen(
         if (uiState.isLoading) {
             InsightsSkeleton(contentPadding = contentPadding)
         } else if (insights.totalTracksPlayed == 0) {
-            MoodEmptyState(
-                title = "Belum ada statistik dengar",
-                subtitle = if (uiState.selectedPeriod == InsightsPeriod.ALL_TIME) {
-                    "Putar lagu favoritmu beberapa kali untuk melihat recap personal MOOD."
-                } else {
-                    "Belum ada lagu diputar pada periode ${uiState.selectedPeriod.label.lowercase()}. Pilih rentang waktu lain untuk melihat Wrapped-mu."
-                },
-                icon = Icons.Rounded.BarChart,
-            )
+            Box(
+                modifier = Modifier
+                    .fillMaxSize()
+                    .padding(bottom = contentPadding.calculateBottomPadding()),
+                contentAlignment = Alignment.Center,
+            ) {
+                MoodEmptyState(
+                    title = "Belum ada statistik dengar",
+                    subtitle = if (uiState.selectedPeriod == InsightsPeriod.ALL_TIME) {
+                        "Putar lagu favoritmu beberapa kali untuk melihat recap personal MOOD."
+                    } else {
+                        "Belum ada lagu diputar pada periode ${uiState.selectedPeriod.label.lowercase()}. Pilih rentang waktu lain untuk melihat Wrapped-mu."
+                    },
+                    icon = Icons.Rounded.BarChart,
+                )
+            }
         } else {
             LazyColumn(
                 modifier = Modifier.fillMaxSize(),

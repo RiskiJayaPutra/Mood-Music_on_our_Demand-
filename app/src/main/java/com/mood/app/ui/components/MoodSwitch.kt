@@ -6,6 +6,8 @@ import androidx.compose.material3.SwitchDefaults
 import androidx.compose.runtime.Composable
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.luminance
+import com.mood.app.ui.theme.bestContrastInk
 
 /**
  * High-contrast Material 3 [Switch] wrapper for MOOD that guarantees crisp thumb, track, and
@@ -19,12 +21,11 @@ fun MoodSwitch(
     enabled: Boolean = true,
     accentColor: Color = MaterialTheme.colorScheme.primary,
 ) {
-    val isDarkSurface = perceivedLuminance(MaterialTheme.colorScheme.surface) < 0.5f
-    val checkedThumbColor = if (perceivedLuminance(accentColor) > 0.54f) {
-        Color(0xFF0A0D12)
-    } else {
-        Color.White
-    }
+    val isDarkSurface = MaterialTheme.colorScheme.surface.luminance() < 0.5f
+    val checkedThumbColor = accentColor.bestContrastInk(
+        dark = Color(0xFF0A0D12),
+        light = Color.White,
+    )
 
     val uncheckedTrackColor = if (isDarkSurface) Color(0xFF2D3545) else Color(0xFFD5DCE6)
     val uncheckedBorderColor = if (isDarkSurface) Color(0xFF7B879E) else Color(0xFF6B7280)
@@ -55,6 +56,3 @@ fun MoodSwitch(
         ),
     )
 }
-
-private fun perceivedLuminance(color: Color): Float =
-    (0.299f * color.red) + (0.587f * color.green) + (0.114f * color.blue)

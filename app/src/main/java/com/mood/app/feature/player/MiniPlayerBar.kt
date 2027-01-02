@@ -56,12 +56,18 @@ import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.layout.onSizeChanged
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.LocalHapticFeedback
+import androidx.compose.ui.semantics.CustomAccessibilityAction
+import androidx.compose.ui.semantics.contentDescription
+import androidx.compose.ui.semantics.customActions
+import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.IntOffset
 import androidx.compose.ui.unit.dp
+import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import com.mood.app.ui.components.TrackArtwork
 import kotlin.math.abs
 import kotlin.math.roundToInt
+import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.launch
 
 /**
@@ -76,11 +82,11 @@ fun MiniPlayerBar(
     onSkipNext: () -> Unit,
     onSkipPrevious: () -> Unit = {},
     onDismiss: (() -> Unit)? = null,
+    positionMsFlow: StateFlow<Long>? = null,
     modifier: Modifier = Modifier,
 ) {
     val track = uiState.currentTrack ?: return
     val durationMs = uiState.durationMs.coerceAtLeast(1L)
-    val progress = (uiState.displayPositionMs.toFloat() / durationMs.toFloat()).coerceIn(0f, 1f)
 
     val offsetX = remember { Animatable(0f) }
     val offsetY = remember { Animatable(0f) }
@@ -197,10 +203,52 @@ fun MiniPlayerBar(
             }
         }
 
+        val playPauseActionLabel = if (uiState.isPlaying) "Jeda" else "Putar"
+        val playPauseContentDesc = when {
+            uiState.isBuffering -> "Memuat pemutaran"
+            uiState.isPlaying -> "Jeda"
+            else -> "Putar"
+        }
+        val skipNextContentDesc = if (uiState.isPreparingNextTrack) {
+            "Menyiapkan lagu berikutnya"
+        } else {
+            "Lagu berikutnya"
+        }
+
         Surface(
             onClick = onOpenNowPlaying,
             modifier = Modifier
                 .fillMaxWidth()
+                .semantics {
+                    customActions = buildList {
+                        add(
+                            CustomAccessibilityAction(label = "Lagu sebelumnya") {
+                                currentOnSkipPrevious()
+                                true
+                            },
+                        )
+                        add(
+                            CustomAccessibilityAction(label = "Lagu berikutnya") {
+                                currentOnSkipNext()
+                                true
+                            },
+                        )
+                        add(
+                            CustomAccessibilityAction(label = playPauseActionLabel) {
+                                onTogglePlayPause()
+                                true
+                            },
+                        )
+                        if (hasDismiss) {
+                            add(
+                                CustomAccessibilityAction(label = "Tutup pemutar") {
+                                    currentOnDismiss?.invoke()
+                                    true
+                                },
+                            )
+                        }
+                    }
+                }
                 .offset { IntOffset(offsetX.value.roundToInt(), offsetY.value.roundToInt()) }
                 .graphicsLayer {
                     val dismissAlpha = if (dismissThresholdPx > 0f && offsetY.value > 0f) {
@@ -323,7 +371,7 @@ fun MiniPlayerBar(
                 ) {
                     TrackArtwork(
                         artworkUrl = track.artworkUrl,
-                        contentDescription = "Sampul ${track.title}",
+                        contentDescription = null,
                         fallbackTitle = track.title,
                         sizeDp = 44,
                         cornerDp = 8,
@@ -353,7 +401,9 @@ fun MiniPlayerBar(
 
                     IconButton(
                         onClick = onTogglePlayPause,
-                        modifier = Modifier.size(48.dp),
+                        modifier = Modifier
+                            .size(48.dp)
+                            .semantics { contentDescription = playPauseContentDesc },
                     ) {
                         if (uiState.isBuffering) {
                             CircularProgressIndicator(
@@ -364,7 +414,7 @@ fun MiniPlayerBar(
                         } else {
                             Icon(
                                 imageVector = if (uiState.isPlaying) Icons.Rounded.Pause else Icons.Rounded.PlayArrow,
-                                contentDescription = if (uiState.isPlaying) "Jeda" else "Putar",
+                                contentDescription = null,
                                 tint = MaterialTheme.colorScheme.onSurface,
                             )
                         }
@@ -372,7 +422,9 @@ fun MiniPlayerBar(
 
                     IconButton(
                         onClick = onSkipNext,
-                        modifier = Modifier.size(48.dp),
+                        modifier = Modifier
+                            .size(48.dp)
+                            .semantics { contentDescription = skipNextContentDesc },
                     ) {
                         if (uiState.isPreparingNextTrack) {
                             CircularProgressIndicator(
@@ -383,22 +435,17 @@ fun MiniPlayerBar(
                         } else {
                             Icon(
                                 imageVector = Icons.Rounded.SkipNext,
-                                contentDescription = "Lagu berikutnya",
+                                contentDescription = null,
                                 tint = MaterialTheme.colorScheme.onSurface,
                             )
                         }
                     }
                 }
 
-                LinearProgressIndicator(
-                    progress = { progress },
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .height(2.5.dp),
-                    color = MaterialTheme.colorScheme.primary,
-                    trackColor = MaterialTheme.colorScheme.surfaceVariant,
-                    strokeCap = StrokeCap.Butt,
-                    drawStopIndicator = {},
+                MiniPlayerProgressLine(
+                    positionMsFlow = positionMsFlow,
+                    fallbackPositionMs = uiState.displayPositionMs,
+                    durationMs = durationMs,
                 )
                 HorizontalDivider(
                     thickness = 0.5.dp,
@@ -408,4 +455,28 @@ fun MiniPlayerBar(
             }
         }
     }
+}
+
+@Composable
+private fun MiniPlayerProgressLine(
+    positionMsFlow: StateFlow<Long>?,
+    fallbackPositionMs: Long,
+    durationMs: Long,
+) {
+    val livePositionMs = if (positionMsFlow != null) {
+        positionMsFlow.collectAsStateWithLifecycle().value
+    } else {
+        fallbackPositionMs
+    }
+    val progress = (livePositionMs.toFloat() / durationMs.coerceAtLeast(1L).toFloat()).coerceIn(0f, 1f)
+    LinearProgressIndicator(
+        progress = { progress },
+        modifier = Modifier
+            .fillMaxWidth()
+            .height(2.5.dp),
+        color = MaterialTheme.colorScheme.primary,
+        trackColor = MaterialTheme.colorScheme.surfaceVariant,
+        strokeCap = StrokeCap.Butt,
+        drawStopIndicator = {},
+    )
 }

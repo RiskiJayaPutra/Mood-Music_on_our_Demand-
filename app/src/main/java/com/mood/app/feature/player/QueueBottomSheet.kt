@@ -54,6 +54,9 @@ import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.hapticfeedback.HapticFeedbackType
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.platform.LocalHapticFeedback
+import androidx.compose.ui.semantics.CustomAccessibilityAction
+import androidx.compose.ui.semantics.customActions
+import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
@@ -448,6 +451,10 @@ fun QueueBottomSheet(
                             isSmartRecommended = entry.track.id in smartInjectedTrackIds,
                             zone = zone,
                             accentColor = accentColor,
+                            canMoveUp = index > 0,
+                            canMoveDown = index < uiEntries.lastIndex,
+                            onMoveUp = { onMoveItem(index, index - 1) },
+                            onMoveDown = { onMoveItem(index, index + 1) },
                             onClick = { hideThen { onSelectIndex(index) } },
                             onRemoveClick = { onRemoveIndex(index) },
                         )
@@ -495,6 +502,10 @@ private fun QueueTrackRow(
     isSmartRecommended: Boolean,
     zone: QueueTrackZone,
     accentColor: Color,
+    canMoveUp: Boolean,
+    canMoveDown: Boolean,
+    onMoveUp: () -> Unit,
+    onMoveDown: () -> Unit,
     onClick: () -> Unit,
     onRemoveClick: () -> Unit,
     modifier: Modifier = Modifier,
@@ -509,12 +520,38 @@ private fun QueueTrackRow(
             .fillMaxWidth()
             .clip(RoundedCornerShape(12.dp))
             .clickable(onClick = onClick)
+            .semantics {
+                customActions = buildList {
+                    if (canMoveUp) {
+                        add(
+                            CustomAccessibilityAction(label = "Pindah ke atas") {
+                                onMoveUp()
+                                true
+                            },
+                        )
+                    }
+                    if (canMoveDown) {
+                        add(
+                            CustomAccessibilityAction(label = "Pindah ke bawah") {
+                                onMoveDown()
+                                true
+                            },
+                        )
+                    }
+                    add(
+                        CustomAccessibilityAction(label = "Hapus dari antrean") {
+                            onRemoveClick()
+                            true
+                        },
+                    )
+                }
+            }
             .padding(start = 6.dp, end = 4.dp, top = 8.dp, bottom = 8.dp),
         verticalAlignment = Alignment.CenterVertically,
     ) {
         Icon(
             imageVector = Icons.Rounded.DragHandle,
-            contentDescription = "Urutkan ${track.title}",
+            contentDescription = null,
             tint = MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.7f),
             modifier = Modifier
                 .padding(end = 6.dp)
@@ -523,7 +560,7 @@ private fun QueueTrackRow(
 
         TrackArtwork(
             artworkUrl = track.artworkUrl,
-            contentDescription = "${track.title} artwork",
+            contentDescription = null,
             sizeDp = 48,
             cornerDp = 8,
         )

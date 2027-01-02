@@ -30,22 +30,28 @@ import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.itemsIndexed
 import androidx.compose.foundation.lazy.rememberLazyListState
+import androidx.compose.foundation.selection.selectable
+import androidx.compose.foundation.selection.selectableGroup
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.rounded.Add
 import androidx.compose.material.icons.rounded.Check
 import androidx.compose.material.icons.rounded.KeyboardArrowDown
 import androidx.compose.material.icons.rounded.Lyrics
 import androidx.compose.material.icons.rounded.OpenInFull
 import androidx.compose.material.icons.rounded.Pause
 import androidx.compose.material.icons.rounded.PlayArrow
+import androidx.compose.material.icons.rounded.Remove
 import androidx.compose.material.icons.rounded.Share
+import androidx.compose.material.icons.rounded.Timer
 import androidx.compose.material3.Button
 import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.CircularProgressIndicator
@@ -60,6 +66,7 @@ import androidx.compose.material3.SliderDefaults
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
+import androidx.compose.material3.minimumInteractiveComponentSize
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
@@ -77,12 +84,17 @@ import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.graphics.lerp
 import androidx.compose.ui.hapticfeedback.HapticFeedbackType
 import androidx.compose.ui.platform.LocalHapticFeedback
+import androidx.compose.ui.semantics.Role
+import androidx.compose.ui.semantics.contentDescription
+import androidx.compose.ui.semantics.semantics
+import androidx.compose.ui.semantics.stateDescription
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.DpSize
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
+import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import com.mood.app.domain.lyrics.LyricRomanizer
 import com.mood.app.domain.lyrics.LyricSelectionPolicy
 import com.mood.app.domain.lyrics.LyricSelectionState
@@ -101,9 +113,10 @@ import java.util.Locale
 import kotlin.math.abs
 import kotlin.math.roundToLong
 import kotlinx.coroutines.delay
+import kotlinx.coroutines.flow.StateFlow
 
 @Composable
-private fun LyricTimingOffsetStepper(
+private fun LyricTimingOffsetBar(
     offsetMs: Int,
     accentColor: Color,
     onDecrement: () -> Unit,
@@ -120,45 +133,67 @@ private fun LyricTimingOffsetStepper(
     }
 
     Surface(
-        shape = RoundedCornerShape(50),
-        color = MoodColors.SurfaceVariant.copy(alpha = 0.85f),
+        modifier = Modifier
+            .fillMaxWidth()
+            .padding(horizontal = 20.dp, vertical = 4.dp),
+        shape = RoundedCornerShape(16.dp),
+        color = Color.Black.copy(alpha = 0.34f),
         border = BorderStroke(
             width = 1.dp,
-            color = if (offsetMs != 0) accentColor.copy(alpha = 0.55f) else MoodColors.OutlineSubtle.copy(alpha = 0.5f),
+            color = if (offsetMs != 0) accentColor.copy(alpha = 0.55f) else Color.White.copy(alpha = 0.16f),
         ),
     ) {
         Row(
+            modifier = Modifier
+                .fillMaxWidth()
+                .padding(horizontal = 12.dp, vertical = 4.dp),
             verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.SpaceBetween,
         ) {
             Text(
-                text = "−",
+                text = "Sinkronisasi lirik",
                 style = MaterialTheme.typography.labelMedium,
-                fontWeight = FontWeight.Bold,
-                color = if (canDecrement) MoodColors.TextPrimary else MoodColors.TextSecondary.copy(alpha = 0.4f),
-                modifier = Modifier
-                    .clip(RoundedCornerShape(topStart = 50.dp, bottomStart = 50.dp))
-                    .clickable(enabled = canDecrement, onClick = onDecrement)
-                    .padding(horizontal = 8.dp, vertical = 4.dp),
+                color = Color.White.copy(alpha = 0.85f),
             )
-            Text(
-                text = label,
-                style = MaterialTheme.typography.labelSmall,
-                fontWeight = FontWeight.SemiBold,
-                color = if (offsetMs != 0) accentColor else MoodColors.TextSecondary,
-                modifier = Modifier
-                    .clickable(enabled = offsetMs != 0, onClick = onReset)
-                    .padding(horizontal = 4.dp, vertical = 4.dp),
-            )
-            Text(
-                text = "+",
-                style = MaterialTheme.typography.labelMedium,
-                fontWeight = FontWeight.Bold,
-                color = if (canIncrement) MoodColors.TextPrimary else MoodColors.TextSecondary.copy(alpha = 0.4f),
-                modifier = Modifier
-                    .clip(RoundedCornerShape(topEnd = 50.dp, bottomEnd = 50.dp))
-                    .clickable(enabled = canIncrement, onClick = onIncrement)
-                    .padding(horizontal = 8.dp, vertical = 4.dp),
-            )
+            Row(
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.spacedBy(4.dp),
+            ) {
+                IconButton(
+                    onClick = onDecrement,
+                    enabled = canDecrement,
+                    modifier = Modifier.size(48.dp),
+                ) {
+                    Icon(
+                        imageVector = Icons.Rounded.Remove,
+                        contentDescription = "Mundurkan lirik 0,5 detik",
+                        tint = if (canDecrement) Color.White else Color.White.copy(alpha = 0.35f),
+                    )
+                }
+                TextButton(
+                    onClick = onReset,
+                    enabled = offsetMs != 0,
+                    modifier = Modifier.heightIn(min = 48.dp),
+                ) {
+                    Text(
+                        text = label,
+                        style = MaterialTheme.typography.labelLarge,
+                        fontWeight = FontWeight.Bold,
+                        color = if (offsetMs != 0) accentColor else Color.White.copy(alpha = 0.85f),
+                    )
+                }
+                IconButton(
+                    onClick = onIncrement,
+                    enabled = canIncrement,
+                    modifier = Modifier.size(48.dp),
+                ) {
+                    Icon(
+                        imageVector = Icons.Rounded.Add,
+                        contentDescription = "Majukan lirik 0,5 detik",
+                        tint = if (canIncrement) Color.White else Color.White.copy(alpha = 0.35f),
+                    )
+                }
+            }
         }
     }
 }
@@ -298,7 +333,7 @@ internal fun NowPlayingLyricsPreviewCard(
                     when {
                         lyrics.isInstrumental -> {
                             Text(
-                                text = "Musik instrumental — nikmati alunannya.",
+                                text = "Musik instrumental. Nikmati alunannya.",
                                 style = MaterialTheme.typography.bodyLarge,
                                 fontWeight = FontWeight.Medium,
                                 color = Color.White.copy(alpha = 0.80f),
@@ -489,7 +524,7 @@ internal fun FullScreenLyricsOverlay(
     artistName: String,
     lyricsState: LyricsState,
     activeLyricIndex: Int,
-    positionMs: Long,
+    positionMsFlow: StateFlow<Long>,
     durationMs: Long,
     isPlaying: Boolean,
     isBuffering: Boolean,
@@ -611,8 +646,10 @@ internal fun FullScreenLyricsOverlay(
             )
             .padding(contentPadding),
     ) {
+        var showTimingOffsetBar by remember { mutableStateOf(false) }
+
         Column(modifier = Modifier.fillMaxSize()) {
-            // Top Bar: Collapse chevron + centered Track/Artist + optional timing offset pill
+            // Top Bar: Collapse chevron + centered Track/Artist + optional timing offset button
             Row(
                 modifier = Modifier
                     .fillMaxWidth()
@@ -660,16 +697,43 @@ internal fun FullScreenLyricsOverlay(
                 }
 
                 if (isSynced && !selectionState.isActive) {
-                    LyricTimingOffsetStepper(
-                        offsetMs = lyricTimingOffsetMs,
-                        accentColor = accentColor,
-                        onDecrement = { onAdjustLyricOffset(-UserSettings.LYRIC_OFFSET_STEP_MS) },
-                        onIncrement = { onAdjustLyricOffset(UserSettings.LYRIC_OFFSET_STEP_MS) },
-                        onReset = onResetLyricOffset,
-                    )
+                    IconButton(
+                        onClick = { showTimingOffsetBar = !showTimingOffsetBar },
+                        modifier = Modifier
+                            .size(48.dp)
+                            .semantics {
+                                contentDescription = "Atur sinkronisasi waktu lirik"
+                                stateDescription = if (lyricTimingOffsetMs == 0) {
+                                    "Normal"
+                                } else {
+                                    String.format(Locale.US, "%+.1f detik", lyricTimingOffsetMs / 1000.0)
+                                }
+                            },
+                    ) {
+                        Icon(
+                            imageVector = Icons.Rounded.Timer,
+                            contentDescription = null,
+                            tint = if (lyricTimingOffsetMs != 0 || showTimingOffsetBar) {
+                                accentColor
+                            } else {
+                                Color.White.copy(alpha = 0.88f)
+                            },
+                        )
+                    }
                 } else {
                     Spacer(modifier = Modifier.width(48.dp))
                 }
+            }
+
+            // Expandable accessible timing adjustment controls (48dp targets)
+            AnimatedVisibility(visible = isSynced && !selectionState.isActive && showTimingOffsetBar) {
+                LyricTimingOffsetBar(
+                    offsetMs = lyricTimingOffsetMs,
+                    accentColor = accentColor,
+                    onDecrement = { onAdjustLyricOffset(-UserSettings.LYRIC_OFFSET_STEP_MS) },
+                    onIncrement = { onAdjustLyricOffset(UserSettings.LYRIC_OFFSET_STEP_MS) },
+                    onReset = onResetLyricOffset,
+                )
             }
 
             // Romanization & Indonesian Translation mode selector bar
@@ -1090,7 +1154,7 @@ internal fun FullScreenLyricsOverlay(
                             .padding(horizontal = 20.dp, vertical = 12.dp),
                     ) {
                         FullScreenLyricsScrubber(
-                            positionMs = positionMs,
+                            positionMsFlow = positionMsFlow,
                             durationMs = durationMs,
                             onScrubChange = onScrubChange,
                             onScrubCommit = onScrubCommit,
@@ -1098,6 +1162,11 @@ internal fun FullScreenLyricsOverlay(
 
                         Spacer(modifier = Modifier.height(6.dp))
 
+                        val playPauseLabel = when {
+                            isBuffering -> "Memuat pemutaran"
+                            isPlaying -> "Jeda"
+                            else -> "Putar"
+                        }
                         Row(
                             modifier = Modifier.fillMaxWidth(),
                             verticalAlignment = Alignment.CenterVertically,
@@ -1107,7 +1176,9 @@ internal fun FullScreenLyricsOverlay(
 
                             FilledIconButton(
                                 onClick = onTogglePlayPause,
-                                modifier = Modifier.size(60.dp),
+                                modifier = Modifier
+                                    .size(60.dp)
+                                    .semantics { contentDescription = playPauseLabel },
                                 shape = CircleShape,
                                 colors = IconButtonDefaults.filledIconButtonColors(
                                     containerColor = Color.White,
@@ -1123,7 +1194,7 @@ internal fun FullScreenLyricsOverlay(
                                 } else {
                                     Icon(
                                         imageVector = if (isPlaying) Icons.Rounded.Pause else Icons.Rounded.PlayArrow,
-                                        contentDescription = if (isPlaying) "Jeda" else "Putar",
+                                        contentDescription = null,
                                         modifier = Modifier.size(32.dp),
                                     )
                                 }
@@ -1213,15 +1284,16 @@ private fun FullScreenLyricsStatusMessage(
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
 private fun FullScreenLyricsScrubber(
-    positionMs: Long,
+    positionMsFlow: StateFlow<Long>,
     durationMs: Long,
     onScrubChange: (Long) -> Unit,
     onScrubCommit: (Long) -> Unit,
 ) {
     val safeDurationMs = durationMs.coerceAtLeast(1L)
+    val livePositionMs by positionMsFlow.collectAsStateWithLifecycle()
     var isSliding by remember { mutableStateOf(false) }
     var pendingCommitMs by remember { mutableStateOf<Long?>(null) }
-    var sliderFraction by remember { mutableFloatStateOf(0f) }
+    var dragFraction by remember { mutableFloatStateOf(0f) }
 
     LaunchedEffect(pendingCommitMs) {
         val target = pendingCommitMs ?: return@LaunchedEffect
@@ -1231,23 +1303,19 @@ private fun FullScreenLyricsScrubber(
         }
     }
 
-    LaunchedEffect(positionMs, safeDurationMs, isSliding, pendingCommitMs) {
-        val pending = pendingCommitMs
-        if (pending != null) {
-            if (!isSliding && abs(positionMs - pending) <= 1_500L) {
-                pendingCommitMs = null
-                sliderFraction = (positionMs.toFloat() / safeDurationMs.toFloat()).coerceIn(0f, 1f)
-            }
-        } else if (!isSliding) {
-            sliderFraction = (positionMs.toFloat() / safeDurationMs.toFloat()).coerceIn(0f, 1f)
-        }
-    }
-
+    val activePendingMs = pendingCommitMs?.takeIf { abs(livePositionMs - it) > 1_500L }
     val displayedPositionMs = when {
-        isSliding -> (sliderFraction * safeDurationMs).roundToLong().coerceIn(0L, safeDurationMs)
-        pendingCommitMs != null -> (pendingCommitMs ?: positionMs).coerceIn(0L, safeDurationMs)
-        else -> positionMs.coerceIn(0L, safeDurationMs)
+        isSliding -> (dragFraction * safeDurationMs).roundToLong().coerceIn(0L, safeDurationMs)
+        activePendingMs != null -> activePendingMs.coerceIn(0L, safeDurationMs)
+        else -> livePositionMs.coerceIn(0L, safeDurationMs)
     }
+    val sliderFraction = if (isSliding) {
+        dragFraction
+    } else {
+        (displayedPositionMs.toFloat() / safeDurationMs.toFloat()).coerceIn(0f, 1f)
+    }
+    val formattedCurrent = formatPlaybackMillis(displayedPositionMs)
+    val formattedTotal = formatPlaybackMillis(durationMs.coerceAtLeast(0L))
 
     val thumbInteractionSource = remember { MutableInteractionSource() }
 
@@ -1258,16 +1326,21 @@ private fun FullScreenLyricsScrubber(
                 val clamped = fraction.coerceIn(0f, 1f)
                 isSliding = true
                 pendingCommitMs = null
-                sliderFraction = clamped
+                dragFraction = clamped
                 onScrubChange((clamped * safeDurationMs).roundToLong())
             },
             onValueChangeFinished = {
-                val targetMs = (sliderFraction * safeDurationMs).roundToLong()
+                val targetMs = (dragFraction * safeDurationMs).roundToLong()
                 isSliding = false
                 pendingCommitMs = targetMs
                 onScrubCommit(targetMs)
             },
-            modifier = Modifier.fillMaxWidth(),
+            modifier = Modifier
+                .fillMaxWidth()
+                .semantics {
+                    contentDescription = "Posisi pemutaran"
+                    stateDescription = "$formattedCurrent dari $formattedTotal"
+                },
             interactionSource = thumbInteractionSource,
             colors = SliderDefaults.colors(
                 thumbColor = Color.White,
@@ -1334,6 +1407,7 @@ private fun LyricDisplayModeBar(
         verticalArrangement = Arrangement.spacedBy(6.dp),
     ) {
         LazyRow(
+            modifier = Modifier.selectableGroup(),
             contentPadding = PaddingValues(horizontal = 20.dp),
             horizontalArrangement = Arrangement.spacedBy(8.dp),
             verticalAlignment = Alignment.CenterVertically,
@@ -1346,8 +1420,13 @@ private fun LyricDisplayModeBar(
                 val selected = mode == selectedMode
                 Surface(
                     modifier = Modifier
+                        .minimumInteractiveComponentSize()
                         .clip(RoundedCornerShape(999.dp))
-                        .clickable { onSelectMode(mode) },
+                        .selectable(
+                            selected = selected,
+                            role = Role.Tab,
+                            onClick = { onSelectMode(mode) },
+                        ),
                     shape = RoundedCornerShape(999.dp),
                     color = if (selected) {
                         Color.White

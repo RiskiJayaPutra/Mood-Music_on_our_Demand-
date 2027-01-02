@@ -142,7 +142,7 @@ object LyricSelectionPolicy {
             return state.copy(
                 isActive = true,
                 selectedIndices = setOf(index),
-                limitFeedback = "Maksimal $MAX_LINES baris berurutan — pilihan dipindah ke baris baru",
+                limitFeedback = "Maksimal $MAX_LINES baris berurutan. Pilihan dipindah ke baris baru.",
             )
         }
 

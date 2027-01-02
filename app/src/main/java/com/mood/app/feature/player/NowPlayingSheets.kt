@@ -49,14 +49,14 @@ internal fun SleepTimerBottomSheet(
             when (sleepTimerState) {
                 is SleepTimerState.Countdown -> {
                     Text(
-                        text = "Aktif — berhenti dalam ${formatPlaybackMillis(sleepTimerState.remainingMs)}",
+                        text = "Aktif · berhenti dalam ${formatPlaybackMillis(sleepTimerState.remainingMs)}",
                         style = MaterialTheme.typography.bodyMedium,
                         color = accentColor,
                     )
                 }
                 is SleepTimerState.EndOfTrack -> {
                     Text(
-                        text = "Aktif — berhenti setelah \"${sleepTimerState.trackTitle}\" selesai",
+                        text = "Aktif · berhenti setelah \"${sleepTimerState.trackTitle}\" selesai",
                         style = MaterialTheme.typography.bodyMedium,
                         color = accentColor,
                     )

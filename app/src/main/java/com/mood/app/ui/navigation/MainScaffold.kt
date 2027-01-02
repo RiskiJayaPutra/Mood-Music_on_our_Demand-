@@ -43,6 +43,8 @@ import androidx.compose.runtime.movableContentOf
 import androidx.compose.runtime.remember
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.vector.ImageVector
+import androidx.compose.ui.semantics.isTraversalGroup
+import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.unit.dp
 import androidx.navigation.NavDestination
 import androidx.navigation.NavDestination.Companion.hasRoute
@@ -112,10 +114,12 @@ fun MainScaffold(
             Row(modifier = Modifier.fillMaxSize()) {
                 AnimatedVisibility(visible = showBottomBar) {
                     NavigationRail(
-                        modifier = Modifier.fillMaxHeight(),
+                        modifier = Modifier
+                            .fillMaxHeight()
+                            .semantics { isTraversalGroup = true },
                         containerColor = MaterialTheme.colorScheme.surface,
                         contentColor = MaterialTheme.colorScheme.onSurface,
-                        windowInsets = baseInsets,
+                        windowInsets = baseInsets.only(WindowInsetsSides.Vertical + WindowInsetsSides.Start),
                     ) {
                         Spacer(modifier = Modifier.height(12.dp))
                         BottomNavTab.entries.forEach { tab ->
@@ -126,7 +130,7 @@ fun MainScaffold(
                                 icon = {
                                     Icon(
                                         imageVector = if (selected) tab.selectedIcon else tab.icon,
-                                        contentDescription = tab.label,
+                                        contentDescription = null,
                                     )
                                 },
                                 label = { Text(tab.label) },
@@ -143,7 +147,9 @@ fun MainScaffold(
                 }
 
                 Scaffold(
-                    modifier = Modifier.weight(1f),
+                    modifier = Modifier
+                        .weight(1f)
+                        .semantics { isTraversalGroup = true },
                     containerColor = MaterialTheme.colorScheme.background,
                     contentWindowInsets = wideScaffoldInsets,
                     snackbarHost = { SnackbarHost(hostState = snackbarHostState) },
@@ -167,6 +173,7 @@ fun MainScaffold(
             }
         } else {
             Scaffold(
+                modifier = Modifier.semantics { isTraversalGroup = true },
                 containerColor = MaterialTheme.colorScheme.background,
                 contentWindowInsets = baseInsets,
                 snackbarHost = { SnackbarHost(hostState = snackbarHostState) },
@@ -191,6 +198,7 @@ fun MainScaffold(
                             exit = MoodMotion.BarExit,
                         ) {
                             NavigationBar(
+                                modifier = Modifier.semantics { isTraversalGroup = true },
                                 containerColor = MaterialTheme.colorScheme.surface,
                                 contentColor = MaterialTheme.colorScheme.onSurface,
                             ) {
@@ -202,7 +210,7 @@ fun MainScaffold(
                                         icon = {
                                             Icon(
                                                 imageVector = if (selected) tab.selectedIcon else tab.icon,
-                                                contentDescription = tab.label,
+                                                contentDescription = null,
                                             )
                                         },
                                         label = { Text(tab.label) },

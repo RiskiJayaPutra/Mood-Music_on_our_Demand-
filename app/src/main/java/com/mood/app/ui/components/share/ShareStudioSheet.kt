@@ -18,6 +18,7 @@ import androidx.compose.foundation.clickable
 import androidx.compose.foundation.interaction.MutableInteractionSource
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.BoxWithConstraints
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
@@ -34,8 +35,13 @@ import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.LazyRow
 import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.lazy.itemsIndexed
+import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.selection.selectable
+import androidx.compose.foundation.selection.selectableGroup
+import androidx.compose.foundation.selection.toggleable
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.rounded.AspectRatio
 import androidx.compose.material.icons.rounded.Check
@@ -54,6 +60,7 @@ import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
+import androidx.compose.material3.minimumInteractiveComponentSize
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
@@ -77,12 +84,15 @@ import androidx.compose.ui.hapticfeedback.HapticFeedbackType
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalHapticFeedback
+import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
+import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 import com.mood.app.domain.lyrics.LyricSelectionPolicy
 import com.mood.app.domain.lyrics.LyricSelectionState
 import com.mood.app.domain.lyrics.SelectableLyricLine
+import com.mood.app.ui.theme.bestContrastInk
 import com.mood.app.domain.model.Track
 import com.mood.app.domain.model.TrackShareHelper
 import com.mood.app.domain.recommendation.ListeningInsights
@@ -322,443 +332,487 @@ fun ShareStudioSheet(
 
     val activeLyricLinesForRender = if (activeTab == ShareStudioTab.LYRIC) selectedLyricLines else emptyList()
 
+    val accentInk = accentColor.bestContrastInk()
+
     MoodModalBottomSheet(onDismiss = onDismiss, scrollable = false) { hideThen ->
-        Column(
-            modifier = Modifier
-                .fillMaxWidth()
-                .padding(horizontal = 18.dp),
-            verticalArrangement = Arrangement.spacedBy(12.dp),
-        ) {
-            // 1. Studio Top Bar (Mode Toggle / Title + Aspect Ratio + Close)
-            Row(
-                modifier = Modifier.fillMaxWidth(),
-                verticalAlignment = Alignment.CenterVertically,
-                horizontalArrangement = Arrangement.SpaceBetween,
+        BoxWithConstraints(modifier = Modifier.fillMaxWidth()) {
+            val isLandscapeCompact = maxWidth >= 560.dp && maxHeight < 540.dp
+            val boundedMaxHeight = if (maxHeight.value.isFinite() && maxHeight < 2000.dp) maxHeight else 700.dp
+            val previewMaxHeight = if (isLandscapeCompact) {
+                (boundedMaxHeight - 112.dp).coerceIn(160.dp, 280.dp)
+            } else {
+                (boundedMaxHeight * 0.42f).coerceIn(180.dp, 336.dp)
+            }
+            val pickerMaxHeight = (boundedMaxHeight - 140.dp).coerceIn(220.dp, 400.dp)
+
+            val runNativeExport: (suspend (Bitmap) -> Unit) -> Unit = { exporter ->
+                if (!isExporting) {
+                    coroutineScope.launch {
+                        isExporting = true
+                        try {
+                            val hdBitmap = withContext(Dispatchers.Default) {
+                                renderStudioCard(
+                                    content = content,
+                                    activeTab = activeTab,
+                                    selectedLyricLines = activeLyricLinesForRender,
+                                    preset = selectedPreset,
+                                    aspectRatio = aspectRatio,
+                                    accentArgb = accentArgb,
+                                    assets = assets,
+                                    renderScale = 1.0f,
+                                )
+                            }
+                            exporter(hdBitmap)
+                        } catch (_: Throwable) {
+                            onShowMessage("Gagal merender kartu HD")
+                        } finally {
+                            isExporting = false
+                        }
+                    }
+                }
+            }
+
+            Column(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .padding(horizontal = 18.dp),
+                verticalArrangement = Arrangement.spacedBy(10.dp),
             ) {
-                when (content) {
-                    is ShareStudioContent.TrackOrLyric -> {
-                        if (selectableLines.isNotEmpty()) {
-                            ModeTogglePills(
-                                activeTab = activeTab,
-                                accentColor = accentColor,
-                                onSelectTab = { tab ->
-                                    haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
-                                    activeTab = tab
-                                    if (tab == ShareStudioTab.LYRIC && selectedLyricLines.isEmpty()) {
-                                        selectedLyricLines = defaultSeedLines(selectableLines, content.activeSelectableIndex)
-                                        inlineSelectionState = seedSelectionState(
-                                            selectableLines,
-                                            selectedLyricLines,
-                                            content.activeSelectableIndex,
-                                        )
-                                    }
-                                    if (tab == ShareStudioTab.TRACK) {
-                                        isEditingLyrics = false
-                                    }
-                                },
-                            )
-                        } else {
+                // 1. Studio Top Bar (Mode Toggle / Title + Aspect Ratio + Close)
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.SpaceBetween,
+                ) {
+                    when (content) {
+                        is ShareStudioContent.TrackOrLyric -> {
+                            if (selectableLines.isNotEmpty()) {
+                                ModeTogglePills(
+                                    activeTab = activeTab,
+                                    accentColor = accentColor,
+                                    onSelectTab = { tab ->
+                                        haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
+                                        activeTab = tab
+                                        if (tab == ShareStudioTab.LYRIC && selectedLyricLines.isEmpty()) {
+                                            selectedLyricLines = defaultSeedLines(selectableLines, content.activeSelectableIndex)
+                                            inlineSelectionState = seedSelectionState(
+                                                selectableLines,
+                                                selectedLyricLines,
+                                                content.activeSelectableIndex,
+                                            )
+                                        }
+                                        if (tab == ShareStudioTab.TRACK) {
+                                            isEditingLyrics = false
+                                        }
+                                    },
+                                )
+                            } else {
+                                Text(
+                                    text = "Studio Bagikan",
+                                    style = MaterialTheme.typography.titleMedium,
+                                    fontWeight = FontWeight.Bold,
+                                    color = MaterialTheme.colorScheme.onSurface,
+                                )
+                            }
+                        }
+                        is ShareStudioContent.Insights -> {
                             Text(
-                                text = "Studio Bagikan",
+                                text = "Studio Recap MOOD",
                                 style = MaterialTheme.typography.titleMedium,
                                 fontWeight = FontWeight.Bold,
                                 color = MaterialTheme.colorScheme.onSurface,
                             )
                         }
                     }
-                    is ShareStudioContent.Insights -> {
-                        Text(
-                            text = "Studio Recap MOOD",
-                            style = MaterialTheme.typography.titleMedium,
-                            fontWeight = FontWeight.Bold,
-                            color = MaterialTheme.colorScheme.onSurface,
-                        )
-                    }
-                }
 
-                Row(
-                    verticalAlignment = Alignment.CenterVertically,
-                    horizontalArrangement = Arrangement.spacedBy(6.dp),
-                ) {
-                    // Aspect Ratio Cycler Pill (9:16 -> 4:5 -> 1:1)
-                    val ratioInteraction = remember { MutableInteractionSource() }
-                    Surface(
-                        modifier = Modifier
-                            .pressScale(ratioInteraction)
-                            .clip(RoundedCornerShape(50))
-                            .clickable(
-                                interactionSource = ratioInteraction,
-                                indication = LocalIndication.current,
-                            ) {
-                                haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
-                                aspectRatio = aspectRatio.next()
-                            },
-                        color = MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.85f),
-                        shape = RoundedCornerShape(50),
-                        border = BorderStroke(1.dp, MaterialTheme.colorScheme.outline.copy(alpha = 0.6f)),
+                    Row(
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(6.dp),
                     ) {
-                        Row(
-                            modifier = Modifier.padding(horizontal = 12.dp, vertical = 7.dp),
-                            verticalAlignment = Alignment.CenterVertically,
-                            horizontalArrangement = Arrangement.spacedBy(5.dp),
-                        ) {
-                            Icon(
-                                imageVector = Icons.Rounded.AspectRatio,
-                                contentDescription = "Ganti rasio kartu",
-                                tint = accentColor,
-                                modifier = Modifier.size(16.dp),
-                            )
-                            Text(
-                                text = aspectRatio.shortLabel,
-                                style = MaterialTheme.typography.labelMedium,
-                                fontWeight = FontWeight.Bold,
-                                color = MaterialTheme.colorScheme.onSurface,
-                            )
-                        }
-                    }
-
-                    IconButton(
-                        onClick = { hideThen {} },
-                        modifier = Modifier.size(48.dp),
-                    ) {
-                        Icon(
-                            imageVector = Icons.Rounded.Close,
-                            contentDescription = "Tutup Studio",
-                            tint = MaterialTheme.colorScheme.onSurfaceVariant,
-                        )
-                    }
-                }
-            }
-
-            // 2. Center Stage: Either Live HD Preview OR Inline Multi-Line Lyric Picker
-            AnimatedContent(
-                targetState = isEditingLyrics,
-                transitionSpec = {
-                    fadeIn(tween(220)) togetherWith fadeOut(tween(150))
-                },
-                label = "ShareStudioViewport",
-            ) { editing ->
-                if (editing && content is ShareStudioContent.TrackOrLyric) {
-                    InlineLyricPickerStage(
-                        lines = selectableLines,
-                        selectionState = inlineSelectionState,
-                        accentColor = accentColor,
-                        onToggleLine = { idx ->
-                            haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
-                            inlineSelectionState = LyricSelectionPolicy.toggle(
-                                state = inlineSelectionState,
-                                index = idx,
-                                lines = selectableLines,
-                            )
-                        },
-                        onApply = {
-                            val chosen = LyricSelectionPolicy.selectedTexts(inlineSelectionState, selectableLines)
-                            if (chosen.isNotEmpty()) {
-                                selectedLyricLines = chosen
-                                activeTab = ShareStudioTab.LYRIC
-                            }
-                            isEditingLyrics = false
-                        },
-                        onCancel = { isEditingLyrics = false },
-                    )
-                } else {
-                    Column(
-                        modifier = Modifier.fillMaxWidth(),
-                        horizontalAlignment = Alignment.CenterHorizontally,
-                        verticalArrangement = Arrangement.spacedBy(10.dp),
-                    ) {
-                        // Preview Frame
-                        Box(
+                        // Aspect Ratio Cycler Pill (9:16 -> 4:5 -> 1:1)
+                        val ratioInteraction = remember { MutableInteractionSource() }
+                        Surface(
                             modifier = Modifier
-                                .fillMaxWidth()
-                                .height(336.dp),
-                            contentAlignment = Alignment.Center,
-                        ) {
-                            val cardRatio = aspectRatio.widthPx.toFloat() / aspectRatio.heightPx.toFloat()
-                            Surface(
-                                modifier = Modifier
-                                    .heightIn(max = 336.dp)
-                                    .aspectRatio(cardRatio, matchHeightConstraintsFirst = true),
-                                shape = RoundedCornerShape(20.dp),
-                                color = MaterialTheme.colorScheme.surfaceVariant,
-                                shadowElevation = 10.dp,
-                                border = BorderStroke(1.dp, MaterialTheme.colorScheme.outline.copy(alpha = 0.55f)),
-                            ) {
-                                val bmp = previewBitmap
-                                if (bmp != null && !bmp.isRecycled) {
-                                    val imageBitmap = remember(bmp) { bmp.asImageBitmap() }
-                                    Image(
-                                        bitmap = imageBitmap,
-                                        contentDescription = "Pratinjau Kartu MOOD HD",
-                                        contentScale = ContentScale.Crop,
-                                        modifier = Modifier.fillMaxSize(),
-                                    )
-                                } else {
-                                    Box(
-                                        modifier = Modifier.fillMaxSize(),
-                                        contentAlignment = Alignment.Center,
-                                    ) {
-                                        CircularProgressIndicator(
-                                            color = accentColor,
-                                            modifier = Modifier.size(28.dp),
-                                            strokeWidth = 2.5.dp,
-                                        )
-                                    }
-                                }
-                            }
-                        }
-
-                        // Inline "Ubah Lirik (X/5 baris)" Pill when in LYRIC mode
-                        if (content is ShareStudioContent.TrackOrLyric &&
-                            activeTab == ShareStudioTab.LYRIC &&
-                            selectableLines.isNotEmpty()
-                        ) {
-                            val editInteraction = remember { MutableInteractionSource() }
-                            Surface(
-                                modifier = Modifier
-                                    .pressScale(editInteraction)
-                                    .clip(RoundedCornerShape(50))
-                                    .clickable(
-                                        interactionSource = editInteraction,
-                                        indication = LocalIndication.current,
-                                    ) {
-                                        inlineSelectionState = seedSelectionState(
-                                            lines = selectableLines,
-                                            selectedTexts = selectedLyricLines,
-                                            fallbackIndex = content.activeSelectableIndex,
-                                        )
-                                        isEditingLyrics = true
-                                    },
-                                color = accentColor.copy(alpha = 0.16f),
-                                shape = RoundedCornerShape(50),
-                                border = BorderStroke(1.dp, accentColor.copy(alpha = 0.45f)),
-                            ) {
-                                Row(
-                                    modifier = Modifier.padding(horizontal = 14.dp, vertical = 7.dp),
-                                    verticalAlignment = Alignment.CenterVertically,
-                                    horizontalArrangement = Arrangement.spacedBy(6.dp),
+                                .minimumInteractiveComponentSize()
+                                .pressScale(ratioInteraction)
+                                .clip(RoundedCornerShape(50))
+                                .clickable(
+                                    interactionSource = ratioInteraction,
+                                    indication = LocalIndication.current,
                                 ) {
-                                    Icon(
-                                        imageVector = Icons.Rounded.EditNote,
-                                        contentDescription = null,
-                                        tint = accentColor,
-                                        modifier = Modifier.size(18.dp),
-                                    )
-                                    Text(
-                                        text = "Ubah Lirik (${selectedLyricLines.size}/5 baris)",
-                                        style = MaterialTheme.typography.labelMedium,
-                                        fontWeight = FontWeight.SemiBold,
-                                        color = MaterialTheme.colorScheme.onSurface,
-                                    )
-                                }
+                                    haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
+                                    aspectRatio = aspectRatio.next()
+                                },
+                            color = MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.85f),
+                            shape = RoundedCornerShape(50),
+                            border = BorderStroke(1.dp, MaterialTheme.colorScheme.outline.copy(alpha = 0.6f)),
+                        ) {
+                            Row(
+                                modifier = Modifier.padding(horizontal = 12.dp, vertical = 7.dp),
+                                verticalAlignment = Alignment.CenterVertically,
+                                horizontalArrangement = Arrangement.spacedBy(5.dp),
+                            ) {
+                                Icon(
+                                    imageVector = Icons.Rounded.AspectRatio,
+                                    contentDescription = "Ganti rasio kartu",
+                                    tint = accentColor,
+                                    modifier = Modifier.size(16.dp),
+                                )
+                                Text(
+                                    text = aspectRatio.shortLabel,
+                                    style = MaterialTheme.typography.labelMedium,
+                                    fontWeight = FontWeight.Bold,
+                                    color = MaterialTheme.colorScheme.onSurface,
+                                )
                             }
                         }
-                    }
-                }
-            }
 
-            // 3. 5 Editorial Preset Selector Strip
-            if (!isEditingLyrics) {
-                LazyRow(
-                    modifier = Modifier.fillMaxWidth(),
-                    horizontalArrangement = Arrangement.spacedBy(8.dp),
-                    contentPadding = PaddingValues(horizontal = 2.dp),
-                ) {
-                    items(
-                        items = ShareCardThemePreset.entries,
-                        key = { it.name },
-                        contentType = { "theme_preset" },
-                    ) { preset ->
-                        PresetChip(
-                            preset = preset,
-                            selected = preset == selectedPreset,
-                            accentColor = accentColor,
-                            onClick = {
-                                haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
-                                selectedPreset = preset
-                            },
-                        )
-                    }
-                }
-
-                // 4. Export Action Row (Lossless 1080px PNG)
-                val runNativeExport: (suspend (Bitmap) -> Unit) -> Unit = { exporter ->
-                    if (!isExporting) {
-                        coroutineScope.launch {
-                            isExporting = true
-                            try {
-                                val hdBitmap = withContext(Dispatchers.Default) {
-                                    renderStudioCard(
-                                        content = content,
-                                        activeTab = activeTab,
-                                        selectedLyricLines = activeLyricLinesForRender,
-                                        preset = selectedPreset,
-                                        aspectRatio = aspectRatio,
-                                        accentArgb = accentArgb,
-                                        assets = assets,
-                                        renderScale = 1.0f,
-                                    )
-                                }
-                                exporter(hdBitmap)
-                            } catch (_: Throwable) {
-                                onShowMessage("Gagal merender kartu HD")
-                            } finally {
-                                isExporting = false
-                            }
-                        }
-                    }
-                }
-
-                Row(
-                    modifier = Modifier.fillMaxWidth(),
-                    horizontalArrangement = Arrangement.spacedBy(8.dp),
-                    verticalAlignment = Alignment.CenterVertically,
-                ) {
-                    Button(
-                        enabled = !isExporting && assets.isReady,
-                        onClick = {
-                            val prefix = filePrefixFor(content, activeTab)
-                            val shareText = shareCaptionFor(content, activeLyricLinesForRender)
-                            runNativeExport { hdBitmap ->
-                                ShareCardSharer.shareBitmapCard(
-                                    context = context,
-                                    bitmap = hdBitmap,
-                                    filePrefix = prefix,
-                                    shareText = shareText,
-                                ).onSuccess {
-                                    hideThen {}
-                                }.onFailure {
-                                    onShowMessage("Gagal membuka menu bagikan")
-                                }
-                            }
-                        },
-                        modifier = Modifier
-                            .weight(1f)
-                            .height(48.dp),
-                        shape = RoundedCornerShape(14.dp),
-                        colors = ButtonDefaults.buttonColors(
-                            containerColor = accentColor,
-                            contentColor = Color(0xFF0A0D10),
-                        ),
-                    ) {
-                        if (isExporting) {
-                            CircularProgressIndicator(
-                                modifier = Modifier.size(18.dp),
-                                strokeWidth = 2.dp,
-                                color = Color(0xFF0A0D10),
-                            )
-                        } else {
-                            Icon(
-                                imageVector = Icons.Rounded.Share,
-                                contentDescription = null,
-                                modifier = Modifier.size(18.dp),
-                            )
-                            Spacer(modifier = Modifier.width(6.dp))
-                            Text(
-                                text = "Bagikan HD",
-                                fontWeight = FontWeight.Bold,
-                                maxLines = 1,
-                            )
-                        }
-                    }
-
-                    if (isInstagramInstalled) {
-                        OutlinedButton(
-                            enabled = !isExporting && assets.isReady,
-                            onClick = {
-                                val prefix = filePrefixFor(content, activeTab)
-                                val (topHex, bottomHex) = ShareCardRenderer.backdropHexColors(selectedPreset, accentArgb)
-                                runNativeExport { hdBitmap ->
-                                    ShareCardSharer.shareToInstagramStory(
-                                        context = context,
-                                        bitmap = hdBitmap,
-                                        filePrefix = prefix,
-                                        topHexColor = topHex,
-                                        bottomHexColor = bottomHex,
-                                    ).onSuccess {
-                                        hideThen {}
-                                    }.onFailure {
-                                        onShowMessage("Gagal membuka Instagram Story")
-                                    }
-                                }
-                            },
-                            modifier = Modifier.height(48.dp),
-                            shape = RoundedCornerShape(14.dp),
-                            contentPadding = PaddingValues(horizontal = 14.dp),
-                            border = BorderStroke(1.2.dp, lerp(accentColor, Color.White, 0.40f).copy(alpha = 0.65f)),
-                            colors = ButtonDefaults.outlinedButtonColors(
-                                containerColor = MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.92f),
-                                contentColor = MaterialTheme.colorScheme.onSurface,
-                                disabledContainerColor = MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.40f),
-                                disabledContentColor = MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.55f),
-                            ),
+                        IconButton(
+                            onClick = { hideThen {} },
+                            modifier = Modifier.size(48.dp),
                         ) {
                             Icon(
-                                imageVector = InstagramGlyphIcon,
-                                contentDescription = null,
-                                modifier = Modifier.size(18.dp),
-                            )
-                            Spacer(modifier = Modifier.width(6.dp))
-                            Text(
-                                text = "IG Story",
-                                fontWeight = FontWeight.SemiBold,
-                                maxLines = 1,
+                                imageVector = Icons.Rounded.Close,
+                                contentDescription = "Tutup Studio",
+                                tint = MaterialTheme.colorScheme.onSurfaceVariant,
                             )
                         }
                     }
                 }
 
-                // Secondary utility row: Simpan Galeri, Salin Teks/Lirik, Bagikan Tautan
-                Row(
-                    modifier = Modifier.fillMaxWidth(),
-                    horizontalArrangement = Arrangement.spacedBy(8.dp),
-                ) {
-                    UtilityActionPill(
-                        icon = Icons.Rounded.Download,
-                        label = "Simpan",
-                        enabled = !isExporting && assets.isReady,
-                        modifier = Modifier.weight(1f),
-                        onClick = {
-                            val prefix = filePrefixFor(content, activeTab)
-                            runNativeExport { hdBitmap ->
-                                ShareCardSharer.saveCardToGallery(
-                                    context = context,
-                                    bitmap = hdBitmap,
-                                    filePrefix = prefix,
-                                ).onSuccess { msg ->
-                                    onShowMessage(msg)
-                                }.onFailure {
-                                    onShowMessage("Gagal menyimpan kartu ke galeri")
+                // 2. Center Stage: Either Inline Multi-Line Lyric Picker OR Responsive Preview + Controls
+                AnimatedContent(
+                    targetState = isEditingLyrics,
+                    transitionSpec = {
+                        fadeIn(tween(220)) togetherWith fadeOut(tween(150))
+                    },
+                    label = "ShareStudioViewport",
+                ) { editing ->
+                    if (editing && content is ShareStudioContent.TrackOrLyric) {
+                        Column(modifier = Modifier.fillMaxWidth()) {
+                            InlineLyricPickerStage(
+                                lines = selectableLines,
+                                selectionState = inlineSelectionState,
+                                accentColor = accentColor,
+                                maxStageHeight = pickerMaxHeight,
+                                onToggleLine = { idx ->
+                                    haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
+                                    inlineSelectionState = LyricSelectionPolicy.toggle(
+                                        state = inlineSelectionState,
+                                        index = idx,
+                                        lines = selectableLines,
+                                    )
+                                },
+                                onApply = {
+                                    val chosen = LyricSelectionPolicy.selectedTexts(inlineSelectionState, selectableLines)
+                                    if (chosen.isNotEmpty()) {
+                                        selectedLyricLines = chosen
+                                        activeTab = ShareStudioTab.LYRIC
+                                    }
+                                    isEditingLyrics = false
+                                },
+                                onCancel = { isEditingLyrics = false },
+                            )
+                            EndOfModalBottomSheet()
+                        }
+                    } else {
+                        val previewFrame: @Composable (Modifier) -> Unit = { frameMod ->
+                            Box(
+                                modifier = frameMod.heightIn(max = previewMaxHeight),
+                                contentAlignment = Alignment.Center,
+                            ) {
+                                val cardRatio = aspectRatio.widthPx.toFloat() / aspectRatio.heightPx.toFloat()
+                                Surface(
+                                    modifier = Modifier
+                                        .heightIn(max = previewMaxHeight)
+                                        .aspectRatio(cardRatio, matchHeightConstraintsFirst = true),
+                                    shape = RoundedCornerShape(20.dp),
+                                    color = MaterialTheme.colorScheme.surfaceVariant,
+                                    shadowElevation = 10.dp,
+                                    border = BorderStroke(1.dp, MaterialTheme.colorScheme.outline.copy(alpha = 0.55f)),
+                                ) {
+                                    val bmp = previewBitmap
+                                    if (bmp != null && !bmp.isRecycled) {
+                                        val imageBitmap = remember(bmp) { bmp.asImageBitmap() }
+                                        Image(
+                                            bitmap = imageBitmap,
+                                            contentDescription = "Pratinjau Kartu MOOD HD",
+                                            contentScale = ContentScale.Crop,
+                                            modifier = Modifier.fillMaxSize(),
+                                        )
+                                    } else {
+                                        Box(
+                                            modifier = Modifier.fillMaxSize(),
+                                            contentAlignment = Alignment.Center,
+                                        ) {
+                                            CircularProgressIndicator(
+                                                color = accentColor,
+                                                modifier = Modifier.size(28.dp),
+                                                strokeWidth = 2.5.dp,
+                                            )
+                                        }
+                                    }
                                 }
                             }
-                        },
-                    )
-                    UtilityActionPill(
-                        icon = Icons.Rounded.ContentCopy,
-                        label = if (activeLyricLinesForRender.isNotEmpty()) "Salin Lirik" else "Salin Teks",
-                        enabled = true,
-                        modifier = Modifier.weight(1f),
-                        onClick = {
-                            val textToCopy = copyTextFor(content, activeLyricLinesForRender)
-                            copyToClipboard(context, textToCopy)
-                            onShowMessage(
-                                if (activeLyricLinesForRender.isNotEmpty()) "Lirik disalin" else "Info disalin",
-                            )
-                        },
-                    )
-                    if (content is ShareStudioContent.TrackOrLyric && content.onShareTextLink != null) {
-                        UtilityActionPill(
-                            icon = Icons.Rounded.Link,
-                            label = if (content.track.isLocalDeviceTrack) "Teks" else "Tautan",
-                            enabled = true,
-                            modifier = Modifier.weight(1f),
-                            onClick = { hideThen { content.onShareTextLink.invoke() } },
-                        )
+                        }
+
+                        val controlsSection: @Composable (Modifier) -> Unit = { controlsMod ->
+                            Column(
+                                modifier = controlsMod,
+                                horizontalAlignment = Alignment.CenterHorizontally,
+                                verticalArrangement = Arrangement.spacedBy(10.dp),
+                            ) {
+                                // Inline "Ubah Lirik (X/5 baris)" Pill when in LYRIC mode
+                                if (content is ShareStudioContent.TrackOrLyric &&
+                                    activeTab == ShareStudioTab.LYRIC &&
+                                    selectableLines.isNotEmpty()
+                                ) {
+                                    val editInteraction = remember { MutableInteractionSource() }
+                                    Surface(
+                                        modifier = Modifier
+                                            .minimumInteractiveComponentSize()
+                                            .pressScale(editInteraction)
+                                            .clip(RoundedCornerShape(50))
+                                            .clickable(
+                                                interactionSource = editInteraction,
+                                                indication = LocalIndication.current,
+                                            ) {
+                                                inlineSelectionState = seedSelectionState(
+                                                    lines = selectableLines,
+                                                    selectedTexts = selectedLyricLines,
+                                                    fallbackIndex = content.activeSelectableIndex,
+                                                )
+                                                isEditingLyrics = true
+                                            },
+                                        color = accentColor.copy(alpha = 0.16f),
+                                        shape = RoundedCornerShape(50),
+                                        border = BorderStroke(1.dp, accentColor.copy(alpha = 0.45f)),
+                                    ) {
+                                        Row(
+                                            modifier = Modifier.padding(horizontal = 14.dp, vertical = 7.dp),
+                                            verticalAlignment = Alignment.CenterVertically,
+                                            horizontalArrangement = Arrangement.spacedBy(6.dp),
+                                        ) {
+                                            Icon(
+                                                imageVector = Icons.Rounded.EditNote,
+                                                contentDescription = null,
+                                                tint = accentColor,
+                                                modifier = Modifier.size(18.dp),
+                                            )
+                                            Text(
+                                                text = "Ubah Lirik (${selectedLyricLines.size}/5 baris)",
+                                                style = MaterialTheme.typography.labelMedium,
+                                                fontWeight = FontWeight.SemiBold,
+                                                color = MaterialTheme.colorScheme.onSurface,
+                                            )
+                                        }
+                                    }
+                                }
+
+                                // 3. 5 Editorial Preset Selector Strip
+                                LazyRow(
+                                    modifier = Modifier.fillMaxWidth(),
+                                    horizontalArrangement = Arrangement.spacedBy(8.dp),
+                                    contentPadding = PaddingValues(horizontal = 2.dp),
+                                ) {
+                                    items(
+                                        items = ShareCardThemePreset.entries,
+                                        key = { it.name },
+                                        contentType = { "theme_preset" },
+                                    ) { preset ->
+                                        PresetChip(
+                                            preset = preset,
+                                            selected = preset == selectedPreset,
+                                            accentColor = accentColor,
+                                            onClick = {
+                                                haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
+                                                selectedPreset = preset
+                                            },
+                                        )
+                                    }
+                                }
+
+                                // 4. Export Action Row (Lossless 1080px PNG)
+                                Row(
+                                    modifier = Modifier.fillMaxWidth(),
+                                    horizontalArrangement = Arrangement.spacedBy(8.dp),
+                                    verticalAlignment = Alignment.CenterVertically,
+                                ) {
+                                    Button(
+                                        enabled = !isExporting && assets.isReady,
+                                        onClick = {
+                                            val prefix = filePrefixFor(content, activeTab)
+                                            val shareText = shareCaptionFor(content, activeLyricLinesForRender)
+                                            runNativeExport { hdBitmap ->
+                                                ShareCardSharer.shareBitmapCard(
+                                                    context = context,
+                                                    bitmap = hdBitmap,
+                                                    filePrefix = prefix,
+                                                    shareText = shareText,
+                                                ).onSuccess {
+                                                    hideThen {}
+                                                }.onFailure {
+                                                    onShowMessage("Gagal membuka menu bagikan")
+                                                }
+                                            }
+                                        },
+                                        modifier = Modifier
+                                            .weight(1f)
+                                            .heightIn(min = 48.dp),
+                                        shape = RoundedCornerShape(14.dp),
+                                        colors = ButtonDefaults.buttonColors(
+                                            containerColor = accentColor,
+                                            contentColor = accentInk,
+                                        ),
+                                    ) {
+                                        if (isExporting) {
+                                            CircularProgressIndicator(
+                                                modifier = Modifier.size(18.dp),
+                                                strokeWidth = 2.dp,
+                                                color = accentInk,
+                                            )
+                                        } else {
+                                            Icon(
+                                                imageVector = Icons.Rounded.Share,
+                                                contentDescription = null,
+                                                modifier = Modifier.size(18.dp),
+                                            )
+                                            Spacer(modifier = Modifier.width(6.dp))
+                                            Text(
+                                                text = "Bagikan HD",
+                                                fontWeight = FontWeight.Bold,
+                                                maxLines = 1,
+                                            )
+                                        }
+                                    }
+
+                                    if (isInstagramInstalled) {
+                                        OutlinedButton(
+                                            enabled = !isExporting && assets.isReady,
+                                            onClick = {
+                                                val prefix = filePrefixFor(content, activeTab)
+                                                val (topHex, bottomHex) = ShareCardRenderer.backdropHexColors(selectedPreset, accentArgb)
+                                                runNativeExport { hdBitmap ->
+                                                    ShareCardSharer.shareToInstagramStory(
+                                                        context = context,
+                                                        bitmap = hdBitmap,
+                                                        filePrefix = prefix,
+                                                        topHexColor = topHex,
+                                                        bottomHexColor = bottomHex,
+                                                    ).onSuccess {
+                                                        hideThen {}
+                                                    }.onFailure {
+                                                        onShowMessage("Gagal membuka Instagram Story")
+                                                    }
+                                                }
+                                            },
+                                            modifier = Modifier.heightIn(min = 48.dp),
+                                            shape = RoundedCornerShape(14.dp),
+                                            contentPadding = PaddingValues(horizontal = 14.dp),
+                                            border = BorderStroke(1.2.dp, lerp(accentColor, Color.White, 0.40f).copy(alpha = 0.65f)),
+                                            colors = ButtonDefaults.outlinedButtonColors(
+                                                containerColor = MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.92f),
+                                                contentColor = MaterialTheme.colorScheme.onSurface,
+                                                disabledContainerColor = MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.40f),
+                                                disabledContentColor = MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.55f),
+                                            ),
+                                        ) {
+                                            Icon(
+                                                imageVector = InstagramGlyphIcon,
+                                                contentDescription = null,
+                                                modifier = Modifier.size(18.dp),
+                                            )
+                                            Spacer(modifier = Modifier.width(6.dp))
+                                            Text(
+                                                text = "IG Story",
+                                                fontWeight = FontWeight.SemiBold,
+                                                maxLines = 1,
+                                            )
+                                        }
+                                    }
+                                }
+
+                                // Secondary utility row: Simpan Galeri, Salin Teks/Lirik, Bagikan Tautan
+                                Row(
+                                    modifier = Modifier.fillMaxWidth(),
+                                    horizontalArrangement = Arrangement.spacedBy(8.dp),
+                                ) {
+                                    UtilityActionPill(
+                                        icon = Icons.Rounded.Download,
+                                        label = "Simpan",
+                                        enabled = !isExporting && assets.isReady,
+                                        modifier = Modifier.weight(1f),
+                                        onClick = {
+                                            val prefix = filePrefixFor(content, activeTab)
+                                            runNativeExport { hdBitmap ->
+                                                ShareCardSharer.saveCardToGallery(
+                                                    context = context,
+                                                    bitmap = hdBitmap,
+                                                    filePrefix = prefix,
+                                                ).onSuccess { msg ->
+                                                    onShowMessage(msg)
+                                                }.onFailure {
+                                                    onShowMessage("Gagal menyimpan kartu ke galeri")
+                                                }
+                                            }
+                                        },
+                                    )
+                                    UtilityActionPill(
+                                        icon = Icons.Rounded.ContentCopy,
+                                        label = if (activeLyricLinesForRender.isNotEmpty()) "Salin Lirik" else "Salin Teks",
+                                        enabled = true,
+                                        modifier = Modifier.weight(1f),
+                                        onClick = {
+                                            val textToCopy = copyTextFor(content, activeLyricLinesForRender)
+                                            copyToClipboard(context, textToCopy)
+                                            onShowMessage(
+                                                if (activeLyricLinesForRender.isNotEmpty()) "Lirik disalin" else "Info disalin",
+                                            )
+                                        },
+                                    )
+                                    if (content is ShareStudioContent.TrackOrLyric && content.onShareTextLink != null) {
+                                        UtilityActionPill(
+                                            icon = Icons.Rounded.Link,
+                                            label = if (content.track.isLocalDeviceTrack) "Teks" else "Tautan",
+                                            enabled = true,
+                                            modifier = Modifier.weight(1f),
+                                            onClick = { hideThen { content.onShareTextLink.invoke() } },
+                                        )
+                                    }
+                                }
+
+                                EndOfModalBottomSheet()
+                            }
+                        }
+
+                        if (isLandscapeCompact) {
+                            Row(
+                                modifier = Modifier.fillMaxWidth(),
+                                horizontalArrangement = Arrangement.spacedBy(16.dp),
+                                verticalAlignment = Alignment.Top,
+                            ) {
+                                previewFrame(Modifier.weight(0.45f))
+                                controlsSection(
+                                    Modifier
+                                        .weight(0.55f)
+                                        .verticalScroll(rememberScrollState()),
+                                )
+                            }
+                        } else {
+                            Column(
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .verticalScroll(rememberScrollState()),
+                                horizontalAlignment = Alignment.CenterHorizontally,
+                                verticalArrangement = Arrangement.spacedBy(10.dp),
+                            ) {
+                                previewFrame(Modifier.fillMaxWidth())
+                                controlsSection(Modifier.fillMaxWidth())
+                            }
+                        }
                     }
                 }
             }
-
-            EndOfModalBottomSheet()
         }
     }
 }
@@ -769,13 +823,16 @@ private fun ModeTogglePills(
     accentColor: Color,
     onSelectTab: (ShareStudioTab) -> Unit,
 ) {
+    val activeInk = accentColor.bestContrastInk()
     Surface(
         shape = RoundedCornerShape(50),
         color = MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.8f),
         border = BorderStroke(1.dp, MaterialTheme.colorScheme.outline.copy(alpha = 0.45f)),
     ) {
         Row(
-            modifier = Modifier.padding(3.dp),
+            modifier = Modifier
+                .selectableGroup()
+                .padding(3.dp),
             horizontalArrangement = Arrangement.spacedBy(2.dp),
         ) {
             ShareStudioTab.entries.forEach { tab ->
@@ -785,14 +842,19 @@ private fun ModeTogglePills(
                     label = "studioTabBg",
                 )
                 val fg by animateColorAsState(
-                    targetValue = if (selected) Color(0xFF0A0D10) else MaterialTheme.colorScheme.onSurfaceVariant,
+                    targetValue = if (selected) activeInk else MaterialTheme.colorScheme.onSurfaceVariant,
                     label = "studioTabFg",
                 )
                 Box(
                     modifier = Modifier
+                        .minimumInteractiveComponentSize()
                         .clip(RoundedCornerShape(50))
                         .background(bg)
-                        .clickable { onSelectTab(tab) }
+                        .selectable(
+                            selected = selected,
+                            role = Role.Tab,
+                            onClick = { onSelectTab(tab) },
+                        )
                         .padding(horizontal = 14.dp, vertical = 6.dp),
                     contentAlignment = Alignment.Center,
                 ) {
@@ -870,7 +932,7 @@ private fun UtilityActionPill(
 ) {
     Surface(
         modifier = modifier
-            .height(42.dp)
+            .heightIn(min = 48.dp)
             .clip(RoundedCornerShape(12.dp))
             .clickable(enabled = enabled, onClick = onClick),
         shape = RoundedCornerShape(12.dp),
@@ -878,7 +940,9 @@ private fun UtilityActionPill(
         border = BorderStroke(1.dp, MaterialTheme.colorScheme.outline.copy(alpha = 0.4f)),
     ) {
         Row(
-            modifier = Modifier.fillMaxSize().padding(horizontal = 10.dp),
+            modifier = Modifier
+                .fillMaxWidth()
+                .padding(horizontal = 10.dp, vertical = 12.dp),
             verticalAlignment = Alignment.CenterVertically,
             horizontalArrangement = Arrangement.Center,
         ) {
@@ -906,14 +970,16 @@ private fun InlineLyricPickerStage(
     lines: List<SelectableLyricLine>,
     selectionState: LyricSelectionState,
     accentColor: Color,
+    maxStageHeight: Dp,
     onToggleLine: (Int) -> Unit,
     onApply: () -> Unit,
     onCancel: () -> Unit,
 ) {
+    val accentInk = accentColor.bestContrastInk()
     Column(
         modifier = Modifier
             .fillMaxWidth()
-            .height(400.dp),
+            .heightIn(min = 220.dp, max = maxStageHeight),
         verticalArrangement = Arrangement.spacedBy(10.dp),
     ) {
         Text(
@@ -944,9 +1010,14 @@ private fun InlineLyricPickerStage(
                     Row(
                         modifier = Modifier
                             .fillMaxWidth()
+                            .heightIn(min = 48.dp)
                             .clip(RoundedCornerShape(12.dp))
                             .background(if (isSelected) accentColor.copy(alpha = 0.22f) else Color.Transparent)
-                            .clickable { onToggleLine(index) }
+                            .toggleable(
+                                value = isSelected,
+                                role = Role.Checkbox,
+                                onValueChange = { onToggleLine(index) },
+                            )
                             .padding(horizontal = 12.dp, vertical = 10.dp),
                         verticalAlignment = Alignment.CenterVertically,
                         horizontalArrangement = Arrangement.spacedBy(10.dp),
@@ -962,7 +1033,7 @@ private fun InlineLyricPickerStage(
                                 Icon(
                                     imageVector = Icons.Rounded.Check,
                                     contentDescription = null,
-                                    tint = Color(0xFF0A0D10),
+                                    tint = accentInk,
                                     modifier = Modifier.size(14.dp),
                                 )
                             }
@@ -988,7 +1059,9 @@ private fun InlineLyricPickerStage(
         ) {
             OutlinedButton(
                 onClick = onCancel,
-                modifier = Modifier.weight(1f).height(46.dp),
+                modifier = Modifier
+                    .weight(1f)
+                    .heightIn(min = 48.dp),
                 shape = RoundedCornerShape(12.dp),
             ) {
                 Text("Batal")
@@ -996,11 +1069,13 @@ private fun InlineLyricPickerStage(
             Button(
                 enabled = selectionState.selectedCount > 0,
                 onClick = onApply,
-                modifier = Modifier.weight(1.4f).height(46.dp),
+                modifier = Modifier
+                    .weight(1.4f)
+                    .heightIn(min = 48.dp),
                 shape = RoundedCornerShape(12.dp),
                 colors = ButtonDefaults.buttonColors(
                     containerColor = accentColor,
-                    contentColor = Color(0xFF0A0D10),
+                    contentColor = accentInk,
                 ),
             ) {
                 Text(
@@ -1095,7 +1170,7 @@ private fun shareCaptionFor(content: ShareStudioContent, lyricLines: List<String
     is ShareStudioContent.TrackOrLyric -> {
         if (lyricLines.isNotEmpty()) {
             val quote = lyricLines.joinToString("\n")
-            "“$quote”\n— ${content.track.title} · ${content.track.artistName}\n${TrackShareHelper.formatShareText(content.track)}"
+            "“$quote”\n- ${content.track.title} · ${content.track.artistName}\n${TrackShareHelper.formatShareText(content.track)}"
         } else {
             TrackShareHelper.formatShareText(content.track)
         }
@@ -1108,7 +1183,7 @@ private fun shareCaptionFor(content: ShareStudioContent, lyricLines: List<String
 private fun copyTextFor(content: ShareStudioContent, lyricLines: List<String>): String = when (content) {
     is ShareStudioContent.TrackOrLyric -> {
         if (lyricLines.isNotEmpty()) {
-            "${lyricLines.joinToString("\n")}\n\n— ${content.track.title} (${content.track.artistName})"
+            "${lyricLines.joinToString("\n")}\n\n- ${content.track.title} (${content.track.artistName})"
         } else {
             TrackShareHelper.formatShareText(content.track)
         }

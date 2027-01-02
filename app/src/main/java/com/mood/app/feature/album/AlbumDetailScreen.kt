@@ -12,6 +12,7 @@ import androidx.compose.foundation.layout.WindowInsets
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
@@ -123,7 +124,9 @@ fun AlbumDetailScreen(
             }
             uiState.errorMessage != null && uiState.detail == null -> {
                 Box(
-                    modifier = Modifier.fillMaxSize(),
+                    modifier = Modifier
+                        .fillMaxSize()
+                        .padding(bottom = contentPadding.calculateBottomPadding()),
                     contentAlignment = Alignment.Center,
                 ) {
                     MoodErrorState(
@@ -264,16 +267,21 @@ private fun AlbumHeroHeader(
 
         Spacer(modifier = Modifier.height(4.dp))
 
-        Text(
-            text = detail.artistName.ifBlank { "Artis" },
-            style = MaterialTheme.typography.titleMedium,
-            color = MaterialTheme.colorScheme.primary,
+        Box(
             modifier = Modifier
+                .heightIn(min = 48.dp)
                 .clickable(onClick = onArtistClick)
-                .padding(horizontal = 8.dp, vertical = 2.dp),
-            maxLines = 1,
-            overflow = TextOverflow.Ellipsis,
-        )
+                .padding(horizontal = 12.dp),
+            contentAlignment = Alignment.Center,
+        ) {
+            Text(
+                text = detail.artistName.ifBlank { "Artis" },
+                style = MaterialTheme.typography.titleMedium,
+                color = MaterialTheme.colorScheme.primary,
+                maxLines = 1,
+                overflow = TextOverflow.Ellipsis,
+            )
+        }
 
         val metaParts = buildList {
             detail.releaseYear?.let { add(it.toString()) }

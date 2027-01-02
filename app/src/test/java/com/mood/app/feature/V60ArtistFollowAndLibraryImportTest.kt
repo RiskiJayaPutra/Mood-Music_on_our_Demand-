@@ -377,7 +377,7 @@ class V60ArtistFollowAndLibraryImportTest {
         advanceUntilIdle()
 
         assertEquals(
-            "Playlist MOOD: Roadtrip (2 lagu)\n1. Monokrom — Tulus\n2. Evaluasi — Hindia",
+            "Playlist MOOD: Roadtrip (2 lagu)\n1. Monokrom - Tulus\n2. Evaluasi - Hindia",
             fallbackText,
         )
 
@@ -405,7 +405,7 @@ class V60ArtistFollowAndLibraryImportTest {
 
         assertEquals("Roadtrip", standaloneTitle)
         assertEquals(
-            "Playlist MOOD: Roadtrip (2 lagu)\n1. Monokrom — Tulus\n2. Evaluasi — Hindia",
+            "Playlist MOOD: Roadtrip (2 lagu)\n1. Monokrom - Tulus\n2. Evaluasi - Hindia",
             standaloneText,
         )
     }

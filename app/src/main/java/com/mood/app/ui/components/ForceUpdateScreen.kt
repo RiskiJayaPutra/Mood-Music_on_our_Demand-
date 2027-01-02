@@ -131,8 +131,8 @@ fun ForceUpdateScreen(
             ) {
                 Column(
                     modifier = Modifier
-                        .fillMaxWidth()
                         .widthIn(max = 440.dp)
+                        .fillMaxWidth()
                         .verticalScroll(rememberScrollState()),
                     horizontalAlignment = Alignment.CenterHorizontally,
                 ) {
@@ -298,9 +298,9 @@ fun ForceUpdateScreen(
                                 shape = RoundedCornerShape(16.dp),
                                 modifier = Modifier
                                     .fillMaxWidth()
-                                    .height(54.dp),
+                                    .heightIn(min = 54.dp),
                             ) {
-                                Text("Memverifikasi SHA-256...")
+                                Text("Memverifikasi berkas...")
                             }
                         }
 
@@ -518,9 +518,9 @@ fun OptionalUpdateDialog(
     ) {
         Surface(
             modifier = Modifier
+                .widthIn(max = 420.dp)
                 .fillMaxWidth()
-                .padding(horizontal = 20.dp)
-                .widthIn(max = 420.dp),
+                .padding(horizontal = 20.dp),
             shape = RoundedCornerShape(24.dp),
             color = cs.surface,
             contentColor = cs.onSurface,
@@ -531,6 +531,7 @@ fun OptionalUpdateDialog(
             Column(
                 modifier = Modifier
                     .fillMaxWidth()
+                    .verticalScroll(rememberScrollState())
                     .padding(start = 20.dp, end = 20.dp, top = 16.dp, bottom = 20.dp),
                 verticalArrangement = Arrangement.spacedBy(14.dp),
             ) {
@@ -735,14 +736,14 @@ fun OptionalUpdateDialog(
                                 shape = RoundedCornerShape(14.dp),
                                 modifier = Modifier
                                     .fillMaxWidth()
-                                    .height(48.dp),
+                                    .heightIn(min = 48.dp),
                             ) {
                                 CircularProgressIndicator(
                                     strokeWidth = 2.dp,
                                     modifier = Modifier.size(16.dp),
                                 )
                                 Spacer(modifier = Modifier.width(8.dp))
-                                Text("Memverifikasi SHA-256...")
+                                Text("Memverifikasi berkas...")
                             }
                         }
 
@@ -796,7 +797,7 @@ fun OptionalUpdateDialog(
                                 border = BorderStroke(1.dp, cs.outline),
                                 modifier = Modifier
                                     .fillMaxWidth()
-                                    .height(44.dp),
+                                    .heightIn(min = 48.dp),
                             ) {
                                 Text("Sudah Diizinkan, Pasang Sekarang")
                             }
@@ -830,7 +831,7 @@ fun OptionalUpdateDialog(
                                     border = BorderStroke(1.dp, cs.outline),
                                     modifier = Modifier
                                         .fillMaxWidth()
-                                        .height(44.dp),
+                                        .heightIn(min = 48.dp),
                                 ) {
                                     Icon(
                                         imageVector = Icons.Rounded.OpenInBrowser,
@@ -1021,7 +1022,7 @@ private fun UpdateDownloadProgressCard(
 
                 is AppUpdateDownloadState.Verifying -> {
                     Text(
-                        text = "Memverifikasi integritas SHA-256...",
+                        text = "Memverifikasi keamanan berkas...",
                         style = MaterialTheme.typography.labelMedium.copy(fontWeight = FontWeight.SemiBold),
                         color = cs.onSurface,
                     )
@@ -1045,7 +1046,7 @@ private fun UpdateDownloadProgressCard(
                             modifier = Modifier.size(18.dp),
                         )
                         Text(
-                            text = "APK terverifikasi aman (SHA-256 valid). Siap dipasang.",
+                            text = "Berkas pembaruan terverifikasi aman. Siap dipasang.",
                             style = MaterialTheme.typography.bodySmall,
                             color = cs.onSurface,
                         )

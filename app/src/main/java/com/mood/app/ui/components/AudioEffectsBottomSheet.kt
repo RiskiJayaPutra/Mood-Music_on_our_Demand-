@@ -33,6 +33,9 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.semantics.contentDescription
+import androidx.compose.ui.semantics.semantics
+import androidx.compose.ui.semantics.stateDescription
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.unit.dp
@@ -171,6 +174,10 @@ fun AudioEffectsBottomSheet(
                         onValueChange = onBassBoostChange,
                         enabled = equalizer.enabled,
                         valueRange = 0f..EqualizerSettings.MAX_BASS_BOOST_DB,
+                        modifier = Modifier.semantics {
+                            contentDescription = "Bass Boost 85 Hertz"
+                            stateDescription = "+${formatDb(equalizer.bassBoostDb)}"
+                        },
                         colors = highContrastSliderColors,
                     )
 
@@ -191,7 +198,12 @@ fun AudioEffectsBottomSheet(
                                 onValueChange = { newVal -> onBandGainChange(index, newVal) },
                                 enabled = equalizer.enabled,
                                 valueRange = EqualizerSettings.MIN_GAIN_DB..EqualizerSettings.MAX_GAIN_DB,
-                                modifier = Modifier.weight(1f),
+                                modifier = Modifier
+                                    .weight(1f)
+                                    .semantics {
+                                        contentDescription = "Equalizer $label"
+                                        stateDescription = formatSignedDb(gain)
+                                    },
                                 colors = highContrastSliderColors,
                             )
                             Text(
@@ -251,6 +263,10 @@ fun AudioEffectsBottomSheet(
                 value = playbackSpeed,
                 onValueChange = onSpeedChange,
                 valueRange = UserSettings.MIN_SPEED..UserSettings.MAX_SPEED,
+                modifier = Modifier.semantics {
+                    contentDescription = "Kecepatan putar"
+                    stateDescription = formatSpeed(playbackSpeed)
+                },
                 colors = highContrastSliderColors,
             )
 
@@ -281,6 +297,10 @@ fun AudioEffectsBottomSheet(
                 value = playbackPitch,
                 onValueChange = onPitchChange,
                 valueRange = UserSettings.MIN_PITCH..UserSettings.MAX_PITCH,
+                modifier = Modifier.semantics {
+                    contentDescription = "Pitch audio"
+                    stateDescription = formatSpeed(playbackPitch)
+                },
                 colors = highContrastSliderColors,
             )
 

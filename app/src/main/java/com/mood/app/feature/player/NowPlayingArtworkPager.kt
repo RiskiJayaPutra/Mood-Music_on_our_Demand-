@@ -49,6 +49,12 @@ import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.layout.onSizeChanged
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalHapticFeedback
+import androidx.compose.ui.semantics.CustomAccessibilityAction
+import androidx.compose.ui.semantics.LiveRegionMode
+import androidx.compose.ui.semantics.contentDescription
+import androidx.compose.ui.semantics.customActions
+import androidx.compose.ui.semantics.liveRegion
+import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import coil3.compose.SubcomposeAsyncImage
@@ -166,7 +172,24 @@ internal fun NowPlayingArtworkPager(
     }
 
     Box(
-        modifier = modifier.onSizeChanged { containerWidthPx = it.width.toFloat() },
+        modifier = modifier
+            .onSizeChanged { containerWidthPx = it.width.toFloat() }
+            .semantics {
+                customActions = listOf(
+                    CustomAccessibilityAction(label = "Mundur 10 detik") {
+                        latestOnSeekByDelta(-10_000L)
+                        seekFeedbackDirection = SeekDirection.BACKWARD
+                        seekFeedbackToken += 1L
+                        true
+                    },
+                    CustomAccessibilityAction(label = "Maju 10 detik") {
+                        latestOnSeekByDelta(10_000L)
+                        seekFeedbackDirection = SeekDirection.FORWARD
+                        seekFeedbackToken += 1L
+                        true
+                    },
+                )
+            },
         contentAlignment = Alignment.Center,
     ) {
         HorizontalPager(
@@ -233,6 +256,10 @@ internal fun NowPlayingArtworkPager(
             Surface(
                 shape = RoundedCornerShape(999.dp),
                 color = MoodColors.Background.copy(alpha = 0.80f),
+                modifier = Modifier.semantics {
+                    liveRegion = LiveRegionMode.Polite
+                    contentDescription = if (isBackward) "Mundur 10 detik" else "Maju 10 detik"
+                },
             ) {
                 Row(
                     modifier = Modifier.padding(horizontal = 14.dp, vertical = 10.dp),

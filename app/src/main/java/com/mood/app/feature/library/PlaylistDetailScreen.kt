@@ -18,6 +18,7 @@ import androidx.compose.foundation.layout.WindowInsets
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
@@ -33,6 +34,8 @@ import androidx.compose.material.icons.rounded.DeleteOutline
 import androidx.compose.material.icons.rounded.Download
 import androidx.compose.material.icons.rounded.DragHandle
 import androidx.compose.material.icons.rounded.Edit
+import androidx.compose.material.icons.rounded.KeyboardArrowDown
+import androidx.compose.material.icons.rounded.KeyboardArrowUp
 import androidx.compose.material.icons.rounded.LibraryAdd
 import androidx.compose.material.icons.rounded.PlayArrow
 import androidx.compose.material.icons.rounded.Share
@@ -69,6 +72,9 @@ import androidx.compose.ui.hapticfeedback.HapticFeedbackType
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalHapticFeedback
+import androidx.compose.ui.semantics.CustomAccessibilityAction
+import androidx.compose.ui.semantics.customActions
+import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.zIndex
@@ -294,13 +300,26 @@ fun PlaylistDetailScreen(
 
             when {
                 uiState.isLoading && uiState.playlist == null -> {
-                    TrackListSkeleton()
+                    Box(
+                        modifier = Modifier
+                            .fillMaxSize()
+                            .padding(bottom = contentPadding.calculateBottomPadding()),
+                    ) {
+                        TrackListSkeleton()
+                    }
                 }
                 uiState.errorMessage != null && uiState.playlist == null -> {
-                    MoodErrorState(
-                        message = uiState.errorMessage.orEmpty(),
-                        onRetry = if (!uiState.isEditable) viewModel::retry else null,
-                    )
+                    Box(
+                        modifier = Modifier
+                            .fillMaxSize()
+                            .padding(bottom = contentPadding.calculateBottomPadding()),
+                        contentAlignment = Alignment.Center,
+                    ) {
+                        MoodErrorState(
+                            message = uiState.errorMessage.orEmpty(),
+                            onRetry = if (!uiState.isEditable) viewModel::retry else null,
+                        )
+                    }
                 }
                 uiState.playlist != null && isReordering -> {
                     PlaylistReorderList(
@@ -389,7 +408,7 @@ fun PlaylistDetailScreen(
                                         onClick = viewModel::playAll,
                                         modifier = Modifier
                                             .weight(1.1f)
-                                            .height(48.dp),
+                                            .heightIn(min = 48.dp),
                                         shape = RoundedCornerShape(24.dp),
                                     ) {
                                         Icon(
@@ -404,7 +423,7 @@ fun PlaylistDetailScreen(
                                         onClick = viewModel::shufflePlay,
                                         modifier = Modifier
                                             .weight(1f)
-                                            .height(48.dp),
+                                            .heightIn(min = 48.dp),
                                         shape = RoundedCornerShape(24.dp),
                                     ) {
                                         Icon(
@@ -449,8 +468,8 @@ fun PlaylistDetailScreen(
                                     modifier = Modifier
                                         .fillMaxWidth()
                                         .padding(horizontal = 16.dp, vertical = 4.dp)
-                                        .height(46.dp),
-                                    shape = RoundedCornerShape(23.dp),
+                                        .heightIn(min = 48.dp),
+                                    shape = RoundedCornerShape(24.dp),
                                 ) {
                                     if (uiState.isImportingPlaylist) {
                                         CircularProgressIndicator(
@@ -754,28 +773,51 @@ private fun PlaylistReorderList(
                         .graphicsLayer { translationY = dragDropState.settlingOffset.value }
                     else -> Modifier.animateItem(fadeInSpec = null, fadeOutSpec = null)
                 }
+                val canMoveUp = index > 0
+                val canMoveDown = index < reorderTracks.lastIndex
                 Surface(
                     shape = RoundedCornerShape(12.dp),
                     color = if (isDragging) MaterialTheme.colorScheme.surfaceVariant else MaterialTheme.colorScheme.surface,
                     tonalElevation = if (isDragging) 6.dp else 0.dp,
-                    modifier = rowModifier.fillMaxWidth(),
+                    modifier = rowModifier
+                        .fillMaxWidth()
+                        .semantics {
+                            customActions = buildList {
+                                if (canMoveUp) {
+                                    add(
+                                        CustomAccessibilityAction(label = "Pindah ke atas") {
+                                            onMoveTrack(index, index - 1)
+                                            true
+                                        },
+                                    )
+                                }
+                                if (canMoveDown) {
+                                    add(
+                                        CustomAccessibilityAction(label = "Pindah ke bawah") {
+                                            onMoveTrack(index, index + 1)
+                                            true
+                                        },
+                                    )
+                                }
+                            }
+                        },
                 ) {
                     Row(
                         modifier = Modifier
                             .fillMaxWidth()
-                            .padding(horizontal = 10.dp, vertical = 8.dp),
+                            .padding(start = 10.dp, end = 4.dp, top = 6.dp, bottom = 6.dp),
                         verticalAlignment = Alignment.CenterVertically,
                     ) {
                         Icon(
                             imageVector = Icons.Rounded.DragHandle,
-                            contentDescription = "Geser ${track.title}",
+                            contentDescription = null,
                             tint = MaterialTheme.colorScheme.onSurfaceVariant,
                             modifier = Modifier.size(22.dp),
                         )
                         Spacer(modifier = Modifier.width(10.dp))
                         TrackArtwork(
                             artworkUrl = track.artworkUrl,
-                            contentDescription = "Sampul ${track.title}",
+                            contentDescription = null,
                             fallbackTitle = track.title,
                             sizeDp = 46,
                             cornerDp = 8,
@@ -795,6 +837,36 @@ private fun PlaylistReorderList(
                                 color = MaterialTheme.colorScheme.onSurfaceVariant,
                                 maxLines = 1,
                                 overflow = TextOverflow.Ellipsis,
+                            )
+                        }
+                        IconButton(
+                            onClick = { onMoveTrack(index, index - 1) },
+                            enabled = canMoveUp,
+                            modifier = Modifier.size(48.dp),
+                        ) {
+                            Icon(
+                                imageVector = Icons.Rounded.KeyboardArrowUp,
+                                contentDescription = "Pindahkan ${track.title} ke atas",
+                                tint = if (canMoveUp) {
+                                    MaterialTheme.colorScheme.onSurfaceVariant
+                                } else {
+                                    MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.3f)
+                                },
+                            )
+                        }
+                        IconButton(
+                            onClick = { onMoveTrack(index, index + 1) },
+                            enabled = canMoveDown,
+                            modifier = Modifier.size(48.dp),
+                        ) {
+                            Icon(
+                                imageVector = Icons.Rounded.KeyboardArrowDown,
+                                contentDescription = "Pindahkan ${track.title} ke bawah",
+                                tint = if (canMoveDown) {
+                                    MaterialTheme.colorScheme.onSurfaceVariant
+                                } else {
+                                    MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.3f)
+                                },
                             )
                         }
                     }

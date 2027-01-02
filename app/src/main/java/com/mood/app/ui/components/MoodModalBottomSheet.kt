@@ -8,7 +8,9 @@ import androidx.compose.foundation.layout.WindowInsets
 import androidx.compose.foundation.layout.asPaddingValues
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.ime
 import androidx.compose.foundation.layout.navigationBars
+import androidx.compose.foundation.layout.union
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.RoundedCornerShape
@@ -99,12 +101,15 @@ fun MoodModalBottomSheet(
     }
 }
 
-/** Explicit navigation-bar bottom inset spacer for sheets with zeroed `contentWindowInsets`. */
+/** Explicit navigation-bar + IME bottom inset spacer for sheets with zeroed `contentWindowInsets`. */
 @Composable
 fun EndOfModalBottomSheet() {
     Box(
         modifier = Modifier
             .fillMaxWidth()
-            .height(WindowInsets.navigationBars.asPaddingValues().calculateBottomPadding() + 14.dp),
+            .height(
+                WindowInsets.navigationBars.union(WindowInsets.ime).asPaddingValues()
+                    .calculateBottomPadding() + 14.dp,
+            ),
     )
 }

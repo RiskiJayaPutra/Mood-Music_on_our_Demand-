@@ -54,7 +54,7 @@ object PlaybackErrorFormatter {
                 "Sumber audio menolak permintaan. Coba putar ulang lagu ini."
             PlaybackException.ERROR_CODE_PARSING_CONTAINER_MALFORMED,
             PlaybackException.ERROR_CODE_PARSING_CONTAINER_UNSUPPORTED,
-            -> "Format audio tidak terbaca. Cache dibersihkan — coba putar ulang."
+            -> "Format audio tidak terbaca. Cache dibersihkan, coba putar ulang."
             else -> {
                 val raw = error.localizedMessage?.trim().orEmpty()
                 if (raw.isBlank() || raw.equals("Source error", ignoreCase = true)) {

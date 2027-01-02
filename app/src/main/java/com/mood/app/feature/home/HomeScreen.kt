@@ -21,12 +21,16 @@ import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.WindowInsets
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.layout.statusBars
 import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.layout.windowInsetsTopHeight
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.LazyListState
 import androidx.compose.foundation.lazy.LazyRow
@@ -66,6 +70,8 @@ import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.graphics.lerp
 import androidx.compose.ui.hapticfeedback.HapticFeedbackType
 import androidx.compose.ui.platform.LocalHapticFeedback
+import androidx.compose.ui.semantics.semantics
+import androidx.compose.ui.semantics.stateDescription
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
@@ -92,6 +98,7 @@ import com.mood.app.ui.motion.LocalReducedMotion
 import com.mood.app.ui.motion.MoodMotion
 import com.mood.app.ui.motion.entranceReveal
 import com.mood.app.ui.motion.pressScale
+import com.mood.app.ui.theme.LocalIsDarkTheme
 import com.mood.app.ui.theme.LocalMoodSemanticColors
 import com.mood.app.ui.theme.MoodColors
 import com.mood.app.ui.theme.accentColor
@@ -140,17 +147,26 @@ fun HomeScreen(
         }
     }
 
-    val moodAccent = uiState.selectedMood.accentColor()
+    val isDarkTheme = LocalIsDarkTheme.current
+    val moodAccent = uiState.selectedMood.accentColor(isLight = !isDarkTheme)
     val artworkPalette = rememberAnimatedArtworkPalette(
         artworkUrl = uiState.activeTrackArtworkUrl,
         fallbackAccent = moodAccent,
         title = uiState.activeTrackTitle,
     )
     val pageBackground = MaterialTheme.colorScheme.background
-    val glowSourceColor = if (uiState.activeTrackId != null) {
-        lerp(pageBackground, artworkPalette.glowTint, 0.42f)
+    val glowSourceColor = if (isDarkTheme) {
+        if (uiState.activeTrackId != null) {
+            lerp(pageBackground, artworkPalette.glowTint, 0.42f)
+        } else {
+            lerp(pageBackground, moodAccent, 0.22f)
+        }
     } else {
-        lerp(pageBackground, moodAccent, 0.22f)
+        if (uiState.activeTrackId != null) {
+            lerp(pageBackground, artworkPalette.accent, 0.14f)
+        } else {
+            lerp(pageBackground, moodAccent, 0.10f)
+        }
     }
 
     val pullToRefreshState = rememberPullToRefreshState()
@@ -477,6 +493,14 @@ fun HomeScreen(
                 }
             }
         }
+
+        StatusBarProtection(
+            backgroundColor = pageBackground,
+            modifier = Modifier
+                .fillMaxWidth()
+                .windowInsetsTopHeight(WindowInsets.statusBars)
+                .align(Alignment.TopCenter),
+        )
     }
 
     playlistTargetTrack?.let { target ->
@@ -487,6 +511,25 @@ fun HomeScreen(
             onDismiss = { playlistTargetTrack = null },
         )
     }
+}
+
+@Composable
+private fun StatusBarProtection(
+    backgroundColor: Color,
+    modifier: Modifier = Modifier,
+) {
+    Box(
+        modifier = modifier.drawWithCache {
+            val brush = smoothVerticalGradientBrush(
+                from = backgroundColor.copy(alpha = 0.85f),
+                to = backgroundColor.copy(alpha = 0f),
+                steps = 12,
+            )
+            onDrawBehind {
+                drawRect(brush = brush)
+            }
+        },
+    )
 }
 
 @Composable
@@ -657,7 +700,12 @@ private fun JumpBackInTile(
 
     Surface(
         modifier = modifier
-            .height(56.dp)
+            .heightIn(min = 56.dp)
+            .semantics(mergeDescendants = true) {
+                if (isActive) {
+                    stateDescription = if (isPlaying) "Sedang diputar" else "Lagu aktif, dijeda"
+                }
+            }
             .pressScale(interactionSource = interactionSource, pressedScale = 0.965f)
             .clip(shape)
             .clickable(
@@ -669,12 +717,12 @@ private fun JumpBackInTile(
         color = surfaceColor,
     ) {
         Row(
-            modifier = Modifier.fillMaxSize(),
+            modifier = Modifier.fillMaxWidth(),
             verticalAlignment = Alignment.CenterVertically,
         ) {
             TrackArtwork(
                 artworkUrl = track.artworkUrl,
-                contentDescription = "Sampul ${track.title}",
+                contentDescription = null,
                 fallbackTitle = track.title,
                 sizeDp = 56,
                 cornerDp = 0,
@@ -688,7 +736,7 @@ private fun JumpBackInTile(
                 overflow = TextOverflow.Ellipsis,
                 modifier = Modifier
                     .weight(1f)
-                    .padding(end = if (isActive) 4.dp else 10.dp),
+                    .padding(top = 4.dp, bottom = 4.dp, end = if (isActive) 4.dp else 10.dp),
             )
             if (isActive) {
                 AnimatedEqualizerIndicator(
@@ -738,7 +786,6 @@ private fun HomeTrackCarouselCard(
     modifier: Modifier = Modifier,
 ) {
     val cardWidth = if (featured) 158.dp else 144.dp
-    val cardHeight = if (featured) 220.dp else 204.dp
     val artworkSize = if (featured) 138 else 124
     val cardShape = RoundedCornerShape(14.dp)
     val interactionSource = remember { MutableInteractionSource() }
@@ -758,7 +805,6 @@ private fun HomeTrackCarouselCard(
     Surface(
         modifier = modifier
             .width(cardWidth)
-            .height(cardHeight)
             .pressScale(interactionSource = interactionSource, pressedScale = 0.965f)
             .clip(cardShape)
             .clickable(
@@ -845,6 +891,7 @@ private fun HomeTrackCarouselCard(
                 text = track.title,
                 style = MaterialTheme.typography.titleSmall.copy(lineHeight = 20.sp),
                 color = if (isActive) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.onSurface,
+                minLines = 1,
                 maxLines = 1,
                 overflow = TextOverflow.Ellipsis,
             )
@@ -852,6 +899,7 @@ private fun HomeTrackCarouselCard(
                 text = track.artistName,
                 style = MaterialTheme.typography.bodySmall.copy(lineHeight = 16.sp),
                 color = MaterialTheme.colorScheme.onSurfaceVariant,
+                minLines = 1,
                 maxLines = 1,
                 overflow = TextOverflow.Ellipsis,
             )

@@ -21,5 +21,9 @@ interface AuthDataSource {
 
     suspend fun signInWithGoogleIdToken(idToken: String): UserProfile
 
+    suspend fun sendPasswordResetEmail(email: String) {
+        throw UnsupportedOperationException("Password reset is not supported")
+    }
+
     suspend fun signOut()
 }

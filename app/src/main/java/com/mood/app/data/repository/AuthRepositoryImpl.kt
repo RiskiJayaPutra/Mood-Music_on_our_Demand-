@@ -2,6 +2,11 @@ package com.mood.app.data.repository
 
 import android.util.Log
 import com.google.firebase.FirebaseNetworkException
+import com.google.firebase.FirebaseTooManyRequestsException
+import com.google.firebase.auth.FirebaseAuthInvalidCredentialsException
+import com.google.firebase.auth.FirebaseAuthInvalidUserException
+import com.google.firebase.auth.FirebaseAuthUserCollisionException
+import com.google.firebase.auth.FirebaseAuthWeakPasswordException
 import com.mood.app.data.remote.firebase.AuthDataSource
 import com.mood.app.di.ApplicationScope
 import com.mood.app.domain.model.AppError
@@ -78,6 +83,11 @@ class AuthRepositoryImpl @Inject constructor(
             user
         }
 
+    override suspend fun sendPasswordResetEmail(email: String): Result<Unit> =
+        safeAuthCall {
+            authDataSource.sendPasswordResetEmail(email)
+        }
+
     override suspend fun signOut() {
         remoteSyncSession?.detachRemoteListeners()
         authDataSource.signOut()
@@ -98,6 +108,21 @@ class AuthRepositoryImpl @Inject constructor(
         return when (throwable) {
             is AppError -> throwable
             is FirebaseNetworkException, is IOException -> AppError.NetworkError(throwable)
+            is FirebaseAuthWeakPasswordException -> AppError.UnknownError(
+                IllegalStateException("Kata sandi terlalu lemah. Gunakan minimal 6 karakter.", throwable),
+            )
+            is FirebaseAuthUserCollisionException -> AppError.UnknownError(
+                IllegalStateException("Email ini sudah terdaftar. Silakan masuk atau gunakan email lain.", throwable),
+            )
+            is FirebaseAuthInvalidUserException -> AppError.UnknownError(
+                IllegalStateException("Akun dengan email ini tidak ditemukan.", throwable),
+            )
+            is FirebaseAuthInvalidCredentialsException -> AppError.UnknownError(
+                IllegalStateException("Email atau kata sandi kurang tepat. Coba periksa lagi.", throwable),
+            )
+            is FirebaseTooManyRequestsException -> AppError.UnknownError(
+                IllegalStateException("Terlalu banyak percobaan. Tunggu sebentar lalu coba lagi.", throwable),
+            )
             else -> AppError.UnknownError(throwable)
         }
     }

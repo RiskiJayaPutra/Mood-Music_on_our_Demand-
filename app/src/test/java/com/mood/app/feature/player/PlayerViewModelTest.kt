@@ -127,7 +127,7 @@ class PlayerViewModelTest {
         assertTrue(state.isLiked)
         assertEquals(DownloadState.Downloading(0.6f), state.downloadState)
         assertEquals(listOf(playlist), state.userPlaylists)
-        assertEquals(45_000L, state.displayPositionMs)
+        assertEquals(45_000L, viewModel.displayPositionMs.value)
         assertEquals(200_000L, state.durationMs)
     }
 
@@ -150,14 +150,14 @@ class PlayerViewModelTest {
         viewModel.onScrubChange(95_000L)
         advanceUntilIdle()
         assertTrue(viewModel.uiState.value.isDraggingScrubber)
-        assertEquals(95_000L, viewModel.uiState.value.displayPositionMs)
+        assertEquals(95_000L, viewModel.displayPositionMs.value)
         verify(exactly = 0) { playerRepository.seekTo(any()) }
 
         // Simulate periodic 500ms playback position tick arriving while finger is still down
         playbackStateFlow.value = playbackStateFlow.value.copy(positionMs = 20_500L)
         advanceUntilIdle()
         assertTrue(viewModel.uiState.value.isDraggingScrubber)
-        assertEquals(95_000L, viewModel.uiState.value.displayPositionMs)
+        assertEquals(95_000L, viewModel.displayPositionMs.value)
 
         // Release finger -> commit seekTo(95_000L)
         viewModel.onScrubCommit()
@@ -183,7 +183,7 @@ class PlayerViewModelTest {
 
         viewModel.onScrubChange(95_000L)
         runCurrent()
-        assertEquals(95_000L, viewModel.uiState.value.displayPositionMs)
+        assertEquals(95_000L, viewModel.displayPositionMs.value)
 
         // Release finger before playerRepository asynchronously finishes seekTo
         viewModel.onScrubCommit()
@@ -191,7 +191,7 @@ class PlayerViewModelTest {
 
         assertFalse(viewModel.uiState.value.isDraggingScrubber)
         assertEquals(95_000L, viewModel.uiState.value.pendingSeekTargetMs)
-        assertEquals(95_000L, viewModel.uiState.value.displayPositionMs)
+        assertEquals(95_000L, viewModel.displayPositionMs.value)
         verify(exactly = 1) { playerRepository.seekTo(95_000L) }
 
         // Stale pre-seek tick arrives 300ms later; displayPositionMs must NOT snap back to 20_500L
@@ -199,13 +199,43 @@ class PlayerViewModelTest {
         playbackStateFlow.value = playbackStateFlow.value.copy(positionMs = 20_500L)
         runCurrent()
         assertEquals(95_000L, viewModel.uiState.value.pendingSeekTargetMs)
-        assertEquals(95_000L, viewModel.uiState.value.displayPositionMs)
+        assertEquals(95_000L, viewModel.displayPositionMs.value)
 
         // Player catches up to seeked position -> pendingSeekTargetMs clears cleanly
         playbackStateFlow.value = playbackStateFlow.value.copy(positionMs = 95_150L)
         runCurrent()
         assertNull(viewModel.uiState.value.pendingSeekTargetMs)
-        assertEquals(95_150L, viewModel.uiState.value.displayPositionMs)
+        assertEquals(95_150L, viewModel.displayPositionMs.value)
+    }
+
+    @Test
+    fun playerViewModel_uiStateDoesNotReEmitOnPositionOnlyTicks() = runTest {
+        val track = sampleTrack(id = "track-tick", durationSec = 180)
+        playbackStateFlow.value = PlaybackState(
+            queue = listOf(track),
+            currentIndex = 0,
+            currentTrack = track,
+            isPlaying = true,
+            positionMs = 10_000L,
+            durationMs = 180_000L,
+        )
+        val viewModel = createViewModel()
+        advanceUntilIdle()
+
+        var emissionCount = 0
+        val job = backgroundScope.launch(UnconfinedTestDispatcher(testScheduler)) {
+            viewModel.uiState.collect { emissionCount++ }
+        }
+        val baseline = emissionCount
+
+        playbackStateFlow.value = playbackStateFlow.value.copy(positionMs = 10_500L)
+        playbackStateFlow.value = playbackStateFlow.value.copy(positionMs = 11_000L)
+        playbackStateFlow.value = playbackStateFlow.value.copy(positionMs = 11_500L)
+        advanceUntilIdle()
+
+        assertEquals(baseline, emissionCount)
+        assertEquals(11_500L, viewModel.displayPositionMs.value)
+        job.cancel()
     }
 
     @Test
@@ -342,6 +372,9 @@ class PlayerViewModelTest {
     ).also { vm ->
         backgroundScope.launch(UnconfinedTestDispatcher(testScheduler)) {
             vm.uiState.collect {}
+        }
+        backgroundScope.launch(UnconfinedTestDispatcher(testScheduler)) {
+            vm.displayPositionMs.collect {}
         }
     }
 

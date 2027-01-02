@@ -26,6 +26,7 @@ import androidx.compose.foundation.layout.WindowInsets
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.safeDrawing
 import androidx.compose.foundation.layout.size
@@ -40,12 +41,14 @@ import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.rounded.ArrowBack
+import androidx.compose.material.icons.rounded.CheckCircleOutline
 import androidx.compose.material.icons.rounded.Email
 import androidx.compose.material.icons.rounded.ErrorOutline
 import androidx.compose.material.icons.rounded.Lock
 import androidx.compose.material.icons.rounded.Person
 import androidx.compose.material.icons.rounded.Visibility
 import androidx.compose.material.icons.rounded.VisibilityOff
+import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Button
 import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.CircularProgressIndicator
@@ -57,6 +60,7 @@ import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.OutlinedTextFieldDefaults
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
+import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
@@ -78,6 +82,9 @@ import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalFocusManager
 import androidx.compose.ui.res.painterResource
+import androidx.compose.ui.semantics.LiveRegionMode
+import androidx.compose.ui.semantics.liveRegion
+import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.input.ImeAction
 import androidx.compose.ui.text.input.KeyboardCapitalization
@@ -89,23 +96,21 @@ import androidx.compose.ui.unit.dp
 import androidx.hilt.navigation.compose.hiltViewModel
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import com.mood.app.R
-import com.mood.app.ui.theme.ForceDarkContent
+import com.mood.app.ui.theme.LocalIsDarkTheme
 import com.mood.app.ui.theme.MoodColors
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.launch
 
 /**
  * Dedicated two-page authentication experience (Sign In & Register as separate animated pages)
- * styled in OLED dark mode with ambient emerald glow, elevated form surface, and official
- * multicolor Google Sign-In button.
+ * adapting cleanly to both Dark and Light theme modes with password reset recovery, per-field
+ * validation, and official multicolor Google Sign-In button.
  */
 @Composable
 fun AuthScreen(
     viewModel: AuthViewModel = hiltViewModel(),
 ) {
-    ForceDarkContent {
-        AuthScreenContent(viewModel = viewModel)
-    }
+    AuthScreenContent(viewModel = viewModel)
 }
 
 @Composable
@@ -115,6 +120,7 @@ private fun AuthScreenContent(
     val uiState by viewModel.uiState.collectAsStateWithLifecycle()
     val context = LocalContext.current
     val scope = rememberCoroutineScope()
+    val isDarkTheme = LocalIsDarkTheme.current
 
     BackHandler(enabled = uiState.mode == AuthMode.REGISTER && !uiState.isLoading) {
         viewModel.setMode(AuthMode.LOGIN)
@@ -140,14 +146,25 @@ private fun AuthScreenContent(
     }
 
     val accent = MaterialTheme.colorScheme.primary
-    val backdropGradient = remember(accent) {
-        Brush.verticalGradient(
-            colors = listOf(
-                Color(0xFF0E1D17),
-                MoodColors.Background,
-                Color(0xFF07090D),
-            ),
-        )
+    val bgColor = MaterialTheme.colorScheme.background
+    val backdropGradient = remember(accent, isDarkTheme, bgColor) {
+        if (isDarkTheme) {
+            Brush.verticalGradient(
+                colors = listOf(
+                    Color(0xFF0E1D17),
+                    MoodColors.Background,
+                    Color(0xFF07090D),
+                ),
+            )
+        } else {
+            Brush.verticalGradient(
+                colors = listOf(
+                    accent.copy(alpha = 0.08f),
+                    bgColor,
+                    bgColor,
+                ),
+            )
+        }
     }
 
     Box(
@@ -159,8 +176,8 @@ private fun AuthScreenContent(
                 val glowRadius = size.width * 0.85f
                 val glowBrush = Brush.radialGradient(
                     colors = listOf(
-                        accent.copy(alpha = 0.22f),
-                        accent.copy(alpha = 0.05f),
+                        accent.copy(alpha = if (isDarkTheme) 0.22f else 0.10f),
+                        accent.copy(alpha = if (isDarkTheme) 0.05f else 0.02f),
                         Color.Transparent,
                     ),
                     center = glowCenter,
@@ -188,8 +205,8 @@ private fun AuthScreenContent(
             },
             label = "MoodAuthPageTransition",
             modifier = Modifier
-                .fillMaxSize()
-                .widthIn(max = 460.dp),
+                .widthIn(max = 460.dp)
+                .fillMaxSize(),
         ) { mode ->
             when (mode) {
                 AuthMode.LOGIN -> LoginPage(
@@ -197,6 +214,7 @@ private fun AuthScreenContent(
                     onEmailChange = viewModel::onEmailChange,
                     onPasswordChange = viewModel::onPasswordChange,
                     onSubmitLogin = viewModel::submitEmailAuth,
+                    onForgotPasswordClick = viewModel::openResetPasswordDialog,
                     onGoogleClick = launchGoogleSignIn,
                     onNavigateToRegister = { viewModel.setMode(AuthMode.REGISTER) },
                 )
@@ -213,6 +231,17 @@ private fun AuthScreenContent(
             }
         }
     }
+
+    if (uiState.showResetPasswordDialog) {
+        PasswordResetDialog(
+            emailInput = uiState.resetEmailInput,
+            errorMessage = uiState.resetEmailError,
+            isSending = uiState.isSendingReset,
+            onEmailChange = viewModel::onResetEmailChange,
+            onConfirm = viewModel::submitPasswordReset,
+            onDismiss = viewModel::dismissResetPasswordDialog,
+        )
+    }
 }
 
 @Composable
@@ -221,6 +250,7 @@ private fun LoginPage(
     onEmailChange: (String) -> Unit,
     onPasswordChange: (String) -> Unit,
     onSubmitLogin: () -> Unit,
+    onForgotPasswordClick: () -> Unit,
     onGoogleClick: () -> Unit,
     onNavigateToRegister: () -> Unit,
 ) {
@@ -237,8 +267,8 @@ private fun LoginPage(
         Spacer(modifier = Modifier.height(22.dp))
 
         AuthBrandHeader(
-            headline = "Selamat Datang Kembali",
-            subtitle = "Masuk untuk melanjutkan musik, playlist, dan suasana hatimu.",
+            headline = "Masuk ke MOOD",
+            subtitle = "Lanjutkan musik, playlist, dan suasana hatimu.",
             compact = false,
         )
 
@@ -254,10 +284,11 @@ private fun LoginPage(
                     Icon(
                         imageVector = Icons.Rounded.Email,
                         contentDescription = null,
-                        tint = MoodColors.TextSecondary,
+                        tint = MaterialTheme.colorScheme.onSurfaceVariant,
                     )
                 },
                 enabled = !uiState.isLoading,
+                errorText = uiState.emailError,
                 keyboardOptions = KeyboardOptions(
                     keyboardType = KeyboardType.Email,
                     imeAction = ImeAction.Next,
@@ -277,19 +308,45 @@ private fun LoginPage(
                 passwordVisible = passwordVisible,
                 onToggleVisibility = { passwordVisible = !passwordVisible },
                 enabled = !uiState.isLoading,
+                errorText = uiState.passwordError,
                 onDone = {
                     focusManager.clearFocus()
                     if (!uiState.isLoading) onSubmitLogin()
                 },
             )
 
-            AuthErrorBanner(errorMessage = uiState.errorMessage)
+            Row(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .padding(top = 4.dp),
+                horizontalArrangement = Arrangement.End,
+            ) {
+                TextButton(
+                    onClick = onForgotPasswordClick,
+                    enabled = !uiState.isLoading,
+                    modifier = Modifier.heightIn(min = 48.dp),
+                ) {
+                    Text(
+                        text = "Lupa kata sandi?",
+                        style = MaterialTheme.typography.labelLarge,
+                        color = MaterialTheme.colorScheme.primary,
+                    )
+                }
+            }
 
-            Spacer(modifier = Modifier.height(22.dp))
+            AuthSuccessBanner(message = uiState.resetSuccessMessage)
+            AuthErrorBanner(
+                errorMessage = uiState.errorMessage.takeIf {
+                    uiState.emailError == null && uiState.passwordError == null
+                },
+            )
+
+            Spacer(modifier = Modifier.height(16.dp))
 
             AuthPrimaryButton(
                 text = "Masuk",
-                isLoading = uiState.isLoading,
+                isLoading = uiState.loadingSource == AuthLoadingSource.EMAIL,
+                enabled = !uiState.isLoading,
                 onClick = {
                     focusManager.clearFocus()
                     onSubmitLogin()
@@ -305,6 +362,7 @@ private fun LoginPage(
 
         GoogleSignInButton(
             text = "Lanjutkan dengan Google",
+            isLoading = uiState.loadingSource == AuthLoadingSource.GOOGLE,
             enabled = !uiState.isLoading,
             onClick = onGoogleClick,
         )
@@ -355,7 +413,7 @@ private fun RegisterPage(
                 Icon(
                     imageVector = Icons.AutoMirrored.Rounded.ArrowBack,
                     contentDescription = "Kembali ke halaman masuk",
-                    tint = MoodColors.TextPrimary,
+                    tint = MaterialTheme.colorScheme.onBackground,
                 )
             }
         }
@@ -380,10 +438,11 @@ private fun RegisterPage(
                     Icon(
                         imageVector = Icons.Rounded.Person,
                         contentDescription = null,
-                        tint = MoodColors.TextSecondary,
+                        tint = MaterialTheme.colorScheme.onSurfaceVariant,
                     )
                 },
                 enabled = !uiState.isLoading,
+                errorText = uiState.displayNameError,
                 keyboardOptions = KeyboardOptions(
                     capitalization = KeyboardCapitalization.Words,
                     imeAction = ImeAction.Next,
@@ -404,10 +463,11 @@ private fun RegisterPage(
                     Icon(
                         imageVector = Icons.Rounded.Email,
                         contentDescription = null,
-                        tint = MoodColors.TextSecondary,
+                        tint = MaterialTheme.colorScheme.onSurfaceVariant,
                     )
                 },
                 enabled = !uiState.isLoading,
+                errorText = uiState.emailError,
                 keyboardOptions = KeyboardOptions(
                     keyboardType = KeyboardType.Email,
                     imeAction = ImeAction.Next,
@@ -428,19 +488,27 @@ private fun RegisterPage(
                 onToggleVisibility = { passwordVisible = !passwordVisible },
                 enabled = !uiState.isLoading,
                 supportingText = "Gunakan minimal 6 karakter agar akunmu aman.",
+                errorText = uiState.passwordError,
                 onDone = {
                     focusManager.clearFocus()
                     if (!uiState.isLoading) onSubmitRegister()
                 },
             )
 
-            AuthErrorBanner(errorMessage = uiState.errorMessage)
+            AuthErrorBanner(
+                errorMessage = uiState.errorMessage.takeIf {
+                    uiState.displayNameError == null &&
+                        uiState.emailError == null &&
+                        uiState.passwordError == null
+                },
+            )
 
             Spacer(modifier = Modifier.height(22.dp))
 
             AuthPrimaryButton(
                 text = "Daftar Sekarang",
-                isLoading = uiState.isLoading,
+                isLoading = uiState.loadingSource == AuthLoadingSource.EMAIL,
+                enabled = !uiState.isLoading,
                 onClick = {
                     focusManager.clearFocus()
                     onSubmitRegister()
@@ -456,6 +524,7 @@ private fun RegisterPage(
 
         GoogleSignInButton(
             text = "Daftar dengan Google",
+            isLoading = uiState.loadingSource == AuthLoadingSource.GOOGLE,
             enabled = !uiState.isLoading,
             onClick = onGoogleClick,
         )
@@ -481,13 +550,14 @@ private fun AuthBrandHeader(
     compact: Boolean,
 ) {
     val accent = MaterialTheme.colorScheme.primary
+    val isDarkTheme = LocalIsDarkTheme.current
     val logoSize = if (compact) 68.dp else 84.dp
 
     Surface(
         shape = CircleShape,
-        color = Color(0xFF12231B),
-        border = BorderStroke(1.5.dp, accent.copy(alpha = 0.45f)),
-        shadowElevation = 10.dp,
+        color = if (isDarkTheme) Color(0xFF12231B) else accent.copy(alpha = 0.12f),
+        border = BorderStroke(1.5.dp, accent.copy(alpha = if (isDarkTheme) 0.45f else 0.35f)),
+        shadowElevation = if (isDarkTheme) 10.dp else 4.dp,
         modifier = Modifier.size(logoSize),
     ) {
         Image(
@@ -516,7 +586,7 @@ private fun AuthBrandHeader(
     Text(
         text = headline,
         style = MaterialTheme.typography.headlineMedium.copy(fontWeight = FontWeight.Bold),
-        color = MoodColors.TextPrimary,
+        color = MaterialTheme.colorScheme.onBackground,
         textAlign = TextAlign.Center,
     )
 
@@ -525,7 +595,7 @@ private fun AuthBrandHeader(
     Text(
         text = subtitle,
         style = MaterialTheme.typography.bodyMedium,
-        color = MoodColors.TextSecondary,
+        color = MaterialTheme.colorScheme.onSurfaceVariant,
         textAlign = TextAlign.Center,
         modifier = Modifier.padding(horizontal = 8.dp),
     )
@@ -535,11 +605,17 @@ private fun AuthBrandHeader(
 private fun AuthFormCard(
     content: @Composable () -> Unit,
 ) {
+    val isDarkTheme = LocalIsDarkTheme.current
     Surface(
         shape = RoundedCornerShape(24.dp),
-        color = MaterialTheme.colorScheme.surface.copy(alpha = 0.94f),
-        border = BorderStroke(1.dp, MoodColors.OutlineSubtle.copy(alpha = 0.9f)),
-        tonalElevation = 2.dp,
+        color = if (isDarkTheme) {
+            MaterialTheme.colorScheme.surface.copy(alpha = 0.94f)
+        } else {
+            MaterialTheme.colorScheme.surface
+        },
+        border = BorderStroke(1.dp, MaterialTheme.colorScheme.outline.copy(alpha = if (isDarkTheme) 0.9f else 0.6f)),
+        tonalElevation = if (isDarkTheme) 2.dp else 1.dp,
+        shadowElevation = if (isDarkTheme) 0.dp else 2.dp,
         modifier = Modifier.fillMaxWidth(),
     ) {
         Column(
@@ -560,23 +636,34 @@ private fun AuthTextField(
     placeholder: String,
     leadingIcon: @Composable () -> Unit,
     enabled: Boolean,
+    errorText: String? = null,
     keyboardOptions: KeyboardOptions,
     keyboardActions: KeyboardActions,
 ) {
+    val isDarkTheme = LocalIsDarkTheme.current
     OutlinedTextField(
         value = value,
         onValueChange = onValueChange,
         label = { Text(label) },
-        placeholder = { Text(placeholder, color = MoodColors.TextSecondary.copy(alpha = 0.65f)) },
+        placeholder = {
+            Text(
+                placeholder,
+                color = MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.65f),
+            )
+        },
         leadingIcon = leadingIcon,
+        isError = !errorText.isNullOrBlank(),
+        supportingText = errorText?.takeIf { it.isNotBlank() }?.let { err ->
+            { Text(text = err, color = MaterialTheme.colorScheme.error) }
+        },
         singleLine = true,
         enabled = enabled,
         shape = RoundedCornerShape(14.dp),
         colors = OutlinedTextFieldDefaults.colors(
             focusedBorderColor = MaterialTheme.colorScheme.primary,
-            unfocusedBorderColor = MoodColors.OutlineSubtle,
-            focusedContainerColor = MoodColors.ElevatedSurface.copy(alpha = 0.65f),
-            unfocusedContainerColor = MoodColors.ElevatedSurface.copy(alpha = 0.45f),
+            unfocusedBorderColor = MaterialTheme.colorScheme.outline,
+            focusedContainerColor = MaterialTheme.colorScheme.surfaceVariant.copy(alpha = if (isDarkTheme) 0.65f else 0.45f),
+            unfocusedContainerColor = MaterialTheme.colorScheme.surfaceVariant.copy(alpha = if (isDarkTheme) 0.45f else 0.30f),
         ),
         keyboardOptions = keyboardOptions,
         keyboardActions = keyboardActions,
@@ -595,30 +682,49 @@ private fun AuthPasswordField(
     enabled: Boolean,
     onDone: () -> Unit,
     supportingText: String? = null,
+    errorText: String? = null,
 ) {
+    val isDarkTheme = LocalIsDarkTheme.current
+    val resolvedSupporting = errorText?.takeIf { it.isNotBlank() } ?: supportingText
+    val hasError = !errorText.isNullOrBlank()
     OutlinedTextField(
         value = value,
         onValueChange = onValueChange,
         label = { Text(label) },
-        placeholder = { Text(placeholder, color = MoodColors.TextSecondary.copy(alpha = 0.65f)) },
+        placeholder = {
+            Text(
+                placeholder,
+                color = MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.65f),
+            )
+        },
         leadingIcon = {
             Icon(
                 imageVector = Icons.Rounded.Lock,
                 contentDescription = null,
-                tint = MoodColors.TextSecondary,
+                tint = MaterialTheme.colorScheme.onSurfaceVariant,
             )
         },
-        supportingText = supportingText?.let { text ->
-            { Text(text = text, color = MoodColors.TextSecondary) }
+        isError = hasError,
+        supportingText = resolvedSupporting?.let { text ->
+            {
+                Text(
+                    text = text,
+                    color = if (hasError) {
+                        MaterialTheme.colorScheme.error
+                    } else {
+                        MaterialTheme.colorScheme.onSurfaceVariant
+                    },
+                )
+            }
         },
         singleLine = true,
         enabled = enabled,
         shape = RoundedCornerShape(14.dp),
         colors = OutlinedTextFieldDefaults.colors(
             focusedBorderColor = MaterialTheme.colorScheme.primary,
-            unfocusedBorderColor = MoodColors.OutlineSubtle,
-            focusedContainerColor = MoodColors.ElevatedSurface.copy(alpha = 0.65f),
-            unfocusedContainerColor = MoodColors.ElevatedSurface.copy(alpha = 0.45f),
+            unfocusedBorderColor = MaterialTheme.colorScheme.outline,
+            focusedContainerColor = MaterialTheme.colorScheme.surfaceVariant.copy(alpha = if (isDarkTheme) 0.65f else 0.45f),
+            unfocusedContainerColor = MaterialTheme.colorScheme.surfaceVariant.copy(alpha = if (isDarkTheme) 0.45f else 0.30f),
         ),
         visualTransformation = if (passwordVisible) {
             VisualTransformation.None
@@ -633,7 +739,7 @@ private fun AuthPasswordField(
                 Icon(
                     imageVector = if (passwordVisible) Icons.Rounded.VisibilityOff else Icons.Rounded.Visibility,
                     contentDescription = if (passwordVisible) "Sembunyikan kata sandi" else "Tampilkan kata sandi",
-                    tint = MoodColors.TextSecondary,
+                    tint = MaterialTheme.colorScheme.onSurfaceVariant,
                 )
             }
         },
@@ -655,11 +761,12 @@ private fun AuthErrorBanner(errorMessage: String?) {
     ) {
         Surface(
             shape = RoundedCornerShape(12.dp),
-            color = MaterialTheme.colorScheme.error.copy(alpha = 0.14f),
-            border = BorderStroke(1.dp, MaterialTheme.colorScheme.error.copy(alpha = 0.35f)),
+            color = MaterialTheme.colorScheme.errorContainer,
+            border = BorderStroke(1.dp, MaterialTheme.colorScheme.error.copy(alpha = 0.45f)),
             modifier = Modifier
                 .fillMaxWidth()
-                .padding(top = 14.dp),
+                .padding(top = 12.dp)
+                .semantics { liveRegion = LiveRegionMode.Assertive },
         ) {
             Row(
                 modifier = Modifier.padding(horizontal = 12.dp, vertical = 10.dp),
@@ -669,7 +776,7 @@ private fun AuthErrorBanner(errorMessage: String?) {
                 Icon(
                     imageVector = Icons.Rounded.ErrorOutline,
                     contentDescription = null,
-                    tint = MaterialTheme.colorScheme.error,
+                    tint = MaterialTheme.colorScheme.onErrorContainer,
                     modifier = Modifier
                         .padding(top = 1.dp)
                         .size(18.dp),
@@ -677,7 +784,7 @@ private fun AuthErrorBanner(errorMessage: String?) {
                 Text(
                     text = errorMessage.orEmpty(),
                     style = MaterialTheme.typography.bodySmall,
-                    color = MaterialTheme.colorScheme.error,
+                    color = MaterialTheme.colorScheme.onErrorContainer,
                     modifier = Modifier.weight(1f),
                 )
             }
@@ -686,28 +793,144 @@ private fun AuthErrorBanner(errorMessage: String?) {
 }
 
 @Composable
+private fun AuthSuccessBanner(message: String?) {
+    AnimatedVisibility(
+        visible = !message.isNullOrBlank(),
+        enter = fadeIn(tween(160)) + expandVertically(tween(180)),
+        exit = fadeOut(tween(120)) + shrinkVertically(tween(140)),
+    ) {
+        Surface(
+            shape = RoundedCornerShape(12.dp),
+            color = MaterialTheme.colorScheme.primaryContainer,
+            border = BorderStroke(1.dp, MaterialTheme.colorScheme.primary.copy(alpha = 0.4f)),
+            modifier = Modifier
+                .fillMaxWidth()
+                .padding(top = 12.dp)
+                .semantics { liveRegion = LiveRegionMode.Polite },
+        ) {
+            Row(
+                modifier = Modifier.padding(horizontal = 12.dp, vertical = 10.dp),
+                verticalAlignment = Alignment.Top,
+                horizontalArrangement = Arrangement.spacedBy(10.dp),
+            ) {
+                Icon(
+                    imageVector = Icons.Rounded.CheckCircleOutline,
+                    contentDescription = null,
+                    tint = MaterialTheme.colorScheme.onPrimaryContainer,
+                    modifier = Modifier
+                        .padding(top = 1.dp)
+                        .size(18.dp),
+                )
+                Text(
+                    text = message.orEmpty(),
+                    style = MaterialTheme.typography.bodySmall,
+                    color = MaterialTheme.colorScheme.onPrimaryContainer,
+                    modifier = Modifier.weight(1f),
+                )
+            }
+        }
+    }
+}
+
+@Composable
+private fun PasswordResetDialog(
+    emailInput: String,
+    errorMessage: String?,
+    isSending: Boolean,
+    onEmailChange: (String) -> Unit,
+    onConfirm: () -> Unit,
+    onDismiss: () -> Unit,
+) {
+    AlertDialog(
+        onDismissRequest = onDismiss,
+        title = {
+            Text(
+                text = "Atur ulang kata sandi",
+                style = MaterialTheme.typography.titleLarge,
+            )
+        },
+        text = {
+            Column(verticalArrangement = Arrangement.spacedBy(12.dp)) {
+                Text(
+                    text = "Masukkan email akun MOOD-mu. Kami akan mengirimkan tautan untuk membuat kata sandi baru.",
+                    style = MaterialTheme.typography.bodyMedium,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                )
+                OutlinedTextField(
+                    value = emailInput,
+                    onValueChange = onEmailChange,
+                    label = { Text("Email") },
+                    placeholder = { Text("nama@email.com") },
+                    isError = !errorMessage.isNullOrBlank(),
+                    supportingText = errorMessage?.takeIf { it.isNotBlank() }?.let { err ->
+                        { Text(text = err, color = MaterialTheme.colorScheme.error) }
+                    },
+                    singleLine = true,
+                    enabled = !isSending,
+                    keyboardOptions = KeyboardOptions(
+                        keyboardType = KeyboardType.Email,
+                        imeAction = ImeAction.Done,
+                    ),
+                    keyboardActions = KeyboardActions(
+                        onDone = { if (!isSending) onConfirm() },
+                    ),
+                    modifier = Modifier.fillMaxWidth(),
+                )
+            }
+        },
+        confirmButton = {
+            Button(
+                onClick = onConfirm,
+                enabled = !isSending,
+                modifier = Modifier.heightIn(min = 48.dp),
+            ) {
+                if (isSending) {
+                    CircularProgressIndicator(
+                        modifier = Modifier.size(18.dp),
+                        strokeWidth = 2.dp,
+                        color = MaterialTheme.colorScheme.onPrimary,
+                    )
+                    Spacer(modifier = Modifier.width(8.dp))
+                }
+                Text("Kirim Tautan")
+            }
+        },
+        dismissButton = {
+            TextButton(
+                onClick = onDismiss,
+                enabled = !isSending,
+                modifier = Modifier.heightIn(min = 48.dp),
+            ) {
+                Text("Batal")
+            }
+        },
+    )
+}
+
+@Composable
 private fun AuthPrimaryButton(
     text: String,
     isLoading: Boolean,
+    enabled: Boolean,
     onClick: () -> Unit,
 ) {
     Button(
         onClick = onClick,
-        enabled = !isLoading,
+        enabled = enabled && !isLoading,
         modifier = Modifier
             .fillMaxWidth()
-            .height(54.dp),
+            .heightIn(min = 54.dp),
         shape = RoundedCornerShape(27.dp),
         colors = ButtonDefaults.buttonColors(
             containerColor = MaterialTheme.colorScheme.primary,
-            contentColor = MoodColors.OnAccent,
+            contentColor = MaterialTheme.colorScheme.onPrimary,
         ),
     ) {
         if (isLoading) {
             CircularProgressIndicator(
                 modifier = Modifier.size(22.dp),
                 strokeWidth = 2.4.dp,
-                color = MoodColors.OnAccent,
+                color = MaterialTheme.colorScheme.onPrimary,
             )
         } else {
             Text(
@@ -726,16 +949,16 @@ private fun AuthDividerLabel(label: String) {
     ) {
         HorizontalDivider(
             modifier = Modifier.weight(1f),
-            color = MoodColors.OutlineSubtle,
+            color = MaterialTheme.colorScheme.outline,
         )
         Text(
             text = "  $label  ",
             style = MaterialTheme.typography.labelMedium,
-            color = MoodColors.TextSecondary,
+            color = MaterialTheme.colorScheme.onSurfaceVariant,
         )
         HorizontalDivider(
             modifier = Modifier.weight(1f),
-            color = MoodColors.OutlineSubtle,
+            color = MaterialTheme.colorScheme.outline,
         )
     }
 }
@@ -743,27 +966,43 @@ private fun AuthDividerLabel(label: String) {
 @Composable
 private fun GoogleSignInButton(
     text: String,
+    isLoading: Boolean,
     enabled: Boolean,
     onClick: () -> Unit,
 ) {
+    val isDarkTheme = LocalIsDarkTheme.current
     Button(
         onClick = onClick,
-        enabled = enabled,
+        enabled = enabled && !isLoading,
         modifier = Modifier
             .fillMaxWidth()
-            .height(54.dp),
+            .heightIn(min = 54.dp),
         shape = RoundedCornerShape(27.dp),
-        contentPadding = PaddingValues(horizontal = 20.dp),
+        border = if (isDarkTheme) null else BorderStroke(1.dp, MaterialTheme.colorScheme.outline),
+        contentPadding = PaddingValues(horizontal = 20.dp, vertical = 12.dp),
         colors = ButtonDefaults.buttonColors(
-            containerColor = Color(0xFFF8FAFC),
+            containerColor = if (isDarkTheme) Color(0xFFF8FAFC) else Color.White,
             contentColor = Color(0xFF111827),
-            disabledContainerColor = Color(0xFFF8FAFC).copy(alpha = 0.5f),
+            disabledContainerColor = if (isDarkTheme) {
+                Color(0xFFF8FAFC).copy(alpha = 0.5f)
+            } else {
+                Color.White.copy(alpha = 0.6f)
+            },
             disabledContentColor = Color(0xFF111827).copy(alpha = 0.5f),
         ),
-        elevation = ButtonDefaults.buttonElevation(defaultElevation = 2.dp),
+        elevation = ButtonDefaults.buttonElevation(defaultElevation = if (isDarkTheme) 2.dp else 1.dp),
     ) {
-        GoogleLogoIcon(modifier = Modifier.size(22.dp))
-        Spacer(modifier = Modifier.width(12.dp))
+        if (isLoading) {
+            CircularProgressIndicator(
+                modifier = Modifier.size(20.dp),
+                strokeWidth = 2.2.dp,
+                color = Color(0xFF111827),
+            )
+            Spacer(modifier = Modifier.width(12.dp))
+        } else {
+            GoogleLogoIcon(modifier = Modifier.size(22.dp))
+            Spacer(modifier = Modifier.width(12.dp))
+        }
         Text(
             text = text,
             style = MaterialTheme.typography.titleSmall.copy(fontWeight = FontWeight.SemiBold),
@@ -852,7 +1091,7 @@ private fun AuthSwitchPrompt(
         Text(
             text = prefix,
             style = MaterialTheme.typography.bodyMedium,
-            color = MoodColors.TextSecondary,
+            color = MaterialTheme.colorScheme.onSurfaceVariant,
         )
         Text(
             text = actionLabel,

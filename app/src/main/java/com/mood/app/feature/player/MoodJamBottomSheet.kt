@@ -51,6 +51,7 @@ import androidx.compose.ui.unit.sp
 import com.mood.app.domain.model.JamParticipant
 import com.mood.app.domain.model.JamRoomState
 import com.mood.app.ui.components.MoodModalBottomSheet
+import com.mood.app.ui.theme.bestContrastInk
 
 /**
  * Modal bottom sheet for creating, joining, and viewing an active MOOD Jam real-time listening session.
@@ -148,13 +149,13 @@ fun MoodJamBottomSheet(
                             )
                             Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
                                 Text(
-                                    text = "Mode Standalone Aktif",
+                                    text = "MOOD Jam Belum Tersedia",
                                     style = MaterialTheme.typography.titleSmall,
                                     fontWeight = FontWeight.SemiBold,
                                     color = MaterialTheme.colorScheme.onSurface,
                                 )
                                 Text(
-                                    text = "MOOD Jam memerlukan konfigurasi Cloud Backend (MOOD_CLOUD_API_URL) untuk sinkronisasi room antar perangkat.",
+                                    text = "Fitur dengarkan bersama belum tersedia saat ini. Kamu tetap bisa memutar musik seperti biasa.",
                                     style = MaterialTheme.typography.bodySmall,
                                     color = MaterialTheme.colorScheme.onSurfaceVariant,
                                 )
@@ -191,15 +192,18 @@ fun MoodJamBottomSheet(
                         )
                         Button(
                             onClick = onCreateRoom,
-                            enabled = !isJamBusy,
+                            enabled = isJamCloudAvailable && !isJamBusy,
                             modifier = Modifier.fillMaxWidth(),
-                            colors = ButtonDefaults.buttonColors(containerColor = accentColor),
+                            colors = ButtonDefaults.buttonColors(
+                                containerColor = accentColor,
+                                contentColor = accentColor.bestContrastInk(),
+                            ),
                         ) {
                             if (isJamBusy) {
                                 CircularProgressIndicator(
                                     modifier = Modifier.size(18.dp),
                                     strokeWidth = 2.dp,
-                                    color = MaterialTheme.colorScheme.onPrimary,
+                                    color = accentColor.bestContrastInk(),
                                 )
                                 Spacer(modifier = Modifier.width(8.dp))
                             }
@@ -224,7 +228,7 @@ fun MoodJamBottomSheet(
                             color = MaterialTheme.colorScheme.onSurface,
                         )
                         val normalizedCode = joinCodeInput.trim().uppercase()
-                        val canSubmitJoin = !isJamBusy && normalizedCode.length >= 4
+                        val canSubmitJoin = isJamCloudAvailable && !isJamBusy && normalizedCode.length >= 4
                         Row(
                             modifier = Modifier.fillMaxWidth(),
                             verticalAlignment = Alignment.CenterVertically,
@@ -238,6 +242,7 @@ fun MoodJamBottomSheet(
                                         .filter { it.isLetterOrDigit() }
                                         .take(6)
                                 },
+                                enabled = isJamCloudAvailable && !isJamBusy,
                                 singleLine = true,
                                 label = { Text("Kode Room (6 karakter)") },
                                 placeholder = { Text("A7K9M2") },
