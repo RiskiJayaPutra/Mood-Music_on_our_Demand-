@@ -50,6 +50,7 @@ import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.layout.onSizeChanged
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalHapticFeedback
+import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.semantics.CustomAccessibilityAction
 import androidx.compose.ui.semantics.LiveRegionMode
 import androidx.compose.ui.semantics.contentDescription
@@ -62,6 +63,7 @@ import coil3.compose.AsyncImage
 import coil3.request.ImageRequest
 import coil3.request.crossfade
 import coil3.size.Precision
+import com.mood.app.R
 import com.mood.app.domain.model.RepeatMode
 import com.mood.app.domain.model.Track
 import com.mood.app.ui.components.share.ArtworkUrlUpgrader
@@ -172,18 +174,21 @@ internal fun NowPlayingArtworkPager(
         }
     }
 
+    val rewind10sLabel = stringResource(R.string.np_seek_backward_10s)
+    val forward10sLabel = stringResource(R.string.np_seek_forward_10s)
+
     Box(
         modifier = modifier
             .onSizeChanged { containerWidthPx = it.width.toFloat() }
             .semantics {
                 customActions = listOf(
-                    CustomAccessibilityAction(label = "Mundur 10 detik") {
+                    CustomAccessibilityAction(label = rewind10sLabel) {
                         latestOnSeekByDelta(-10_000L)
                         seekFeedbackDirection = SeekDirection.BACKWARD
                         seekFeedbackToken += 1L
                         true
                     },
-                    CustomAccessibilityAction(label = "Maju 10 detik") {
+                    CustomAccessibilityAction(label = forward10sLabel) {
                         latestOnSeekByDelta(10_000L)
                         seekFeedbackDirection = SeekDirection.FORWARD
                         seekFeedbackToken += 1L
@@ -261,7 +266,7 @@ internal fun NowPlayingArtworkPager(
                 color = MaterialTheme.colorScheme.background.copy(alpha = 0.80f),
                 modifier = Modifier.semantics {
                     liveRegion = LiveRegionMode.Polite
-                    contentDescription = if (isBackward) "Mundur 10 detik" else "Maju 10 detik"
+                    contentDescription = if (isBackward) rewind10sLabel else forward10sLabel
                 },
             ) {
                 Row(
@@ -276,7 +281,11 @@ internal fun NowPlayingArtworkPager(
                         modifier = Modifier.size(20.dp),
                     )
                     Text(
-                        text = if (isBackward) "-10d" else "+10d",
+                        text = if (isBackward) {
+                            stringResource(R.string.np_seek_backward_10s_short)
+                        } else {
+                            stringResource(R.string.np_seek_forward_10s_short)
+                        },
                         style = MaterialTheme.typography.titleSmall.copy(fontWeight = FontWeight.Bold),
                         color = MaterialTheme.colorScheme.onSurface,
                     )
@@ -334,7 +343,7 @@ private fun ArtworkCard(
         } else {
             AsyncImage(
                 model = imageRequest,
-                contentDescription = "Sampul album ${track.title}",
+                contentDescription = stringResource(R.string.np_album_artwork_cd, track.title),
                 placeholder = fallbackPainter,
                 error = fallbackPainter,
                 fallback = fallbackPainter,

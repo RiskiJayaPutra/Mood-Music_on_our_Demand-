@@ -28,12 +28,14 @@ import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.semantics.heading
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
+import com.mood.app.R
 import com.mood.app.domain.model.DownloadState
 import com.mood.app.domain.model.Playlist
 import com.mood.app.domain.model.Track
@@ -66,8 +68,8 @@ internal fun LibraryTabletPlaylistDetailPane(
 ) {
     if (playlist == null) {
         MoodEmptyState(
-            title = "Pilih playlist",
-            subtitle = "Ketuk salah satu playlist di samping kiri untuk melihat dan memutar daftar lagunya.",
+            title = stringResource(R.string.library_tablet_select_playlist_title),
+            subtitle = stringResource(R.string.library_tablet_select_playlist_subtitle),
             icon = Icons.AutoMirrored.Rounded.QueueMusic,
             modifier = modifier.fillMaxSize(),
         )
@@ -94,7 +96,7 @@ internal fun LibraryTabletPlaylistDetailPane(
                     ) {
                         TrackArtwork(
                             artworkUrl = playlist.artworkUrl ?: tracks.firstOrNull()?.artworkUrl,
-                            contentDescription = "Sampul ${playlist.name}",
+                            contentDescription = stringResource(R.string.library_playlist_cover_cd, playlist.name),
                             fallbackTitle = playlist.name,
                             sizeDp = 96,
                             cornerDp = 14,
@@ -114,7 +116,7 @@ internal fun LibraryTabletPlaylistDetailPane(
                             )
                             val count = tracks.size.takeIf { it > 0 } ?: playlist.trackCount
                             Text(
-                                text = "$count lagu",
+                                text = stringResource(R.string.library_track_count, count),
                                 style = MaterialTheme.typography.bodyMedium,
                                 color = MaterialTheme.colorScheme.onSurfaceVariant,
                             )
@@ -146,7 +148,7 @@ internal fun LibraryTabletPlaylistDetailPane(
                                 modifier = Modifier.size(18.dp),
                             )
                             Spacer(modifier = Modifier.width(6.dp))
-                            Text("Putar")
+                            Text(stringResource(R.string.player_play))
                         }
                         OutlinedButton(
                             onClick = { onShufflePlay(tracks) },
@@ -159,7 +161,7 @@ internal fun LibraryTabletPlaylistDetailPane(
                                 modifier = Modifier.size(18.dp),
                             )
                             Spacer(modifier = Modifier.width(6.dp))
-                            Text("Acak")
+                            Text(stringResource(R.string.library_action_shuffle))
                         }
                         Spacer(modifier = Modifier.weight(1f))
                         TextButton(
@@ -172,7 +174,7 @@ internal fun LibraryTabletPlaylistDetailPane(
                                 modifier = Modifier.size(16.dp),
                             )
                             Spacer(modifier = Modifier.width(6.dp))
-                            Text("Kelola")
+                            Text(stringResource(R.string.library_tablet_manage_playlist))
                         }
                     }
                 }
@@ -183,8 +185,8 @@ internal fun LibraryTabletPlaylistDetailPane(
             item(key = "tablet-playlist-empty-${playlist.id}") {
                 Spacer(modifier = Modifier.height(12.dp))
                 MoodEmptyState(
-                    title = "Playlist masih kosong",
-                    subtitle = "Tambahkan lagu dari Beranda, Cari, atau Koleksi ke playlist ini.",
+                    title = stringResource(R.string.library_tablet_playlist_empty_title),
+                    subtitle = stringResource(R.string.library_tablet_playlist_empty_subtitle),
                     icon = Icons.AutoMirrored.Rounded.QueueMusic,
                 )
             }

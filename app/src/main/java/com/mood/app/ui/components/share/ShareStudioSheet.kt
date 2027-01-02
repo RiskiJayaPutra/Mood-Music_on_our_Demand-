@@ -29,7 +29,9 @@ import androidx.compose.ui.graphics.toArgb
 import androidx.compose.ui.hapticfeedback.HapticFeedbackType
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalHapticFeedback
+import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.unit.dp
+import com.mood.app.R
 import com.mood.app.domain.lyrics.LyricSelectionPolicy
 import com.mood.app.domain.lyrics.SelectableLyricLine
 import com.mood.app.domain.model.Track
@@ -264,6 +266,12 @@ fun ShareStudioSheet(
     val activeLyricLinesForRender = if (activeTab == ShareStudioTab.LYRIC) selectedLyricLines else emptyList()
     val accentInk = accentColor.bestContrastInk()
     val moodHaptics = rememberMoodHaptics()
+    val msgRenderHdFailed = stringResource(R.string.cmp_share_error_render_hd)
+    val msgOpenShareFailed = stringResource(R.string.cmp_share_error_open_sheet)
+    val msgOpenIgFailed = stringResource(R.string.cmp_share_error_open_ig)
+    val msgSaveGalleryFailed = stringResource(R.string.cmp_share_error_save_gallery)
+    val msgLyricsCopied = stringResource(R.string.cmp_share_lyrics_copied)
+    val msgInfoCopied = stringResource(R.string.cmp_share_info_copied)
 
     MoodModalBottomSheet(onDismiss = onDismiss, scrollable = false) { hideThen ->
         BoxWithConstraints(modifier = Modifier.fillMaxWidth()) {
@@ -295,7 +303,7 @@ fun ShareStudioSheet(
                             }
                             exporter(hdBitmap)
                         } catch (_: Throwable) {
-                            onShowMessage("Gagal merender kartu HD")
+                            onShowMessage(msgRenderHdFailed)
                         } finally {
                             isExporting = false
                         }
@@ -414,7 +422,7 @@ fun ShareStudioSheet(
                                         ).onSuccess {
                                             hideThen {}
                                         }.onFailure {
-                                            onShowMessage("Gagal membuka menu bagikan")
+                                            onShowMessage(msgOpenShareFailed)
                                         }
                                     }
                                 },
@@ -431,7 +439,7 @@ fun ShareStudioSheet(
                                         ).onSuccess {
                                             hideThen {}
                                         }.onFailure {
-                                            onShowMessage("Gagal membuka Instagram Story")
+                                            onShowMessage(msgOpenIgFailed)
                                         }
                                     }
                                 },
@@ -447,7 +455,7 @@ fun ShareStudioSheet(
                                             onShowMessage(msg)
                                         }.onFailure {
                                             moodHaptics.reject()
-                                            onShowMessage("Gagal menyimpan kartu ke galeri")
+                                            onShowMessage(msgSaveGalleryFailed)
                                         }
                                     }
                                 },
@@ -456,7 +464,7 @@ fun ShareStudioSheet(
                                     copyToClipboard(context, textToCopy)
                                     moodHaptics.confirm()
                                     onShowMessage(
-                                        if (activeLyricLinesForRender.isNotEmpty()) "Lirik disalin" else "Info disalin",
+                                        if (activeLyricLinesForRender.isNotEmpty()) msgLyricsCopied else msgInfoCopied,
                                     )
                                 },
                                 onShareTextLinkClick = (content as? ShareStudioContent.TrackOrLyric)

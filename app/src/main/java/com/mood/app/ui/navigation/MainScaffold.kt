@@ -153,13 +153,14 @@ fun MainScaffold(
         movableContentOf(content)
     }
     val snackbarScope = rememberCoroutineScope()
-    val showUndoSnackbar: (String, () -> Unit) -> Unit = remember(snackbarHostState, snackbarScope) {
+    val undoActionLabel = stringResource(R.string.action_undo)
+    val showUndoSnackbar: (String, () -> Unit) -> Unit = remember(snackbarHostState, snackbarScope, undoActionLabel) {
         { message, onUndo ->
             snackbarScope.launch {
                 snackbarHostState.currentSnackbarData?.dismiss()
                 val result = snackbarHostState.showSnackbar(
                     message = message,
-                    actionLabel = "Urungkan",
+                    actionLabel = undoActionLabel,
                     withDismissAction = true,
                     duration = SnackbarDuration.Short,
                 )

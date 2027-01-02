@@ -36,12 +36,14 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.semantics.stateDescription
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.unit.dp
+import com.mood.app.R
 import com.mood.app.domain.model.EqualizerPreset
 import com.mood.app.domain.model.EqualizerSettings
 import com.mood.app.domain.model.UserSettings
@@ -99,16 +101,23 @@ fun AudioEffectsBottomSheet(
             ) {
                 Column(modifier = Modifier.weight(1f)) {
                     Text(
-                        text = "Equalizer & Tempo",
+                        text = stringResource(R.string.cmp_audio_effects_title),
                         style = MaterialTheme.typography.titleMedium,
                         fontWeight = FontWeight.SemiBold,
                         color = MaterialTheme.colorScheme.onSurface,
                     )
                     Text(
                         text = if (equalizer.enabled) {
-                            "${equalizer.preset.displayTitle} · Bass +${formatDb(equalizer.bassBoostDb)}"
+                            stringResource(
+                                R.string.cmp_audio_effects_subtitle_enabled,
+                                equalizer.preset.displayTitle,
+                                formatDb(equalizer.bassBoostDb),
+                            )
                         } else {
-                            "Equalizer nonaktif · ${formatSpeed(playbackSpeed)}"
+                            stringResource(
+                                R.string.cmp_audio_effects_subtitle_disabled,
+                                formatSpeed(playbackSpeed),
+                            )
                         },
                         style = MaterialTheme.typography.bodySmall,
                         color = MaterialTheme.colorScheme.onSurfaceVariant,
@@ -117,7 +126,7 @@ fun AudioEffectsBottomSheet(
                 TextButton(
                     onClick = { showConfirmReset = true },
                 ) {
-                    Text("Reset", color = accentColor)
+                    Text(stringResource(R.string.cmp_audio_effects_reset), color = accentColor)
                 }
                 Spacer(modifier = Modifier.width(4.dp))
                 MoodSwitch(
@@ -176,7 +185,7 @@ fun AudioEffectsBottomSheet(
                                 verticalAlignment = Alignment.CenterVertically,
                             ) {
                                 Text(
-                                    text = "Bass Boost (85 Hz)",
+                                    text = stringResource(R.string.cmp_audio_bass_boost_label),
                                     style = MaterialTheme.typography.labelLarge,
                                     color = MaterialTheme.colorScheme.onSurface,
                                 )
@@ -186,13 +195,14 @@ fun AudioEffectsBottomSheet(
                                     color = accentColor,
                                 )
                             }
+                            val bassBoostCd = stringResource(R.string.cmp_audio_bass_boost_cd)
                             Slider(
                                 value = equalizer.bassBoostDb,
                                 onValueChange = onBassBoostChange,
                                 enabled = equalizer.enabled,
                                 valueRange = 0f..EqualizerSettings.MAX_BASS_BOOST_DB,
                                 modifier = Modifier.semantics {
-                                    contentDescription = "Bass Boost 85 Hertz"
+                                    contentDescription = bassBoostCd
                                     stateDescription = "+${formatDb(equalizer.bassBoostDb)}"
                                 },
                                 colors = highContrastSliderColors,
@@ -200,6 +210,7 @@ fun AudioEffectsBottomSheet(
 
                             EqualizerSettings.BAND_LABELS.forEachIndexed { index, label ->
                                 val gain = equalizer.bandGainsDb.getOrElse(index) { 0f }
+                                val bandCd = stringResource(R.string.cmp_audio_eq_band_cd, label)
                                 Row(
                                     modifier = Modifier.fillMaxWidth(),
                                     verticalAlignment = Alignment.CenterVertically,
@@ -224,7 +235,7 @@ fun AudioEffectsBottomSheet(
                                         modifier = Modifier
                                             .weight(1f)
                                             .semantics {
-                                                contentDescription = "Equalizer $label"
+                                                contentDescription = bandCd
                                                 stateDescription = formatSignedDb(gain)
                                             },
                                         colors = highContrastSliderColors,
@@ -253,7 +264,7 @@ fun AudioEffectsBottomSheet(
                 verticalAlignment = Alignment.CenterVertically,
             ) {
                 Text(
-                    text = "Kecepatan Putar (Speed)",
+                    text = stringResource(R.string.cmp_audio_speed_label),
                     style = MaterialTheme.typography.titleSmall,
                     color = MaterialTheme.colorScheme.onSurface,
                 )
@@ -283,6 +294,7 @@ fun AudioEffectsBottomSheet(
                     )
                 }
             }
+            val speedSliderCd = stringResource(R.string.cmp_audio_speed_cd)
             Slider(
                 value = playbackSpeed,
                 onValueChange = { newSpeed ->
@@ -294,7 +306,7 @@ fun AudioEffectsBottomSheet(
                 },
                 valueRange = UserSettings.MIN_SPEED..UserSettings.MAX_SPEED,
                 modifier = Modifier.semantics {
-                    contentDescription = "Kecepatan putar"
+                    contentDescription = speedSliderCd
                     stateDescription = formatSpeed(playbackSpeed)
                 },
                 colors = highContrastSliderColors,
@@ -306,7 +318,7 @@ fun AudioEffectsBottomSheet(
                 verticalAlignment = Alignment.CenterVertically,
             ) {
                 Text(
-                    text = "Pitch Audio",
+                    text = stringResource(R.string.cmp_audio_pitch_label),
                     style = MaterialTheme.typography.titleSmall,
                     color = MaterialTheme.colorScheme.onSurface,
                 )
@@ -318,11 +330,15 @@ fun AudioEffectsBottomSheet(
                     )
                     if (abs(playbackPitch - 1.0f) >= 0.02f) {
                         TextButton(onClick = { onPitchChange(1.0f) }) {
-                            Text("1.0x", color = MaterialTheme.colorScheme.onSurfaceVariant)
+                            Text(
+                                text = stringResource(R.string.cmp_audio_pitch_reset_value),
+                                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                            )
                         }
                     }
                 }
             }
+            val pitchSliderCd = stringResource(R.string.cmp_audio_pitch_cd)
             Slider(
                 value = playbackPitch,
                 onValueChange = { newPitch ->
@@ -334,7 +350,7 @@ fun AudioEffectsBottomSheet(
                 },
                 valueRange = UserSettings.MIN_PITCH..UserSettings.MAX_PITCH,
                 modifier = Modifier.semantics {
-                    contentDescription = "Pitch audio"
+                    contentDescription = pitchSliderCd
                     stateDescription = formatSpeed(playbackPitch)
                 },
                 colors = highContrastSliderColors,
@@ -366,7 +382,7 @@ fun AudioEffectsBottomSheet(
                                 modifier = Modifier.size(18.dp),
                             )
                             Text(
-                                text = "Auto-EQ Bluetooth",
+                                text = stringResource(R.string.cmp_audio_bt_title),
                                 style = MaterialTheme.typography.titleSmall,
                                 fontWeight = FontWeight.SemiBold,
                                 color = MaterialTheme.colorScheme.onSurface,
@@ -380,7 +396,7 @@ fun AudioEffectsBottomSheet(
                             horizontalArrangement = Arrangement.SpaceBetween,
                         ) {
                             Text(
-                                text = "Otomatis ganti preset saat Bluetooth tersambung",
+                                text = stringResource(R.string.cmp_audio_bt_auto_switch_desc),
                                 style = MaterialTheme.typography.bodySmall,
                                 color = MaterialTheme.colorScheme.onSurfaceVariant,
                                 modifier = Modifier
@@ -397,7 +413,10 @@ fun AudioEffectsBottomSheet(
                         if (activeBluetoothDevice != null) {
                             val assignedPreset = bluetoothEqPresets[activeBluetoothDevice.deviceKey]
                             Text(
-                                text = "Tersambung: ${activeBluetoothDevice.displayName}",
+                                text = stringResource(
+                                    R.string.cmp_audio_bt_connected_device,
+                                    activeBluetoothDevice.displayName,
+                                ),
                                 style = MaterialTheme.typography.labelMedium,
                                 fontWeight = FontWeight.Medium,
                                 color = accentColor,
@@ -424,7 +443,7 @@ fun AudioEffectsBottomSheet(
                                     onClick = {
                                         onSelectBluetoothDevicePreset?.invoke(activeBluetoothDevice.deviceKey, null)
                                     },
-                                    label = "Default",
+                                    label = stringResource(R.string.cmp_audio_bt_preset_default),
                                     accentColor = accentColor,
                                 )
                                 bluetoothPresetChoices.forEach { preset ->
@@ -440,13 +459,16 @@ fun AudioEffectsBottomSheet(
                             }
                         } else {
                             Text(
-                                text = "Sambungkan TWS/headset Bluetooth untuk menyimpan preset khusus perangkat.",
+                                text = stringResource(R.string.cmp_audio_bt_empty_hint),
                                 style = MaterialTheme.typography.bodySmall,
                                 color = MaterialTheme.colorScheme.onSurfaceVariant,
                             )
                             if (bluetoothEqPresets.isNotEmpty()) {
                                 Text(
-                                    text = "${bluetoothEqPresets.size} profil perangkat tersimpan",
+                                    text = stringResource(
+                                        R.string.cmp_audio_bt_saved_profiles_count,
+                                        bluetoothEqPresets.size,
+                                    ),
                                     style = MaterialTheme.typography.labelSmall,
                                     color = accentColor,
                                 )
@@ -460,9 +482,9 @@ fun AudioEffectsBottomSheet(
 
     if (showConfirmReset) {
         MoodConfirmDialog(
-            title = "Reset Efek Audio?",
-            message = "Equalizer, Bass Boost, kecepatan, dan pitch akan dikembalikan ke pengaturan standar (Flat · 1.00x).",
-            confirmLabel = "Reset",
+            title = stringResource(R.string.cmp_audio_reset_confirm_title),
+            message = stringResource(R.string.cmp_audio_reset_confirm_message),
+            confirmLabel = stringResource(R.string.cmp_audio_effects_reset),
             isDestructive = true,
             onConfirm = {
                 showConfirmReset = false

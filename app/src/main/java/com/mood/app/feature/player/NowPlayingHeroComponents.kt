@@ -335,7 +335,7 @@ internal fun NowPlayingHeaderBar(
             ) {
                 Icon(
                     imageVector = Icons.Rounded.KeyboardArrowDown,
-                    contentDescription = "Tutup layar pemutar",
+                    contentDescription = stringResource(R.string.np_close_player),
                     tint = MaterialTheme.colorScheme.onSurface,
                     modifier = Modifier.size(30.dp),
                 )
@@ -354,7 +354,7 @@ internal fun NowPlayingHeaderBar(
                         Modifier
                             .clip(RoundedCornerShape(10.dp))
                             .clickable(
-                                onClickLabel = "Buka album $subtitle",
+                                onClickLabel = stringResource(R.string.np_open_album_cd, subtitle),
                                 onClick = onSubtitleClick,
                             )
                             .padding(horizontal = 6.dp, vertical = 4.dp)
@@ -392,7 +392,7 @@ internal fun NowPlayingHeaderBar(
                 ) {
                     Icon(
                         imageVector = Icons.Rounded.Share,
-                        contentDescription = "Bagikan lagu",
+                        contentDescription = stringResource(R.string.np_share_track),
                         tint = MaterialTheme.colorScheme.onSurface,
                     )
                 }
@@ -406,7 +406,7 @@ internal fun NowPlayingHeaderBar(
                     ) {
                         Icon(
                             imageVector = Icons.Rounded.MoreVert,
-                            contentDescription = "Alat pemutar & menu lainnya",
+                            contentDescription = stringResource(R.string.np_player_tools_more),
                             tint = MaterialTheme.colorScheme.onSurface,
                         )
                     }
@@ -460,7 +460,7 @@ internal fun NowPlayingToolsSheet(
                     .padding(horizontal = 4.dp, vertical = 4.dp),
             ) {
                 Text(
-                    text = "Alat Pemutar",
+                    text = stringResource(R.string.np_tools_sheet_title),
                     style = MaterialTheme.typography.titleMedium,
                     fontWeight = FontWeight.Bold,
                     color = MaterialTheme.colorScheme.onSurface,
@@ -476,8 +476,8 @@ internal fun NowPlayingToolsSheet(
 
             NowPlayingToolRow(
                 icon = Icons.Rounded.Lyrics,
-                title = "Lirik Layar Penuh",
-                subtitle = "Lihat lirik sinkron & bagikan potongan lirik",
+                title = stringResource(R.string.np_tool_fullscreen_lyrics_title),
+                subtitle = stringResource(R.string.np_tool_fullscreen_lyrics_subtitle),
                 accentColor = accentColor,
                 isActive = false,
                 badgeText = null,
@@ -486,11 +486,11 @@ internal fun NowPlayingToolsSheet(
 
             NowPlayingToolRow(
                 icon = Icons.Rounded.Tune,
-                title = "Equalizer, Bass & Tempo",
+                title = stringResource(R.string.np_tool_audio_effects_title),
                 subtitle = if (audioEffectsActive) {
-                    "Efek audio aktif · ketuk untuk ubah"
+                    stringResource(R.string.np_tool_audio_effects_subtitle_active)
                 } else {
-                    "Atur 5-band EQ, Bass Boost, kecepatan & pitch"
+                    stringResource(R.string.np_tool_audio_effects_subtitle_inactive)
                 },
                 accentColor = accentColor,
                 isActive = audioEffectsActive,
@@ -500,11 +500,11 @@ internal fun NowPlayingToolsSheet(
 
             NowPlayingToolRow(
                 icon = Icons.Rounded.Bedtime,
-                title = "Sleep Timer",
+                title = stringResource(R.string.np_sleep_timer_title),
                 subtitle = if (sleepTimerActive) {
-                    "Pengatur waktu tidur sedang berjalan"
+                    stringResource(R.string.np_tool_sleep_timer_subtitle_active)
                 } else {
-                    "Hentikan pemutaran otomatis"
+                    stringResource(R.string.np_tool_sleep_timer_subtitle_inactive)
                 },
                 accentColor = accentColor,
                 isActive = sleepTimerActive,
@@ -522,21 +522,24 @@ internal fun NowPlayingToolsSheet(
                     else -> 0f
                 }
                 val downloadTitle = when {
-                    !track.isDownloadAllowed -> "Unduh Offline"
-                    isCompleted -> "Terunduh Offline"
-                    isDownloading -> "Mengunduh Offline..."
-                    else -> "Unduh Offline"
+                    !track.isDownloadAllowed -> stringResource(R.string.np_tool_download_title)
+                    isCompleted -> stringResource(R.string.np_tool_download_title_completed)
+                    isDownloading -> stringResource(R.string.np_tool_download_title_downloading)
+                    else -> stringResource(R.string.np_tool_download_title)
                 }
                 val downloadSubtitle = when {
-                    !track.isDownloadAllowed -> "Tidak tersedia untuk lagu ini"
-                    isCompleted -> "Tersimpan di perangkat · ketuk untuk hapus"
-                    isDownloading -> "Ketuk untuk membatalkan unduhan"
-                    else -> "Simpan lagu agar bisa diputar tanpa internet"
+                    !track.isDownloadAllowed -> stringResource(R.string.np_tool_download_subtitle_unavailable)
+                    isCompleted -> stringResource(R.string.np_tool_download_subtitle_completed)
+                    isDownloading -> stringResource(R.string.np_tool_download_subtitle_downloading)
+                    else -> stringResource(R.string.np_tool_download_subtitle_default)
                 }
                 val downloadBadge = when {
-                    isCompleted -> "Tersimpan"
-                    isDownloading && downloadProgress > 0f -> "${(downloadProgress * 100f).roundToInt()}%"
-                    isDownloading -> "Antrean"
+                    isCompleted -> stringResource(R.string.np_tool_download_badge_saved)
+                    isDownloading && downloadProgress > 0f -> stringResource(
+                        R.string.np_download_progress_percent,
+                        (downloadProgress * 100f).roundToInt(),
+                    )
+                    isDownloading -> stringResource(R.string.np_tool_download_badge_queued)
                     else -> null
                 }
                 val downloadIcon = when {
@@ -561,8 +564,8 @@ internal fun NowPlayingToolsSheet(
 
             NowPlayingToolRow(
                 icon = Icons.AutoMirrored.Rounded.PlaylistAdd,
-                title = "Tambah ke Playlist",
-                subtitle = "Simpan ke playlist kustommu",
+                title = stringResource(R.string.np_tool_add_to_playlist_title),
+                subtitle = stringResource(R.string.np_tool_add_to_playlist_subtitle),
                 accentColor = accentColor,
                 isActive = false,
                 badgeText = null,
@@ -571,11 +574,11 @@ internal fun NowPlayingToolsSheet(
 
             NowPlayingToolRow(
                 icon = Icons.AutoMirrored.Rounded.QueueMusic,
-                title = "Antrean Pemutaran",
-                subtitle = "Lihat & atur urutan lagu berikutnya",
+                title = stringResource(R.string.np_tool_queue_title),
+                subtitle = stringResource(R.string.np_tool_queue_subtitle),
                 accentColor = accentColor,
                 isActive = false,
-                badgeText = if (queueCount > 0) "$queueCount lagu" else null,
+                badgeText = if (queueCount > 0) stringResource(R.string.np_queue_count_tracks, queueCount) else null,
                 mutedBadge = true,
                 onClick = { hideThen(onOpenQueue) },
             )
@@ -731,8 +734,8 @@ internal fun NowPlayingAboutArtistCard(
     }
     val badgeLabel = when (track.channelTrustTier) {
         ChannelTrustTier.OFFICIAL_ART_TRACK,
-        ChannelTrustTier.OFFICIAL_CHANNEL -> "Artis Resmi"
-        else -> "Artis"
+        ChannelTrustTier.OFFICIAL_CHANNEL -> stringResource(R.string.np_artist_badge_official)
+        else -> stringResource(R.string.np_artist_badge_default)
     }
 
     Surface(
@@ -760,7 +763,7 @@ internal fun NowPlayingAboutArtistCard(
                 horizontalArrangement = Arrangement.SpaceBetween,
             ) {
                 Text(
-                    text = "Tentang artis",
+                    text = stringResource(R.string.np_about_artist_title),
                     style = MaterialTheme.typography.titleMedium,
                     fontWeight = FontWeight.Bold,
                     color = MaterialTheme.colorScheme.onSurface,
@@ -804,8 +807,11 @@ internal fun NowPlayingAboutArtistCard(
                         overflow = TextOverflow.Ellipsis,
                     )
                     Text(
-                        text = cleanAlbumName.takeIf { it.isNotBlank() }?.let { "Dari album $it" }
-                            ?: "Jelajahi lagu populer & diskografi",
+                        text = if (cleanAlbumName.isNotBlank()) {
+                            stringResource(R.string.np_about_artist_from_album, cleanAlbumName)
+                        } else {
+                            stringResource(R.string.np_about_artist_explore_subtitle)
+                        },
                         style = MaterialTheme.typography.bodySmall,
                         color = MaterialTheme.colorScheme.onSurfaceVariant,
                         maxLines = 1,
@@ -822,7 +828,7 @@ internal fun NowPlayingAboutArtistCard(
                 colors = ButtonDefaults.outlinedButtonColors(contentColor = MaterialTheme.colorScheme.onSurface),
             ) {
                 Text(
-                    text = "Lihat profil artis",
+                    text = stringResource(R.string.np_about_artist_view_profile),
                     style = MaterialTheme.typography.labelLarge,
                     fontWeight = FontWeight.Bold,
                 )

@@ -56,11 +56,13 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.testTag
+import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.hilt.navigation.compose.hiltViewModel
 import androidx.lifecycle.compose.LifecycleResumeEffect
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
+import com.mood.app.R
 import com.mood.app.domain.model.AppThemeMode
 import com.mood.app.domain.model.AppUpdateStatus
 import com.mood.app.domain.model.AudioQualityPreference
@@ -95,7 +97,7 @@ fun SettingsScreen(
             viewModel.exportBackup { jsonPayload ->
                 runCatching {
                     val stream = context.contentResolver.openOutputStream(uri)
-                        ?: error("Tidak bisa membuka lokasi penyimpanan")
+                        ?: error(context.getString(R.string.settings_backup_open_save_location_error))
                     stream.use { output ->
                         output.write(jsonPayload.toByteArray(Charsets.UTF_8))
                         output.flush()
@@ -112,7 +114,7 @@ fun SettingsScreen(
             viewModel.prepareImportBackup {
                 runCatching {
                     val stream = context.contentResolver.openInputStream(uri)
-                        ?: error("Tidak bisa membuka file backup")
+                        ?: error(context.getString(R.string.settings_backup_open_file_error))
                     stream.use { input ->
                         readBoundedUtf8(input, MAX_BACKUP_FILE_BYTES)
                     }
@@ -163,7 +165,7 @@ fun SettingsScreen(
                     runCatching {
                         context.startActivity(Intent(Intent.ACTION_VIEW, Uri.parse(url)))
                     }.onFailure {
-                        onShowMessage("Gagal membuka tautan update")
+                        onShowMessage(context.getString(R.string.settings_update_open_link_error))
                     }
                 },
             )
@@ -176,7 +178,7 @@ fun SettingsScreen(
             runCatching {
                 context.startActivity(Intent(Intent.ACTION_VIEW, Uri.parse(url)))
             }.onFailure {
-                onShowMessage("Gagal membuka tautan update")
+                onShowMessage(context.getString(R.string.settings_update_open_link_error))
             }
         },
         onDismissUpdateDialog = viewModel::dismissUpdateDialog,
@@ -184,13 +186,21 @@ fun SettingsScreen(
             val report = viewModel.buildDiagnosticReport()
             val shareIntent = Intent(Intent.ACTION_SEND).apply {
                 type = "text/plain"
-                putExtra(Intent.EXTRA_SUBJECT, "MOOD Diagnostic Report ${uiState.appVersionLabel}")
+                putExtra(
+                    Intent.EXTRA_SUBJECT,
+                    context.getString(R.string.settings_diagnostic_report_subject, uiState.appVersionLabel),
+                )
                 putExtra(Intent.EXTRA_TEXT, report)
             }
             runCatching {
-                context.startActivity(Intent.createChooser(shareIntent, "Bagikan Log Diagnostik"))
+                context.startActivity(
+                    Intent.createChooser(
+                        shareIntent,
+                        context.getString(R.string.settings_share_diagnostic_title),
+                    ),
+                )
             }.onFailure {
-                onShowMessage("Tidak ada aplikasi untuk membagikan log")
+                onShowMessage(context.getString(R.string.settings_no_app_to_share_log))
             }
         },
         onSignOut = viewModel::signOut,
@@ -275,14 +285,14 @@ fun SettingsScreenContent(
                 IconButton(onClick = onBack) {
                     Icon(
                         imageVector = Icons.AutoMirrored.Rounded.ArrowBack,
-                        contentDescription = "Kembali",
+                        contentDescription = stringResource(R.string.settings_back_cd),
                         tint = MaterialTheme.colorScheme.onBackground,
                     )
                 }
             },
             title = {
                 Text(
-                    text = "Pengaturan",
+                    text = stringResource(R.string.settings_screen_title),
                     style = MaterialTheme.typography.headlineSmall,
                     color = MaterialTheme.colorScheme.onBackground,
                 )
@@ -301,7 +311,7 @@ fun SettingsScreenContent(
             ),
         ) {
             item(key = "settings-account") {
-                SettingsSectionLabel(title = "Akun")
+                SettingsSectionLabel(title = stringResource(R.string.settings_section_account))
                 Surface(
                     shape = RoundedCornerShape(16.dp),
                     color = MaterialTheme.colorScheme.surface,
@@ -319,7 +329,8 @@ fun SettingsScreenContent(
                         ) {
                             Column(modifier = Modifier.weight(1f)) {
                                 Text(
-                                    text = uiState.userDisplayName?.takeIf { it.isNotBlank() } ?: "MOOD Listener",
+                                    text = uiState.userDisplayName?.takeIf { it.isNotBlank() }
+                                        ?: stringResource(R.string.settings_default_user_name),
                                     style = MaterialTheme.typography.titleMedium,
                                     color = MaterialTheme.colorScheme.onSurface,
                                     maxLines = 1,
@@ -346,7 +357,7 @@ fun SettingsScreenContent(
                                     modifier = Modifier.size(18.dp),
                                 )
                                 Spacer(modifier = Modifier.width(6.dp))
-                                Text("Keluar")
+                                Text(stringResource(R.string.settings_sign_out_action))
                             }
                         }
 
@@ -354,8 +365,8 @@ fun SettingsScreenContent(
 
                         SettingsActionRow(
                             icon = Icons.Rounded.DeleteForever,
-                            title = "Hapus Akun",
-                            subtitle = "Hapus akun MOOD dan seluruh data tersinkron secara permanen",
+                            title = stringResource(R.string.settings_delete_account_title),
+                            subtitle = stringResource(R.string.settings_delete_account_subtitle),
                             enabled = !uiState.isDeletingAccount,
                             destructive = true,
                             onClick = {
@@ -368,7 +379,7 @@ fun SettingsScreenContent(
             }
 
             item(key = "settings-appearance") {
-                SettingsSectionLabel(title = "Tampilan & Tema")
+                SettingsSectionLabel(title = stringResource(R.string.settings_section_appearance))
                 Surface(
                     shape = RoundedCornerShape(16.dp),
                     color = MaterialTheme.colorScheme.surface,
@@ -391,7 +402,7 @@ fun SettingsScreenContent(
                             )
                             Spacer(modifier = Modifier.width(10.dp))
                             Text(
-                                text = "Mode Tema Aplikasi",
+                                text = stringResource(R.string.settings_theme_mode_title),
                                 style = MaterialTheme.typography.titleSmall,
                                 color = MaterialTheme.colorScheme.onSurface,
                             )
@@ -410,7 +421,7 @@ fun SettingsScreenContent(
             }
 
             item(key = "settings-playback") {
-                SettingsSectionLabel(title = "Pemutaran & Audio Engine")
+                SettingsSectionLabel(title = stringResource(R.string.settings_section_playback))
                 Surface(
                     shape = RoundedCornerShape(16.dp),
                     color = MaterialTheme.colorScheme.surface,
@@ -421,8 +432,8 @@ fun SettingsScreenContent(
                     Column(modifier = Modifier.fillMaxWidth()) {
                         SettingsToggleRow(
                             icon = Icons.AutoMirrored.Rounded.QueueMusic,
-                            title = "Autoplay Next Music",
-                            subtitle = "Putar lagu rekomendasi mirip secara otomatis setelah antrean habis",
+                            title = stringResource(R.string.settings_autoplay_title),
+                            subtitle = stringResource(R.string.settings_autoplay_subtitle),
                             checked = uiState.settings.autoplayEnabled,
                             onCheckedChange = onSetAutoplayEnabled,
                         )
@@ -431,8 +442,8 @@ fun SettingsScreenContent(
 
                         SettingsToggleRow(
                             icon = Icons.Rounded.Equalizer,
-                            title = "Normalisasi Volume",
-                            subtitle = "Seimbangkan kenyaringan audio antar lagu dari upload berbeda",
+                            title = stringResource(R.string.settings_loudness_norm_title),
+                            subtitle = stringResource(R.string.settings_loudness_norm_subtitle),
                             checked = uiState.settings.loudnessNormalizationEnabled,
                             onCheckedChange = onSetLoudnessNormalizationEnabled,
                         )
@@ -447,15 +458,26 @@ fun SettingsScreenContent(
                         SettingsDivider()
 
                         val eqSummary = if (uiState.settings.equalizer.enabled) {
-                            "${uiState.settings.equalizer.preset.displayTitle} · Bass +${String.format(Locale.US, "%.1f", uiState.settings.equalizer.bassBoostDb)} dB"
+                            stringResource(
+                                R.string.settings_eq_summary_enabled,
+                                uiState.settings.equalizer.preset.displayTitle,
+                                String.format(Locale.US, "%.1f", uiState.settings.equalizer.bassBoostDb),
+                            )
                         } else {
-                            "EQ Mati"
+                            stringResource(R.string.settings_eq_summary_off)
                         }
-                        val speedSummary = String.format(Locale.US, "%.2fx", uiState.settings.playbackSpeed)
+                        val speedSummary = stringResource(
+                            R.string.settings_playback_speed_x,
+                            String.format(Locale.US, "%.2f", uiState.settings.playbackSpeed),
+                        )
                         SettingsActionRow(
                             icon = Icons.Rounded.Tune,
-                            title = "Equalizer, Bass Boost & Speed",
-                            subtitle = "$eqSummary · Tempo $speedSummary",
+                            title = stringResource(R.string.settings_audio_effects_title),
+                            subtitle = stringResource(
+                                R.string.settings_audio_effects_subtitle,
+                                eqSummary,
+                                speedSummary,
+                            ),
                             onClick = { showAudioEffectsSheet = true },
                         )
                     }
@@ -463,7 +485,7 @@ fun SettingsScreenContent(
             }
 
             item(key = "settings-audio-network") {
-                SettingsSectionLabel(title = "Audio & Unduhan")
+                SettingsSectionLabel(title = stringResource(R.string.settings_section_audio_network))
                 Surface(
                     shape = RoundedCornerShape(16.dp),
                     color = MaterialTheme.colorScheme.surface,
@@ -474,8 +496,8 @@ fun SettingsScreenContent(
                     Column(modifier = Modifier.fillMaxWidth()) {
                         SettingsToggleRow(
                             icon = Icons.Rounded.CloudOff,
-                            title = "Mode Offline",
-                            subtitle = "Putar hanya lagu yang sudah diunduh & musik lokal tanpa koneksi internet",
+                            title = stringResource(R.string.settings_offline_mode_title),
+                            subtitle = stringResource(R.string.settings_offline_mode_subtitle),
                             checked = uiState.settings.offlineModeEnabled,
                             onCheckedChange = onSetOfflineModeEnabled,
                         )
@@ -496,7 +518,7 @@ fun SettingsScreenContent(
                             )
                             Spacer(modifier = Modifier.width(10.dp))
                             Text(
-                                text = "Kualitas Audio Streaming & Download",
+                                text = stringResource(R.string.settings_audio_quality_title),
                                 style = MaterialTheme.typography.titleSmall,
                                 color = MaterialTheme.colorScheme.onSurface,
                             )
@@ -515,8 +537,8 @@ fun SettingsScreenContent(
 
                         SettingsToggleRow(
                             icon = Icons.Rounded.Wifi,
-                            title = "Unduh lewat Wi-Fi Saja",
-                            subtitle = "Tunda unduhan offline ketika memakai jaringan seluler",
+                            title = stringResource(R.string.settings_download_wifi_only_title),
+                            subtitle = stringResource(R.string.settings_download_wifi_only_subtitle),
                             checked = uiState.settings.downloadOverWifiOnly,
                             onCheckedChange = onSetDownloadOverWifiOnly,
                         )
@@ -525,8 +547,8 @@ fun SettingsScreenContent(
 
                         SettingsToggleRow(
                             icon = Icons.Rounded.CloudSync,
-                            title = "Auto-Sync Offline di Wi-Fi",
-                            subtitle = "Otomatis simpan lagu Disukai & Sering Diputar saat Wi-Fi aktif agar hemat kuota",
+                            title = stringResource(R.string.settings_wifi_auto_sync_title),
+                            subtitle = stringResource(R.string.settings_wifi_auto_sync_subtitle),
                             checked = uiState.settings.wifiAutoSyncEnabled,
                             onCheckedChange = onSetWifiAutoSyncEnabled,
                         )
@@ -539,7 +561,7 @@ fun SettingsScreenContent(
                                 verticalArrangement = Arrangement.spacedBy(10.dp),
                             ) {
                                 Text(
-                                    text = "Batas lagu tersimpan otomatis",
+                                    text = stringResource(R.string.settings_wifi_auto_sync_cap_label),
                                     style = MaterialTheme.typography.labelMedium,
                                     color = MaterialTheme.colorScheme.onSurfaceVariant,
                                 )
@@ -552,7 +574,7 @@ fun SettingsScreenContent(
                                         MoodFilterChip(
                                             selected = uiState.settings.wifiAutoSyncMaxTracks == cap,
                                             onClick = { onSetWifiAutoSyncMaxTracks(cap) },
-                                            label = "$cap lagu",
+                                            label = stringResource(R.string.settings_track_count_label, cap),
                                         )
                                     }
                                 }
@@ -566,7 +588,7 @@ fun SettingsScreenContent(
                                         modifier = Modifier.size(16.dp),
                                     )
                                     Spacer(modifier = Modifier.width(8.dp))
-                                    Text("Sinkronkan Sekarang (Wi-Fi)")
+                                    Text(stringResource(R.string.settings_wifi_auto_sync_now_button))
                                 }
                             }
                         }
@@ -575,7 +597,7 @@ fun SettingsScreenContent(
             }
 
             item(key = "settings-storage") {
-                SettingsSectionLabel(title = "Penyimpanan & Cache")
+                SettingsSectionLabel(title = stringResource(R.string.settings_section_storage))
                 SettingsStorageCard(
                     offlineDownloadsBytes = uiState.storageUsage.offlineDownloadsBytes,
                     streamCacheBytes = uiState.storageUsage.streamCacheBytes,
@@ -590,7 +612,7 @@ fun SettingsScreenContent(
             }
 
             item(key = "settings-backup-sync") {
-                SettingsSectionLabel(title = "Backup & Sinkronisasi")
+                SettingsSectionLabel(title = stringResource(R.string.settings_section_backup_sync))
                 Surface(
                     shape = RoundedCornerShape(16.dp),
                     color = MaterialTheme.colorScheme.surface,
@@ -601,8 +623,8 @@ fun SettingsScreenContent(
                     Column(modifier = Modifier.fillMaxWidth()) {
                         SettingsToggleRow(
                             icon = Icons.Rounded.CloudSync,
-                            title = "Lanjutkan Pemutaran Lintas Perangkat",
-                            subtitle = "Sinkronkan lagu terakhir dan posisi putar ke akun MOOD-mu",
+                            title = stringResource(R.string.settings_cross_device_resume_title),
+                            subtitle = stringResource(R.string.settings_cross_device_resume_subtitle),
                             checked = uiState.settings.crossDeviceResumeEnabled,
                             onCheckedChange = onSetCrossDeviceResumeEnabled,
                         )
@@ -611,8 +633,8 @@ fun SettingsScreenContent(
 
                         SettingsActionRow(
                             icon = Icons.Rounded.FileUpload,
-                            title = "Ekspor Cadangan Pustaka",
-                            subtitle = "Simpan daftar lagu disukai, playlist, dan pengaturan audio ke file cadangan",
+                            title = stringResource(R.string.settings_export_backup_title),
+                            subtitle = stringResource(R.string.settings_export_backup_subtitle),
                             enabled = !uiState.isBackupBusy,
                             isLoading = uiState.isExportingBackup,
                             onClick = onExportBackupClick,
@@ -622,8 +644,8 @@ fun SettingsScreenContent(
 
                         SettingsActionRow(
                             icon = Icons.Rounded.FileDownload,
-                            title = "Impor Cadangan Pustaka",
-                            subtitle = "Pulihkan pustaka & preferensi dari file cadangan tanpa duplikasi",
+                            title = stringResource(R.string.settings_import_backup_title),
+                            subtitle = stringResource(R.string.settings_import_backup_subtitle),
                             enabled = !uiState.isBackupBusy,
                             isLoading = uiState.isImportingBackup,
                             onClick = onImportBackupClick,
@@ -633,7 +655,7 @@ fun SettingsScreenContent(
             }
 
             item(key = "settings-release-diagnostics") {
-                SettingsSectionLabel(title = "Rilis & Diagnostik")
+                SettingsSectionLabel(title = stringResource(R.string.settings_section_release_diagnostics))
                 Surface(
                     shape = RoundedCornerShape(16.dp),
                     color = MaterialTheme.colorScheme.surface,
@@ -644,8 +666,11 @@ fun SettingsScreenContent(
                     Column {
                         SettingsActionRow(
                             icon = Icons.Rounded.SystemUpdate,
-                            title = "Cek Update Aplikasi",
-                            subtitle = "Versi terpasang ${uiState.appVersionLabel}",
+                            title = stringResource(R.string.settings_check_update_title),
+                            subtitle = stringResource(
+                                R.string.settings_installed_version_subtitle,
+                                uiState.appVersionLabel,
+                            ),
                             enabled = !uiState.isCheckingUpdate,
                             isLoading = uiState.isCheckingUpdate,
                             onClick = onCheckForUpdates,
@@ -655,8 +680,8 @@ fun SettingsScreenContent(
 
                         SettingsActionRow(
                             icon = Icons.Rounded.BugReport,
-                            title = "Bagikan Log Diagnostik",
-                            subtitle = "Laporan error aman (tanpa email/token) untuk pelaporan bug",
+                            title = stringResource(R.string.settings_share_diagnostic_title),
+                            subtitle = stringResource(R.string.settings_share_diagnostic_subtitle),
                             onClick = onShareDiagnosticReport,
                         )
                     }
@@ -681,14 +706,19 @@ fun SettingsScreenContent(
     uiState.pendingBackupImport?.let { pending ->
         val preview = pending.preview
         val settingsLine = if (preview.hasSettings) {
-            "Pengaturan audio & EQ juga akan dipulihkan."
+            stringResource(R.string.settings_import_backup_includes_settings)
         } else {
-            "Hanya data pustaka yang dipulihkan."
+            stringResource(R.string.settings_import_backup_library_only)
         }
         MoodConfirmDialog(
-            title = "Impor Backup MOOD?",
-            message = "File berisi ${preview.likedTrackCount} lagu disukai dan ${preview.playlistCount} playlist. $settingsLine Playlist dengan nama sama akan digabung tanpa duplikasi.",
-            confirmLabel = "Impor Sekarang",
+            title = stringResource(R.string.settings_import_backup_dialog_title),
+            message = stringResource(
+                R.string.settings_import_backup_dialog_message,
+                preview.likedTrackCount,
+                preview.playlistCount,
+                settingsLine,
+            ),
+            confirmLabel = stringResource(R.string.settings_import_backup_confirm),
             isDestructive = false,
             onConfirm = onConfirmImportBackup,
             onDismiss = onDismissImportPreview,
@@ -697,9 +727,12 @@ fun SettingsScreenContent(
 
     if (showClearCacheDialog) {
         MoodConfirmDialog(
-            title = "Bersihkan Cache Streaming?",
-            message = "Sebesar ${formatByteSize(uiState.storageUsage.streamCacheBytes)} cache segmen sementara akan dihapus. Lagu offline yang sudah diunduh tidak terpengaruh.",
-            confirmLabel = "Bersihkan",
+            title = stringResource(R.string.settings_clear_cache_dialog_title),
+            message = stringResource(
+                R.string.settings_clear_cache_dialog_message,
+                formatByteSize(uiState.storageUsage.streamCacheBytes),
+            ),
+            confirmLabel = stringResource(R.string.settings_clear_action),
             isDestructive = true,
             onConfirm = {
                 showClearCacheDialog = false
@@ -711,9 +744,9 @@ fun SettingsScreenContent(
 
     if (showSignOutDialog) {
         MoodConfirmDialog(
-            title = "Keluar dari MOOD?",
-            message = "Pemutaran akan dihentikan. Lagu dan pustaka tersinkron tetap tersimpan aman di akunmu.",
-            confirmLabel = "Keluar",
+            title = stringResource(R.string.settings_sign_out_dialog_title),
+            message = stringResource(R.string.settings_sign_out_dialog_message),
+            confirmLabel = stringResource(R.string.settings_sign_out_action),
             isDestructive = true,
             onConfirm = {
                 showSignOutDialog = false

@@ -28,9 +28,11 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.vector.ImageVector
+import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
+import com.mood.app.R
 
 /**
  * Reusable `@Stable` multi-select state holder keyed by stable item IDs (never list indices).
@@ -161,12 +163,12 @@ fun ContextualSelectionTopBar(
             IconButton(onClick = onClose) {
                 Icon(
                     imageVector = Icons.Rounded.Close,
-                    contentDescription = "Keluar mode pilih",
+                    contentDescription = stringResource(R.string.cmp_selection_exit_cd),
                     tint = MaterialTheme.colorScheme.onSurface,
                 )
             }
             Text(
-                text = "$selectedCount dipilih",
+                text = stringResource(R.string.cmp_selection_count, selectedCount),
                 style = MaterialTheme.typography.titleMedium.copy(fontWeight = FontWeight.SemiBold),
                 color = MaterialTheme.colorScheme.onSurface,
                 modifier = Modifier.weight(1f),
@@ -178,7 +180,11 @@ fun ContextualSelectionTopBar(
                     modifier = Modifier.size(18.dp),
                 )
                 Spacer(modifier = Modifier.width(6.dp))
-                Text(if (allSelected) "Batal Semua" else "Pilih Semua")
+                Text(
+                    stringResource(
+                        if (allSelected) R.string.cmp_selection_deselect_all else R.string.cmp_selection_select_all,
+                    ),
+                )
             }
         }
     }

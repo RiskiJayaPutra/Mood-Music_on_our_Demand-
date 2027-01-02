@@ -1,0 +1,139 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <!-- Shared Component Actions & Labels -->
+    <string name="cmp_action_cancel_verb">Batalkan</string>
+    <string name="cmp_action_cancel_download">Batalkan Unduhan</string>
+    <string name="cmp_action_later">Nanti Saja</string>
+    <string name="cmp_artwork_cover_cd">Sampul %1$s</string>
+    <string name="cmp_track_count">%1$d lagu</string>
+
+    <!-- TrackRow -->
+    <string name="cmp_track_unavailable_offline">Tidak tersedia saat Mode Offline</string>
+    <string name="cmp_track_state_playing">Sedang diputar</string>
+    <string name="cmp_track_state_paused">Dijeda</string>
+    <string name="cmp_track_action_add_to_queue_cd">Tambah ke antrean</string>
+    <string name="cmp_track_action_unlike">Hapus suka</string>
+    <string name="cmp_track_action_like">Sukai</string>
+    <string name="cmp_track_action_more_options">Opsi lainnya</string>
+    <string name="cmp_track_unlike_cd">Hapus suka %1$s</string>
+    <string name="cmp_track_like_cd">Sukai %1$s</string>
+    <string name="cmp_track_more_options_cd">Opsi lainnya untuk %1$s</string>
+    <string name="cmp_track_remove_download_title">Hapus Unduhan Offline?</string>
+    <string name="cmp_track_cancel_download_title">Batalkan Unduhan?</string>
+    <string name="cmp_track_remove_download_message">File audio offline \"%1$s\" akan dihapus dari penyimpanan perangkat.</string>
+    <string name="cmp_track_cancel_download_message">Unduhan lagu \"%1$s\" yang sedang berjalan akan dibatalkan.</string>
+    <string name="cmp_track_badge_local_cd">Musik lokal perangkat</string>
+    <string name="cmp_track_badge_offline_cd">Tersimpan offline</string>
+    <string name="cmp_track_badge_download_failed_cd">Unduhan gagal</string>
+    <string name="cmp_track_sheet_remove_like">Hapus dari Lagu Disukai</string>
+    <string name="cmp_track_sheet_add_like">Tambahkan ke Lagu Disukai</string>
+    <string name="cmp_track_sheet_play_next">Putar Berikutnya</string>
+    <string name="cmp_track_sheet_add_to_queue">Tambah ke Antrean</string>
+    <string name="cmp_track_sheet_start_radio">Mulai MOOD Radio</string>
+    <string name="cmp_track_sheet_add_to_playlist">Tambahkan ke Playlist</string>
+    <string name="cmp_track_sheet_open_artist">Buka Artis</string>
+    <string name="cmp_track_sheet_open_album">Buka Album</string>
+    <string name="cmp_track_sheet_remove_download">Hapus Unduhan Offline</string>
+    <string name="cmp_track_sheet_download_offline">Unduh untuk Offline</string>
+    <string name="cmp_track_sheet_remove_from_playlist">Hapus dari Playlist</string>
+
+    <!-- AudioEffectsBottomSheet -->
+    <string name="cmp_audio_effects_title">Equalizer &amp; Tempo</string>
+    <string name="cmp_audio_effects_subtitle_enabled">%1$s · Bass +%2$s</string>
+    <string name="cmp_audio_effects_subtitle_disabled">Equalizer nonaktif · %1$s</string>
+    <string name="cmp_audio_effects_reset">Reset</string>
+    <string name="cmp_audio_bass_boost_label">Bass Boost (85 Hz)</string>
+    <string name="cmp_audio_bass_boost_cd">Bass Boost 85 Hertz</string>
+    <string name="cmp_audio_eq_band_cd">Equalizer %1$s</string>
+    <string name="cmp_audio_speed_label">Kecepatan Putar (Speed)</string>
+    <string name="cmp_audio_speed_cd">Kecepatan putar</string>
+    <string name="cmp_audio_pitch_label">Pitch Audio</string>
+    <string name="cmp_audio_pitch_reset_value">1.0x</string>
+    <string name="cmp_audio_pitch_cd">Pitch audio</string>
+    <string name="cmp_audio_bt_title">Auto-EQ Bluetooth</string>
+    <string name="cmp_audio_bt_auto_switch_desc">Otomatis ganti preset saat Bluetooth tersambung</string>
+    <string name="cmp_audio_bt_connected_device">Tersambung: %1$s</string>
+    <string name="cmp_audio_bt_preset_default">Default</string>
+    <string name="cmp_audio_bt_empty_hint">Sambungkan TWS/headset Bluetooth untuk menyimpan preset khusus perangkat.</string>
+    <string name="cmp_audio_bt_saved_profiles_count">%1$d profil perangkat tersimpan</string>
+    <string name="cmp_audio_reset_confirm_title">Reset Efek Audio?</string>
+    <string name="cmp_audio_reset_confirm_message">Equalizer, Bass Boost, kecepatan, dan pitch akan dikembalikan ke pengaturan standar (Flat · 1.00x).</string>
+
+    <!-- ForceUpdateScreen & OptionalUpdateDialog -->
+    <string name="cmp_update_force_default_title">Perbarui MOOD ke v%1$s</string>
+    <string name="cmp_update_force_default_message">Versi MOOD yang kamu gunakan sudah tidak didukung. Perbarui sekarang untuk melanjutkan pemutaran dengan stabilitas dan fitur terbaru.</string>
+    <string name="cmp_update_logo_cd">Logo MOOD</string>
+    <string name="cmp_update_mandatory_badge">PEMBARUAN WAJIB</string>
+    <string name="cmp_update_version_transition">v%1$s → v%2$s</string>
+    <string name="cmp_update_download_now">Unduh &amp; Perbarui Sekarang</string>
+    <string name="cmp_update_verifying_button">Memverifikasi berkas...</string>
+    <string name="cmp_update_install_now">Pasang Sekarang</string>
+    <string name="cmp_update_allow_install">Izinkan Pasang Aplikasi</string>
+    <string name="cmp_update_already_allowed_install">Sudah Diizinkan, Pasang Sekarang</string>
+    <string name="cmp_update_retry_download">Coba Unduh Ulang</string>
+    <string name="cmp_update_download_via_browser">Unduh Lewat Browser</string>
+    <string name="cmp_update_rechecking">Memeriksa...</string>
+    <string name="cmp_update_recheck">Periksa Ulang</string>
+    <string name="cmp_update_optional_default_title">Pembaruan MOOD</string>
+    <string name="cmp_update_optional_default_message">Versi terbaru MOOD v%1$s telah tersedia dengan peningkatan performa dan perbaikan.</string>
+    <string name="cmp_update_close_cd">Tutup notifikasi pembaruan</string>
+    <string name="cmp_update_now">Perbarui Sekarang</string>
+    <string name="cmp_update_skip_version">Lewati v%1$s</string>
+    <string name="cmp_update_whats_new">Yang Baru di v%1$s</string>
+    <string name="cmp_update_downloading_percent">Mengunduh pembaruan (%1$d%%)</string>
+    <string name="cmp_update_downloading_indeterminate">Mengunduh pembaruan (...)</string>
+    <string name="cmp_update_verifying_security">Memverifikasi keamanan berkas...</string>
+    <string name="cmp_update_verified_ready">Berkas pembaruan terverifikasi aman. Siap dipasang.</string>
+    <string name="cmp_update_install_permission_hint">Aktifkan izin \"Pasang aplikasi tidak dikenal\" untuk MOOD, lalu ketuk Pasang.</string>
+
+    <!-- ShareStudioSheet & ShareStudioControls -->
+    <string name="cmp_share_error_render_hd">Gagal merender kartu HD</string>
+    <string name="cmp_share_error_open_sheet">Gagal membuka menu bagikan</string>
+    <string name="cmp_share_error_open_ig">Gagal membuka Instagram Story</string>
+    <string name="cmp_share_error_save_gallery">Gagal menyimpan kartu ke galeri</string>
+    <string name="cmp_share_lyrics_copied">Lirik disalin</string>
+    <string name="cmp_share_info_copied">Info disalin</string>
+    <string name="cmp_share_studio_title">Studio Bagikan</string>
+    <string name="cmp_share_studio_recap_title">Studio Recap MOOD</string>
+    <string name="cmp_share_change_ratio_cd">Ganti rasio kartu</string>
+    <string name="cmp_share_close_studio_cd">Tutup Studio</string>
+    <string name="cmp_share_preview_cd">Pratinjau Kartu MOOD HD</string>
+    <string name="cmp_share_edit_lyrics_button">Ubah Lirik (%1$d/5 baris)</string>
+    <string name="cmp_share_hd_button">Bagikan HD</string>
+    <string name="cmp_share_ig_story_button">IG Story</string>
+    <string name="cmp_share_copy_lyrics">Salin Lirik</string>
+    <string name="cmp_share_copy_text">Salin Teks</string>
+    <string name="cmp_share_text_label">Teks</string>
+    <string name="cmp_share_link_label">Tautan</string>
+    <string name="cmp_share_lyric_picker_hint">Ketuk 1–5 baris berurutan untuk kartu lirik (%1$d/%2$d)</string>
+    <string name="cmp_share_lyric_apply">Terapkan (%1$d)</string>
+
+    <!-- PlaylistCard -->
+    <string name="cmp_playlist_curated_label">Playlist kurasi</string>
+    <string name="cmp_playlist_delete_cd">Hapus %1$s</string>
+
+    <!-- MoodChipRow -->
+    <string name="cmp_mood_chip_all">Semua</string>
+
+    <!-- EmptyAndErrorStates -->
+    <string name="cmp_error_state_title">Terjadi kesalahan</string>
+
+    <!-- MoodPlaybackScrubber -->
+    <string name="cmp_scrubber_position_cd">Posisi pemutaran</string>
+    <string name="cmp_scrubber_state_desc">%1$s dari %2$s</string>
+
+    <!-- AddToPlaylistSheet -->
+    <string name="cmp_add_to_playlist_create_new">Buat playlist baru</string>
+    <string name="cmp_add_to_playlist_empty">Belum ada playlist. Buat di tab Koleksi untuk merapikan lagumu.</string>
+
+    <!-- ContextualSelectionTopBar -->
+    <string name="cmp_selection_exit_cd">Keluar mode pilih</string>
+    <string name="cmp_selection_count">%1$d dipilih</string>
+    <string name="cmp_selection_deselect_all">Batal Semua</string>
+    <string name="cmp_selection_select_all">Pilih Semua</string>
+
+    <!-- NotificationPermissionEffect -->
+    <string name="cmp_permission_notif_title">Izinkan Notifikasi Pemutar?</string>
+    <string name="cmp_permission_notif_allow">Izinkan</string>
+    <string name="cmp_permission_notif_message">MOOD memerlukan izin notifikasi agar kontrol pemutaran dan progres unduhan tetap terlihat di bilah notifikasi dan layar kunci.</string>
+</resources>

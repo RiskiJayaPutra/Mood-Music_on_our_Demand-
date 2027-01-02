@@ -72,6 +72,7 @@ import androidx.compose.ui.graphics.lerp
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.graphics.vector.path
 import androidx.compose.ui.layout.ContentScale
+import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.semantics.LiveRegionMode
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.semantics.liveRegion
@@ -80,6 +81,7 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
+import com.mood.app.R
 import com.mood.app.domain.lyrics.LyricSelectionPolicy
 import com.mood.app.domain.lyrics.LyricSelectionState
 import com.mood.app.domain.lyrics.SelectableLyricLine
@@ -125,7 +127,7 @@ internal fun ShareStudioTopBar(
                     )
                 } else {
                     Text(
-                        text = "Studio Bagikan",
+                        text = stringResource(R.string.cmp_share_studio_title),
                         style = MaterialTheme.typography.titleMedium,
                         fontWeight = FontWeight.Bold,
                         color = MaterialTheme.colorScheme.onSurface,
@@ -134,7 +136,7 @@ internal fun ShareStudioTopBar(
             }
             is ShareStudioContent.Insights -> {
                 Text(
-                    text = "Studio Recap MOOD",
+                    text = stringResource(R.string.cmp_share_studio_recap_title),
                     style = MaterialTheme.typography.titleMedium,
                     fontWeight = FontWeight.Bold,
                     color = MaterialTheme.colorScheme.onSurface,
@@ -168,7 +170,7 @@ internal fun ShareStudioTopBar(
                 ) {
                     Icon(
                         imageVector = Icons.Rounded.AspectRatio,
-                        contentDescription = "Ganti rasio kartu",
+                        contentDescription = stringResource(R.string.cmp_share_change_ratio_cd),
                         tint = accentColor,
                         modifier = Modifier.size(16.dp),
                     )
@@ -187,7 +189,7 @@ internal fun ShareStudioTopBar(
             ) {
                 Icon(
                     imageVector = Icons.Rounded.Close,
-                    contentDescription = "Tutup Studio",
+                    contentDescription = stringResource(R.string.cmp_share_close_studio_cd),
                     tint = MaterialTheme.colorScheme.onSurfaceVariant,
                 )
             }
@@ -235,7 +237,7 @@ internal fun ShareStudioPreviewFrame(
                 val imageBitmap = remember(previewBitmap) { previewBitmap.asImageBitmap() }
                 Image(
                     bitmap = imageBitmap,
-                    contentDescription = "Pratinjau Kartu MOOD HD",
+                    contentDescription = stringResource(R.string.cmp_share_preview_cd),
                     contentScale = ContentScale.Crop,
                     modifier = Modifier.fillMaxSize(),
                 )
@@ -313,7 +315,7 @@ internal fun ShareStudioExportControls(
                         modifier = Modifier.size(18.dp),
                     )
                     Text(
-                        text = "Ubah Lirik (${selectedLyricLines.size}/5 baris)",
+                        text = stringResource(R.string.cmp_share_edit_lyrics_button, selectedLyricLines.size),
                         style = MaterialTheme.typography.labelMedium,
                         fontWeight = FontWeight.SemiBold,
                         color = MaterialTheme.colorScheme.onSurface,
@@ -371,7 +373,7 @@ internal fun ShareStudioExportControls(
                     )
                     Spacer(modifier = Modifier.width(6.dp))
                     Text(
-                        text = "Bagikan HD",
+                        text = stringResource(R.string.cmp_share_hd_button),
                         fontWeight = FontWeight.Bold,
                         maxLines = 1,
                         overflow = TextOverflow.Ellipsis,
@@ -401,7 +403,7 @@ internal fun ShareStudioExportControls(
                     )
                     Spacer(modifier = Modifier.width(6.dp))
                     Text(
-                        text = "IG Story",
+                        text = stringResource(R.string.cmp_share_ig_story_button),
                         fontWeight = FontWeight.SemiBold,
                         maxLines = 1,
                         overflow = TextOverflow.Ellipsis,
@@ -416,14 +418,20 @@ internal fun ShareStudioExportControls(
         ) {
             UtilityActionPill(
                 icon = Icons.Rounded.Download,
-                label = "Simpan",
+                label = stringResource(R.string.action_save),
                 enabled = !isExporting && assetsReady,
                 modifier = Modifier.weight(1f),
                 onClick = onSaveToGalleryClick,
             )
             UtilityActionPill(
                 icon = Icons.Rounded.ContentCopy,
-                label = if (activeLyricLinesForRender.isNotEmpty()) "Salin Lirik" else "Salin Teks",
+                label = stringResource(
+                    if (activeLyricLinesForRender.isNotEmpty()) {
+                        R.string.cmp_share_copy_lyrics
+                    } else {
+                        R.string.cmp_share_copy_text
+                    },
+                ),
                 enabled = true,
                 modifier = Modifier.weight(1f),
                 onClick = onCopyTextClick,
@@ -431,7 +439,13 @@ internal fun ShareStudioExportControls(
             if (content is ShareStudioContent.TrackOrLyric && onShareTextLinkClick != null) {
                 UtilityActionPill(
                     icon = Icons.Rounded.Link,
-                    label = if (content.track.isLocalDeviceTrack) "Teks" else "Tautan",
+                    label = stringResource(
+                        if (content.track.isLocalDeviceTrack) {
+                            R.string.cmp_share_text_label
+                        } else {
+                            R.string.cmp_share_link_label
+                        },
+                    ),
                     enabled = true,
                     modifier = Modifier.weight(1f),
                     onClick = onShareTextLinkClick,
@@ -610,7 +624,11 @@ internal fun InlineLyricPickerStage(
     ) {
         Text(
             text = selectionState.limitFeedback
-                ?: "Ketuk 1–5 baris berurutan untuk kartu lirik (${selectionState.selectedCount}/${LyricSelectionPolicy.MAX_LINES})",
+                ?: stringResource(
+                    R.string.cmp_share_lyric_picker_hint,
+                    selectionState.selectedCount,
+                    LyricSelectionPolicy.MAX_LINES,
+                ),
             style = MaterialTheme.typography.labelMedium,
             color = if (selectionState.limitFeedback != null) accentColor else MaterialTheme.colorScheme.onSurfaceVariant,
             modifier = Modifier.semantics { liveRegion = LiveRegionMode.Polite },
@@ -691,7 +709,7 @@ internal fun InlineLyricPickerStage(
                     .heightIn(min = 48.dp),
                 shape = RoundedCornerShape(12.dp),
             ) {
-                Text("Batal")
+                Text(stringResource(R.string.action_cancel))
             }
             Button(
                 enabled = selectionState.selectedCount > 0,
@@ -706,7 +724,7 @@ internal fun InlineLyricPickerStage(
                 ),
             ) {
                 Text(
-                    text = "Terapkan (${selectionState.selectedCount})",
+                    text = stringResource(R.string.cmp_share_lyric_apply, selectionState.selectedCount),
                     fontWeight = FontWeight.Bold,
                 )
             }

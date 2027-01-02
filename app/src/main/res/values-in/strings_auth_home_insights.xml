@@ -1,0 +1,92 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <!-- Auth -->
+    <string name="auth_google_sign_in_failed">Login dengan Google gagal.</string>
+    <string name="auth_login_headline">Masuk ke MOOD</string>
+    <string name="auth_login_subtitle">Lanjutkan musik, playlist, dan suasana hatimu.</string>
+    <string name="auth_dismiss_session_notice">Tutup pemberitahuan sesi</string>
+    <string name="auth_email_label">Email</string>
+    <string name="auth_email_placeholder">nama@email.com</string>
+    <string name="auth_password_label">Kata Sandi</string>
+    <string name="auth_password_login_placeholder">Masukkan kata sandi</string>
+    <string name="auth_forgot_password">Lupa kata sandi?</string>
+    <string name="auth_login_action">Masuk</string>
+    <string name="auth_login_divider">atau lanjutkan dengan</string>
+    <string name="auth_continue_with_google">Lanjutkan dengan Google</string>
+    <string name="auth_no_account_prefix">Belum punya akun?</string>
+    <string name="auth_register_action">Daftar</string>
+    <string name="auth_back_to_login">Kembali ke halaman masuk</string>
+    <string name="auth_register_headline">Buat Akun MOOD</string>
+    <string name="auth_register_subtitle">Simpan lagu favorit, sinkronkan playlist, dan nikmati rekomendasi personal.</string>
+    <string name="auth_display_name_label">Nama Tampilan</string>
+    <string name="auth_display_name_placeholder">Nama panggilanmu</string>
+    <string name="auth_password_register_placeholder">Minimal 6 karakter</string>
+    <string name="auth_password_supporting_text">Gunakan minimal 6 karakter agar akunmu aman.</string>
+    <string name="auth_register_submit">Daftar Sekarang</string>
+    <string name="auth_register_divider">atau daftar cepat dengan</string>
+    <string name="auth_register_with_google">Daftar dengan Google</string>
+    <string name="auth_have_account_prefix">Sudah punya akun?</string>
+    <string name="auth_brand_logo_cd">Logo MOOD</string>
+    <string name="auth_hide_password">Sembunyikan kata sandi</string>
+    <string name="auth_show_password">Tampilkan kata sandi</string>
+    <string name="auth_reset_password_title">Atur ulang kata sandi</string>
+    <string name="auth_reset_password_send">Kirim Tautan</string>
+    <string name="auth_reset_password_message">Masukkan email akun MOOD-mu. Kami akan mengirimkan tautan untuk membuat kata sandi baru.</string>
+
+    <!-- Home -->
+    <string name="home_section_frequent_title">Sering Kamu Putar</string>
+    <string name="home_section_frequent_subtitle">Lagu favorit yang sering kamu dengarkan</string>
+    <string name="home_play_count_badge">%1$dx</string>
+    <string name="home_section_recommended_title">Mungkin Kamu Suka</string>
+    <string name="home_section_recommended_subtitle">Dipilih dari kebiasaan dengar dan lagu favoritmu</string>
+    <string name="home_section_curated_title">Playlist Pilihan</string>
+    <string name="home_curated_offline_placeholder">Playlist pilihan akan tampil saat koneksi internet tersedia.</string>
+    <string name="home_mood_mix_title">%1$s Mix</string>
+    <string name="home_empty_mood_title">Belum ada lagu %1$s</string>
+    <string name="home_empty_mood_subtitle">Coba pilih suasana lain atau tarik ke bawah untuk memuat ulang.</string>
+    <string name="home_action_reload">Muat Ulang</string>
+    <string name="home_load_more_error">Gagal memuat lagu lainnya</string>
+    <string name="home_load_more_retry">Coba lagi</string>
+    <string name="home_mood_subtitle">Suasana %1$s pilihan resmi untukmu</string>
+    <string name="home_refresh_cd">Muat ulang beranda</string>
+    <string name="home_open_settings_cd">Buka pengaturan</string>
+    <string name="home_track_playing_state">Sedang diputar</string>
+    <string name="home_track_paused_state">Lagu aktif, dijeda</string>
+    <string name="home_track_artwork_cd">Sampul %1$s</string>
+    <string name="home_unlike_track_cd">Hapus %1$s dari disukai</string>
+    <string name="home_like_track_cd">Sukai %1$s</string>
+    <string name="home_greeting_morning">Selamat Pagi</string>
+    <string name="home_greeting_afternoon">Selamat Siang</string>
+    <string name="home_greeting_evening">Selamat Sore</string>
+    <string name="home_greeting_night">Selamat Malam</string>
+    <string name="home_greeting_with_name">%1$s, %2$s</string>
+
+    <!-- Insights -->
+    <string name="insights_back_cd">Kembali</string>
+    <string name="insights_title">MOOD Insights</string>
+    <string name="insights_share_recap_cd">Bagikan Kartu Recap MOOD</string>
+    <string name="insights_empty_title">Belum ada statistik dengar</string>
+    <string name="insights_empty_subtitle_all_time">Putar lagu favoritmu beberapa kali untuk melihat recap personal MOOD.</string>
+    <string name="insights_empty_subtitle_period">Belum ada lagu diputar pada periode %1$s. Pilih rentang waktu lain untuk melihat Wrapped-mu.</string>
+    <string name="insights_top_artists_title">Top Artis Kamu</string>
+    <string name="insights_top_tracks_title">Lagu Paling Sering Diputar</string>
+    <string name="insights_track_artwork_cd">Sampul %1$s</string>
+    <string name="insights_top_track_subtitle">%1$s • %2$dx diputar</string>
+    <string name="insights_play_track_cd">Putar %1$s</string>
+    <string name="insights_wrapped_badge">MOOD WRAPPED • %1$s</string>
+    <string name="insights_top_artist_label">Artis #1 Kamu</string>
+    <string name="insights_wrapped_fallback_label">Wrapped Kamu</string>
+    <string name="insights_default_listener_name">MOOD Listener</string>
+    <string name="insights_wrapped_stats_summary">%1$s • %2$dx diputar</string>
+    <string name="insights_share_wrapped_action">Bagikan Wrapped</string>
+    <string name="insights_activity_summary_default">Ringkasan Aktivitas</string>
+    <string name="insights_activity_summary_named">Aktivitas %1$s</string>
+    <string name="insights_metric_listening_minutes">Menit Dengar</string>
+    <string name="insights_metric_unique_tracks">Lagu Unik</string>
+    <string name="insights_metric_full_plays">Putar Penuh</string>
+    <string name="insights_favorite_listening_time">Waktu dengar favorit: %1$s</string>
+    <string name="insights_time_distribution_title">Distribusi Waktu Dengar</string>
+    <string name="insights_percentage_format">%1$d%%</string>
+    <string name="insights_artist_rank_name">%1$d. %2$s</string>
+    <string name="insights_artist_share_plays">%1$d%% (%2$dx)</string>
+</resources>

@@ -9,6 +9,8 @@ import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
+import androidx.compose.ui.res.stringResource
+import com.mood.app.R
 
 /**
  * Standardized confirmation dialog across MOOD with explicit red destructive styling when
@@ -19,7 +21,7 @@ fun MoodConfirmDialog(
     title: String,
     message: String,
     confirmLabel: String,
-    cancelLabel: String = "Batal",
+    cancelLabel: String = stringResource(R.string.action_cancel),
     isDestructive: Boolean = false,
     onConfirm: () -> Unit,
     onDismiss: () -> Unit,

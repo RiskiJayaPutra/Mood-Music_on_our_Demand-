@@ -72,6 +72,7 @@ import androidx.compose.ui.graphics.lerp
 import androidx.compose.ui.hapticfeedback.HapticFeedbackType
 import androidx.compose.ui.platform.LocalHapticFeedback
 import androidx.compose.ui.platform.testTag
+import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.semantics.stateDescription
 import androidx.compose.ui.text.style.TextOverflow
@@ -79,6 +80,7 @@ import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import androidx.hilt.navigation.compose.hiltViewModel
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
+import com.mood.app.R
 import com.mood.app.domain.model.DownloadState
 import com.mood.app.domain.model.MoodCategory
 import com.mood.app.domain.model.PlaylistSource
@@ -226,9 +228,7 @@ fun HomeScreenContent(
 
     val pullToRefreshState = rememberPullToRefreshState()
     val isRefreshingHome = uiState.isLoading && uiState.tracks.isNotEmpty()
-    val greetingText = remember(uiState.userFirstName) {
-        buildTimeGreeting(uiState.userFirstName)
-    }
+    val greetingText = rememberTimeGreeting(uiState.userFirstName)
 
     PullToRefreshBox(
         isRefreshing = isRefreshingHome,
@@ -343,8 +343,8 @@ fun HomeScreenContent(
             if (uiState.frequentlyPlayedTracks.isNotEmpty()) {
                 item(key = "home-frequent-header", contentType = "section-header") {
                     HomeSectionHeader(
-                        title = "Sering Kamu Putar",
-                        subtitle = "Lagu favorit yang sering kamu dengarkan",
+                        title = stringResource(R.string.home_section_frequent_title),
+                        subtitle = stringResource(R.string.home_section_frequent_subtitle),
                         modifier = Modifier.entranceReveal(staggerIndex = 2),
                     )
                 }
@@ -362,7 +362,11 @@ fun HomeScreenContent(
                         ) { affinity ->
                             HomeTrackCarouselCard(
                                 track = affinity.track,
-                                badgeText = if (affinity.positivePlayCount > 1) "${affinity.positivePlayCount}x" else null,
+                                badgeText = if (affinity.positivePlayCount > 1) {
+                                    stringResource(R.string.home_play_count_badge, affinity.positivePlayCount)
+                                } else {
+                                    null
+                                },
                                 isLiked = affinity.track.id in uiState.likedTrackIds,
                                 isActive = affinity.track.id == uiState.activeTrackId,
                                 isPlaying = uiState.isPlaying,
@@ -380,9 +384,9 @@ fun HomeScreenContent(
             if (uiState.recommendedTracks.isNotEmpty() || uiState.isLoadingRecommendations) {
                 item(key = "home-recommended-header", contentType = "section-header") {
                     HomeSectionHeader(
-                        title = "Mungkin Kamu Suka",
+                        title = stringResource(R.string.home_section_recommended_title),
                         subtitle = uiState.recommendedSubtitle
-                            ?: "Dipilih dari kebiasaan dengar dan lagu favoritmu",
+                            ?: stringResource(R.string.home_section_recommended_subtitle),
                         modifier = Modifier.entranceReveal(staggerIndex = 3),
                     )
                 }
@@ -426,7 +430,7 @@ fun HomeScreenContent(
             // Tier 3C: Playlist Pilihan
             item(key = "home-curated-header", contentType = "section-header") {
                 Text(
-                    text = "Playlist Pilihan",
+                    text = stringResource(R.string.home_section_curated_title),
                     style = MaterialTheme.typography.titleLarge,
                     color = MaterialTheme.colorScheme.onBackground,
                     modifier = Modifier
@@ -449,7 +453,7 @@ fun HomeScreenContent(
                     when (state) {
                         0 -> PlaylistCarouselSkeleton()
                         1 -> Text(
-                            text = "Playlist pilihan akan tampil saat koneksi internet tersedia.",
+                            text = stringResource(R.string.home_curated_offline_placeholder),
                             style = MaterialTheme.typography.bodyMedium,
                             color = MaterialTheme.colorScheme.onSurfaceVariant,
                             modifier = Modifier.padding(horizontal = 16.dp, vertical = 8.dp),
@@ -484,7 +488,7 @@ fun HomeScreenContent(
                     label = "HomeMoodMixTitle",
                 ) { mood ->
                     Text(
-                        text = "${mood.label} Mix",
+                        text = stringResource(R.string.home_mood_mix_title, mood.label),
                         style = MaterialTheme.typography.titleLarge,
                         color = MaterialTheme.colorScheme.onBackground,
                         modifier = Modifier.padding(start = 16.dp, end = 16.dp, top = 22.dp, bottom = 6.dp),
@@ -509,9 +513,9 @@ fun HomeScreenContent(
                 uiState.tracks.isEmpty() -> {
                     item(key = "home-tracks-empty", contentType = "empty") {
                         MoodEmptyState(
-                            title = "Belum ada lagu ${uiState.selectedMood.label}",
-                            subtitle = "Coba pilih suasana lain atau tarik ke bawah untuk memuat ulang.",
-                            actionLabel = "Muat Ulang",
+                            title = stringResource(R.string.home_empty_mood_title, uiState.selectedMood.label),
+                            subtitle = stringResource(R.string.home_empty_mood_subtitle),
+                            actionLabel = stringResource(R.string.home_action_reload),
                             onAction = onRefresh,
                         )
                     }
@@ -567,13 +571,13 @@ fun HomeScreenContent(
                                 verticalAlignment = Alignment.CenterVertically,
                             ) {
                                 Text(
-                                    text = "Gagal memuat lagu lainnya",
+                                    text = stringResource(R.string.home_load_more_error),
                                     style = MaterialTheme.typography.bodySmall,
                                     color = MaterialTheme.colorScheme.onSurfaceVariant,
                                 )
                                 Spacer(modifier = Modifier.width(8.dp))
                                 TextButton(onClick = onLoadMore) {
-                                    Text("Coba lagi")
+                                    Text(stringResource(R.string.home_load_more_retry))
                                 }
                             }
                         }
@@ -699,7 +703,7 @@ private fun HomeGreetingHeader(
                 label = "HomeMoodSubtitle",
             ) { mood ->
                 Text(
-                    text = "Suasana ${mood.label.lowercase()} pilihan resmi untukmu",
+                    text = stringResource(R.string.home_mood_subtitle, mood.label.lowercase()),
                     style = MaterialTheme.typography.bodyMedium,
                     color = MaterialTheme.colorScheme.onSurfaceVariant,
                     maxLines = 1,
@@ -711,7 +715,7 @@ private fun HomeGreetingHeader(
             IconButton(onClick = onRefresh) {
                 Icon(
                     imageVector = Icons.Rounded.Refresh,
-                    contentDescription = "Muat ulang beranda",
+                    contentDescription = stringResource(R.string.home_refresh_cd),
                     tint = if (isRefreshing) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.onSurfaceVariant,
                     modifier = Modifier.graphicsLayer { rotationZ = refreshRotationState?.value ?: 0f },
                 )
@@ -719,7 +723,7 @@ private fun HomeGreetingHeader(
             IconButton(onClick = onOpenSettings) {
                 Icon(
                     imageVector = Icons.Rounded.Settings,
-                    contentDescription = "Buka pengaturan",
+                    contentDescription = stringResource(R.string.home_open_settings_cd),
                     tint = MaterialTheme.colorScheme.onSurfaceVariant,
                 )
             }
@@ -785,12 +789,20 @@ private fun JumpBackInTile(
         label = "JumpBackInBg",
     )
 
+    val activeStateDescription = if (isActive) {
+        stringResource(
+            if (isPlaying) R.string.home_track_playing_state else R.string.home_track_paused_state,
+        )
+    } else {
+        null
+    }
+
     Surface(
         modifier = modifier
             .heightIn(min = 56.dp)
             .semantics(mergeDescendants = true) {
-                if (isActive) {
-                    stateDescription = if (isPlaying) "Sedang diputar" else "Lagu aktif, dijeda"
+                if (activeStateDescription != null) {
+                    stateDescription = activeStateDescription
                 }
             }
             .pressScale(interactionSource = interactionSource, pressedScale = 0.965f)
@@ -895,7 +907,7 @@ private fun HomeTrackCarouselCard(
             Box(modifier = Modifier.size(artworkSize.dp)) {
                 TrackArtwork(
                     artworkUrl = track.artworkUrl,
-                    contentDescription = "Sampul ${track.title}",
+                    contentDescription = stringResource(R.string.home_track_artwork_cd, track.title),
                     fallbackTitle = track.title,
                     sizeDp = artworkSize,
                     cornerDp = 10,
@@ -950,7 +962,10 @@ private fun HomeTrackCarouselCard(
                     ) {
                         Icon(
                             imageVector = if (isLiked) Icons.Rounded.Favorite else Icons.Rounded.FavoriteBorder,
-                            contentDescription = if (isLiked) "Hapus ${track.title} dari disukai" else "Sukai ${track.title}",
+                            contentDescription = stringResource(
+                                if (isLiked) R.string.home_unlike_track_cd else R.string.home_like_track_cd,
+                                track.title,
+                            ),
                             tint = if (isLiked) semanticColors.likedHeart else Color.White,
                             modifier = Modifier
                                 .size(17.dp)
@@ -983,13 +998,22 @@ private fun HomeTrackCarouselCard(
     }
 }
 
-private fun buildTimeGreeting(firstName: String?): String {
-    val hour = runCatching { LocalTime.now().hour }.getOrDefault(12)
-    val base = when (hour) {
-        in 5..10 -> "Selamat Pagi"
-        in 11..14 -> "Selamat Siang"
-        in 15..17 -> "Selamat Sore"
-        else -> "Selamat Malam"
+@Composable
+private fun rememberTimeGreeting(firstName: String?): String {
+    val hour = remember(firstName) {
+        runCatching { LocalTime.now().hour }.getOrDefault(12)
     }
-    return if (!firstName.isNullOrBlank()) "$base, $firstName" else base
+    val base = stringResource(
+        when (hour) {
+            in 5..10 -> R.string.home_greeting_morning
+            in 11..14 -> R.string.home_greeting_afternoon
+            in 15..17 -> R.string.home_greeting_evening
+            else -> R.string.home_greeting_night
+        },
+    )
+    return if (!firstName.isNullOrBlank()) {
+        stringResource(R.string.home_greeting_with_name, base, firstName)
+    } else {
+        base
+    }
 }

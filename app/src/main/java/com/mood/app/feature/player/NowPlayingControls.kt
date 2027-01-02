@@ -144,7 +144,7 @@ internal fun NowPlayingControlsSection(
                     modifier = Modifier.weight(1f),
                 )
                 Text(
-                    text = "Coba lagi",
+                    text = stringResource(R.string.np_playback_error_retry),
                     style = MaterialTheme.typography.labelMedium,
                     fontWeight = FontWeight.Bold,
                     color = MaterialTheme.colorScheme.onErrorContainer,
@@ -229,11 +229,12 @@ private fun NowPlayingBottomCueRow(
             Spacer(modifier = Modifier.width(48.dp))
         }
 
+        val startRadioDesc = stringResource(R.string.np_start_radio_cd)
         IconButton(
             onClick = onStartRadio,
             modifier = Modifier
                 .size(48.dp)
-                .semantics { contentDescription = "Mulai MOOD Radio dari lagu ini" },
+                .semantics { contentDescription = startRadioDesc },
         ) {
             Icon(
                 imageVector = Icons.Rounded.Radio,
@@ -288,6 +289,13 @@ private fun TrackHeaderRow(
         label = "nowPlayingLikeScale",
     )
 
+    val openArtistDesc = stringResource(R.string.np_open_artist_page_cd, artistName)
+    val likeButtonDesc = if (isLiked) {
+        stringResource(R.string.np_unlike_track_cd, title)
+    } else {
+        stringResource(R.string.np_like_track_cd, title)
+    }
+
     Row(
         modifier = Modifier.fillMaxWidth(),
         verticalAlignment = Alignment.CenterVertically,
@@ -308,7 +316,7 @@ private fun TrackHeaderRow(
                     .heightIn(min = 48.dp)
                     .clip(RoundedCornerShape(8.dp))
                     .clickable(onClick = onArtistClick)
-                    .semantics { contentDescription = "Buka halaman artis $artistName" }
+                    .semantics { contentDescription = openArtistDesc }
                     .padding(vertical = 4.dp),
                 verticalAlignment = Alignment.CenterVertically,
             ) {
@@ -341,7 +349,7 @@ private fun TrackHeaderRow(
             modifier = Modifier
                 .size(48.dp)
                 .semantics {
-                    contentDescription = if (isLiked) "Hapus $title dari disukai" else "Sukai $title"
+                    contentDescription = likeButtonDesc
                 },
         ) {
             Icon(
@@ -403,17 +411,23 @@ private fun TransportControlsRow(
         verticalAlignment = Alignment.CenterVertically,
     ) {
         val shuffleActive = shuffleMode != ShuffleMode.OFF
+        val shuffleModeDesc = stringResource(R.string.np_shuffle_mode_cd)
         val shuffleStateText = when (shuffleMode) {
-            ShuffleMode.OFF -> "Mati"
-            ShuffleMode.BALANCED -> "Acak Seimbang"
-            ShuffleMode.SMART -> "Smart Shuffle"
+            ShuffleMode.OFF -> stringResource(R.string.np_mode_off)
+            ShuffleMode.BALANCED -> stringResource(R.string.np_shuffle_balanced)
+            ShuffleMode.SMART -> stringResource(R.string.np_shuffle_smart)
         }
         val playPauseDesc = when {
-            isBuffering -> "Memuat pemutaran"
-            isPlaying -> "Jeda"
-            else -> "Putar"
+            isBuffering -> stringResource(R.string.np_buffering_playback)
+            isPlaying -> stringResource(R.string.player_pause)
+            else -> stringResource(R.string.player_play)
         }
-        val skipNextDesc = if (isPreparingNextTrack) "Menyiapkan lagu berikutnya" else "Lagu berikutnya"
+        val skipPreviousDesc = stringResource(R.string.player_previous)
+        val skipNextDesc = if (isPreparingNextTrack) {
+            stringResource(R.string.np_preparing_next_track)
+        } else {
+            stringResource(R.string.player_next)
+        }
         Box(
             modifier = Modifier.size(48.dp),
             contentAlignment = Alignment.Center,
@@ -426,7 +440,7 @@ private fun TransportControlsRow(
                 modifier = Modifier
                     .size(48.dp)
                     .semantics {
-                        contentDescription = "Mode acak"
+                        contentDescription = shuffleModeDesc
                         stateDescription = shuffleStateText
                     },
             ) {
@@ -466,7 +480,7 @@ private fun TransportControlsRow(
             },
             modifier = Modifier
                 .size(48.dp)
-                .semantics { contentDescription = "Lagu sebelumnya" },
+                .semantics { contentDescription = skipPreviousDesc },
         ) {
             Icon(
                 imageVector = Icons.Rounded.SkipPrevious,
@@ -544,10 +558,11 @@ private fun TransportControlsRow(
             }
         }
 
+        val repeatModeDesc = stringResource(R.string.np_repeat_mode_cd)
         val repeatStateText = when (repeatMode) {
-            RepeatMode.OFF -> "Mati"
-            RepeatMode.ALL -> "Semua lagu"
-            RepeatMode.ONE -> "Satu lagu"
+            RepeatMode.OFF -> stringResource(R.string.np_mode_off)
+            RepeatMode.ALL -> stringResource(R.string.np_repeat_all)
+            RepeatMode.ONE -> stringResource(R.string.np_repeat_one)
         }
         Box(
             modifier = Modifier.size(48.dp),
@@ -561,7 +576,7 @@ private fun TransportControlsRow(
                 modifier = Modifier
                     .size(48.dp)
                     .semantics {
-                        contentDescription = "Mode ulangi"
+                        contentDescription = repeatModeDesc
                         stateDescription = repeatStateText
                     },
             ) {

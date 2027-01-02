@@ -59,6 +59,7 @@ import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.lerp
 import androidx.compose.ui.hapticfeedback.HapticFeedbackType
 import androidx.compose.ui.platform.LocalHapticFeedback
+import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.semantics
@@ -67,6 +68,7 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
+import com.mood.app.R
 import com.mood.app.domain.lyrics.LyricRomanizer
 import com.mood.app.domain.lyrics.LyricSelectionPolicy
 import com.mood.app.domain.lyrics.LyricSelectionState
@@ -233,7 +235,7 @@ internal fun FullScreenLyricsOverlay(
                 ) {
                     Icon(
                         imageVector = Icons.Rounded.KeyboardArrowDown,
-                        contentDescription = "Tutup lirik layar penuh",
+                        contentDescription = stringResource(R.string.np_lyrics_close_fullscreen_cd),
                         tint = Color.White,
                         modifier = Modifier.size(30.dp),
                     )
@@ -265,17 +267,22 @@ internal fun FullScreenLyricsOverlay(
                 }
 
                 if (isSynced && !selectionState.isActive) {
+                    val timingOffsetDesc = stringResource(R.string.np_lyrics_timing_offset_cd)
+                    val timingOffsetStateDesc = if (lyricTimingOffsetMs == 0) {
+                        stringResource(R.string.np_lyrics_offset_normal)
+                    } else {
+                        stringResource(
+                            R.string.np_lyrics_offset_seconds_desc,
+                            String.format(Locale.US, "%+.1f", lyricTimingOffsetMs / 1000.0),
+                        )
+                    }
                     IconButton(
                         onClick = { showTimingOffsetBar = !showTimingOffsetBar },
                         modifier = Modifier
                             .size(48.dp)
                             .semantics {
-                                contentDescription = "Atur sinkronisasi waktu lirik"
-                                stateDescription = if (lyricTimingOffsetMs == 0) {
-                                    "Normal"
-                                } else {
-                                    String.format(Locale.US, "%+.1f detik", lyricTimingOffsetMs / 1000.0)
-                                }
+                                contentDescription = timingOffsetDesc
+                                stateDescription = timingOffsetStateDesc
                             },
                     ) {
                         Icon(
@@ -331,7 +338,12 @@ internal fun FullScreenLyricsOverlay(
                 ) {
                     Text(
                         text = selectionState.limitFeedback
-                            ?: "Pilih hingga ${LyricSelectionPolicy.MAX_LINES} baris berurutan (${selectionState.selectedCount}/${LyricSelectionPolicy.MAX_LINES})",
+                            ?: stringResource(
+                                R.string.np_lyrics_selection_hint,
+                                LyricSelectionPolicy.MAX_LINES,
+                                selectionState.selectedCount,
+                                LyricSelectionPolicy.MAX_LINES,
+                            ),
                         style = MaterialTheme.typography.labelMedium,
                         fontWeight = FontWeight.SemiBold,
                         color = if (selectionState.limitFeedback != null) {
@@ -365,7 +377,7 @@ internal fun FullScreenLyricsOverlay(
                                     modifier = Modifier.size(34.dp),
                                 )
                                 Text(
-                                    text = "Mencari lirik...",
+                                    text = stringResource(R.string.np_lyrics_loading),
                                     style = MaterialTheme.typography.bodyLarge,
                                     color = Color.White.copy(alpha = 0.80f),
                                 )
@@ -374,17 +386,17 @@ internal fun FullScreenLyricsOverlay(
                     }
                     is LyricsState.Unavailable -> {
                         FullScreenLyricsStatusMessage(
-                            title = "Lirik belum tersedia",
-                            subtitle = "Kami belum menemukan lirik untuk lagu ini.",
+                            title = stringResource(R.string.np_lyrics_unavailable_title),
+                            subtitle = stringResource(R.string.np_lyrics_unavailable_subtitle),
                             actionLabel = null,
                             onAction = null,
                         )
                     }
                     is LyricsState.Error -> {
                         FullScreenLyricsStatusMessage(
-                            title = "Gagal memuat lirik",
+                            title = stringResource(R.string.np_lyrics_error_title),
                             subtitle = lyricsState.message,
-                            actionLabel = "Coba Lagi",
+                            actionLabel = stringResource(R.string.action_retry),
                             onAction = onRetryLyrics,
                         )
                     }
@@ -392,16 +404,16 @@ internal fun FullScreenLyricsOverlay(
                         when {
                             lyricsState.lyrics.isInstrumental -> {
                                 FullScreenLyricsStatusMessage(
-                                    title = "Instrumental",
-                                    subtitle = "Nikmati alunan musiknya.",
+                                    title = stringResource(R.string.np_lyrics_instrumental_title),
+                                    subtitle = stringResource(R.string.np_lyrics_instrumental_subtitle),
                                     actionLabel = null,
                                     onAction = null,
                                 )
                             }
                             selectableLines.isEmpty() -> {
                                 FullScreenLyricsStatusMessage(
-                                    title = "Lirik belum tersedia",
-                                    subtitle = "Kami belum menemukan lirik untuk lagu ini.",
+                                    title = stringResource(R.string.np_lyrics_unavailable_title),
+                                    subtitle = stringResource(R.string.np_lyrics_unavailable_subtitle),
                                     actionLabel = null,
                                     onAction = null,
                                 )
@@ -579,9 +591,15 @@ private fun LyricTimingOffsetBar(
     val canIncrement = offsetMs < UserSettings.MAX_LYRIC_OFFSET_MS
     val seconds = offsetMs / 1000.0
     val label = when {
-        offsetMs == 0 -> "0.0d"
-        offsetMs % 500 == 0 -> String.format(Locale.US, "%+.1fd", seconds)
-        else -> String.format(Locale.US, "%+.2fd", seconds)
+        offsetMs == 0 -> stringResource(R.string.np_lyrics_offset_zero_short)
+        offsetMs % 500 == 0 -> stringResource(
+            R.string.np_lyrics_offset_short_format,
+            String.format(Locale.US, "%+.1f", seconds),
+        )
+        else -> stringResource(
+            R.string.np_lyrics_offset_short_format,
+            String.format(Locale.US, "%+.2f", seconds),
+        )
     }
 
     Surface(
@@ -603,7 +621,7 @@ private fun LyricTimingOffsetBar(
             horizontalArrangement = Arrangement.SpaceBetween,
         ) {
             Text(
-                text = "Sinkronisasi lirik",
+                text = stringResource(R.string.np_lyrics_sync_label),
                 style = MaterialTheme.typography.labelMedium,
                 color = Color.White.copy(alpha = 0.85f),
             )
@@ -618,7 +636,7 @@ private fun LyricTimingOffsetBar(
                 ) {
                     Icon(
                         imageVector = Icons.Rounded.Remove,
-                        contentDescription = "Mundurkan lirik 0,5 detik",
+                        contentDescription = stringResource(R.string.np_lyrics_offset_decrement_cd),
                         tint = if (canDecrement) Color.White else Color.White.copy(alpha = 0.35f),
                     )
                 }
@@ -641,7 +659,7 @@ private fun LyricTimingOffsetBar(
                 ) {
                     Icon(
                         imageVector = Icons.Rounded.Add,
-                        contentDescription = "Majukan lirik 0,5 detik",
+                        contentDescription = stringResource(R.string.np_lyrics_offset_increment_cd),
                         tint = if (canIncrement) Color.White else Color.White.copy(alpha = 0.35f),
                     )
                 }
@@ -744,7 +762,7 @@ private fun LyricDisplayModeBar(
                     contentPadding = PaddingValues(horizontal = 8.dp, vertical = 2.dp),
                 ) {
                     Text(
-                        text = "Coba Lagi",
+                        text = stringResource(R.string.action_retry),
                         style = MaterialTheme.typography.labelSmall,
                         fontWeight = FontWeight.Bold,
                         color = Color.White,

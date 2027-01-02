@@ -57,6 +57,7 @@ import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.ColorFilter
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.res.painterResource
+import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
@@ -92,12 +93,10 @@ fun ForceUpdateScreen(
 
     ForceMonochromeDarkContent {
         val cs = MaterialTheme.colorScheme
-        val displayTitle = update.title.ifBlank {
-            "Perbarui MOOD ke v${update.latestVersionName}"
-        }
-        val displayMessage = update.message.ifBlank {
-            "Versi MOOD yang kamu gunakan sudah tidak didukung. Perbarui sekarang untuk melanjutkan pemutaran dengan stabilitas dan fitur terbaru."
-        }
+        val displayTitle = update.title.takeIf { it.isNotBlank() }
+            ?: stringResource(R.string.cmp_update_force_default_title, update.latestVersionName)
+        val displayMessage = update.message.takeIf { it.isNotBlank() }
+            ?: stringResource(R.string.cmp_update_force_default_message)
         val releaseNoteItems = remember(update.releaseNotes) {
             parseReleaseNoteItems(update.releaseNotes)
         }
@@ -136,7 +135,7 @@ fun ForceUpdateScreen(
                         ) {
                             Image(
                                 painter = painterResource(id = R.drawable.ic_launcher_monochrome),
-                                contentDescription = "Logo MOOD",
+                                contentDescription = stringResource(R.string.cmp_update_logo_cd),
                                 contentScale = ContentScale.Fit,
                                 colorFilter = ColorFilter.tint(cs.onBackground),
                                 modifier = Modifier
@@ -154,7 +153,7 @@ fun ForceUpdateScreen(
                         border = BorderStroke(1.dp, cs.onBackground.copy(alpha = 0.24f)),
                     ) {
                         Text(
-                            text = "PEMBARUAN WAJIB",
+                            text = stringResource(R.string.cmp_update_mandatory_badge),
                             style = MaterialTheme.typography.labelSmall.copy(
                                 fontWeight = FontWeight.Bold,
                                 letterSpacing = 1.6.sp,
@@ -183,7 +182,11 @@ fun ForceUpdateScreen(
                         border = BorderStroke(1.dp, cs.outline),
                     ) {
                         Text(
-                            text = "v${update.currentVersionName} \u2192 v${update.latestVersionName}",
+                            text = stringResource(
+                                R.string.cmp_update_version_transition,
+                                update.currentVersionName,
+                                update.latestVersionName,
+                            ),
                             style = MaterialTheme.typography.labelMedium.copy(
                                 fontWeight = FontWeight.SemiBold,
                                 letterSpacing = 0.4.sp,
@@ -244,7 +247,7 @@ fun ForceUpdateScreen(
                                 )
                                 Spacer(modifier = Modifier.width(10.dp))
                                 Text(
-                                    text = "Unduh & Perbarui Sekarang",
+                                    text = stringResource(R.string.cmp_update_download_now),
                                     style = MaterialTheme.typography.labelLarge.copy(
                                         fontWeight = FontWeight.Bold,
                                     ),
@@ -271,7 +274,7 @@ fun ForceUpdateScreen(
                                 )
                                 Spacer(modifier = Modifier.width(8.dp))
                                 Text(
-                                    text = "Batalkan Unduhan",
+                                    text = stringResource(R.string.cmp_action_cancel_download),
                                     style = MaterialTheme.typography.labelLarge,
                                 )
                             }
@@ -286,7 +289,7 @@ fun ForceUpdateScreen(
                                     .fillMaxWidth()
                                     .heightIn(min = 54.dp),
                             ) {
-                                Text("Memverifikasi berkas...")
+                                Text(stringResource(R.string.cmp_update_verifying_button))
                             }
                         }
 
@@ -309,7 +312,7 @@ fun ForceUpdateScreen(
                                 )
                                 Spacer(modifier = Modifier.width(10.dp))
                                 Text(
-                                    text = "Pasang Sekarang",
+                                    text = stringResource(R.string.cmp_update_install_now),
                                     style = MaterialTheme.typography.labelLarge.copy(
                                         fontWeight = FontWeight.Bold,
                                     ),
@@ -336,7 +339,7 @@ fun ForceUpdateScreen(
                                 )
                                 Spacer(modifier = Modifier.width(10.dp))
                                 Text(
-                                    text = "Izinkan Pasang Aplikasi",
+                                    text = stringResource(R.string.cmp_update_allow_install),
                                     style = MaterialTheme.typography.labelLarge.copy(
                                         fontWeight = FontWeight.Bold,
                                     ),
@@ -351,7 +354,7 @@ fun ForceUpdateScreen(
                                     .fillMaxWidth()
                                     .height(48.dp),
                             ) {
-                                Text("Sudah Diizinkan, Pasang Sekarang")
+                                Text(stringResource(R.string.cmp_update_already_allowed_install))
                             }
                         }
 
@@ -374,7 +377,7 @@ fun ForceUpdateScreen(
                                 )
                                 Spacer(modifier = Modifier.width(8.dp))
                                 Text(
-                                    text = "Coba Unduh Ulang",
+                                    text = stringResource(R.string.cmp_update_retry_download),
                                     style = MaterialTheme.typography.labelLarge.copy(
                                         fontWeight = FontWeight.Bold,
                                     ),
@@ -396,7 +399,7 @@ fun ForceUpdateScreen(
                                         modifier = Modifier.size(18.dp),
                                     )
                                     Spacer(modifier = Modifier.width(8.dp))
-                                    Text("Unduh Lewat Browser")
+                                    Text(stringResource(R.string.cmp_update_download_via_browser))
                                 }
                             }
                         }
@@ -426,7 +429,7 @@ fun ForceUpdateScreen(
                             )
                             Spacer(modifier = Modifier.width(10.dp))
                             Text(
-                                text = "Memeriksa...",
+                                text = stringResource(R.string.cmp_update_rechecking),
                                 style = MaterialTheme.typography.labelLarge,
                             )
                         } else {
@@ -438,7 +441,7 @@ fun ForceUpdateScreen(
                                 )
                                 Spacer(modifier = Modifier.width(8.dp))
                                 Text(
-                                    text = "Periksa Ulang",
+                                    text = stringResource(R.string.cmp_update_recheck),
                                     style = MaterialTheme.typography.labelLarge,
                                 )
                             }
@@ -470,12 +473,10 @@ fun OptionalUpdateDialog(
     onSkipThisVersion: (() -> Unit)? = null,
 ) {
     val cs = MaterialTheme.colorScheme
-    val dialogTitle = update.title.ifBlank {
-        "Pembaruan MOOD"
-    }
-    val dialogMessage = update.message.ifBlank {
-        "Versi terbaru MOOD v${update.latestVersionName} telah tersedia dengan peningkatan performa dan perbaikan."
-    }
+    val dialogTitle = update.title.takeIf { it.isNotBlank() }
+        ?: stringResource(R.string.cmp_update_optional_default_title)
+    val dialogMessage = update.message.takeIf { it.isNotBlank() }
+        ?: stringResource(R.string.cmp_update_optional_default_message, update.latestVersionName)
     val releaseNoteItems = remember(update.releaseNotes) {
         parseReleaseNoteItems(update.releaseNotes)
     }
@@ -566,7 +567,11 @@ fun OptionalUpdateDialog(
                             border = BorderStroke(1.dp, cs.primary.copy(alpha = 0.25f)),
                         ) {
                             Text(
-                                text = "v${update.currentVersionName} \u2192 v${update.latestVersionName}",
+                                text = stringResource(
+                                    R.string.cmp_update_version_transition,
+                                    update.currentVersionName,
+                                    update.latestVersionName,
+                                ),
                                 style = MaterialTheme.typography.labelSmall.copy(
                                     fontWeight = FontWeight.SemiBold,
                                     letterSpacing = 0.3.sp,
@@ -590,7 +595,7 @@ fun OptionalUpdateDialog(
                             Box(contentAlignment = Alignment.Center) {
                                 Icon(
                                     imageVector = Icons.Rounded.Close,
-                                    contentDescription = "Tutup notifikasi pembaruan",
+                                    contentDescription = stringResource(R.string.cmp_update_close_cd),
                                     tint = if (isVerifying) {
                                         cs.onSurfaceVariant.copy(alpha = 0.38f)
                                     } else {
@@ -650,7 +655,7 @@ fun OptionalUpdateDialog(
                                 )
                                 Spacer(modifier = Modifier.width(8.dp))
                                 Text(
-                                    text = "Perbarui Sekarang",
+                                    text = stringResource(R.string.cmp_update_now),
                                     style = MaterialTheme.typography.labelLarge.copy(
                                         fontWeight = FontWeight.Bold,
                                     ),
@@ -669,7 +674,7 @@ fun OptionalUpdateDialog(
                                         .height(48.dp),
                                 ) {
                                     Text(
-                                        text = "Nanti Saja",
+                                        text = stringResource(R.string.cmp_action_later),
                                         style = MaterialTheme.typography.labelLarge,
                                         color = cs.onSurfaceVariant,
                                         maxLines = 1,
@@ -685,7 +690,10 @@ fun OptionalUpdateDialog(
                                             .height(48.dp),
                                     ) {
                                         Text(
-                                            text = "Lewati v${update.latestVersionName}",
+                                            text = stringResource(
+                                                R.string.cmp_update_skip_version,
+                                                update.latestVersionName,
+                                            ),
                                             style = MaterialTheme.typography.labelLarge,
                                             color = cs.onSurfaceVariant,
                                             maxLines = 1,
@@ -711,7 +719,7 @@ fun OptionalUpdateDialog(
                                     modifier = Modifier.size(18.dp),
                                 )
                                 Spacer(modifier = Modifier.width(8.dp))
-                                Text("Batalkan Unduhan")
+                                Text(stringResource(R.string.cmp_action_cancel_download))
                             }
                         }
 
@@ -729,7 +737,7 @@ fun OptionalUpdateDialog(
                                     modifier = Modifier.size(16.dp),
                                 )
                                 Spacer(modifier = Modifier.width(8.dp))
-                                Text("Memverifikasi berkas...")
+                                Text(stringResource(R.string.cmp_update_verifying_button))
                             }
                         }
 
@@ -748,7 +756,7 @@ fun OptionalUpdateDialog(
                                 )
                                 Spacer(modifier = Modifier.width(8.dp))
                                 Text(
-                                    text = "Pasang Sekarang",
+                                    text = stringResource(R.string.cmp_update_install_now),
                                     style = MaterialTheme.typography.labelLarge.copy(
                                         fontWeight = FontWeight.Bold,
                                     ),
@@ -771,7 +779,7 @@ fun OptionalUpdateDialog(
                                 )
                                 Spacer(modifier = Modifier.width(8.dp))
                                 Text(
-                                    text = "Izinkan Pasang Aplikasi",
+                                    text = stringResource(R.string.cmp_update_allow_install),
                                     style = MaterialTheme.typography.labelLarge.copy(
                                         fontWeight = FontWeight.Bold,
                                     ),
@@ -785,7 +793,7 @@ fun OptionalUpdateDialog(
                                     .fillMaxWidth()
                                     .heightIn(min = 48.dp),
                             ) {
-                                Text("Sudah Diizinkan, Pasang Sekarang")
+                                Text(stringResource(R.string.cmp_update_already_allowed_install))
                             }
                         }
 
@@ -804,7 +812,7 @@ fun OptionalUpdateDialog(
                                 )
                                 Spacer(modifier = Modifier.width(8.dp))
                                 Text(
-                                    text = "Coba Unduh Ulang",
+                                    text = stringResource(R.string.cmp_update_retry_download),
                                     style = MaterialTheme.typography.labelLarge.copy(
                                         fontWeight = FontWeight.Bold,
                                     ),
@@ -825,7 +833,7 @@ fun OptionalUpdateDialog(
                                         modifier = Modifier.size(18.dp),
                                     )
                                     Spacer(modifier = Modifier.width(8.dp))
-                                    Text("Unduh Lewat Browser")
+                                    Text(stringResource(R.string.cmp_update_download_via_browser))
                                 }
                             }
                         }
@@ -887,7 +895,7 @@ private fun ReleaseNotesCard(
                 .padding(14.dp),
         ) {
             Text(
-                text = "Yang Baru di v$versionName",
+                text = stringResource(R.string.cmp_update_whats_new, versionName),
                 style = MaterialTheme.typography.labelLarge.copy(
                     fontWeight = FontWeight.SemiBold,
                 ),
@@ -966,7 +974,11 @@ private fun UpdateDownloadProgressCard(
         ) {
             when (downloadState) {
                 is AppUpdateDownloadState.Downloading -> {
-                    val percentLabel = if (downloadState.percent >= 0) "${downloadState.percent}%" else "..."
+                    val downloadingText = if (downloadState.percent >= 0) {
+                        stringResource(R.string.cmp_update_downloading_percent, downloadState.percent)
+                    } else {
+                        stringResource(R.string.cmp_update_downloading_indeterminate)
+                    }
                     val sizeLabel = if (downloadState.totalBytes > 0L) {
                         "${formatUpdateMb(downloadState.downloadedBytes)} / ${formatUpdateMb(downloadState.totalBytes)}"
                     } else {
@@ -978,7 +990,7 @@ private fun UpdateDownloadProgressCard(
                         verticalAlignment = Alignment.CenterVertically,
                     ) {
                         Text(
-                            text = "Mengunduh pembaruan ($percentLabel)",
+                            text = downloadingText,
                             style = MaterialTheme.typography.labelMedium.copy(fontWeight = FontWeight.SemiBold),
                             color = cs.onSurface,
                         )
@@ -1010,7 +1022,7 @@ private fun UpdateDownloadProgressCard(
 
                 is AppUpdateDownloadState.Verifying -> {
                     Text(
-                        text = "Memverifikasi keamanan berkas...",
+                        text = stringResource(R.string.cmp_update_verifying_security),
                         style = MaterialTheme.typography.labelMedium.copy(fontWeight = FontWeight.SemiBold),
                         color = cs.onSurface,
                     )
@@ -1032,7 +1044,7 @@ private fun UpdateDownloadProgressCard(
                             modifier = Modifier.size(18.dp),
                         )
                         Text(
-                            text = "Berkas pembaruan terverifikasi aman. Siap dipasang.",
+                            text = stringResource(R.string.cmp_update_verified_ready),
                             style = MaterialTheme.typography.bodySmall,
                             color = cs.onSurface,
                         )
@@ -1051,7 +1063,7 @@ private fun UpdateDownloadProgressCard(
                             modifier = Modifier.size(18.dp),
                         )
                         Text(
-                            text = "Aktifkan izin \"Pasang aplikasi tidak dikenal\" untuk MOOD, lalu ketuk Pasang.",
+                            text = stringResource(R.string.cmp_update_install_permission_hint),
                             style = MaterialTheme.typography.bodySmall,
                             color = cs.onSurface,
                         )

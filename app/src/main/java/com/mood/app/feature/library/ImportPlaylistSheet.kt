@@ -35,9 +35,11 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.StrokeCap
+import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
+import com.mood.app.R
 import com.mood.app.domain.model.PlaylistImportProgress
 import com.mood.app.ui.components.MoodLinearProgressBar
 import com.mood.app.ui.components.MoodModalBottomSheet
@@ -83,13 +85,13 @@ fun ImportPlaylistSheet(
                 )
                 Column(modifier = Modifier.weight(1f)) {
                     Text(
-                        text = "Impor Playlist",
+                        text = stringResource(R.string.library_import_title),
                         style = MaterialTheme.typography.titleLarge,
                         fontWeight = FontWeight.Bold,
                         color = MaterialTheme.colorScheme.onSurface,
                     )
                     Text(
-                        text = "Tempel link playlist publik Spotify atau YouTube Music",
+                        text = stringResource(R.string.library_import_subtitle),
                         style = MaterialTheme.typography.bodySmall,
                         color = MaterialTheme.colorScheme.onSurfaceVariant,
                     )
@@ -107,11 +109,11 @@ fun ImportPlaylistSheet(
                 OutlinedTextField(
                     value = rawUrl,
                     onValueChange = { rawUrl = it },
-                    label = { Text("Link playlist") },
-                    placeholder = { Text("https://open.spotify.com/playlist/...") },
+                    label = { Text(stringResource(R.string.library_import_url_label)) },
+                    placeholder = { Text(stringResource(R.string.library_import_url_placeholder)) },
                     isError = !looksLikeSupportedUrl,
                     supportingText = if (!looksLikeSupportedUrl) {
-                        { Text("Gunakan tautan playlist Spotify atau YouTube / YouTube Music yang valid") }
+                        { Text(stringResource(R.string.library_import_url_invalid_error)) }
                     } else {
                         null
                     },
@@ -123,7 +125,7 @@ fun ImportPlaylistSheet(
                 OutlinedTextField(
                     value = customName,
                     onValueChange = { customName = it },
-                    label = { Text("Nama playlist (opsional)") },
+                    label = { Text(stringResource(R.string.library_import_name_optional_label)) },
                     singleLine = true,
                     enabled = !isRunning,
                     modifier = Modifier.fillMaxWidth(),
@@ -151,7 +153,7 @@ fun ImportPlaylistSheet(
                                 strokeWidth = 2.5.dp,
                             )
                             Text(
-                                text = "Mengambil metadata playlist...",
+                                text = stringResource(R.string.library_import_fetching_metadata),
                                 style = MaterialTheme.typography.bodyMedium,
                                 color = MaterialTheme.colorScheme.onSurface,
                             )
@@ -189,7 +191,12 @@ fun ImportPlaylistSheet(
                                 height = 6.dp,
                             )
                             Text(
-                                text = "Mencocokkan ${progress.processedCount}/${progress.totalCount} lagu (${progress.matchedCount} cocok)...",
+                                text = stringResource(
+                                    R.string.library_import_matching_tracks,
+                                    progress.processedCount,
+                                    progress.totalCount,
+                                    progress.matchedCount,
+                                ),
                                 style = MaterialTheme.typography.bodySmall,
                                 color = MaterialTheme.colorScheme.onSurfaceVariant,
                             )
@@ -215,7 +222,11 @@ fun ImportPlaylistSheet(
                                 strokeWidth = 2.5.dp,
                             )
                             Text(
-                                text = "Menyimpan ${progress.matchedCount} lagu ke \"${progress.playlistTitle}\"...",
+                                text = stringResource(
+                                    R.string.library_import_saving_playlist,
+                                    progress.matchedCount,
+                                    progress.playlistTitle,
+                                ),
                                 style = MaterialTheme.typography.bodyMedium,
                                 color = MaterialTheme.colorScheme.onSurface,
                                 maxLines = 2,
@@ -259,13 +270,20 @@ fun ImportPlaylistSheet(
                                     overflow = TextOverflow.Ellipsis,
                                 )
                                 Text(
-                                    text = "${progress.matchedCount}/${progress.totalCount} lagu berhasil diimpor",
+                                    text = stringResource(
+                                        R.string.library_import_completed_summary,
+                                        progress.matchedCount,
+                                        progress.totalCount,
+                                    ),
                                     style = MaterialTheme.typography.bodyMedium,
                                     color = MaterialTheme.colorScheme.onSurface,
                                 )
                                 if (progress.skippedCount > 0) {
                                     Text(
-                                        text = "${progress.skippedCount} lagu dilewati karena tidak ditemukan padanan.",
+                                        text = stringResource(
+                                            R.string.library_import_completed_skipped,
+                                            progress.skippedCount,
+                                        ),
                                         style = MaterialTheme.typography.bodySmall,
                                         color = MaterialTheme.colorScheme.onSurfaceVariant,
                                     )
@@ -321,7 +339,7 @@ fun ImportPlaylistSheet(
                                         modifier = Modifier.size(16.dp),
                                     )
                                     Spacer(modifier = Modifier.width(6.dp))
-                                    Text("Coba Lagi")
+                                    Text(stringResource(R.string.action_retry))
                                 }
                             }
                         }
@@ -345,7 +363,7 @@ fun ImportPlaylistSheet(
                                 .height(48.dp),
                             shape = RoundedCornerShape(24.dp),
                         ) {
-                            Text("Tutup")
+                            Text(stringResource(R.string.action_close))
                         }
                         Button(
                             onClick = { hideThen { onOpenPlaylist(completedProgress.playlistId) } },
@@ -354,7 +372,7 @@ fun ImportPlaylistSheet(
                                 .height(48.dp),
                             shape = RoundedCornerShape(24.dp),
                         ) {
-                            Text("Buka Playlist")
+                            Text(stringResource(R.string.library_import_open_playlist))
                         }
                     } else {
                         Button(
@@ -364,7 +382,7 @@ fun ImportPlaylistSheet(
                                 .height(48.dp),
                             shape = RoundedCornerShape(24.dp),
                         ) {
-                            Text("Tutup")
+                            Text(stringResource(R.string.action_close))
                         }
                     }
                 }
@@ -380,7 +398,13 @@ fun ImportPlaylistSheet(
                             .height(48.dp),
                         shape = RoundedCornerShape(24.dp),
                     ) {
-                        Text(if (isRunning) "Batalkan" else "Tutup")
+                        Text(
+                            if (isRunning) {
+                                stringResource(R.string.library_import_cancel)
+                            } else {
+                                stringResource(R.string.action_close)
+                            },
+                        )
                     }
                     Button(
                         onClick = {
@@ -395,7 +419,7 @@ fun ImportPlaylistSheet(
                             .height(48.dp),
                         shape = RoundedCornerShape(24.dp),
                     ) {
-                        Text("Impor Sekarang")
+                        Text(stringResource(R.string.library_import_now))
                     }
                 }
             }

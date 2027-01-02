@@ -53,11 +53,13 @@ import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.graphics.lerp
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.platform.testTag
+import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.semantics.heading
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
+import com.mood.app.R
 import com.mood.app.domain.model.DownloadState
 import com.mood.app.domain.model.MoodCategory
 import com.mood.app.domain.model.Track
@@ -147,7 +149,7 @@ internal fun SearchBrowseModeContent(
                     .padding(horizontal = 16.dp),
             ) {
                 Text(
-                    text = "Cari",
+                    text = stringResource(R.string.nav_search),
                     style = MaterialTheme.typography.headlineMedium,
                     color = MaterialTheme.colorScheme.onBackground,
                     modifier = Modifier.padding(top = 16.dp, bottom = 12.dp),
@@ -199,7 +201,7 @@ internal fun SearchBrowseModeContent(
                         )
                         Spacer(modifier = Modifier.width(12.dp))
                         Text(
-                            text = "Cari lagu, artis, atau lirik...",
+                            text = stringResource(R.string.search_placeholder),
                             style = MaterialTheme.typography.bodyMedium,
                             color = MaterialTheme.colorScheme.onSurfaceVariant,
                             maxLines = 1,
@@ -219,7 +221,7 @@ internal fun SearchBrowseModeContent(
                 verticalArrangement = Arrangement.spacedBy(10.dp),
             ) {
                 Text(
-                    text = "Jelajahi Suasana",
+                    text = stringResource(R.string.search_browse_moods_title),
                     style = MaterialTheme.typography.titleMedium,
                     color = MaterialTheme.colorScheme.onBackground,
                     modifier = Modifier.semantics { heading() },
@@ -253,13 +255,13 @@ internal fun SearchBrowseModeContent(
                         .padding(start = 16.dp, end = 16.dp, top = 4.dp, bottom = 6.dp),
                 ) {
                     Text(
-                        text = "Rekomendasi Resmi Untukmu",
+                        text = stringResource(R.string.search_browse_rec_title),
                         style = MaterialTheme.typography.titleMedium,
                         color = MaterialTheme.colorScheme.onBackground,
                         modifier = Modifier.semantics { heading() },
                     )
                     Text(
-                        text = "Lagu pilihan dari channel resmi sesuai seleramu",
+                        text = stringResource(R.string.search_browse_rec_subtitle),
                         style = MaterialTheme.typography.bodySmall,
                         color = MaterialTheme.colorScheme.onSurfaceVariant,
                     )
@@ -386,8 +388,8 @@ internal fun SearchHistoryAndQuickRecSection(
                 .padding(bottom = contentBottomPadding),
         ) {
             MoodEmptyState(
-                title = "Temukan lagu favorit berikutnya",
-                subtitle = "Ketik judul lagu, artis, atau cover spesifik yang kamu cari.",
+                title = stringResource(R.string.search_history_empty_title),
+                subtitle = stringResource(R.string.search_history_empty_subtitle),
                 icon = Icons.Rounded.Search,
             )
         }
@@ -408,12 +410,12 @@ internal fun SearchHistoryAndQuickRecSection(
                     horizontalArrangement = Arrangement.SpaceBetween,
                 ) {
                     Text(
-                        text = "Riwayat Pencarian",
+                        text = stringResource(R.string.search_recent_title),
                         style = MaterialTheme.typography.titleMedium,
                         color = MaterialTheme.colorScheme.onBackground,
                     )
                     TextButton(onClick = { showConfirmClearHistory = true }) {
-                        Text("Hapus Semua")
+                        Text(stringResource(R.string.search_clear_all))
                     }
                 }
             }
@@ -452,7 +454,7 @@ internal fun SearchHistoryAndQuickRecSection(
                     ) {
                         Icon(
                             imageVector = Icons.Rounded.NorthWest,
-                            contentDescription = "Isi ulang $query ke kolom cari",
+                            contentDescription = stringResource(R.string.search_refill_query_cd, query),
                             tint = MaterialTheme.colorScheme.onSurfaceVariant,
                             modifier = Modifier.size(18.dp),
                         )
@@ -463,7 +465,7 @@ internal fun SearchHistoryAndQuickRecSection(
                     ) {
                         Icon(
                             imageVector = Icons.Rounded.Close,
-                            contentDescription = "Hapus $query dari riwayat pencarian",
+                            contentDescription = stringResource(R.string.search_delete_recent_cd, query),
                             tint = MaterialTheme.colorScheme.onSurfaceVariant,
                             modifier = Modifier.size(18.dp),
                         )
@@ -480,12 +482,12 @@ internal fun SearchHistoryAndQuickRecSection(
                         .padding(start = 16.dp, end = 16.dp, top = 14.dp, bottom = 6.dp),
                 ) {
                     Text(
-                        text = "Rekomendasi Cepat",
+                        text = stringResource(R.string.search_quick_rec_title),
                         style = MaterialTheme.typography.titleMedium,
                         color = MaterialTheme.colorScheme.onBackground,
                     )
                     Text(
-                        text = "Pilihan lagu resmi populer dan sesuai seleramu",
+                        text = stringResource(R.string.search_quick_rec_subtitle),
                         style = MaterialTheme.typography.bodySmall,
                         color = MaterialTheme.colorScheme.onSurfaceVariant,
                     )
@@ -523,9 +525,9 @@ internal fun SearchHistoryAndQuickRecSection(
 
     if (showConfirmClearHistory) {
         MoodConfirmDialog(
-            title = "Hapus Semua Riwayat Pencarian?",
-            message = "Seluruh ${recentSearches.size} riwayat pencarian terakhir akan dihapus.",
-            confirmLabel = "Hapus Semua",
+            title = stringResource(R.string.search_clear_history_dialog_title),
+            message = stringResource(R.string.search_clear_history_dialog_message, recentSearches.size),
+            confirmLabel = stringResource(R.string.search_clear_all),
             isDestructive = true,
             onConfirm = {
                 showConfirmClearHistory = false

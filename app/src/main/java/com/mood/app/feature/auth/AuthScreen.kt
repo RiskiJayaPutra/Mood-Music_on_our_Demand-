@@ -61,6 +61,7 @@ import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalFocusManager
 import androidx.compose.ui.platform.testTag
+import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.semantics.LiveRegionMode
 import androidx.compose.ui.semantics.liveRegion
 import androidx.compose.ui.semantics.semantics
@@ -72,6 +73,7 @@ import androidx.compose.ui.text.input.KeyboardType
 import androidx.compose.ui.unit.dp
 import androidx.hilt.navigation.compose.hiltViewModel
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
+import com.mood.app.R
 import com.mood.app.ui.theme.LocalIsDarkTheme
 import com.mood.app.ui.theme.LocalMoodSemanticColors
 import com.mood.app.ui.theme.MoodTestTags
@@ -105,6 +107,7 @@ private fun AuthScreenContent(
     val uiState by viewModel.uiState.collectAsStateWithLifecycle()
     val context = LocalContext.current
     val scope = rememberCoroutineScope()
+    val googleSignInFailedMessage = stringResource(R.string.auth_google_sign_in_failed)
 
     val launchGoogleSignIn: () -> Unit = {
         scope.launch {
@@ -114,7 +117,7 @@ private fun AuthScreenContent(
                     onSuccess = { idToken -> viewModel.signInWithGoogleIdToken(idToken) },
                     onFailure = { error ->
                         viewModel.onGoogleSignInError(
-                            error.localizedMessage ?: "Login dengan Google gagal.",
+                            error.localizedMessage ?: googleSignInFailedMessage,
                         )
                     },
                 )
@@ -301,8 +304,8 @@ private fun LoginPage(
         Spacer(modifier = Modifier.height(22.dp))
 
         AuthBrandHeader(
-            headline = "Masuk ke MOOD",
-            subtitle = "Lanjutkan musik, playlist, dan suasana hatimu.",
+            headline = stringResource(R.string.auth_login_headline),
+            subtitle = stringResource(R.string.auth_login_subtitle),
             compact = false,
         )
 
@@ -346,7 +349,7 @@ private fun LoginPage(
                     ) {
                         Icon(
                             imageVector = Icons.Rounded.Close,
-                            contentDescription = "Tutup pemberitahuan sesi",
+                            contentDescription = stringResource(R.string.auth_dismiss_session_notice),
                             tint = semanticColors.onWarningContainer,
                             modifier = Modifier.size(18.dp),
                         )
@@ -361,8 +364,8 @@ private fun LoginPage(
             AuthTextField(
                 value = uiState.email,
                 onValueChange = onEmailChange,
-                label = "Email",
-                placeholder = "nama@email.com",
+                label = stringResource(R.string.auth_email_label),
+                placeholder = stringResource(R.string.auth_email_placeholder),
                 leadingIcon = {
                     Icon(
                         imageVector = Icons.Rounded.Email,
@@ -387,8 +390,8 @@ private fun LoginPage(
             AuthPasswordField(
                 value = uiState.password,
                 onValueChange = onPasswordChange,
-                label = "Kata Sandi",
-                placeholder = "Masukkan kata sandi",
+                label = stringResource(R.string.auth_password_label),
+                placeholder = stringResource(R.string.auth_password_login_placeholder),
                 passwordVisible = passwordVisible,
                 onToggleVisibility = { passwordVisible = !passwordVisible },
                 enabled = !uiState.isLoading,
@@ -414,7 +417,7 @@ private fun LoginPage(
                         .testTag(MoodTestTags.AUTH_FORGOT_PASSWORD_BUTTON),
                 ) {
                     Text(
-                        text = "Lupa kata sandi?",
+                        text = stringResource(R.string.auth_forgot_password),
                         style = MaterialTheme.typography.labelLarge,
                         color = MaterialTheme.colorScheme.primary,
                     )
@@ -431,7 +434,7 @@ private fun LoginPage(
             Spacer(modifier = Modifier.height(16.dp))
 
             AuthPrimaryButton(
-                text = "Masuk",
+                text = stringResource(R.string.auth_login_action),
                 isLoading = uiState.loadingSource == AuthLoadingSource.EMAIL,
                 enabled = !uiState.isLoading,
                 onClick = {
@@ -444,12 +447,12 @@ private fun LoginPage(
 
         Spacer(modifier = Modifier.height(22.dp))
 
-        AuthDividerLabel(label = "atau lanjutkan dengan")
+        AuthDividerLabel(label = stringResource(R.string.auth_login_divider))
 
         Spacer(modifier = Modifier.height(18.dp))
 
         GoogleSignInButton(
-            text = "Lanjutkan dengan Google",
+            text = stringResource(R.string.auth_continue_with_google),
             isLoading = uiState.loadingSource == AuthLoadingSource.GOOGLE,
             enabled = !uiState.isLoading,
             onClick = onGoogleClick,
@@ -460,8 +463,8 @@ private fun LoginPage(
         Spacer(modifier = Modifier.height(24.dp))
 
         AuthSwitchPrompt(
-            prefix = "Belum punya akun? ",
-            actionLabel = "Daftar",
+            prefix = "${stringResource(R.string.auth_no_account_prefix)} ",
+            actionLabel = stringResource(R.string.auth_register_action),
             enabled = !uiState.isLoading,
             onClick = onNavigateToRegister,
         )
@@ -501,7 +504,7 @@ private fun RegisterPage(
             ) {
                 Icon(
                     imageVector = Icons.AutoMirrored.Rounded.ArrowBack,
-                    contentDescription = "Kembali ke halaman masuk",
+                    contentDescription = stringResource(R.string.auth_back_to_login),
                     tint = MaterialTheme.colorScheme.onBackground,
                 )
             }
@@ -510,8 +513,8 @@ private fun RegisterPage(
         Spacer(modifier = Modifier.height(4.dp))
 
         AuthBrandHeader(
-            headline = "Buat Akun MOOD",
-            subtitle = "Simpan lagu favorit, sinkronkan playlist, dan nikmati rekomendasi personal.",
+            headline = stringResource(R.string.auth_register_headline),
+            subtitle = stringResource(R.string.auth_register_subtitle),
             compact = true,
         )
 
@@ -521,8 +524,8 @@ private fun RegisterPage(
             AuthTextField(
                 value = uiState.displayName,
                 onValueChange = onDisplayNameChange,
-                label = "Nama Tampilan",
-                placeholder = "Nama panggilanmu",
+                label = stringResource(R.string.auth_display_name_label),
+                placeholder = stringResource(R.string.auth_display_name_placeholder),
                 leadingIcon = {
                     Icon(
                         imageVector = Icons.Rounded.Person,
@@ -546,8 +549,8 @@ private fun RegisterPage(
             AuthTextField(
                 value = uiState.email,
                 onValueChange = onEmailChange,
-                label = "Email",
-                placeholder = "nama@email.com",
+                label = stringResource(R.string.auth_email_label),
+                placeholder = stringResource(R.string.auth_email_placeholder),
                 leadingIcon = {
                     Icon(
                         imageVector = Icons.Rounded.Email,
@@ -571,12 +574,12 @@ private fun RegisterPage(
             AuthPasswordField(
                 value = uiState.password,
                 onValueChange = onPasswordChange,
-                label = "Kata Sandi",
-                placeholder = "Minimal 6 karakter",
+                label = stringResource(R.string.auth_password_label),
+                placeholder = stringResource(R.string.auth_password_register_placeholder),
                 passwordVisible = passwordVisible,
                 onToggleVisibility = { passwordVisible = !passwordVisible },
                 enabled = !uiState.isLoading,
-                supportingText = "Gunakan minimal 6 karakter agar akunmu aman.",
+                supportingText = stringResource(R.string.auth_password_supporting_text),
                 errorText = uiState.passwordError,
                 onDone = {
                     focusManager.clearFocus()
@@ -595,7 +598,7 @@ private fun RegisterPage(
             Spacer(modifier = Modifier.height(22.dp))
 
             AuthPrimaryButton(
-                text = "Daftar Sekarang",
+                text = stringResource(R.string.auth_register_submit),
                 isLoading = uiState.loadingSource == AuthLoadingSource.EMAIL,
                 enabled = !uiState.isLoading,
                 onClick = {
@@ -607,12 +610,12 @@ private fun RegisterPage(
 
         Spacer(modifier = Modifier.height(20.dp))
 
-        AuthDividerLabel(label = "atau daftar cepat dengan")
+        AuthDividerLabel(label = stringResource(R.string.auth_register_divider))
 
         Spacer(modifier = Modifier.height(16.dp))
 
         GoogleSignInButton(
-            text = "Daftar dengan Google",
+            text = stringResource(R.string.auth_register_with_google),
             isLoading = uiState.loadingSource == AuthLoadingSource.GOOGLE,
             enabled = !uiState.isLoading,
             onClick = onGoogleClick,
@@ -622,8 +625,8 @@ private fun RegisterPage(
         Spacer(modifier = Modifier.height(20.dp))
 
         AuthSwitchPrompt(
-            prefix = "Sudah punya akun? ",
-            actionLabel = "Masuk",
+            prefix = "${stringResource(R.string.auth_have_account_prefix)} ",
+            actionLabel = stringResource(R.string.auth_login_action),
             enabled = !uiState.isLoading,
             onClick = onNavigateToLogin,
         )

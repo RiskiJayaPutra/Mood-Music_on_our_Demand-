@@ -18,7 +18,9 @@ import androidx.compose.runtime.Composable
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.unit.dp
+import com.mood.app.R
 import com.mood.app.domain.model.SleepTimerState
 import com.mood.app.ui.components.MoodModalBottomSheet
 
@@ -42,28 +44,34 @@ internal fun SleepTimerBottomSheet(
             verticalArrangement = Arrangement.spacedBy(8.dp),
         ) {
             Text(
-                text = "Sleep Timer",
+                text = stringResource(R.string.np_sleep_timer_title),
                 style = MaterialTheme.typography.titleLarge,
                 color = MaterialTheme.colorScheme.onSurface,
             )
             when (sleepTimerState) {
                 is SleepTimerState.Countdown -> {
                     Text(
-                        text = "Aktif · berhenti dalam ${formatPlaybackMillis(sleepTimerState.remainingMs)}",
+                        text = stringResource(
+                            R.string.np_sleep_timer_active_countdown,
+                            formatPlaybackMillis(sleepTimerState.remainingMs),
+                        ),
                         style = MaterialTheme.typography.bodyMedium,
                         color = accentColor,
                     )
                 }
                 is SleepTimerState.EndOfTrack -> {
                     Text(
-                        text = "Aktif · berhenti setelah \"${sleepTimerState.trackTitle}\" selesai",
+                        text = stringResource(
+                            R.string.np_sleep_timer_active_end_of_track,
+                            sleepTimerState.trackTitle,
+                        ),
                         style = MaterialTheme.typography.bodyMedium,
                         color = accentColor,
                     )
                 }
                 SleepTimerState.Off -> {
                     Text(
-                        text = "Hentikan pemutaran secara otomatis dengan fade-out halus",
+                        text = stringResource(R.string.np_sleep_timer_off_subtitle),
                         style = MaterialTheme.typography.bodySmall,
                         color = MaterialTheme.colorScheme.onSurfaceVariant,
                     )
@@ -74,13 +82,13 @@ internal fun SleepTimerBottomSheet(
 
             listOf(15, 30, 60).forEach { minutes ->
                 SheetOptionRow(
-                    label = "$minutes menit",
+                    label = stringResource(R.string.np_sleep_timer_option_minutes, minutes),
                     onClick = { hideThen { onSelectMinutes(minutes) } },
                 )
             }
 
             SheetOptionRow(
-                label = "Akhir lagu ini",
+                label = stringResource(R.string.np_sleep_timer_option_end_of_track),
                 onClick = { hideThen(onSelectEndOfTrack) },
             )
 
@@ -94,7 +102,7 @@ internal fun SleepTimerBottomSheet(
                     modifier = Modifier.fillMaxWidth(),
                     colors = ButtonDefaults.outlinedButtonColors(contentColor = accentColor),
                 ) {
-                    Text("Batalkan Sleep Timer")
+                    Text(stringResource(R.string.np_sleep_timer_cancel_button))
                 }
             }
         }

@@ -26,8 +26,10 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.unit.dp
+import com.mood.app.R
 import com.mood.app.domain.model.MoodCategory
 import com.mood.app.ui.motion.pressScale
 import com.mood.app.ui.theme.LocalIsDarkTheme
@@ -58,7 +60,7 @@ fun MoodChipRow(
     ) {
         if (includeAllOption && onClearMood != null) {
             MoodChip(
-                label = "Semua",
+                label = stringResource(R.string.cmp_mood_chip_all),
                 selected = selectedMood == null,
                 accentColor = MaterialTheme.colorScheme.primary,
                 shape = shape,

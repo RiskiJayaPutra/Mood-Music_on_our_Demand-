@@ -1,0 +1,179 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <!-- Library Header & Tabs -->
+    <string name="library_signed_in_fallback">Sudah masuk</string>
+    <string name="library_open_insights_cd">Buka Statistik MOOD</string>
+    <string name="library_open_settings_cd">Buka pengaturan</string>
+    <string name="library_selection_max_items">Maksimal %1$d item dipilih sekaligus</string>
+    <string name="library_tab_liked">Disukai</string>
+    <string name="library_tab_playlists">Playlist</string>
+    <string name="library_tab_artists">Artis</string>
+    <string name="library_tab_downloads">Offline</string>
+    <string name="library_tab_local">Perangkat</string>
+    <string name="library_tab_count_format">%1$s (%2$d)</string>
+    <string name="library_tab_downloads_with_active_format">%1$s (%2$d + %3$d)</string>
+
+    <!-- Library Playlists & Smart Mix -->
+    <string name="library_import_url">Impor URL</string>
+    <string name="library_new_playlist">Playlist Baru</string>
+    <string name="library_playlists_empty_title">Belum ada playlist</string>
+    <string name="library_playlists_empty_subtitle">Buat playlist kustom untuk mengumpulkan lagu favoritmu.</string>
+    <string name="library_custom_playlists_empty_title">Belum ada playlist kustom</string>
+    <string name="library_create_playlist">Buat Playlist</string>
+    <string name="library_create_playlist_confirm">Buat</string>
+    <string name="library_playlist_name_label">Nama playlist</string>
+    <string name="library_playlist_description_label">Deskripsi (opsional)</string>
+    <string name="library_playlist_name_empty_error">Nama playlist tidak boleh kosong</string>
+    <string name="library_playlist_name_max_length_error">Maksimal 80 karakter</string>
+    <string name="library_smart_mix_section_title">Mix Pintar MOOD</string>
+    <string name="library_smart_mix_playing">Memutar %1$s</string>
+    <string name="library_play_item_cd">Putar %1$s</string>
+
+    <!-- Library Bulk Actions & Confirmations -->
+    <string name="library_bulk_action_playlist">Playlist</string>
+    <string name="library_bulk_action_download">Unduh</string>
+    <string name="library_bulk_action_delete_count">Hapus (%1$d)</string>
+    <string name="library_bulk_action_delete_playlists_count">Hapus Playlist (%1$d)</string>
+    <string name="library_confirm_download_all_liked_title">Unduh Semua Lagu Favorit?</string>
+    <string name="library_confirm_download_all_liked_message">%1$d lagu akan diunduh ke penyimpanan offline. Pastikan kuota atau jaringan Wi-Fi tersedia.</string>
+    <string name="library_confirm_download_all_liked_already_saved">Semua lagu favorit yang memenuhi syarat sudah tersimpan offline atau sedang diunduh.</string>
+    <string name="library_confirm_download_count">Unduh (%1$d)</string>
+    <string name="library_action_continue">Lanjutkan</string>
+    <string name="library_confirm_clear_all_downloads_title">Hapus Semua Unduhan Offline?</string>
+    <string name="library_confirm_clear_all_downloads_message">Seluruh %1$d file audio offline akan dihapus dari penyimpanan perangkat.</string>
+    <string name="library_downloads_clear_all">Hapus Semua</string>
+    <string name="library_confirm_bulk_delete_downloads_title">Hapus %1$d Unduhan?</string>
+    <string name="library_confirm_bulk_delete_downloads_message">%1$d file audio offline terpilih akan dihapus dari perangkat.</string>
+    <string name="library_confirm_bulk_delete_liked_title">Hapus %1$d Lagu Favorit?</string>
+    <string name="library_confirm_bulk_delete_liked_message">%1$d lagu terpilih akan dihapus dari daftar Lagu Disukai.</string>
+    <string name="library_confirm_bulk_delete_playlists_title">Hapus %1$d Playlist?</string>
+    <string name="library_confirm_bulk_delete_playlists_message">%1$d playlist terpilih akan dihapus permanen dari koleksimu.</string>
+    <string name="library_confirm_delete_playlist_title">Hapus Playlist?</string>
+    <string name="library_confirm_delete_playlist_message">\"%1$s\" akan dihapus permanen dari koleksimu.</string>
+    <string name="library_confirm_sign_out_title">Keluar dari MOOD?</string>
+    <string name="library_confirm_sign_out_message">Pemutaran akan dihentikan. Koleksi yang sudah tersinkron tetap tersimpan di akunmu.</string>
+    <string name="library_action_sign_out">Keluar</string>
+
+    <!-- Library Liked, Artists & Downloads -->
+    <string name="library_liked_empty_title">Belum ada lagu disukai</string>
+    <string name="library_liked_empty_subtitle">Ketuk ikon hati pada lagu mana saja untuk menyimpannya di sini.</string>
+    <string name="library_liked_count">%1$d lagu favorit</string>
+    <string name="library_download_all">Unduh Semua</string>
+    <string name="library_artists_empty_title">Belum ada artis yang diikuti</string>
+    <string name="library_artists_empty_subtitle">Buka halaman profil artis lalu ketuk Ikuti untuk menyimpan artis favoritmu di sini.</string>
+    <string name="library_artist_followed_label">Artis diikuti</string>
+    <string name="library_artist_unfollow_cd">Berhenti mengikuti %1$s</string>
+    <string name="library_artist_unfollowed">Berhenti mengikuti %1$s</string>
+    <string name="library_downloads_empty_title">Belum ada unduhan offline</string>
+    <string name="library_downloads_empty_subtitle">Unduh lagu dari Home, Search, atau Playlist untuk didengarkan tanpa internet.</string>
+    <string name="library_downloads_queue_header">Antrean Unduhan (%1$d)</string>
+    <string name="library_downloads_completed_header">Tersimpan Offline (%1$d)</string>
+    <string name="library_downloads_multiselect_hint">Tahan untuk pilih banyak</string>
+    <string name="library_download_progress_total_speed">%1$d%% · %2$s / %3$s · %4$s</string>
+    <string name="library_download_progress_total">%1$d%% · %2$s / %3$s</string>
+    <string name="library_download_progress_bytes_speed">%1$d%% · %2$s · %3$s</string>
+    <string name="library_download_progress_bytes">%1$d%% · %2$s</string>
+    <string name="library_download_progress_speed">Mengunduh %1$d%% · %2$s</string>
+    <string name="library_download_progress_percent">Mengunduh %1$d%%...</string>
+    <string name="library_download_waiting_wifi">Menunggu Wi-Fi...</string>
+    <string name="library_download_queued_percent">Menunggu antrean · %1$d%%</string>
+    <string name="library_download_queued">Menunggu antrean...</string>
+    <string name="library_download_failed">Unduhan gagal</string>
+    <string name="library_download_cancel_cd">Batalkan unduhan</string>
+
+    <!-- Library Local Device Audio -->
+    <string name="library_local_folder_filter_title">Filter Folder Audio Lokal</string>
+    <string name="library_action_done">Selesai</string>
+    <string name="library_local_show_all_folders">Tampilkan Semua</string>
+    <string name="library_local_no_folders_detected">Belum ada folder audio yang terdeteksi.</string>
+    <string name="library_local_permission_title">Putar Musik Lokal HP</string>
+    <string name="library_local_permission_subtitle">Izinkan MOOD memindai file MP3, FLAC, dan M4A di penyimpanan perangkat untuk diputar offline.</string>
+    <string name="library_local_permission_action">Izinkan Akses Audio</string>
+    <string name="library_local_open_app_settings">Buka Pengaturan Aplikasi</string>
+    <string name="library_local_scanning">Memindai file audio perangkat...</string>
+    <string name="library_local_empty_title">Belum ada lagu lokal</string>
+    <string name="library_local_empty_subtitle">Tidak ditemukan file audio musik (&gt;5 detik) di penyimpanan perangkat.</string>
+    <string name="library_local_rescan">Pindai Ulang</string>
+    <string name="library_local_track_count">%1$d lagu di perangkat</string>
+    <string name="library_local_folder_button">Folder</string>
+    <string name="library_local_folder_button_count">Folder (%1$d)</string>
+    <string name="library_local_scan">Pindai</string>
+    <string name="library_local_folder_hidden">Folder \"%1$s\" disembunyikan</string>
+    <string name="library_local_hide_folder">Sembunyikan %1$s</string>
+    <string name="library_local_all_folders">Semua Folder</string>
+    <string name="library_local_all_excluded_title">Semua folder disembunyikan</string>
+    <string name="library_local_all_excluded_subtitle">Tampilkan kembali folder audio yang dikecualikan untuk melihat musik lokal.</string>
+    <string name="library_local_show_all_folders_action">Tampilkan Semua Folder</string>
+
+    <!-- Library Tablet Detail Pane -->
+    <string name="library_tablet_select_playlist_title">Pilih playlist</string>
+    <string name="library_tablet_select_playlist_subtitle">Ketuk salah satu playlist di samping kiri untuk melihat dan memutar daftar lagunya.</string>
+    <string name="library_playlist_cover_cd">Sampul %1$s</string>
+    <string name="library_track_count">%1$d lagu</string>
+    <string name="library_action_shuffle">Acak</string>
+    <string name="library_tablet_manage_playlist">Kelola</string>
+    <string name="library_tablet_playlist_empty_title">Playlist masih kosong</string>
+    <string name="library_tablet_playlist_empty_subtitle">Tambahkan lagu dari Beranda, Cari, atau Koleksi ke playlist ini.</string>
+
+    <!-- Library Import Playlist Sheet -->
+    <string name="library_import_title">Impor Playlist</string>
+    <string name="library_import_subtitle">Tempel link playlist publik Spotify atau YouTube Music</string>
+    <string name="library_import_url_label">Link playlist</string>
+    <string name="library_import_url_placeholder">https://open.spotify.com/playlist/...</string>
+    <string name="library_import_url_invalid_error">Gunakan tautan playlist Spotify atau YouTube / YouTube Music yang valid</string>
+    <string name="library_import_name_optional_label">Nama playlist (opsional)</string>
+    <string name="library_import_fetching_metadata">Mengambil metadata playlist...</string>
+    <string name="library_import_matching_tracks">Mencocokkan %1$d/%2$d lagu (%3$d cocok)...</string>
+    <string name="library_import_saving_playlist">Menyimpan %1$d lagu ke \"%2$s\"...</string>
+    <string name="library_import_completed_summary">%1$d/%2$d lagu berhasil diimpor</string>
+    <string name="library_import_completed_skipped">%1$d lagu dilewati karena tidak ditemukan padanan.</string>
+    <string name="library_import_open_playlist">Buka Playlist</string>
+    <string name="library_import_cancel">Batalkan</string>
+    <string name="library_import_now">Impor Sekarang</string>
+
+    <!-- Playlist Detail -->
+    <string name="playlist_share_chooser_title">Bagikan Playlist MOOD</string>
+    <string name="playlist_share_open_failed">Gagal membuka dialog berbagi</string>
+    <string name="playlist_selection_max_tracks">Maksimal %1$d lagu dipilih sekaligus</string>
+    <string name="playlist_navigate_back_cd">Kembali</string>
+    <string name="playlist_reorder_title">Urutkan Lagu</string>
+    <string name="playlist_default_title">Playlist</string>
+    <string name="playlist_action_done">Selesai</string>
+    <string name="playlist_share_cd">Bagikan playlist</string>
+    <string name="playlist_more_options_cd">Opsi playlist lainnya</string>
+    <string name="playlist_menu_reorder">Urutkan lagu</string>
+    <string name="playlist_menu_rename">Ubah nama playlist</string>
+    <string name="playlist_menu_delete">Hapus playlist</string>
+    <string name="playlist_empty_title">Playlist ini masih kosong</string>
+    <string name="playlist_empty_editable_subtitle">Tambahkan lagu dari Beranda atau Cari lewat menu titik tiga di lagu.</string>
+    <string name="playlist_empty_curated_subtitle">Belum ada lagu yang tersedia untuk playlist pilihan ini.</string>
+    <string name="playlist_bulk_action_download">Unduh</string>
+    <string name="playlist_bulk_action_delete_count">Hapus (%1$d)</string>
+    <string name="playlist_confirm_download_all_title">Unduh Semua Lagu Playlist?</string>
+    <string name="playlist_confirm_download_all_message">%1$d lagu akan diunduh ke penyimpanan offline. Pastikan jaringan Wi-Fi atau kuotamu mencukupi.</string>
+    <string name="playlist_confirm_download_all_already_saved">Semua lagu yang memenuhi syarat sudah tersimpan offline atau sedang diunduh.</string>
+    <string name="playlist_confirm_download_count">Unduh (%1$d)</string>
+    <string name="playlist_action_continue">Lanjutkan</string>
+    <string name="playlist_confirm_bulk_remove_title">Hapus %1$d Lagu dari Playlist?</string>
+    <string name="playlist_confirm_bulk_remove_message">%1$d lagu terpilih akan dikeluarkan dari \"%2$s\".</string>
+    <string name="playlist_rename_dialog_title">Ubah Nama Playlist</string>
+    <string name="playlist_name_label">Nama playlist</string>
+    <string name="playlist_name_empty_error">Nama playlist tidak boleh kosong</string>
+    <string name="playlist_name_max_length_error">Maksimal 80 karakter</string>
+    <string name="playlist_confirm_delete_title">Hapus Playlist?</string>
+    <string name="playlist_confirm_delete_message">\"%1$s\" akan dihapus permanen dari koleksimu.</string>
+    <string name="playlist_cover_cd">Sampul %1$s</string>
+    <string name="playlist_badge_user">Playlist Kamu</string>
+    <string name="playlist_badge_shared">Playlist Dibagikan</string>
+    <string name="playlist_badge_curated">Playlist Pilihan</string>
+    <string name="playlist_track_count">%1$d lagu</string>
+    <string name="playlist_action_shuffle">Acak</string>
+    <string name="playlist_download_all_cd">Unduh semua lagu playlist</string>
+    <string name="playlist_save_to_library">Simpan ke Koleksi Saya</string>
+    <string name="playlist_reorder_hint">Tahan lalu geser lagu untuk mengubah urutan playlist.</string>
+    <string name="playlist_reorder_move_up">Pindah ke atas</string>
+    <string name="playlist_reorder_move_down">Pindah ke bawah</string>
+    <string name="playlist_reorder_track_meta">%1$s • %2$s</string>
+    <string name="playlist_reorder_move_track_up_cd">Pindahkan %1$s ke atas</string>
+    <string name="playlist_reorder_move_track_down_cd">Pindahkan %1$s ke bawah</string>
+</resources>

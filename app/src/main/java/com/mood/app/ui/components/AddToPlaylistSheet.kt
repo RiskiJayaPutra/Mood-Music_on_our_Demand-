@@ -22,8 +22,10 @@ import androidx.compose.runtime.Composable
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
+import com.mood.app.R
 import com.mood.app.domain.model.Playlist
 import com.mood.app.domain.model.Track
 
@@ -46,7 +48,7 @@ fun AddToPlaylistSheet(
                 .padding(horizontal = 16.dp),
         ) {
             Text(
-                text = "Tambahkan ke Playlist",
+                text = stringResource(R.string.cmp_track_sheet_add_to_playlist),
                 style = MaterialTheme.typography.titleLarge,
                 color = MaterialTheme.colorScheme.onSurface,
             )
@@ -78,7 +80,7 @@ fun AddToPlaylistSheet(
                     )
                     Spacer(modifier = Modifier.width(12.dp))
                     Text(
-                        text = "Buat playlist baru",
+                        text = stringResource(R.string.cmp_add_to_playlist_create_new),
                         style = MaterialTheme.typography.titleMedium,
                         color = MaterialTheme.colorScheme.primary,
                     )
@@ -87,7 +89,7 @@ fun AddToPlaylistSheet(
 
             if (playlists.isEmpty()) {
                 Text(
-                    text = "Belum ada playlist. Buat di tab Koleksi untuk merapikan lagumu.",
+                    text = stringResource(R.string.cmp_add_to_playlist_empty),
                     style = MaterialTheme.typography.bodyMedium,
                     color = MaterialTheme.colorScheme.onSurfaceVariant,
                     modifier = Modifier.padding(vertical = 12.dp),
@@ -126,7 +128,7 @@ fun AddToPlaylistSheet(
                                     overflow = TextOverflow.Ellipsis,
                                 )
                                 Text(
-                                    text = "${playlist.trackCount} lagu",
+                                    text = stringResource(R.string.cmp_track_count, playlist.trackCount),
                                     style = MaterialTheme.typography.bodyMedium,
                                     color = MaterialTheme.colorScheme.onSurfaceVariant,
                                 )

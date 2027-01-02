@@ -46,6 +46,7 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.input.pointer.pointerInput
+import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.semantics.CustomAccessibilityAction
 import androidx.compose.ui.semantics.customActions
 import androidx.compose.ui.semantics.semantics
@@ -53,6 +54,7 @@ import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.zIndex
+import com.mood.app.R
 import com.mood.app.domain.model.Playlist
 import com.mood.app.domain.model.Track
 import com.mood.app.ui.components.TrackArtwork
@@ -88,7 +90,7 @@ fun PlaylistDetailHeaderContent(
         ) {
             TrackArtwork(
                 artworkUrl = playlist.artworkUrl ?: playlist.tracks.firstOrNull()?.artworkUrl,
-                contentDescription = "Sampul ${playlist.name}",
+                contentDescription = stringResource(R.string.playlist_cover_cd, playlist.name),
                 fallbackTitle = playlist.name,
                 sizeDp = 96,
                 cornerDp = 14,
@@ -104,9 +106,9 @@ fun PlaylistDetailHeaderContent(
                 ) {
                     Text(
                         text = when {
-                            isEditable -> "Playlist Kamu"
-                            isSharedSnapshot -> "Playlist Dibagikan"
-                            else -> "Playlist Pilihan"
+                            isEditable -> stringResource(R.string.playlist_badge_user)
+                            isSharedSnapshot -> stringResource(R.string.playlist_badge_shared)
+                            else -> stringResource(R.string.playlist_badge_curated)
                         },
                         style = MaterialTheme.typography.labelSmall,
                         color = MaterialTheme.colorScheme.primary,
@@ -130,7 +132,7 @@ fun PlaylistDetailHeaderContent(
                     )
                 }
                 Text(
-                    text = "${playlist.tracks.size} lagu",
+                    text = stringResource(R.string.playlist_track_count, playlist.tracks.size),
                     style = MaterialTheme.typography.bodyMedium,
                     color = MaterialTheme.colorScheme.onSurfaceVariant,
                 )
@@ -157,7 +159,7 @@ fun PlaylistDetailHeaderContent(
                         contentDescription = null,
                     )
                     Spacer(modifier = Modifier.width(6.dp))
-                    Text("Putar")
+                    Text(stringResource(R.string.player_play))
                 }
 
                 OutlinedButton(
@@ -173,7 +175,7 @@ fun PlaylistDetailHeaderContent(
                         modifier = Modifier.size(18.dp),
                     )
                     Spacer(modifier = Modifier.width(6.dp))
-                    Text("Acak")
+                    Text(stringResource(R.string.playlist_action_shuffle))
                 }
 
                 OutlinedIconButton(
@@ -194,7 +196,7 @@ fun PlaylistDetailHeaderContent(
                     } else {
                         Icon(
                             imageVector = Icons.Rounded.Download,
-                            contentDescription = "Unduh semua lagu playlist",
+                            contentDescription = stringResource(R.string.playlist_download_all_cd),
                             modifier = Modifier.size(20.dp),
                         )
                     }
@@ -225,7 +227,7 @@ fun PlaylistDetailHeaderContent(
                     )
                 }
                 Spacer(modifier = Modifier.width(8.dp))
-                Text("Simpan ke Koleksi Saya")
+                Text(stringResource(R.string.playlist_save_to_library))
             }
         }
     }
@@ -242,6 +244,8 @@ internal fun PlaylistReorderList(
     val moodHaptics = rememberMoodHaptics()
     val reorderTracks = remember { mutableStateListOf<Track>() }
     val overscrollJobHolder = remember { object { var job: Job? = null } }
+    val moveUpActionLabel = stringResource(R.string.playlist_reorder_move_up)
+    val moveDownActionLabel = stringResource(R.string.playlist_reorder_move_down)
 
     val dragDropState = rememberLazyListDragDropState(
         lazyListState = listState,
@@ -272,7 +276,7 @@ internal fun PlaylistReorderList(
 
     Column(modifier = Modifier.fillMaxSize()) {
         Text(
-            text = "Tahan lalu geser lagu untuk mengubah urutan playlist.",
+            text = stringResource(R.string.playlist_reorder_hint),
             style = MaterialTheme.typography.bodySmall,
             color = MaterialTheme.colorScheme.onSurfaceVariant,
             modifier = Modifier.padding(horizontal = 16.dp, vertical = 6.dp),
@@ -342,7 +346,7 @@ internal fun PlaylistReorderList(
                             customActions = buildList {
                                 if (canMoveUp) {
                                     add(
-                                        CustomAccessibilityAction(label = "Pindah ke atas") {
+                                        CustomAccessibilityAction(label = moveUpActionLabel) {
                                             onMoveTrack(index, index - 1)
                                             true
                                         },
@@ -350,7 +354,7 @@ internal fun PlaylistReorderList(
                                 }
                                 if (canMoveDown) {
                                     add(
-                                        CustomAccessibilityAction(label = "Pindah ke bawah") {
+                                        CustomAccessibilityAction(label = moveDownActionLabel) {
                                             onMoveTrack(index, index + 1)
                                             true
                                         },
@@ -389,7 +393,11 @@ internal fun PlaylistReorderList(
                                 overflow = TextOverflow.Ellipsis,
                             )
                             Text(
-                                text = "${track.artistName} • ${formatDuration(track.durationSec)}",
+                                text = stringResource(
+                                    R.string.playlist_reorder_track_meta,
+                                    track.artistName,
+                                    formatDuration(track.durationSec),
+                                ),
                                 style = MaterialTheme.typography.bodyMedium,
                                 color = MaterialTheme.colorScheme.onSurfaceVariant,
                                 maxLines = 1,
@@ -403,7 +411,10 @@ internal fun PlaylistReorderList(
                         ) {
                             Icon(
                                 imageVector = Icons.Rounded.KeyboardArrowUp,
-                                contentDescription = "Pindahkan ${track.title} ke atas",
+                                contentDescription = stringResource(
+                                    R.string.playlist_reorder_move_track_up_cd,
+                                    track.title,
+                                ),
                                 tint = if (canMoveUp) {
                                     MaterialTheme.colorScheme.onSurfaceVariant
                                 } else {
@@ -418,7 +429,10 @@ internal fun PlaylistReorderList(
                         ) {
                             Icon(
                                 imageVector = Icons.Rounded.KeyboardArrowDown,
-                                contentDescription = "Pindahkan ${track.title} ke bawah",
+                                contentDescription = stringResource(
+                                    R.string.playlist_reorder_move_track_down_cd,
+                                    track.title,
+                                ),
                                 tint = if (canMoveDown) {
                                     MaterialTheme.colorScheme.onSurfaceVariant
                                 } else {

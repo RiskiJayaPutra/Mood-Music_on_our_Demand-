@@ -44,12 +44,16 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.graphicsLayer
+import androidx.compose.ui.res.stringResource
+import androidx.compose.ui.semantics.heading
+import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.hilt.navigation.compose.hiltViewModel
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
+import com.mood.app.R
 import com.mood.app.domain.model.AlbumDetail
 import com.mood.app.domain.model.DownloadState
 import com.mood.app.domain.model.Track
@@ -62,8 +66,6 @@ import com.mood.app.ui.components.TrackArtwork
 import com.mood.app.ui.components.TrackListSkeleton
 import com.mood.app.ui.components.TrackRow
 import com.mood.app.ui.motion.LocalReducedMotion
-import androidx.compose.ui.semantics.heading
-import androidx.compose.ui.semantics.semantics
 
 /**
  * Dedicated Album Detail screen with square cover hero, Play All / Shuffle controls,
@@ -116,7 +118,7 @@ fun AlbumDetailScreen(
                 IconButton(onClick = onBack) {
                     Icon(
                         imageVector = Icons.AutoMirrored.Rounded.ArrowBack,
-                        contentDescription = "Kembali",
+                        contentDescription = stringResource(R.string.album_back_cd),
                         tint = MaterialTheme.colorScheme.onBackground,
                     )
                 }
@@ -184,9 +186,9 @@ fun AlbumDetailScreen(
                         if (detail.tracks.isEmpty()) {
                             item(key = "album-empty") {
                                 MoodEmptyState(
-                                    title = "Daftar lagu album kosong",
-                                    subtitle = "Coba muat ulang untuk mengambil daftar lagu album ini.",
-                                    actionLabel = "Muat Ulang",
+                                    title = stringResource(R.string.album_empty_tracks_title),
+                                    subtitle = stringResource(R.string.album_empty_tracks_subtitle),
+                                    actionLabel = stringResource(R.string.album_reload_action),
                                     onAction = viewModel::loadAlbum,
                                 )
                             }
@@ -292,6 +294,7 @@ private fun AlbumHeroHeader(
 
             Spacer(modifier = Modifier.height(4.dp))
 
+            val artistFallbackLabel = stringResource(R.string.album_artist_fallback_label)
             Box(
                 modifier = Modifier
                     .heightIn(min = 48.dp)
@@ -300,7 +303,7 @@ private fun AlbumHeroHeader(
                 contentAlignment = Alignment.Center,
             ) {
                 Text(
-                    text = detail.artistName.ifBlank { "Artis" },
+                    text = detail.artistName.ifBlank { artistFallbackLabel },
                     style = MaterialTheme.typography.titleMedium,
                     color = MaterialTheme.colorScheme.primary,
                     maxLines = 1,
@@ -308,9 +311,14 @@ private fun AlbumHeroHeader(
                 )
             }
 
+            val trackCountText = if (detail.tracks.isNotEmpty()) {
+                stringResource(R.string.album_track_count, detail.tracks.size)
+            } else {
+                null
+            }
             val metaParts = buildList {
                 detail.releaseYear?.let { add(it.toString()) }
-                if (detail.tracks.isNotEmpty()) add("${detail.tracks.size} lagu")
+                trackCountText?.let { add(it) }
             }
             if (metaParts.isNotEmpty()) {
                 Spacer(modifier = Modifier.height(2.dp))
@@ -339,7 +347,7 @@ private fun AlbumHeroHeader(
                         modifier = Modifier.size(20.dp),
                     )
                     Spacer(modifier = Modifier.width(6.dp))
-                    Text("Putar Semua")
+                    Text(stringResource(R.string.album_play_all))
                 }
                 OutlinedButton(
                     onClick = onShuffle,
@@ -353,7 +361,7 @@ private fun AlbumHeroHeader(
                         modifier = Modifier.size(18.dp),
                     )
                     Spacer(modifier = Modifier.width(6.dp))
-                    Text("Acak")
+                    Text(stringResource(R.string.album_shuffle))
                 }
             }
         }

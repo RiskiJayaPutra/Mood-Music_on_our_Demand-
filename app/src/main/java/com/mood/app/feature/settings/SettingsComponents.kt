@@ -40,12 +40,14 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.vector.ImageVector
+import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.semantics.heading
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.input.PasswordVisualTransformation
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
+import com.mood.app.R
 import com.mood.app.domain.model.UserSettings
 import com.mood.app.ui.components.MoodContentDialog
 import com.mood.app.ui.components.MoodFilterChip
@@ -67,10 +69,15 @@ internal fun DeleteAccountDialog(
     var step by remember { mutableStateOf(1) }
     var confirmationText by remember { mutableStateOf("") }
     var passwordInput by remember { mutableStateOf("") }
-    val canConfirm = confirmationText.trim().equals("HAPUS", ignoreCase = true)
+    val deleteKeyword = stringResource(R.string.settings_delete_account_keyword)
+    val canConfirm = confirmationText.trim().equals(deleteKeyword, ignoreCase = true)
 
     MoodContentDialog(
-        title = if (step == 1) "Hapus Akun MOOD?" else "Konfirmasi Penghapusan",
+        title = if (step == 1) {
+            stringResource(R.string.settings_delete_account_dialog_title_step1)
+        } else {
+            stringResource(R.string.settings_delete_account_dialog_title_step2)
+        },
         titleColor = MaterialTheme.colorScheme.error,
         onDismissRequest = onDismiss,
         confirmButton = {
@@ -83,7 +90,7 @@ internal fun DeleteAccountDialog(
                     ),
                     modifier = Modifier.heightIn(min = 48.dp),
                 ) {
-                    Text("Lanjutkan")
+                    Text(stringResource(R.string.settings_delete_account_continue_button))
                 }
             } else {
                 Button(
@@ -103,7 +110,7 @@ internal fun DeleteAccountDialog(
                         )
                         Spacer(modifier = Modifier.width(8.dp))
                     }
-                    Text("Hapus Permanen")
+                    Text(stringResource(R.string.settings_delete_account_confirm_button))
                 }
             }
         },
@@ -113,34 +120,34 @@ internal fun DeleteAccountDialog(
                 enabled = !isDeleting,
                 modifier = Modifier.heightIn(min = 48.dp),
             ) {
-                Text("Batal")
+                Text(stringResource(R.string.action_cancel))
             }
         },
     ) {
         Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
             if (step == 1) {
                 Text(
-                    text = "Tindakan ini permanen dan tidak bisa dibatalkan. Akun, daftar lagu disukai, dan playlist yang tersinkron di cloud akan dihapus.",
+                    text = stringResource(R.string.settings_delete_account_warning_message),
                     style = MaterialTheme.typography.bodyMedium,
                     color = MaterialTheme.colorScheme.onSurfaceVariant,
                 )
                 if (!userEmail.isNullOrBlank()) {
                     Text(
-                        text = "Akun: $userEmail",
+                        text = stringResource(R.string.settings_delete_account_email_label, userEmail),
                         style = MaterialTheme.typography.labelMedium,
                         color = MaterialTheme.colorScheme.onSurface,
                     )
                 }
             } else {
                 Text(
-                    text = "Ketik HAPUS untuk mengonfirmasi penghapusan akun secara permanen.",
+                    text = stringResource(R.string.settings_delete_account_type_prompt, deleteKeyword),
                     style = MaterialTheme.typography.bodyMedium,
                     color = MaterialTheme.colorScheme.onSurfaceVariant,
                 )
                 OutlinedTextField(
                     value = confirmationText,
                     onValueChange = { confirmationText = it },
-                    label = { Text("Ketik HAPUS") },
+                    label = { Text(stringResource(R.string.settings_delete_account_type_label, deleteKeyword)) },
                     singleLine = true,
                     enabled = !isDeleting,
                     modifier = Modifier.fillMaxWidth(),
@@ -149,7 +156,7 @@ internal fun DeleteAccountDialog(
                     OutlinedTextField(
                         value = passwordInput,
                         onValueChange = { passwordInput = it },
-                        label = { Text("Kata sandi (opsional untuk akun email)") },
+                        label = { Text(stringResource(R.string.settings_delete_account_password_label)) },
                         singleLine = true,
                         enabled = !isDeleting,
                         visualTransformation = PasswordVisualTransformation(),
@@ -357,15 +364,15 @@ internal fun CrossfadeSelectorRow(
             Spacer(modifier = Modifier.width(12.dp))
             Column(modifier = Modifier.weight(1f)) {
                 Text(
-                    text = "Crossfade Antar Lagu",
+                    text = stringResource(R.string.settings_crossfade_title),
                     style = MaterialTheme.typography.bodyLarge,
                     color = MaterialTheme.colorScheme.onSurface,
                 )
                 Text(
                     text = if (selectedSeconds <= 0) {
-                        "Mati · transisi standar antar lagu"
+                        stringResource(R.string.settings_crossfade_subtitle_off)
                     } else {
-                        "Padukan akhir dan awal lagu selama $selectedSeconds detik"
+                        stringResource(R.string.settings_crossfade_subtitle_seconds, selectedSeconds)
                     },
                     style = MaterialTheme.typography.bodySmall,
                     color = MaterialTheme.colorScheme.onSurfaceVariant,
@@ -381,7 +388,11 @@ internal fun CrossfadeSelectorRow(
             verticalAlignment = Alignment.CenterVertically,
         ) {
             UserSettings.CROSSFADE_OPTIONS_SEC.forEach { seconds ->
-                val label = if (seconds == 0) "Mati" else "${seconds}d"
+                val label = if (seconds == 0) {
+                    stringResource(R.string.settings_crossfade_off)
+                } else {
+                    stringResource(R.string.settings_crossfade_seconds_short, seconds)
+                }
                 MoodFilterChip(
                     selected = seconds == selectedSeconds,
                     onClick = { onSelectSeconds(seconds) },
@@ -433,12 +444,12 @@ internal fun SettingsStorageCard(
                     Spacer(modifier = Modifier.width(12.dp))
                     Column(modifier = Modifier.weight(1f)) {
                         Text(
-                            text = "Lagu Offline",
+                            text = stringResource(R.string.settings_offline_songs_title),
                             style = MaterialTheme.typography.bodyLarge,
                             color = MaterialTheme.colorScheme.onSurface,
                         )
                         Text(
-                            text = "Ketuk untuk kelola daftar lagu offline",
+                            text = stringResource(R.string.settings_offline_songs_subtitle),
                             style = MaterialTheme.typography.bodySmall,
                             color = MaterialTheme.colorScheme.onSurfaceVariant,
                         )
@@ -453,7 +464,7 @@ internal fun SettingsStorageCard(
                 Spacer(modifier = Modifier.width(4.dp))
                 Icon(
                     imageVector = Icons.AutoMirrored.Rounded.KeyboardArrowRight,
-                    contentDescription = "Kelola lagu offline",
+                    contentDescription = stringResource(R.string.settings_manage_offline_songs_cd),
                     tint = MaterialTheme.colorScheme.onSurfaceVariant,
                     modifier = Modifier.size(20.dp),
                 )
@@ -473,12 +484,16 @@ internal fun SettingsStorageCard(
                 ) {
                     Column(modifier = Modifier.weight(1f)) {
                         Text(
-                            text = "Cache Streaming",
+                            text = stringResource(R.string.settings_stream_cache_title),
                             style = MaterialTheme.typography.bodyLarge,
                             color = MaterialTheme.colorScheme.onSurface,
                         )
                         Text(
-                            text = "${formatByteSize(streamCacheBytes)} / ${formatCacheCapLabel(streamCacheMaxMb)} terpakai · Lagu diputar ulang 0 MB kuota",
+                            text = stringResource(
+                                R.string.settings_stream_cache_usage_subtitle,
+                                formatByteSize(streamCacheBytes),
+                                formatCacheCapLabel(streamCacheMaxMb),
+                            ),
                             style = MaterialTheme.typography.bodySmall,
                             color = MaterialTheme.colorScheme.onSurfaceVariant,
                         )
@@ -504,7 +519,7 @@ internal fun SettingsStorageCard(
                                 modifier = Modifier.size(18.dp),
                             )
                             Spacer(modifier = Modifier.width(6.dp))
-                            Text("Bersihkan")
+                            Text(stringResource(R.string.settings_clear_action))
                         }
                     }
                 }
@@ -549,7 +564,10 @@ internal fun SettingsStorageCard(
                         Spacer(modifier = Modifier.width(12.dp))
                         Column(modifier = Modifier.weight(1f)) {
                             Text(
-                                text = "Folder Audio Dikecualikan (${excludedLocalFolders.size})",
+                                text = stringResource(
+                                    R.string.settings_excluded_folders_title,
+                                    excludedLocalFolders.size,
+                                ),
                                 style = MaterialTheme.typography.bodyLarge,
                                 color = MaterialTheme.colorScheme.onSurface,
                             )
@@ -564,7 +582,7 @@ internal fun SettingsStorageCard(
                     }
                     Spacer(modifier = Modifier.width(8.dp))
                     TextButton(onClick = onClearExcludedLocalFolders) {
-                        Text("Reset")
+                        Text(stringResource(R.string.settings_reset_action))
                     }
                 }
             }

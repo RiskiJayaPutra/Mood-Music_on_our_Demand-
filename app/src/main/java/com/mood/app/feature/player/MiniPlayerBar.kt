@@ -63,6 +63,7 @@ import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.LocalHapticFeedback
 import androidx.compose.ui.platform.testTag
+import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.semantics.CustomAccessibilityAction
 import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.customActions
@@ -71,6 +72,8 @@ import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.IntOffset
 import androidx.compose.ui.unit.dp
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
+import com.mood.app.R
+import com.mood.app.ui.components.MoodLinearProgressBar
 import com.mood.app.ui.components.MoodLinearProgressBar
 import com.mood.app.ui.components.TrackArtwork
 import com.mood.app.ui.theme.MoodTestTags
@@ -168,7 +171,7 @@ fun MiniPlayerBar(
                     horizontalArrangement = Arrangement.spacedBy(6.dp),
                 ) {
                     Text(
-                        text = "Geser kiri/kanan ganti lagu · geser bawah tutup",
+                        text = stringResource(R.string.np_mini_swipe_hint),
                         style = MaterialTheme.typography.labelSmall,
                         color = MaterialTheme.colorScheme.onSurfaceVariant,
                         maxLines = 1,
@@ -176,7 +179,7 @@ fun MiniPlayerBar(
                     )
                     Icon(
                         imageVector = Icons.Rounded.Close,
-                        contentDescription = "Tutup petunjuk gestur",
+                        contentDescription = stringResource(R.string.np_mini_dismiss_swipe_hint_cd),
                         tint = MaterialTheme.colorScheme.onSurfaceVariant,
                         modifier = Modifier.size(14.dp),
                     )
@@ -211,14 +214,18 @@ fun MiniPlayerBar(
                 if (!isNext) {
                     Icon(
                         imageVector = Icons.Rounded.SkipPrevious,
-                        contentDescription = "Lagu sebelumnya",
+                        contentDescription = stringResource(R.string.player_previous),
                         tint = MaterialTheme.colorScheme.primary,
                         modifier = Modifier.size(20.dp),
                     )
                     Spacer(modifier = Modifier.width(6.dp))
                 }
                 Text(
-                    text = if (isNext) "Lagu berikutnya" else "Lagu sebelumnya",
+                    text = if (isNext) {
+                        stringResource(R.string.player_next)
+                    } else {
+                        stringResource(R.string.player_previous)
+                    },
                     style = MaterialTheme.typography.labelMedium,
                     color = MaterialTheme.colorScheme.onSurface,
                 )
@@ -226,7 +233,7 @@ fun MiniPlayerBar(
                     Spacer(modifier = Modifier.width(6.dp))
                     Icon(
                         imageVector = Icons.Rounded.SkipNext,
-                        contentDescription = "Lagu berikutnya",
+                        contentDescription = stringResource(R.string.player_next),
                         tint = MaterialTheme.colorScheme.primary,
                         modifier = Modifier.size(20.dp),
                     )
@@ -252,29 +259,36 @@ fun MiniPlayerBar(
             ) {
                 Icon(
                     imageVector = Icons.Rounded.Close,
-                    contentDescription = "Tutup pemutar",
+                    contentDescription = stringResource(R.string.np_mini_close_player),
                     tint = MaterialTheme.colorScheme.error,
                     modifier = Modifier.size(18.dp),
                 )
                 Spacer(modifier = Modifier.width(6.dp))
                 Text(
-                    text = "Lepas untuk tutup pemutar",
+                    text = stringResource(R.string.np_mini_release_to_close),
                     style = MaterialTheme.typography.labelMedium,
                     color = MaterialTheme.colorScheme.onSurfaceVariant,
                 )
             }
         }
 
-        val playPauseActionLabel = if (uiState.isPlaying) "Jeda" else "Putar"
+        val previousTrackLabel = stringResource(R.string.player_previous)
+        val nextTrackLabel = stringResource(R.string.player_next)
+        val closePlayerLabel = stringResource(R.string.np_mini_close_player)
+        val playPauseActionLabel = if (uiState.isPlaying) {
+            stringResource(R.string.player_pause)
+        } else {
+            stringResource(R.string.player_play)
+        }
         val playPauseContentDesc = when {
-            uiState.isBuffering -> "Memuat pemutaran"
-            uiState.isPlaying -> "Jeda"
-            else -> "Putar"
+            uiState.isBuffering -> stringResource(R.string.np_buffering_playback)
+            uiState.isPlaying -> stringResource(R.string.player_pause)
+            else -> stringResource(R.string.player_play)
         }
         val skipNextContentDesc = if (uiState.isPreparingNextTrack) {
-            "Menyiapkan lagu berikutnya"
+            stringResource(R.string.np_preparing_next_track)
         } else {
-            "Lagu berikutnya"
+            nextTrackLabel
         }
 
         Surface(
@@ -286,13 +300,13 @@ fun MiniPlayerBar(
                 .semantics {
                     customActions = buildList {
                         add(
-                            CustomAccessibilityAction(label = "Lagu sebelumnya") {
+                            CustomAccessibilityAction(label = previousTrackLabel) {
                                 currentOnSkipPrevious()
                                 true
                             },
                         )
                         add(
-                            CustomAccessibilityAction(label = "Lagu berikutnya") {
+                            CustomAccessibilityAction(label = nextTrackLabel) {
                                 currentOnSkipNext()
                                 true
                             },
@@ -305,7 +319,7 @@ fun MiniPlayerBar(
                         )
                         if (hasDismiss) {
                             add(
-                                CustomAccessibilityAction(label = "Tutup pemutar") {
+                                CustomAccessibilityAction(label = closePlayerLabel) {
                                     currentOnDismiss?.invoke()
                                     true
                                 },

@@ -60,6 +60,7 @@ import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.TransformOrigin
 import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.graphics.lerp
+import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.font.FontStyle
@@ -68,6 +69,7 @@ import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
+import com.mood.app.R
 import com.mood.app.domain.lyrics.LyricSelectionPolicy
 import com.mood.app.domain.lyrics.SelectableLyricLine
 import com.mood.app.domain.lyrics.toSelectableLines
@@ -141,7 +143,7 @@ internal fun NowPlayingLyricsPreviewCard(
                 horizontalArrangement = Arrangement.SpaceBetween,
             ) {
                 Text(
-                    text = "Pratinjau lirik",
+                    text = stringResource(R.string.np_lyrics_preview_title),
                     style = MaterialTheme.typography.titleMedium,
                     fontWeight = FontWeight.Bold,
                     color = Color.White,
@@ -155,7 +157,7 @@ internal fun NowPlayingLyricsPreviewCard(
                 ) {
                     Icon(
                         imageVector = Icons.Rounded.OpenInFull,
-                        contentDescription = "Buka lirik layar penuh",
+                        contentDescription = stringResource(R.string.np_lyrics_open_fullscreen_cd),
                         tint = Color.White,
                         modifier = Modifier.size(16.dp),
                     )
@@ -175,7 +177,7 @@ internal fun NowPlayingLyricsPreviewCard(
                             modifier = Modifier.size(18.dp),
                         )
                         Text(
-                            text = "Mencari lirik lagu...",
+                            text = stringResource(R.string.np_lyrics_preview_loading),
                             style = MaterialTheme.typography.bodyMedium,
                             color = Color.White.copy(alpha = 0.80f),
                         )
@@ -183,7 +185,7 @@ internal fun NowPlayingLyricsPreviewCard(
                 }
                 is LyricsState.Unavailable -> {
                     Text(
-                        text = "Lirik belum tersedia untuk lagu ini.",
+                        text = stringResource(R.string.np_lyrics_preview_unavailable),
                         style = MaterialTheme.typography.bodyLarge,
                         fontWeight = FontWeight.Medium,
                         color = Color.White.copy(alpha = 0.78f),
@@ -193,7 +195,7 @@ internal fun NowPlayingLyricsPreviewCard(
                 is LyricsState.Error -> {
                     Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
                         Text(
-                            text = "Gagal memuat lirik saat ini.",
+                            text = stringResource(R.string.np_lyrics_preview_error),
                             style = MaterialTheme.typography.bodyLarge,
                             fontWeight = FontWeight.SemiBold,
                             color = Color.White.copy(alpha = 0.90f),
@@ -213,7 +215,7 @@ internal fun NowPlayingLyricsPreviewCard(
                     when {
                         lyrics.isInstrumental -> {
                             Text(
-                                text = "Musik instrumental. Nikmati alunannya.",
+                                text = stringResource(R.string.np_lyrics_preview_instrumental),
                                 style = MaterialTheme.typography.bodyLarge,
                                 fontWeight = FontWeight.Medium,
                                 color = Color.White.copy(alpha = 0.80f),
@@ -222,7 +224,7 @@ internal fun NowPlayingLyricsPreviewCard(
                         }
                         selectableLines.isEmpty() -> {
                             Text(
-                                text = "Lirik belum tersedia untuk lagu ini.",
+                                text = stringResource(R.string.np_lyrics_preview_unavailable),
                                 style = MaterialTheme.typography.bodyLarge,
                                 fontWeight = FontWeight.Medium,
                                 color = Color.White.copy(alpha = 0.78f),
@@ -382,7 +384,7 @@ internal fun NowPlayingLyricsPreviewCard(
                     ),
                 ) {
                     Text(
-                        text = "Tampilkan lirik",
+                        text = stringResource(R.string.np_lyrics_show_button),
                         style = MaterialTheme.typography.labelLarge,
                         fontWeight = FontWeight.Bold,
                     )
@@ -391,7 +393,7 @@ internal fun NowPlayingLyricsPreviewCard(
                 if (lyricsState is LyricsState.Error) {
                     TextButton(onClick = onRetryLyrics) {
                         Text(
-                            text = "Coba Lagi",
+                            text = stringResource(R.string.action_retry),
                             color = Color.White,
                             fontWeight = FontWeight.SemiBold,
                         )
@@ -618,14 +620,18 @@ internal fun FullScreenLyricsBottomBar(
                 ) {
                     TextButton(onClick = onCancelSelection) {
                         Text(
-                            text = "Batal",
+                            text = stringResource(R.string.action_cancel),
                             color = Color.White.copy(alpha = 0.88f),
                             fontWeight = FontWeight.SemiBold,
                         )
                     }
 
                     Text(
-                        text = "$selectedCount/${LyricSelectionPolicy.MAX_LINES} baris",
+                        text = stringResource(
+                            R.string.np_lyrics_selected_count,
+                            selectedCount,
+                            LyricSelectionPolicy.MAX_LINES,
+                        ),
                         style = MaterialTheme.typography.titleSmall,
                         fontWeight = FontWeight.SemiBold,
                         color = Color.White,
@@ -644,7 +650,7 @@ internal fun FullScreenLyricsBottomBar(
                         ),
                     ) {
                         Text(
-                            text = "Bagikan",
+                            text = stringResource(R.string.np_lyrics_share_button),
                             style = MaterialTheme.typography.labelLarge,
                             fontWeight = FontWeight.Bold,
                         )
@@ -667,9 +673,9 @@ internal fun FullScreenLyricsBottomBar(
                 Spacer(modifier = Modifier.height(6.dp))
 
                 val playPauseLabel = when {
-                    isBuffering -> "Memuat pemutaran"
-                    isPlaying -> "Jeda"
-                    else -> "Putar"
+                    isBuffering -> stringResource(R.string.np_buffering_playback)
+                    isPlaying -> stringResource(R.string.player_pause)
+                    else -> stringResource(R.string.player_play)
                 }
                 Row(
                     modifier = Modifier.fillMaxWidth(),
@@ -711,7 +717,7 @@ internal fun FullScreenLyricsBottomBar(
                     ) {
                         Icon(
                             imageVector = Icons.Rounded.Share,
-                            contentDescription = "Pilih lirik untuk dibagikan",
+                            contentDescription = stringResource(R.string.np_lyrics_select_to_share_cd),
                             tint = if (canShare) Color.White else Color.White.copy(alpha = 0.32f),
                         )
                     }

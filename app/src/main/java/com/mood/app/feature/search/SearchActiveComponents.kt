@@ -56,6 +56,7 @@ import androidx.compose.ui.focus.FocusRequester
 import androidx.compose.ui.focus.focusRequester
 import androidx.compose.ui.graphics.SolidColor
 import androidx.compose.ui.platform.testTag
+import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.font.FontStyle
@@ -64,6 +65,7 @@ import androidx.compose.ui.text.input.ImeAction
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
+import com.mood.app.R
 import com.mood.app.domain.model.ArtistSummary
 import com.mood.app.domain.model.Playlist
 import com.mood.app.domain.model.SearchFilterType
@@ -89,6 +91,7 @@ internal fun SearchActiveTopBar(
     modifier: Modifier = Modifier,
 ) {
     val pillShape = RoundedCornerShape(24.dp)
+    val searchInputDescription = stringResource(R.string.search_input_cd)
 
     // Sleek 48dp single-line active search bar (BasicTextField, zero 2-line wrap!)
     with(sharedTransitionScope) {
@@ -117,7 +120,7 @@ internal fun SearchActiveTopBar(
                 ) {
                     Icon(
                         imageVector = Icons.AutoMirrored.Rounded.ArrowBack,
-                        contentDescription = "Kembali dari pencarian",
+                        contentDescription = stringResource(R.string.search_back_cd),
                         tint = MaterialTheme.colorScheme.onSurface,
                     )
                 }
@@ -143,9 +146,9 @@ internal fun SearchActiveTopBar(
                             if (query.isEmpty()) {
                                 Text(
                                     text = if (selectedFilter == SearchFilterType.LYRICS) {
-                                        "Ketik penggalan lirik lagu..."
+                                        stringResource(R.string.search_placeholder_lyrics)
                                     } else {
-                                        "Cari lagu, artis, atau lirik..."
+                                        stringResource(R.string.search_placeholder)
                                     },
                                     style = MaterialTheme.typography.bodyMedium,
                                     color = MaterialTheme.colorScheme.onSurfaceVariant,
@@ -160,7 +163,7 @@ internal fun SearchActiveTopBar(
                             .fillMaxWidth()
                             .focusRequester(focusRequester)
                             .testTag(MoodTestTags.SEARCH_INPUT_FIELD)
-                            .semantics { contentDescription = "Kolom pencarian" },
+                            .semantics { contentDescription = searchInputDescription },
                     )
                 }
 
@@ -175,7 +178,7 @@ internal fun SearchActiveTopBar(
                     ) {
                         Icon(
                             imageVector = Icons.Rounded.Close,
-                            contentDescription = "Hapus kata pencarian",
+                            contentDescription = stringResource(R.string.search_clear_query_cd),
                             tint = MaterialTheme.colorScheme.onSurfaceVariant,
                         )
                     }
@@ -219,8 +222,8 @@ internal fun SearchLocalPermissionEmptyState(
             .padding(bottom = bottomPadding),
     ) {
         MoodEmptyState(
-            title = "Izin Audio Diperlukan",
-            subtitle = "Izinkan MOOD membaca file MP3, FLAC, dan M4A di perangkat untuk pencarian lokal.",
+            title = stringResource(R.string.search_local_permission_title),
+            subtitle = stringResource(R.string.search_local_permission_subtitle),
             icon = Icons.Rounded.FolderOpen,
             actionLabel = actionLabel,
             onAction = onRequestPermission,
@@ -283,7 +286,7 @@ internal fun LiveAutocompleteSuggestionsSection(
                     ) {
                         Icon(
                             imageVector = Icons.Rounded.NorthWest,
-                            contentDescription = "Isi $suggestion ke kolom cari",
+                            contentDescription = stringResource(R.string.search_fill_suggestion_cd, suggestion),
                             tint = MaterialTheme.colorScheme.onSurfaceVariant,
                             modifier = Modifier.size(18.dp),
                         )
@@ -348,7 +351,7 @@ internal fun SearchPlaylistRow(
     ) {
         TrackArtwork(
             artworkUrl = playlist.artworkUrl,
-            contentDescription = "Sampul ${playlist.name}",
+            contentDescription = stringResource(R.string.search_playlist_cover_cd, playlist.name),
             fallbackTitle = playlist.name,
             sizeDp = 56,
             cornerDp = 10,
@@ -362,10 +365,16 @@ internal fun SearchPlaylistRow(
                 maxLines = 1,
                 overflow = TextOverflow.Ellipsis,
             )
+            val trackCountLabel = if (playlist.trackCount > 0) {
+                stringResource(R.string.search_track_count, playlist.trackCount)
+            } else {
+                null
+            }
+            val playlistFallback = stringResource(R.string.search_playlist_fallback_label)
             val meta = listOfNotNull(
                 playlist.description.takeIf { it.isNotBlank() },
-                playlist.trackCount.takeIf { it > 0 }?.let { "$it lagu" },
-            ).joinToString(" • ").ifBlank { "Playlist" }
+                trackCountLabel,
+            ).joinToString(" • ").ifBlank { playlistFallback }
             Text(
                 text = meta,
                 style = MaterialTheme.typography.bodySmall,
@@ -416,7 +425,7 @@ internal fun SearchTopArtistCard(
                 verticalArrangement = Arrangement.spacedBy(2.dp),
             ) {
                 Text(
-                    text = "ARTIS",
+                    text = stringResource(R.string.search_top_artist_overline),
                     style = MaterialTheme.typography.labelSmall,
                     fontWeight = FontWeight.Bold,
                     color = MaterialTheme.colorScheme.primary,
@@ -441,7 +450,7 @@ internal fun SearchTopArtistCard(
             }
             Icon(
                 imageVector = Icons.AutoMirrored.Rounded.KeyboardArrowRight,
-                contentDescription = "Buka profil ${artist.name}",
+                contentDescription = stringResource(R.string.search_open_artist_profile_cd, artist.name),
                 tint = MaterialTheme.colorScheme.onSurfaceVariant,
             )
         }
@@ -487,7 +496,7 @@ internal fun SearchArtistRow(
         }
         Icon(
             imageVector = Icons.AutoMirrored.Rounded.KeyboardArrowRight,
-            contentDescription = "Buka profil ${artist.name}",
+            contentDescription = stringResource(R.string.search_open_artist_profile_cd, artist.name),
             tint = MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.7f),
         )
     }
@@ -523,7 +532,7 @@ internal fun DidYouMeanBanner(
             )
             Spacer(modifier = Modifier.width(8.dp))
             Text(
-                text = "Mungkin maksudmu: ",
+                text = "${stringResource(R.string.search_did_you_mean_prefix)} ",
                 style = MaterialTheme.typography.bodySmall,
                 color = MaterialTheme.colorScheme.onSurfaceVariant,
             )
@@ -572,7 +581,7 @@ internal fun LyricSnippetQuotePill(
             )
             Spacer(modifier = Modifier.width(6.dp))
             Text(
-                text = "\u201C$cleanSnippet\u201D",
+                text = stringResource(R.string.search_lyric_snippet_quote, cleanSnippet),
                 style = MaterialTheme.typography.bodySmall.copy(fontStyle = FontStyle.Italic),
                 color = MaterialTheme.colorScheme.onSurface.copy(alpha = 0.90f),
                 maxLines = 2,

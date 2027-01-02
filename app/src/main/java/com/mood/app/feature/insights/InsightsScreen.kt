@@ -51,6 +51,7 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.semantics.heading
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.style.TextOverflow
@@ -58,6 +59,7 @@ import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import androidx.hilt.navigation.compose.hiltViewModel
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
+import com.mood.app.R
 import com.mood.app.domain.model.Track
 import com.mood.app.domain.recommendation.ArtistInsight
 import com.mood.app.domain.recommendation.InsightsPeriod
@@ -135,13 +137,13 @@ fun InsightsScreenContent(
                 IconButton(onClick = onBack) {
                     Icon(
                         imageVector = Icons.AutoMirrored.Rounded.ArrowBack,
-                        contentDescription = "Kembali",
+                        contentDescription = stringResource(R.string.insights_back_cd),
                     )
                 }
             },
             title = {
                 Text(
-                    text = "MOOD Insights",
+                    text = stringResource(R.string.insights_title),
                     maxLines = 1,
                     overflow = TextOverflow.Ellipsis,
                 )
@@ -151,7 +153,7 @@ fun InsightsScreenContent(
                     IconButton(onClick = { showShareStudio = true }) {
                         Icon(
                             imageVector = Icons.Rounded.Share,
-                            contentDescription = "Bagikan Kartu Recap MOOD",
+                            contentDescription = stringResource(R.string.insights_share_recap_cd),
                         )
                     }
                 }
@@ -187,11 +189,14 @@ fun InsightsScreenContent(
                 contentAlignment = Alignment.Center,
             ) {
                 MoodEmptyState(
-                    title = "Belum ada statistik dengar",
+                    title = stringResource(R.string.insights_empty_title),
                     subtitle = if (uiState.selectedPeriod == InsightsPeriod.ALL_TIME) {
-                        "Putar lagu favoritmu beberapa kali untuk melihat recap personal MOOD."
+                        stringResource(R.string.insights_empty_subtitle_all_time)
                     } else {
-                        "Belum ada lagu diputar pada periode ${uiState.selectedPeriod.label.lowercase()}. Pilih rentang waktu lain untuk melihat Wrapped-mu."
+                        stringResource(
+                            R.string.insights_empty_subtitle_period,
+                            uiState.selectedPeriod.label.lowercase(),
+                        )
                     },
                     icon = Icons.Rounded.BarChart,
                 )
@@ -241,7 +246,7 @@ fun InsightsScreenContent(
                     if (insights.topArtists.isNotEmpty()) {
                         item(key = "insights-top-artists-header") {
                             Text(
-                                text = "Top Artis Kamu",
+                                text = stringResource(R.string.insights_top_artists_title),
                                 style = MaterialTheme.typography.titleMedium,
                                 color = MaterialTheme.colorScheme.onBackground,
                                 modifier = Modifier.semantics { heading() },
@@ -264,7 +269,7 @@ fun InsightsScreenContent(
                     if (insights.topTracks.isNotEmpty()) {
                         item(key = "insights-top-tracks-header") {
                             Text(
-                                text = "Lagu Paling Sering Diputar",
+                                text = stringResource(R.string.insights_top_tracks_title),
                                 style = MaterialTheme.typography.titleMedium,
                                 color = MaterialTheme.colorScheme.onBackground,
                                 modifier = Modifier.semantics { heading() },
@@ -295,7 +300,10 @@ fun InsightsScreenContent(
                                     )
                                     TrackArtwork(
                                         artworkUrl = affinity.track.artworkUrl,
-                                        contentDescription = "Sampul ${affinity.track.title}",
+                                        contentDescription = stringResource(
+                                            R.string.insights_track_artwork_cd,
+                                            affinity.track.title,
+                                        ),
                                         fallbackTitle = affinity.track.title,
                                         sizeDp = 48,
                                         cornerDp = 8,
@@ -310,7 +318,11 @@ fun InsightsScreenContent(
                                             overflow = TextOverflow.Ellipsis,
                                         )
                                         Text(
-                                            text = "${affinity.track.artistName} • ${affinity.positivePlayCount}x diputar",
+                                            text = stringResource(
+                                                R.string.insights_top_track_subtitle,
+                                                affinity.track.artistName,
+                                                affinity.positivePlayCount,
+                                            ),
                                             style = MaterialTheme.typography.bodySmall,
                                             color = MaterialTheme.colorScheme.onSurfaceVariant,
                                             maxLines = 1,
@@ -319,7 +331,10 @@ fun InsightsScreenContent(
                                     }
                                     Icon(
                                         imageVector = Icons.Rounded.PlayArrow,
-                                        contentDescription = "Putar ${affinity.track.title}",
+                                        contentDescription = stringResource(
+                                            R.string.insights_play_track_cd,
+                                            affinity.track.title,
+                                        ),
                                         tint = MaterialTheme.colorScheme.primary,
                                     )
                                 }
@@ -413,7 +428,7 @@ private fun MoodWrappedHeroCard(
                 border = BorderStroke(1.dp, cs.primary.copy(alpha = 0.34f)),
             ) {
                 Text(
-                    text = "MOOD WRAPPED • ${insights.period.badgeLabel}",
+                    text = stringResource(R.string.insights_wrapped_badge, insights.period.badgeLabel),
                     style = MaterialTheme.typography.labelSmall.copy(
                         fontWeight = FontWeight.Bold,
                         letterSpacing = 1.sp,
@@ -431,7 +446,7 @@ private fun MoodWrappedHeroCard(
                 horizontalArrangement = Arrangement.spacedBy(14.dp),
             ) {
                 ArtistAvatar(
-                    artistName = topArtist?.artistName ?: displayName?.takeIf { it.isNotBlank() } ?: "MOOD",
+                    artistName = topArtist?.artistName ?: displayName?.takeIf { it.isNotBlank() } ?: stringResource(R.string.app_name),
                     avatarUrl = topArtist?.let { artistAvatarUrls[it.artistName] },
                     secondaryFallbackUrl = topArtist?.artworkUrl?.takeIf { it.isNotBlank() },
                     size = 64.dp,
@@ -441,19 +456,25 @@ private fun MoodWrappedHeroCard(
                     verticalArrangement = Arrangement.spacedBy(4.dp),
                 ) {
                     Text(
-                        text = if (topArtist != null) "Artis #1 Kamu" else "Wrapped Kamu",
+                        text = stringResource(
+                            if (topArtist != null) R.string.insights_top_artist_label else R.string.insights_wrapped_fallback_label,
+                        ),
                         style = MaterialTheme.typography.labelMedium,
                         color = cs.onSurfaceVariant,
                     )
                     Text(
-                        text = topArtist?.artistName ?: displayName?.takeIf { it.isNotBlank() } ?: "MOOD Listener",
+                        text = topArtist?.artistName ?: displayName?.takeIf { it.isNotBlank() } ?: stringResource(R.string.insights_default_listener_name),
                         style = MaterialTheme.typography.titleLarge.copy(fontWeight = FontWeight.Bold),
                         color = cs.onSurface,
                         maxLines = 1,
                         overflow = TextOverflow.Ellipsis,
                     )
                     Text(
-                        text = "${insights.formattedDurationSummary()} • ${insights.totalPositivePlays}x diputar",
+                        text = stringResource(
+                            R.string.insights_wrapped_stats_summary,
+                            insights.formattedDurationSummary(),
+                            insights.totalPositivePlays,
+                        ),
                         style = MaterialTheme.typography.bodySmall,
                         color = cs.onSurfaceVariant,
                         maxLines = 1,
@@ -500,7 +521,7 @@ private fun MoodWrappedHeroCard(
                 )
                 Spacer(modifier = Modifier.width(8.dp))
                 Text(
-                    text = "Bagikan Wrapped",
+                    text = stringResource(R.string.insights_share_wrapped_action),
                     style = MaterialTheme.typography.labelLarge.copy(fontWeight = FontWeight.Bold),
                 )
             }
@@ -566,7 +587,11 @@ private fun InsightsSummaryCard(
             verticalArrangement = Arrangement.spacedBy(12.dp),
         ) {
             Text(
-                text = if (displayName.isNullOrBlank()) "Ringkasan Aktivitas" else "Aktivitas ${displayName.trim()}",
+                text = if (displayName.isNullOrBlank()) {
+                    stringResource(R.string.insights_activity_summary_default)
+                } else {
+                    stringResource(R.string.insights_activity_summary_named, displayName.trim())
+                },
                 style = MaterialTheme.typography.labelLarge,
                 color = cs.onSurfaceVariant,
             )
@@ -577,21 +602,21 @@ private fun InsightsSummaryCard(
             ) {
                 InsightMetricColumn(
                     value = insights.formattedMinutesValue(),
-                    label = "Menit Dengar",
+                    label = stringResource(R.string.insights_metric_listening_minutes),
                 )
                 InsightMetricColumn(
                     value = "${insights.totalTracksPlayed}",
-                    label = "Lagu Unik",
+                    label = stringResource(R.string.insights_metric_unique_tracks),
                 )
                 InsightMetricColumn(
                     value = "${insights.totalPositivePlays}",
-                    label = "Putar Penuh",
+                    label = stringResource(R.string.insights_metric_full_plays),
                 )
             }
 
             insights.peakBucket?.let { peak ->
                 Text(
-                    text = "Waktu dengar favorit: ${peak.title}",
+                    text = stringResource(R.string.insights_favorite_listening_time, peak.title),
                     style = MaterialTheme.typography.bodySmall,
                     color = cs.onSurfaceVariant,
                 )
@@ -628,7 +653,7 @@ private fun TimeDistributionCard(shares: List<TimeBucketShare>) {
             verticalArrangement = Arrangement.spacedBy(10.dp),
         ) {
             Text(
-                text = "Distribusi Waktu Dengar",
+                text = stringResource(R.string.insights_time_distribution_title),
                 style = MaterialTheme.typography.titleMedium,
                 color = MaterialTheme.colorScheme.onSurface,
                 modifier = Modifier.semantics { heading() },
@@ -646,7 +671,7 @@ private fun TimeDistributionCard(shares: List<TimeBucketShare>) {
                             color = MaterialTheme.colorScheme.onSurface,
                         )
                         Text(
-                            text = "$pct%",
+                            text = stringResource(R.string.insights_percentage_format, pct),
                             style = MaterialTheme.typography.labelMedium,
                             color = MaterialTheme.colorScheme.primary,
                         )
@@ -700,7 +725,7 @@ private fun TopArtistInsightRow(
                     horizontalArrangement = Arrangement.SpaceBetween,
                 ) {
                     Text(
-                        text = "$rank. ${artist.artistName}",
+                        text = stringResource(R.string.insights_artist_rank_name, rank, artist.artistName),
                         style = MaterialTheme.typography.titleSmall,
                         color = MaterialTheme.colorScheme.onSurface,
                         maxLines = 1,
@@ -709,7 +734,7 @@ private fun TopArtistInsightRow(
                     )
                     Spacer(modifier = Modifier.width(8.dp))
                     Text(
-                        text = "$pct% (${artist.positivePlayCount}x)",
+                        text = stringResource(R.string.insights_artist_share_plays, pct, artist.positivePlayCount),
                         style = MaterialTheme.typography.labelMedium,
                         color = MaterialTheme.colorScheme.primary,
                     )

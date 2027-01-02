@@ -44,8 +44,10 @@ import androidx.compose.ui.node.ModifierNodeElement
 import androidx.compose.ui.node.currentValueOf
 import androidx.compose.ui.node.invalidateDraw
 import androidx.compose.ui.platform.InspectorInfo
+import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.unit.dp
+import com.mood.app.R
 import com.mood.app.domain.model.AppError
 import com.mood.app.ui.motion.LocalReducedMotion
 import com.mood.app.ui.theme.LocalMoodSemanticColors
@@ -335,7 +337,7 @@ fun MoodErrorState(
             modifier = Modifier.size(36.dp),
         )
         Text(
-            text = "Terjadi kesalahan",
+            text = stringResource(R.string.cmp_error_state_title),
             style = MaterialTheme.typography.titleMedium,
             color = MaterialTheme.colorScheme.onBackground,
             textAlign = TextAlign.Center,
@@ -349,7 +351,7 @@ fun MoodErrorState(
         if (onRetry != null) {
             Spacer(modifier = Modifier.height(4.dp))
             Button(onClick = onRetry) {
-                Text(text = "Coba Lagi")
+                Text(text = stringResource(R.string.action_retry))
             }
         }
     }

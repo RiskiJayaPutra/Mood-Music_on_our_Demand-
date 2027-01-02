@@ -58,6 +58,7 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.testTag
+import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.semantics.LiveRegionMode
 import androidx.compose.ui.semantics.heading
 import androidx.compose.ui.semantics.liveRegion
@@ -68,6 +69,7 @@ import androidx.compose.ui.unit.dp
 import androidx.hilt.navigation.compose.hiltViewModel
 import androidx.lifecycle.compose.LifecycleResumeEffect
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
+import com.mood.app.R
 import com.mood.app.data.local.media.LocalAudioPermissionHelper
 import com.mood.app.domain.model.DownloadState
 import com.mood.app.domain.model.FollowedArtist
@@ -271,6 +273,10 @@ fun LibraryScreenContent(
             if (selection.isActive) {
                 val allReachable = activeSelectableIds.take(selection.maxSelection)
                 val allSelected = allReachable.isNotEmpty() && allReachable.all { selection.isSelected(it) }
+                val maxSelectionMessage = stringResource(
+                    R.string.library_selection_max_items,
+                    selection.maxSelection,
+                )
                 ContextualSelectionTopBar(
                     selectedCount = selection.count,
                     allSelected = allSelected,
@@ -278,7 +284,7 @@ fun LibraryScreenContent(
                     onToggleSelectAll = {
                         val ok = selection.toggleSelectAll(activeSelectableIds)
                         if (!ok) {
-                            onShowMessage("Maksimal ${selection.maxSelection} item dipilih sekaligus")
+                            onShowMessage(maxSelectionMessage)
                         }
                     },
                     modifier = Modifier.padding(horizontal = 12.dp, vertical = 10.dp),
@@ -293,13 +299,13 @@ fun LibraryScreenContent(
                 ) {
                     Column(modifier = Modifier.weight(1f)) {
                         Text(
-                            text = "Koleksi",
+                            text = stringResource(R.string.nav_library),
                             style = MaterialTheme.typography.headlineMedium,
                             color = MaterialTheme.colorScheme.onBackground,
                         )
                         val subtitle = uiState.userDisplayName?.takeIf { it.isNotBlank() }
                             ?: uiState.userEmail
-                            ?: "Sudah masuk"
+                            ?: stringResource(R.string.library_signed_in_fallback)
                         Text(
                             text = subtitle,
                             style = MaterialTheme.typography.bodyMedium,
@@ -312,14 +318,14 @@ fun LibraryScreenContent(
                         IconButton(onClick = onOpenInsights) {
                             Icon(
                                 imageVector = Icons.Rounded.BarChart,
-                                contentDescription = "Buka Statistik MOOD",
+                                contentDescription = stringResource(R.string.library_open_insights_cd),
                                 tint = MaterialTheme.colorScheme.primary,
                             )
                         }
                         IconButton(onClick = onOpenSettings) {
                             Icon(
                                 imageVector = Icons.Rounded.Settings,
-                                contentDescription = "Buka pengaturan",
+                                contentDescription = stringResource(R.string.library_open_settings_cd),
                                 tint = MaterialTheme.colorScheme.onSurfaceVariant,
                             )
                         }
@@ -337,16 +343,38 @@ fun LibraryScreenContent(
                 verticalAlignment = Alignment.CenterVertically,
             ) {
                 LibraryTab.entries.forEach { tab ->
+                    val tabLabel = stringResource(
+                        when (tab) {
+                            LibraryTab.LIKED -> R.string.library_tab_liked
+                            LibraryTab.PLAYLISTS -> R.string.library_tab_playlists
+                            LibraryTab.ARTISTS -> R.string.library_tab_artists
+                            LibraryTab.DOWNLOADS -> R.string.library_tab_downloads
+                            LibraryTab.LOCAL -> R.string.library_tab_local
+                        },
+                    )
                     val activeDownloadCount = uiState.activeDownloads.size
                     val labelText = when (tab) {
                         LibraryTab.DOWNLOADS -> when {
                             activeDownloadCount > 0 && uiState.downloadedTracks.isNotEmpty() ->
-                                "${tab.label} (${uiState.downloadedTracks.size} + $activeDownloadCount)"
+                                stringResource(
+                                    R.string.library_tab_downloads_with_active_format,
+                                    tabLabel,
+                                    uiState.downloadedTracks.size,
+                                    activeDownloadCount,
+                                )
                             activeDownloadCount > 0 ->
-                                "${tab.label} ($activeDownloadCount)"
+                                stringResource(
+                                    R.string.library_tab_count_format,
+                                    tabLabel,
+                                    activeDownloadCount,
+                                )
                             uiState.downloadedTracks.isNotEmpty() ->
-                                "${tab.label} (${uiState.downloadedTracks.size})"
-                            else -> tab.label
+                                stringResource(
+                                    R.string.library_tab_count_format,
+                                    tabLabel,
+                                    uiState.downloadedTracks.size,
+                                )
+                            else -> tabLabel
                         }
                         else -> {
                             val count = when (tab) {
@@ -356,7 +384,11 @@ fun LibraryScreenContent(
                                 LibraryTab.DOWNLOADS -> 0
                                 LibraryTab.LOCAL -> uiState.localTracks.size
                             }
-                            if (count > 0) "${tab.label} ($count)" else tab.label
+                            if (count > 0) {
+                                stringResource(R.string.library_tab_count_format, tabLabel, count)
+                            } else {
+                                tabLabel
+                            }
                         }
                     }
                     val hasActiveTransfer = tab == LibraryTab.DOWNLOADS && uiState.activeDownloads.any {
@@ -482,7 +514,7 @@ fun LibraryScreenContent(
                                             modifier = Modifier.size(18.dp),
                                         )
                                         Spacer(modifier = Modifier.width(6.dp))
-                                        Text("Impor URL")
+                                        Text(stringResource(R.string.library_import_url))
                                     }
                                     OutlinedButton(onClick = { showCreatePlaylistDialog = true }) {
                                         Icon(
@@ -491,7 +523,7 @@ fun LibraryScreenContent(
                                             modifier = Modifier.size(18.dp),
                                         )
                                         Spacer(modifier = Modifier.width(6.dp))
-                                        Text("Playlist Baru")
+                                        Text(stringResource(R.string.library_new_playlist))
                                     }
                                 }
 
@@ -508,10 +540,10 @@ fun LibraryScreenContent(
 
                                 if (uiState.playlists.isEmpty() && uiState.smartAutoPlaylists.isEmpty()) {
                                     MoodEmptyState(
-                                        title = "Belum ada playlist",
-                                        subtitle = "Buat playlist kustom untuk mengumpulkan lagu favoritmu.",
+                                        title = stringResource(R.string.library_playlists_empty_title),
+                                        subtitle = stringResource(R.string.library_playlists_empty_subtitle),
                                         icon = Icons.AutoMirrored.Rounded.QueueMusic,
-                                        actionLabel = "Buat Playlist",
+                                        actionLabel = stringResource(R.string.library_create_playlist),
                                         onAction = { showCreatePlaylistDialog = true },
                                     )
                                 } else {
@@ -536,7 +568,7 @@ fun LibraryScreenContent(
                                                             modifier = Modifier.size(18.dp),
                                                         )
                                                         Text(
-                                                            text = "Mix Pintar MOOD",
+                                                            text = stringResource(R.string.library_smart_mix_section_title),
                                                             style = MaterialTheme.typography.titleMedium,
                                                             fontWeight = FontWeight.Bold,
                                                             color = MaterialTheme.colorScheme.onBackground,
@@ -555,11 +587,15 @@ fun LibraryScreenContent(
                                                             key = { mix -> mix.id },
                                                             contentType = { "smart-mix" },
                                                         ) { mix ->
+                                                            val playingMixMessage = stringResource(
+                                                                R.string.library_smart_mix_playing,
+                                                                mix.title,
+                                                            )
                                                             SmartAutoPlaylistCard(
                                                                 mix = mix,
                                                                 onPlayClick = {
                                                                     onPlayTrackList(mix.tracks, 0)
-                                                                    onShowMessage("Memutar ${mix.title}")
+                                                                    onShowMessage(playingMixMessage)
                                                                 },
                                                             )
                                                         }
@@ -570,10 +606,10 @@ fun LibraryScreenContent(
                                             if (uiState.playlists.isEmpty()) {
                                                 item(key = "user-playlists-empty-hint") {
                                                     MoodEmptyState(
-                                                        title = "Belum ada playlist kustom",
-                                                        subtitle = "Buat playlist kustom untuk mengumpulkan lagu favoritmu.",
+                                                        title = stringResource(R.string.library_custom_playlists_empty_title),
+                                                        subtitle = stringResource(R.string.library_playlists_empty_subtitle),
                                                         icon = Icons.AutoMirrored.Rounded.QueueMusic,
-                                                        actionLabel = "Buat Playlist",
+                                                        actionLabel = stringResource(R.string.library_create_playlist),
                                                         onAction = { showCreatePlaylistDialog = true },
                                                     )
                                                 }
@@ -699,7 +735,7 @@ fun LibraryScreenContent(
             val actions = when (uiState.selectedTab) {
                 LibraryTab.DOWNLOADS -> listOf(
                     BulkActionSpec(
-                        label = "Playlist",
+                        label = stringResource(R.string.library_bulk_action_playlist),
                         icon = Icons.AutoMirrored.Rounded.PlaylistAdd,
                         onClick = {
                             val targets = uiState.downloadedTracks.filter { it.id in selectedIdSet }
@@ -707,7 +743,7 @@ fun LibraryScreenContent(
                         },
                     ),
                     BulkActionSpec(
-                        label = "Hapus (${selection.count})",
+                        label = stringResource(R.string.library_bulk_action_delete_count, selection.count),
                         icon = Icons.Rounded.DeleteOutline,
                         isDestructive = true,
                         onClick = { showConfirmBulkDelete = true },
@@ -715,7 +751,7 @@ fun LibraryScreenContent(
                 )
                 LibraryTab.LIKED -> listOf(
                     BulkActionSpec(
-                        label = "Unduh",
+                        label = stringResource(R.string.library_bulk_action_download),
                         icon = Icons.Rounded.Download,
                         onClick = {
                             val targets = uiState.likedTracks.filter { it.id in selectedIdSet }
@@ -724,7 +760,7 @@ fun LibraryScreenContent(
                         },
                     ),
                     BulkActionSpec(
-                        label = "Playlist",
+                        label = stringResource(R.string.library_bulk_action_playlist),
                         icon = Icons.AutoMirrored.Rounded.PlaylistAdd,
                         onClick = {
                             val targets = uiState.likedTracks.filter { it.id in selectedIdSet }
@@ -732,7 +768,7 @@ fun LibraryScreenContent(
                         },
                     ),
                     BulkActionSpec(
-                        label = "Hapus (${selection.count})",
+                        label = stringResource(R.string.library_bulk_action_delete_count, selection.count),
                         icon = Icons.Rounded.DeleteOutline,
                         isDestructive = true,
                         onClick = { showConfirmBulkDelete = true },
@@ -740,7 +776,7 @@ fun LibraryScreenContent(
                 )
                 LibraryTab.PLAYLISTS -> listOf(
                     BulkActionSpec(
-                        label = "Hapus Playlist (${selection.count})",
+                        label = stringResource(R.string.library_bulk_action_delete_playlists_count, selection.count),
                         icon = Icons.Rounded.DeleteOutline,
                         isDestructive = true,
                         onClick = { showConfirmBulkDelete = true },
@@ -773,13 +809,17 @@ fun LibraryScreenContent(
                 (state is DownloadState.NotDownloaded || state is DownloadState.Failed)
         }
         MoodConfirmDialog(
-            title = "Unduh Semua Lagu Favorit?",
+            title = stringResource(R.string.library_confirm_download_all_liked_title),
             message = if (eligibleCount > 0) {
-                "$eligibleCount lagu akan diunduh ke penyimpanan offline. Pastikan kuota atau jaringan Wi-Fi tersedia."
+                stringResource(R.string.library_confirm_download_all_liked_message, eligibleCount)
             } else {
-                "Semua lagu favorit yang memenuhi syarat sudah tersimpan offline atau sedang diunduh."
+                stringResource(R.string.library_confirm_download_all_liked_already_saved)
             },
-            confirmLabel = if (eligibleCount > 0) "Unduh ($eligibleCount)" else "Lanjutkan",
+            confirmLabel = if (eligibleCount > 0) {
+                stringResource(R.string.library_confirm_download_count, eligibleCount)
+            } else {
+                stringResource(R.string.library_action_continue)
+            },
             isDestructive = false,
             onConfirm = {
                 showConfirmDownloadAllLiked = false
@@ -792,9 +832,9 @@ fun LibraryScreenContent(
     if (showConfirmClearAllDownloads) {
         val allIds = uiState.downloadedTracks.map { it.id }
         MoodConfirmDialog(
-            title = "Hapus Semua Unduhan Offline?",
-            message = "Seluruh ${allIds.size} file audio offline akan dihapus dari penyimpanan perangkat.",
-            confirmLabel = "Hapus Semua",
+            title = stringResource(R.string.library_confirm_clear_all_downloads_title),
+            message = stringResource(R.string.library_confirm_clear_all_downloads_message, allIds.size),
+            confirmLabel = stringResource(R.string.library_downloads_clear_all),
             isDestructive = true,
             onConfirm = {
                 showConfirmClearAllDownloads = false
@@ -807,12 +847,27 @@ fun LibraryScreenContent(
     if (showConfirmBulkDelete && selection.count > 0) {
         val selectedIdSet = selection.selectedIds.toSet()
         val (title, message) = when (uiState.selectedTab) {
-            LibraryTab.DOWNLOADS -> "Hapus ${selection.count} Unduhan?" to
-                "${selection.count} file audio offline terpilih akan dihapus dari perangkat."
-            LibraryTab.LIKED -> "Hapus ${selection.count} Lagu Favorit?" to
-                "${selection.count} lagu terpilih akan dihapus dari daftar Lagu Disukai."
-            LibraryTab.PLAYLISTS -> "Hapus ${selection.count} Playlist?" to
-                "${selection.count} playlist terpilih akan dihapus permanen dari koleksimu."
+            LibraryTab.DOWNLOADS -> stringResource(
+                R.string.library_confirm_bulk_delete_downloads_title,
+                selection.count,
+            ) to stringResource(
+                R.string.library_confirm_bulk_delete_downloads_message,
+                selection.count,
+            )
+            LibraryTab.LIKED -> stringResource(
+                R.string.library_confirm_bulk_delete_liked_title,
+                selection.count,
+            ) to stringResource(
+                R.string.library_confirm_bulk_delete_liked_message,
+                selection.count,
+            )
+            LibraryTab.PLAYLISTS -> stringResource(
+                R.string.library_confirm_bulk_delete_playlists_title,
+                selection.count,
+            ) to stringResource(
+                R.string.library_confirm_bulk_delete_playlists_message,
+                selection.count,
+            )
             LibraryTab.ARTISTS,
             LibraryTab.LOCAL,
             -> "" to ""
@@ -821,7 +876,7 @@ fun LibraryScreenContent(
             MoodConfirmDialog(
                 title = title,
                 message = message,
-                confirmLabel = "Hapus (${selection.count})",
+                confirmLabel = stringResource(R.string.library_bulk_action_delete_count, selection.count),
                 isDestructive = true,
                 onConfirm = {
                     showConfirmBulkDelete = false
@@ -872,9 +927,9 @@ fun LibraryScreenContent(
 
     playlistToDelete?.let { target ->
         MoodConfirmDialog(
-            title = "Hapus Playlist?",
-            message = "\"${target.name}\" akan dihapus permanen dari koleksimu.",
-            confirmLabel = "Hapus",
+            title = stringResource(R.string.library_confirm_delete_playlist_title),
+            message = stringResource(R.string.library_confirm_delete_playlist_message, target.name),
+            confirmLabel = stringResource(R.string.action_delete),
             isDestructive = true,
             onConfirm = {
                 onDeletePlaylist(target.id)
@@ -886,9 +941,9 @@ fun LibraryScreenContent(
 
     if (showSignOutDialog) {
         MoodConfirmDialog(
-            title = "Keluar dari MOOD?",
-            message = "Pemutaran akan dihentikan. Koleksi yang sudah tersinkron tetap tersimpan di akunmu.",
-            confirmLabel = "Keluar",
+            title = stringResource(R.string.library_confirm_sign_out_title),
+            message = stringResource(R.string.library_confirm_sign_out_message),
+            confirmLabel = stringResource(R.string.library_action_sign_out),
             isDestructive = true,
             onConfirm = {
                 showSignOutDialog = false

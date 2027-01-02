@@ -18,7 +18,9 @@ import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.res.stringResource
 import androidx.core.content.ContextCompat
+import com.mood.app.R
 
 private const val PREFS_NOTIFICATION_PROMPT = "mood_permission_prefs"
 private const val KEY_NOTIF_PROMPT_SHOWN = "post_notifications_prompt_shown"
@@ -73,7 +75,7 @@ fun NotificationPermissionEffect(
 
     if (showRationaleDialog) {
         MoodContentDialog(
-            title = "Izinkan Notifikasi Pemutar?",
+            title = stringResource(R.string.cmp_permission_notif_title),
             onDismissRequest = {
                 showRationaleDialog = false
                 context.getSharedPreferences(PREFS_NOTIFICATION_PROMPT, Context.MODE_PRIVATE)
@@ -89,7 +91,7 @@ fun NotificationPermissionEffect(
                         permissionLauncher.launch(Manifest.permission.POST_NOTIFICATIONS)
                     },
                 ) {
-                    Text("Izinkan")
+                    Text(stringResource(R.string.cmp_permission_notif_allow))
                 }
             },
             dismissButton = {
@@ -103,12 +105,12 @@ fun NotificationPermissionEffect(
                         onResult(false)
                     },
                 ) {
-                    Text("Nanti Saja")
+                    Text(stringResource(R.string.cmp_action_later))
                 }
             },
         ) {
             Text(
-                text = "MOOD memerlukan izin notifikasi agar kontrol pemutaran dan progres unduhan tetap terlihat di bilah notifikasi dan layar kunci.",
+                text = stringResource(R.string.cmp_permission_notif_message),
                 style = MaterialTheme.typography.bodyMedium,
                 color = MaterialTheme.colorScheme.onSurfaceVariant,
             )

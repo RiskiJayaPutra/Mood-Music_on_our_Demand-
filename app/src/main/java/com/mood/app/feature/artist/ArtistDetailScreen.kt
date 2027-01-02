@@ -59,6 +59,7 @@ import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.semantics.heading
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.font.FontWeight
@@ -70,6 +71,7 @@ import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import coil3.compose.AsyncImage
 import coil3.request.ImageRequest
 import coil3.request.crossfade
+import com.mood.app.R
 import com.mood.app.domain.model.AlbumDetail
 import com.mood.app.domain.model.ArtistDetail
 import com.mood.app.domain.model.ArtistSummary
@@ -143,7 +145,7 @@ fun ArtistDetailScreen(
                 IconButton(onClick = onBack) {
                     Icon(
                         imageVector = Icons.AutoMirrored.Rounded.ArrowBack,
-                        contentDescription = "Kembali",
+                        contentDescription = stringResource(R.string.artist_back_cd),
                         tint = MaterialTheme.colorScheme.onBackground,
                     )
                 }
@@ -193,6 +195,10 @@ fun ArtistDetailScreen(
                 ) {
                     if (detail != null) {
                         item(key = "artist-hero") {
+                            val unfollowMessage = stringResource(
+                                R.string.artist_unfollow_snackbar,
+                                detail.artistName,
+                            )
                             ArtistHeroHeader(
                                 detail = detail,
                                 isFollowed = uiState.isFollowed,
@@ -201,7 +207,7 @@ fun ArtistDetailScreen(
                                     val wasFollowed = uiState.isFollowed
                                     if (wasFollowed && showUndoSnackbar != null) {
                                         viewModel.toggleFollow(emitUnfollowEvent = false)
-                                        showUndoSnackbar("Berhenti mengikuti ${detail.artistName}") {
+                                        showUndoSnackbar(unfollowMessage) {
                                             viewModel.toggleFollow(emitUnfollowEvent = false)
                                         }
                                     } else {
@@ -215,7 +221,7 @@ fun ArtistDetailScreen(
 
                         if (detail.topTracks.isNotEmpty()) {
                             item(key = "artist-tracks-header") {
-                                MoodSectionHeader(title = "Lagu Populer")
+                                MoodSectionHeader(title = stringResource(R.string.artist_top_tracks_title))
                             }
                             itemsIndexed(
                                 items = detail.topTracks,
@@ -244,9 +250,9 @@ fun ArtistDetailScreen(
                         } else {
                             item(key = "artist-empty-tracks") {
                                 MoodEmptyState(
-                                    title = "Belum ada lagu ditemukan",
-                                    subtitle = "Coba muat ulang untuk melihat katalog resmi artis ini.",
-                                    actionLabel = "Muat Ulang",
+                                    title = stringResource(R.string.artist_empty_tracks_title),
+                                    subtitle = stringResource(R.string.artist_empty_tracks_subtitle),
+                                    actionLabel = stringResource(R.string.artist_reload_action),
                                     onAction = viewModel::loadArtist,
                                 )
                             }
@@ -254,7 +260,7 @@ fun ArtistDetailScreen(
 
                         if (detail.albums.isNotEmpty()) {
                             item(key = "artist-albums-header") {
-                                MoodSectionHeader(title = "Album & Rilisan")
+                                MoodSectionHeader(title = stringResource(R.string.artist_albums_section_title))
                             }
                             item(key = "artist-albums-shelf") {
                                 LazyRow(
@@ -283,7 +289,7 @@ fun ArtistDetailScreen(
 
                         if (detail.relatedArtists.isNotEmpty()) {
                             item(key = "artist-related-header") {
-                                MoodSectionHeader(title = "Artis Serupa")
+                                MoodSectionHeader(title = stringResource(R.string.artist_related_section_title))
                             }
                             item(key = "artist-related-shelf") {
                                 LazyRow(
@@ -397,7 +403,7 @@ private fun ArtistHeroHeader(
                             modifier = Modifier.size(18.dp),
                         )
                         Spacer(modifier = Modifier.width(6.dp))
-                        Text("Mengikuti")
+                        Text(stringResource(R.string.artist_following))
                     }
                 } else {
                     OutlinedButton(
@@ -414,7 +420,7 @@ private fun ArtistHeroHeader(
                             modifier = Modifier.size(18.dp),
                         )
                         Spacer(modifier = Modifier.width(6.dp))
-                        Text("Ikuti")
+                        Text(stringResource(R.string.artist_follow))
                     }
                 }
             }
@@ -437,7 +443,7 @@ private fun ArtistHeroHeader(
                         modifier = Modifier.size(20.dp),
                     )
                     Spacer(modifier = Modifier.width(6.dp))
-                    Text("Putar Semua")
+                    Text(stringResource(R.string.artist_play_all))
                 }
                 OutlinedButton(
                     onClick = onShuffle,
@@ -451,7 +457,7 @@ private fun ArtistHeroHeader(
                         modifier = Modifier.size(18.dp),
                     )
                     Spacer(modifier = Modifier.width(6.dp))
-                    Text("Acak")
+                    Text(stringResource(R.string.artist_shuffle))
                 }
             }
         }
@@ -543,7 +549,8 @@ private fun ArtistAlbumCard(
                     modifier = Modifier.size(12.dp),
                 )
                 Text(
-                    text = album.releaseYear?.toString() ?: "Album",
+                    text = album.releaseYear?.toString()
+                        ?: stringResource(R.string.artist_album_fallback_label),
                     style = MaterialTheme.typography.labelSmall,
                     color = MaterialTheme.colorScheme.onSurfaceVariant,
                     maxLines = 1,

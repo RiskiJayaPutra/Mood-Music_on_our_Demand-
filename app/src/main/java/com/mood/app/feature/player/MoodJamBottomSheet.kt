@@ -51,12 +51,14 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.input.ImeAction
 import androidx.compose.ui.text.input.KeyboardCapitalization
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
+import com.mood.app.R
 import com.mood.app.domain.model.JamParticipant
 import com.mood.app.domain.model.JamRoomState
 import com.mood.app.ui.components.MoodModalBottomSheet
@@ -113,13 +115,13 @@ fun MoodJamBottomSheet(
                 Spacer(modifier = Modifier.width(12.dp))
                 Column(modifier = Modifier.weight(1f)) {
                     Text(
-                        text = "MOOD Jam",
+                        text = stringResource(R.string.jam_sheet_title),
                         style = MaterialTheme.typography.titleLarge,
                         fontWeight = FontWeight.SemiBold,
                         color = MaterialTheme.colorScheme.onSurface,
                     )
                     Text(
-                        text = "Dengarkan musik bersama secara real-time",
+                        text = stringResource(R.string.jam_sheet_subtitle),
                         style = MaterialTheme.typography.bodySmall,
                         color = MaterialTheme.colorScheme.onSurfaceVariant,
                     )
@@ -127,7 +129,7 @@ fun MoodJamBottomSheet(
                 IconButton(onClick = { hideThen {} }) {
                     Icon(
                         imageVector = Icons.Rounded.Close,
-                        contentDescription = "Tutup MOOD Jam",
+                        contentDescription = stringResource(R.string.jam_close_cd),
                         tint = MaterialTheme.colorScheme.onSurfaceVariant,
                     )
                 }
@@ -178,13 +180,13 @@ fun MoodJamBottomSheet(
                             )
                             Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
                                 Text(
-                                    text = "MOOD Jam Belum Tersedia",
+                                    text = stringResource(R.string.jam_unavailable_title),
                                     style = MaterialTheme.typography.titleSmall,
                                     fontWeight = FontWeight.SemiBold,
                                     color = MaterialTheme.colorScheme.onSurface,
                                 )
                                 Text(
-                                    text = "Fitur dengarkan bersama belum tersedia saat ini. Kamu tetap bisa memutar musik seperti biasa.",
+                                    text = stringResource(R.string.jam_unavailable_message),
                                     style = MaterialTheme.typography.bodySmall,
                                     color = MaterialTheme.colorScheme.onSurfaceVariant,
                                 )
@@ -203,16 +205,16 @@ fun MoodJamBottomSheet(
                         verticalArrangement = Arrangement.spacedBy(10.dp),
                     ) {
                         Text(
-                            text = "Mulai Sesi Jam",
+                            text = stringResource(R.string.jam_start_session_title),
                             style = MaterialTheme.typography.titleMedium,
                             fontWeight = FontWeight.SemiBold,
                             color = MaterialTheme.colorScheme.onSurface,
                         )
                         Text(
                             text = if (!currentTrackTitle.isNullOrBlank()) {
-                                "Bagikan antrean dan mulai dari \"$currentTrackTitle\"."
+                                stringResource(R.string.jam_start_session_with_track, currentTrackTitle)
                             } else {
-                                "Buat room baru dan undang teman dengan kode 6 karakter."
+                                stringResource(R.string.jam_start_session_default)
                             },
                             style = MaterialTheme.typography.bodySmall,
                             color = MaterialTheme.colorScheme.onSurfaceVariant,
@@ -236,7 +238,7 @@ fun MoodJamBottomSheet(
                                 )
                                 Spacer(modifier = Modifier.width(8.dp))
                             }
-                            Text(text = "Buat Room Jam")
+                            Text(text = stringResource(R.string.jam_create_room_button))
                         }
                     }
                 }
@@ -251,7 +253,7 @@ fun MoodJamBottomSheet(
                         verticalArrangement = Arrangement.spacedBy(10.dp),
                     ) {
                         Text(
-                            text = "Gabung ke Room",
+                            text = stringResource(R.string.jam_join_room_title),
                             style = MaterialTheme.typography.titleMedium,
                             fontWeight = FontWeight.SemiBold,
                             color = MaterialTheme.colorScheme.onSurface,
@@ -273,8 +275,8 @@ fun MoodJamBottomSheet(
                                 },
                                 enabled = isJamCloudAvailable && !isJamBusy,
                                 singleLine = true,
-                                label = { Text("Kode Room (6 karakter)") },
-                                placeholder = { Text("A7K9M2") },
+                                label = { Text(stringResource(R.string.jam_room_code_label)) },
+                                placeholder = { Text(stringResource(R.string.jam_room_code_placeholder)) },
                                 keyboardOptions = KeyboardOptions(
                                     capitalization = KeyboardCapitalization.Characters,
                                     imeAction = ImeAction.Done,
@@ -292,7 +294,7 @@ fun MoodJamBottomSheet(
                                 onClick = { onJoinRoom(normalizedCode) },
                                 enabled = canSubmitJoin,
                             ) {
-                                Text("Gabung")
+                                Text(stringResource(R.string.jam_join_button))
                             }
                         }
                     }
@@ -325,7 +327,7 @@ private fun ActiveJamRoomContent(
         ) {
             Column(verticalArrangement = Arrangement.spacedBy(2.dp)) {
                 Text(
-                    text = "KODE ROOM JAM",
+                    text = stringResource(R.string.jam_room_code_overline),
                     style = MoodExtraTypography.overline,
                     color = MaterialTheme.colorScheme.onSurfaceVariant,
                 )
@@ -358,11 +360,21 @@ private fun ActiveJamRoomContent(
                     Row(verticalAlignment = Alignment.CenterVertically) {
                         Icon(
                             imageVector = if (copied) Icons.Rounded.Check else Icons.Rounded.ContentCopy,
-                            contentDescription = if (copied) "Kode room disalin" else "Salin kode room",
+                            contentDescription = if (copied) {
+                                stringResource(R.string.jam_code_copied_cd)
+                            } else {
+                                stringResource(R.string.jam_copy_code_cd)
+                            },
                             modifier = Modifier.size(16.dp),
                         )
                         Spacer(modifier = Modifier.width(6.dp))
-                        Text(if (copied) "Disalin" else "Salin")
+                        Text(
+                            if (copied) {
+                                stringResource(R.string.jam_copied_label)
+                            } else {
+                                stringResource(R.string.jam_copy_label)
+                            },
+                        )
                     }
                 }
             }
@@ -411,14 +423,14 @@ private fun ActiveJamRoomContent(
 
     Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
         Text(
-            text = "Peserta (${roomState.participants.size})",
+            text = stringResource(R.string.jam_participants_count, roomState.participants.size),
             style = MaterialTheme.typography.titleSmall,
             fontWeight = FontWeight.SemiBold,
             color = MaterialTheme.colorScheme.onSurface,
         )
         if (roomState.participants.isEmpty()) {
             Text(
-                text = "Host: ${roomState.hostDisplayName}",
+                text = stringResource(R.string.jam_host_label_value, roomState.hostDisplayName),
                 style = MaterialTheme.typography.bodySmall,
                 color = MaterialTheme.colorScheme.onSurfaceVariant,
             )
@@ -435,9 +447,9 @@ private fun ActiveJamRoomContent(
     Spacer(modifier = Modifier.height(2.dp))
 
     val leaveLabel = when (isCurrentUserHost) {
-        true -> "Akhiri Sesi Jam"
-        false -> "Keluar dari Room"
-        null -> "Keluar dari Sesi Jam"
+        true -> stringResource(R.string.jam_end_session_button)
+        false -> stringResource(R.string.jam_leave_room_button)
+        null -> stringResource(R.string.jam_leave_session_button)
     }
     OutlinedButton(
         onClick = onLeaveRoom,
@@ -497,7 +509,7 @@ private fun JamParticipantRow(
                 color = accentColor.copy(alpha = 0.16f),
             ) {
                 Text(
-                    text = "Host",
+                    text = stringResource(R.string.jam_host_badge),
                     style = MaterialTheme.typography.labelSmall,
                     fontWeight = FontWeight.SemiBold,
                     color = accentColor,

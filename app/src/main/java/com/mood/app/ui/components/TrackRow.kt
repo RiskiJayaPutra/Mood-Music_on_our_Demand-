@@ -72,6 +72,7 @@ import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.LocalHapticFeedback
+import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.semantics.CustomAccessibilityAction
 import androidx.compose.ui.semantics.customActions
 import androidx.compose.ui.semantics.semantics
@@ -82,6 +83,7 @@ import androidx.compose.ui.unit.dp
 import coil3.compose.AsyncImage
 import coil3.request.ImageRequest
 import coil3.request.crossfade
+import com.mood.app.R
 import com.mood.app.domain.model.DownloadState
 import com.mood.app.domain.model.Track
 import com.mood.app.ui.components.share.ArtworkUrlUpgrader
@@ -155,6 +157,28 @@ fun TrackRow(
             isSwiping -> MaterialTheme.colorScheme.surface
             else -> Color.Transparent
         }
+        val rowStateDescription = when {
+            isUnavailableOffline -> stringResource(R.string.cmp_track_unavailable_offline)
+            isCurrentTrack -> stringResource(
+                if (isPlaying) R.string.cmp_track_state_playing else R.string.cmp_track_state_paused,
+            )
+            else -> null
+        }
+        val addToQueueA11yLabel = if (!selectionMode && onAddToQueueClick != null) {
+            stringResource(R.string.cmp_track_action_add_to_queue_cd)
+        } else {
+            null
+        }
+        val toggleLikeA11yLabel = if (!selectionMode) {
+            stringResource(if (isLiked) R.string.cmp_track_action_unlike else R.string.cmp_track_action_like)
+        } else {
+            null
+        }
+        val moreOptionsA11yLabel = if (!selectionMode) {
+            stringResource(R.string.cmp_track_action_more_options)
+        } else {
+            null
+        }
         Row(
             modifier = contentModifier
                 .fillMaxWidth()
@@ -170,34 +194,35 @@ fun TrackRow(
                 )
                 .background(baseBackground)
                 .semantics {
-                    when {
-                        isUnavailableOffline -> stateDescription = "Tidak tersedia saat Mode Offline"
-                        isCurrentTrack -> stateDescription = if (isPlaying) "Sedang diputar" else "Dijeda"
+                    if (rowStateDescription != null) {
+                        stateDescription = rowStateDescription
                     }
                     if (!selectionMode) {
                         customActions = buildList {
-                            if (onAddToQueueClick != null) {
+                            if (onAddToQueueClick != null && addToQueueA11yLabel != null) {
                                 add(
-                                    CustomAccessibilityAction(label = "Tambah ke antrean") {
+                                    CustomAccessibilityAction(label = addToQueueA11yLabel) {
                                         onAddToQueueClick()
                                         true
                                     },
                                 )
                             }
-                            add(
-                                CustomAccessibilityAction(
-                                    label = if (isLiked) "Hapus suka" else "Sukai",
-                                ) {
-                                    onToggleLike()
-                                    true
-                                },
-                            )
-                            add(
-                                CustomAccessibilityAction(label = "Opsi lainnya") {
-                                    showActionSheet = true
-                                    true
-                                },
-                            )
+                            if (toggleLikeA11yLabel != null) {
+                                add(
+                                    CustomAccessibilityAction(label = toggleLikeA11yLabel) {
+                                        onToggleLike()
+                                        true
+                                    },
+                                )
+                            }
+                            if (moreOptionsA11yLabel != null) {
+                                add(
+                                    CustomAccessibilityAction(label = moreOptionsA11yLabel) {
+                                        showActionSheet = true
+                                        true
+                                    },
+                                )
+                            }
                         }
                     }
                 }
@@ -296,7 +321,10 @@ fun TrackRow(
                 ) {
                     Icon(
                         imageVector = if (isLiked) Icons.Rounded.Favorite else Icons.Rounded.FavoriteBorder,
-                        contentDescription = if (isLiked) "Hapus suka ${track.title}" else "Sukai ${track.title}",
+                        contentDescription = stringResource(
+                            if (isLiked) R.string.cmp_track_unlike_cd else R.string.cmp_track_like_cd,
+                            track.title,
+                        ),
                         tint = if (isLiked) semanticColors.likedHeart else MaterialTheme.colorScheme.onSurfaceVariant,
                         modifier = Modifier.graphicsLayer {
                             scaleX = likeScale
@@ -308,7 +336,7 @@ fun TrackRow(
                 IconButton(onClick = { showActionSheet = true }) {
                     Icon(
                         imageVector = Icons.Rounded.MoreVert,
-                        contentDescription = "Opsi lainnya untuk ${track.title}",
+                        contentDescription = stringResource(R.string.cmp_track_more_options_cd, track.title),
                         tint = MaterialTheme.colorScheme.onSurfaceVariant,
                     )
                 }
@@ -351,12 +379,12 @@ fun TrackRow(
                     ) {
                         Icon(
                             imageVector = Icons.AutoMirrored.Rounded.QueueMusic,
-                            contentDescription = "Tambah ke antrean",
+                            contentDescription = stringResource(R.string.cmp_track_action_add_to_queue_cd),
                             tint = MaterialTheme.colorScheme.onPrimaryContainer,
                             modifier = Modifier.size(20.dp),
                         )
                         Text(
-                            text = "Antrean",
+                            text = stringResource(R.string.player_queue),
                             style = MaterialTheme.typography.labelLarge,
                             color = MaterialTheme.colorScheme.onPrimaryContainer,
                         )
@@ -446,13 +474,16 @@ fun TrackRow(
     if (showConfirmRemoveDownload) {
         val isCompleted = downloadState is DownloadState.Completed
         MoodConfirmDialog(
-            title = if (isCompleted) "Hapus Unduhan Offline?" else "Batalkan Unduhan?",
-            message = if (isCompleted) {
-                "File audio offline \"${track.title}\" akan dihapus dari penyimpanan perangkat."
-            } else {
-                "Unduhan lagu \"${track.title}\" yang sedang berjalan akan dibatalkan."
-            },
-            confirmLabel = if (isCompleted) "Hapus" else "Batalkan",
+            title = stringResource(
+                if (isCompleted) R.string.cmp_track_remove_download_title else R.string.cmp_track_cancel_download_title,
+            ),
+            message = stringResource(
+                if (isCompleted) R.string.cmp_track_remove_download_message else R.string.cmp_track_cancel_download_message,
+                track.title,
+            ),
+            confirmLabel = stringResource(
+                if (isCompleted) R.string.action_delete else R.string.cmp_action_cancel_verb,
+            ),
             isDestructive = true,
             onConfirm = {
                 showConfirmRemoveDownload = false
@@ -472,7 +503,7 @@ private fun InlineTrackStatusBadge(
         isLocalDeviceTrack -> {
             Icon(
                 imageVector = Icons.Rounded.Smartphone,
-                contentDescription = "Musik lokal perangkat",
+                contentDescription = stringResource(R.string.cmp_track_badge_local_cd),
                 tint = MaterialTheme.colorScheme.primary.copy(alpha = 0.85f),
                 modifier = Modifier.size(14.dp),
             )
@@ -480,7 +511,7 @@ private fun InlineTrackStatusBadge(
         downloadState is DownloadState.Completed -> {
             Icon(
                 imageVector = Icons.Rounded.CheckCircle,
-                contentDescription = "Tersimpan offline",
+                contentDescription = stringResource(R.string.cmp_track_badge_offline_cd),
                 tint = MaterialTheme.colorScheme.primary,
                 modifier = Modifier.size(14.dp),
             )
@@ -488,7 +519,8 @@ private fun InlineTrackStatusBadge(
         downloadState is DownloadState.Failed -> {
             Icon(
                 imageVector = Icons.Rounded.ErrorOutline,
-                contentDescription = downloadState.reason?.takeIf { it.isNotBlank() } ?: "Unduhan gagal",
+                contentDescription = downloadState.reason?.takeIf { it.isNotBlank() }
+                    ?: stringResource(R.string.cmp_track_badge_download_failed_cd),
                 tint = MaterialTheme.colorScheme.error,
                 modifier = Modifier.size(14.dp),
             )
@@ -542,7 +574,7 @@ private fun TrackActionBottomSheet(
         ) {
             TrackArtwork(
                 artworkUrl = track.artworkUrl,
-                contentDescription = "Sampul ${track.title}",
+                contentDescription = stringResource(R.string.cmp_artwork_cover_cd, track.title),
                 fallbackTitle = track.title,
                 sizeDp = 52,
                 cornerDp = 10,
@@ -573,7 +605,9 @@ private fun TrackActionBottomSheet(
 
         TrackSheetActionRow(
             icon = if (isLiked) Icons.Rounded.Favorite else Icons.Rounded.FavoriteBorder,
-            label = if (isLiked) "Hapus dari Lagu Disukai" else "Tambahkan ke Lagu Disukai",
+            label = stringResource(
+                if (isLiked) R.string.cmp_track_sheet_remove_like else R.string.cmp_track_sheet_add_like,
+            ),
             iconTint = if (isLiked) semanticColors.likedHeart else MaterialTheme.colorScheme.onSurface,
             onClick = { hideThen(onToggleLike) },
         )
@@ -581,7 +615,7 @@ private fun TrackActionBottomSheet(
         if (onPlayNextClick != null) {
             TrackSheetActionRow(
                 icon = Icons.AutoMirrored.Rounded.PlaylistPlay,
-                label = "Putar Berikutnya",
+                label = stringResource(R.string.cmp_track_sheet_play_next),
                 onClick = { hideThen(onPlayNextClick) },
             )
         }
@@ -589,7 +623,7 @@ private fun TrackActionBottomSheet(
         if (onAddToQueueClick != null) {
             TrackSheetActionRow(
                 icon = Icons.AutoMirrored.Rounded.QueueMusic,
-                label = "Tambah ke Antrean",
+                label = stringResource(R.string.cmp_track_sheet_add_to_queue),
                 onClick = { hideThen(onAddToQueueClick) },
             )
         }
@@ -597,7 +631,7 @@ private fun TrackActionBottomSheet(
         if (onStartRadioClick != null) {
             TrackSheetActionRow(
                 icon = Icons.Rounded.Radio,
-                label = "Mulai MOOD Radio",
+                label = stringResource(R.string.cmp_track_sheet_start_radio),
                 onClick = { hideThen(onStartRadioClick) },
             )
         }
@@ -605,7 +639,7 @@ private fun TrackActionBottomSheet(
         if (onAddToPlaylistClick != null) {
             TrackSheetActionRow(
                 icon = Icons.AutoMirrored.Rounded.PlaylistAdd,
-                label = "Tambahkan ke Playlist",
+                label = stringResource(R.string.cmp_track_sheet_add_to_playlist),
                 onClick = { hideThen(onAddToPlaylistClick) },
             )
         }
@@ -613,7 +647,7 @@ private fun TrackActionBottomSheet(
         if (onOpenArtistClick != null && track.artistName.isNotBlank()) {
             TrackSheetActionRow(
                 icon = Icons.Rounded.Person,
-                label = "Buka Artis",
+                label = stringResource(R.string.cmp_track_sheet_open_artist),
                 onClick = { hideThen(onOpenArtistClick) },
             )
         }
@@ -621,7 +655,7 @@ private fun TrackActionBottomSheet(
         if (onOpenAlbumClick != null && track.albumId.isNotBlank()) {
             TrackSheetActionRow(
                 icon = Icons.Rounded.Album,
-                label = "Buka Album",
+                label = stringResource(R.string.cmp_track_sheet_open_album),
                 onClick = { hideThen(onOpenAlbumClick) },
             )
         }
@@ -630,19 +664,19 @@ private fun TrackActionBottomSheet(
             val (dlIcon, dlLabel, dlTint) = when (downloadState) {
                 is DownloadState.Completed -> Triple(
                     Icons.Rounded.DeleteOutline,
-                    "Hapus Unduhan Offline",
+                    stringResource(R.string.cmp_track_sheet_remove_download),
                     MaterialTheme.colorScheme.error,
                 )
                 is DownloadState.Queued,
                 is DownloadState.Downloading,
                 -> Triple(
                     Icons.Rounded.DeleteOutline,
-                    "Batalkan Unduhan",
+                    stringResource(R.string.cmp_action_cancel_download),
                     MaterialTheme.colorScheme.error,
                 )
                 else -> Triple(
                     Icons.Rounded.Download,
-                    "Unduh untuk Offline",
+                    stringResource(R.string.cmp_track_sheet_download_offline),
                     MaterialTheme.colorScheme.onSurface,
                 )
             }
@@ -658,7 +692,7 @@ private fun TrackActionBottomSheet(
         if (onRemoveFromPlaylistClick != null) {
             TrackSheetActionRow(
                 icon = Icons.Rounded.DeleteOutline,
-                label = "Hapus dari Playlist",
+                label = stringResource(R.string.cmp_track_sheet_remove_from_playlist),
                 iconTint = MaterialTheme.colorScheme.error,
                 textColor = MaterialTheme.colorScheme.error,
                 onClick = { hideThen(onRemoveFromPlaylistClick) },

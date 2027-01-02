@@ -1,0 +1,68 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <!-- Pencarian -->
+    <string name="search_open_app_settings">Buka Pengaturan Aplikasi</string>
+    <string name="search_allow_audio_access">Izinkan Akses Audio</string>
+    <string name="search_placeholder">Cari lagu, artis, atau lirik...</string>
+    <string name="search_placeholder_lyrics">Ketik penggalan lirik lagu...</string>
+    <string name="search_browse_moods_title">Jelajahi Suasana</string>
+    <string name="search_browse_rec_title">Rekomendasi Resmi Untukmu</string>
+    <string name="search_browse_rec_subtitle">Lagu pilihan dari channel resmi sesuai seleramu</string>
+    <string name="search_history_empty_title">Temukan lagu favorit berikutnya</string>
+    <string name="search_history_empty_subtitle">Ketik judul lagu, artis, atau cover spesifik yang kamu cari.</string>
+    <string name="search_recent_title">Riwayat Pencarian</string>
+    <string name="search_clear_all">Hapus Semua</string>
+    <string name="search_refill_query_cd">Isi ulang %1$s ke kolom cari</string>
+    <string name="search_delete_recent_cd">Hapus %1$s dari riwayat pencarian</string>
+    <string name="search_quick_rec_title">Rekomendasi Cepat</string>
+    <string name="search_quick_rec_subtitle">Pilihan lagu resmi populer dan sesuai seleramu</string>
+    <string name="search_clear_history_dialog_title">Hapus Semua Riwayat Pencarian?</string>
+    <string name="search_clear_history_dialog_message">Seluruh %1$d riwayat pencarian terakhir akan dihapus.</string>
+    <string name="search_back_cd">Kembali dari pencarian</string>
+    <string name="search_input_cd">Kolom pencarian</string>
+    <string name="search_clear_query_cd">Hapus kata pencarian</string>
+    <string name="search_local_permission_title">Izin Audio Diperlukan</string>
+    <string name="search_local_permission_subtitle">Izinkan MOOD membaca file MP3, FLAC, dan M4A di perangkat untuk pencarian lokal.</string>
+    <string name="search_fill_suggestion_cd">Isi %1$s ke kolom cari</string>
+    <string name="search_playlist_cover_cd">Sampul %1$s</string>
+    <string name="search_track_count">%1$d lagu</string>
+    <string name="search_playlist_fallback_label">Playlist</string>
+    <string name="search_top_artist_overline">ARTIS</string>
+    <string name="search_open_artist_profile_cd">Buka profil %1$s</string>
+    <string name="search_did_you_mean_prefix">Mungkin maksudmu:</string>
+    <string name="search_lyric_snippet_quote">“%1$s”</string>
+    <string name="search_lyrics_empty_title">Cari Lagu dari Lirik</string>
+    <string name="search_lyrics_empty_subtitle">Ketik penggalan lirik yang kamu ingat (contoh: \"kukira kita akan bersama\") untuk menemukan lagu resminya.</string>
+    <string name="search_no_results_title">Tidak ada %1$s yang cocok</string>
+    <string name="search_no_results_did_you_mean">Mungkin maksudmu \"%1$s\"?</string>
+    <string name="search_no_results_lyrics_subtitle">Coba ketik penggalan lirik yang sedikit lebih panjang atau berbeda.</string>
+    <string name="search_no_results_subtitle">Coba kata kunci lain atau ubah filter pencarian.</string>
+    <string name="search_action_search_query">Cari \"%1$s\"</string>
+    <string name="search_action_clear_mood_filter">Hapus filter suasana</string>
+    <string name="search_load_more_error">Gagal memuat hasil lainnya</string>
+
+    <!-- Detail Artis -->
+    <string name="artist_back_cd">Kembali</string>
+    <string name="artist_unfollow_snackbar">Berhenti mengikuti %1$s</string>
+    <string name="artist_top_tracks_title">Lagu Populer</string>
+    <string name="artist_empty_tracks_title">Belum ada lagu ditemukan</string>
+    <string name="artist_empty_tracks_subtitle">Coba muat ulang untuk melihat katalog resmi artis ini.</string>
+    <string name="artist_reload_action">Muat Ulang</string>
+    <string name="artist_albums_section_title">Album &amp; Rilisan</string>
+    <string name="artist_related_section_title">Artis Serupa</string>
+    <string name="artist_following">Mengikuti</string>
+    <string name="artist_follow">Ikuti</string>
+    <string name="artist_play_all">Putar Semua</string>
+    <string name="artist_shuffle">Acak</string>
+    <string name="artist_album_fallback_label">Album</string>
+
+    <!-- Detail Album -->
+    <string name="album_back_cd">Kembali</string>
+    <string name="album_empty_tracks_title">Daftar lagu album kosong</string>
+    <string name="album_empty_tracks_subtitle">Coba muat ulang untuk mengambil daftar lagu album ini.</string>
+    <string name="album_reload_action">Muat Ulang</string>
+    <string name="album_artist_fallback_label">Artis</string>
+    <string name="album_track_count">%1$d lagu</string>
+    <string name="album_play_all">Putar Semua</string>
+    <string name="album_shuffle">Acak</string>
+</resources>

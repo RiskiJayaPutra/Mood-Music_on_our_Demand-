@@ -59,10 +59,12 @@ import androidx.compose.ui.focus.FocusRequester
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalFocusManager
 import androidx.compose.ui.platform.LocalSoftwareKeyboardController
+import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.unit.dp
 import androidx.hilt.navigation.compose.hiltViewModel
 import androidx.lifecycle.compose.LifecycleResumeEffect
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
+import com.mood.app.R
 import com.mood.app.data.local.media.LocalAudioPermissionHelper
 import com.mood.app.domain.model.ArtistSummary
 import com.mood.app.domain.model.DownloadState
@@ -156,9 +158,9 @@ fun SearchScreen(
             }
         },
         localPermissionActionLabel = if (audioPermissionDeniedOnce) {
-            "Buka Pengaturan Aplikasi"
+            stringResource(R.string.search_open_app_settings)
         } else {
-            "Izinkan Akses Audio"
+            stringResource(R.string.search_allow_audio_access)
         },
         onPlayTrack = viewModel::playTrack,
         onPlayLyricResult = viewModel::playLyricResult,
@@ -213,7 +215,7 @@ fun SearchScreenContent(
     onRetry: () -> Unit = {},
     onLoadMore: () -> Unit = {},
     onRequestLocalPermission: () -> Unit = {},
-    localPermissionActionLabel: String = "Izinkan Akses Audio",
+    localPermissionActionLabel: String = stringResource(R.string.search_allow_audio_access),
     onPlayTrack: (Track) -> Unit = {},
     onPlayLyricResult: (LyricSearchMatch) -> Unit = {},
     onPlayLocalTrack: (Track) -> Unit = {},
@@ -403,7 +405,7 @@ private fun SearchActiveModeContent(
     onRetry: () -> Unit,
     onRetryLoadMore: () -> Unit = {},
     onRequestLocalPermission: () -> Unit,
-    localPermissionActionLabel: String = "Izinkan Akses Audio",
+    localPermissionActionLabel: String = stringResource(R.string.search_allow_audio_access),
     onPlayTrack: (Track) -> Unit,
     onPlayLyricResult: (LyricSearchMatch) -> Unit,
     onPlayLocalTrack: (Track) -> Unit,
@@ -532,8 +534,8 @@ private fun SearchActiveModeContent(
                             .padding(bottom = activeBottomPadding),
                     ) {
                         MoodEmptyState(
-                            title = "Cari Lagu dari Lirik",
-                            subtitle = "Ketik penggalan lirik yang kamu ingat (contoh: \"kukira kita akan bersama\") untuk menemukan lagu resminya.",
+                            title = stringResource(R.string.search_lyrics_empty_title),
+                            subtitle = stringResource(R.string.search_lyrics_empty_subtitle),
                             icon = Icons.Rounded.Lyrics,
                         )
                     }
@@ -571,18 +573,24 @@ private fun SearchActiveModeContent(
                             .padding(bottom = activeBottomPadding),
                     ) {
                         MoodEmptyState(
-                            title = "Tidak ada ${uiState.selectedFilter.label.lowercase()} yang cocok",
+                            title = stringResource(
+                                R.string.search_no_results_title,
+                                uiState.selectedFilter.label.lowercase(),
+                            ),
                             subtitle = if (typoSuggestion != null) {
-                                "Mungkin maksudmu \"$typoSuggestion\"?"
+                                stringResource(R.string.search_no_results_did_you_mean, typoSuggestion)
                             } else if (uiState.selectedFilter == SearchFilterType.LYRICS) {
-                                "Coba ketik penggalan lirik yang sedikit lebih panjang atau berbeda."
+                                stringResource(R.string.search_no_results_lyrics_subtitle)
                             } else {
-                                "Coba kata kunci lain atau ubah filter pencarian."
+                                stringResource(R.string.search_no_results_subtitle)
                             },
                             icon = Icons.Rounded.SearchOff,
                             actionLabel = when {
-                                typoSuggestion != null -> "Cari \"$typoSuggestion\""
-                                canClearMood -> "Hapus filter suasana"
+                                typoSuggestion != null -> stringResource(
+                                    R.string.search_action_search_query,
+                                    typoSuggestion,
+                                )
+                                canClearMood -> stringResource(R.string.search_action_clear_mood_filter)
                                 else -> null
                             },
                             onAction = when {
@@ -773,13 +781,13 @@ private fun SearchActiveModeContent(
                                     verticalAlignment = Alignment.CenterVertically,
                                 ) {
                                     Text(
-                                        text = "Gagal memuat hasil lainnya",
+                                        text = stringResource(R.string.search_load_more_error),
                                         style = MaterialTheme.typography.bodySmall,
                                         color = MaterialTheme.colorScheme.onSurfaceVariant,
                                     )
                                     Spacer(modifier = Modifier.width(8.dp))
                                     TextButton(onClick = onRetryLoadMore) {
-                                        Text("Coba Lagi")
+                                        Text(stringResource(R.string.action_retry))
                                     }
                                 }
                             }

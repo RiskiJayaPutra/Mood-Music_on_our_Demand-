@@ -24,6 +24,7 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.platform.testTag
+import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.semantics.stateDescription
@@ -31,6 +32,7 @@ import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.DpSize
 import androidx.compose.ui.unit.dp
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
+import com.mood.app.R
 import com.mood.app.ui.motion.rememberMoodHaptics
 import java.util.Locale
 import kotlin.math.abs
@@ -86,6 +88,12 @@ fun MoodPlaybackScrubber(
     }
     val formattedCurrent = formatScrubberMillis(displayedPositionMs)
     val formattedTotal = formatScrubberMillis(durationMs.coerceAtLeast(0L))
+    val scrubberPositionCd = stringResource(R.string.cmp_scrubber_position_cd)
+    val scrubberStateDesc = stringResource(
+        R.string.cmp_scrubber_state_desc,
+        formattedCurrent,
+        formattedTotal,
+    )
     val thumbInteractionSource = remember { MutableInteractionSource() }
 
     Column(modifier = modifier.fillMaxWidth()) {
@@ -112,8 +120,8 @@ fun MoodPlaybackScrubber(
                 .fillMaxWidth()
                 .then(if (sliderTestTag != null) Modifier.testTag(sliderTestTag) else Modifier)
                 .semantics {
-                    contentDescription = "Posisi pemutaran"
-                    stateDescription = "$formattedCurrent dari $formattedTotal"
+                    contentDescription = scrubberPositionCd
+                    stateDescription = scrubberStateDesc
                 },
             interactionSource = thumbInteractionSource,
             colors = SliderDefaults.colors(

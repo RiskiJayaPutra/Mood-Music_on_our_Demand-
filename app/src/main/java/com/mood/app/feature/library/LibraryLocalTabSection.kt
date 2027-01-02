@@ -33,10 +33,12 @@ import androidx.compose.runtime.Composable
 import androidx.compose.runtime.remember
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
+import com.mood.app.R
 import com.mood.app.data.local.media.MediaStoreTrackMapper
 import com.mood.app.domain.model.DownloadState
 import com.mood.app.domain.model.Track
@@ -75,15 +77,15 @@ internal fun LibraryLocalTabSection(
                 verticalArrangement = Arrangement.Center,
             ) {
                 MoodEmptyState(
-                    title = "Putar Musik Lokal HP",
-                    subtitle = "Izinkan MOOD memindai file MP3, FLAC, dan M4A di penyimpanan perangkat untuk diputar offline.",
+                    title = stringResource(R.string.library_local_permission_title),
+                    subtitle = stringResource(R.string.library_local_permission_subtitle),
                     icon = Icons.Rounded.FolderOpen,
-                    actionLabel = "Izinkan Akses Audio",
+                    actionLabel = stringResource(R.string.library_local_permission_action),
                     onAction = onRequestAudioPermission,
                 )
                 Spacer(modifier = Modifier.height(8.dp))
                 TextButton(onClick = onOpenAppSettings) {
-                    Text("Buka Pengaturan Aplikasi")
+                    Text(stringResource(R.string.library_local_open_app_settings))
                 }
             }
         }
@@ -96,7 +98,7 @@ internal fun LibraryLocalTabSection(
                 CircularProgressIndicator()
                 Spacer(modifier = Modifier.height(12.dp))
                 Text(
-                    text = "Memindai file audio perangkat...",
+                    text = stringResource(R.string.library_local_scanning),
                     style = MaterialTheme.typography.bodyMedium,
                     color = MaterialTheme.colorScheme.onSurfaceVariant,
                 )
@@ -104,10 +106,10 @@ internal fun LibraryLocalTabSection(
         }
         uiState.localTracks.isEmpty() && uiState.excludedLocalFolders.isEmpty() -> {
             MoodEmptyState(
-                title = "Belum ada lagu lokal",
-                subtitle = "Tidak ditemukan file audio musik (>5 detik) di penyimpanan perangkat.",
+                title = stringResource(R.string.library_local_empty_title),
+                subtitle = stringResource(R.string.library_local_empty_subtitle),
                 icon = Icons.Rounded.FolderOpen,
-                actionLabel = "Pindai Ulang",
+                actionLabel = stringResource(R.string.library_local_rescan),
                 onAction = { onRefreshLocalAudio(false) },
             )
         }
@@ -145,7 +147,7 @@ internal fun LibraryLocalTabSection(
                             horizontalArrangement = Arrangement.SpaceBetween,
                         ) {
                             Text(
-                                text = "${visibleTracks.size} lagu di perangkat",
+                                text = stringResource(R.string.library_local_track_count, visibleTracks.size),
                                 style = MaterialTheme.typography.bodyMedium,
                                 color = MaterialTheme.colorScheme.onSurfaceVariant,
                                 modifier = Modifier.weight(1f),
@@ -163,7 +165,16 @@ internal fun LibraryLocalTabSection(
                                         )
                                         Spacer(modifier = Modifier.width(4.dp))
                                         val excludedCount = uiState.excludedLocalFolders.size
-                                        Text(if (excludedCount > 0) "Folder ($excludedCount)" else "Folder")
+                                        Text(
+                                            if (excludedCount > 0) {
+                                                stringResource(
+                                                    R.string.library_local_folder_button_count,
+                                                    excludedCount,
+                                                )
+                                            } else {
+                                                stringResource(R.string.library_local_folder_button)
+                                            },
+                                        )
                                     }
                                 }
                                 OutlinedButton(
@@ -184,7 +195,7 @@ internal fun LibraryLocalTabSection(
                                         )
                                     }
                                     Spacer(modifier = Modifier.width(4.dp))
-                                    Text("Pindai")
+                                    Text(stringResource(R.string.library_local_scan))
                                 }
                             }
                         }
@@ -204,19 +215,23 @@ internal fun LibraryLocalTabSection(
                                     key = { folder -> "noise_$folder" },
                                     contentType = { "noise-folder-chip" },
                                 ) { noiseFolder ->
+                                    val folderHiddenMessage = stringResource(
+                                        R.string.library_local_folder_hidden,
+                                        noiseFolder,
+                                    )
                                     MoodFilterChip(
                                         selected = false,
                                         onClick = {
                                             if (showUndoSnackbar != null) {
                                                 onToggleExcludeLocalFolder(noiseFolder, false)
-                                                showUndoSnackbar("Folder \"$noiseFolder\" disembunyikan") {
+                                                showUndoSnackbar(folderHiddenMessage) {
                                                     onToggleExcludeLocalFolder(noiseFolder, false)
                                                 }
                                             } else {
                                                 onToggleExcludeLocalFolder(noiseFolder, true)
                                             }
                                         },
-                                        label = "Sembunyikan $noiseFolder",
+                                        label = stringResource(R.string.library_local_hide_folder, noiseFolder),
                                         leadingIcon = {
                                             Icon(
                                                 imageVector = Icons.Rounded.FolderOff,
@@ -243,7 +258,7 @@ internal fun LibraryLocalTabSection(
                                     MoodFilterChip(
                                         selected = uiState.selectedLocalFolder == null,
                                         onClick = { onSelectLocalFolder(null) },
-                                        label = "Semua Folder",
+                                        label = stringResource(R.string.library_local_all_folders),
                                     )
                                 }
                                 items(
@@ -264,10 +279,10 @@ internal fun LibraryLocalTabSection(
                     if (visibleTracks.isEmpty()) {
                         item(key = "local-all-excluded-empty", contentType = "empty") {
                             MoodEmptyState(
-                                title = "Semua folder disembunyikan",
-                                subtitle = "Tampilkan kembali folder audio yang dikecualikan untuk melihat musik lokal.",
+                                title = stringResource(R.string.library_local_all_excluded_title),
+                                subtitle = stringResource(R.string.library_local_all_excluded_subtitle),
                                 icon = Icons.Rounded.FolderOff,
-                                actionLabel = "Tampilkan Semua Folder",
+                                actionLabel = stringResource(R.string.library_local_show_all_folders_action),
                                 onAction = onClearExcludedLocalFolders,
                             )
                         }

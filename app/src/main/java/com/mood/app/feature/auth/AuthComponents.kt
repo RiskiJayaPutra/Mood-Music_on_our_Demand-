@@ -55,6 +55,7 @@ import androidx.compose.ui.graphics.StrokeCap
 import androidx.compose.ui.graphics.drawscope.Stroke
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.res.painterResource
+import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.semantics.LiveRegionMode
 import androidx.compose.ui.semantics.liveRegion
 import androidx.compose.ui.semantics.semantics
@@ -90,7 +91,7 @@ internal fun AuthBrandHeader(
     ) {
         Image(
             painter = painterResource(id = R.drawable.ic_launcher_foreground),
-            contentDescription = "Logo MOOD",
+            contentDescription = stringResource(R.string.auth_brand_logo_cd),
             contentScale = ContentScale.Crop,
             modifier = Modifier
                 .fillMaxSize()
@@ -101,7 +102,7 @@ internal fun AuthBrandHeader(
     Spacer(modifier = Modifier.height(if (compact) 14.dp else 18.dp))
 
     Text(
-        text = "MOOD",
+        text = stringResource(R.string.app_name),
         style = MaterialTheme.typography.labelLarge.copy(
             fontWeight = FontWeight.ExtraBold,
             letterSpacing = TextUnit(3f, TextUnitType.Sp),
@@ -268,7 +269,9 @@ internal fun AuthPasswordField(
             ) {
                 Icon(
                     imageVector = if (passwordVisible) Icons.Rounded.VisibilityOff else Icons.Rounded.Visibility,
-                    contentDescription = if (passwordVisible) "Sembunyikan kata sandi" else "Tampilkan kata sandi",
+                    contentDescription = stringResource(
+                        if (passwordVisible) R.string.auth_hide_password else R.string.auth_show_password,
+                    ),
                     tint = MaterialTheme.colorScheme.onSurfaceVariant,
                 )
             }
@@ -372,7 +375,7 @@ internal fun PasswordResetDialog(
     onDismiss: () -> Unit,
 ) {
     MoodContentDialog(
-        title = "Atur ulang kata sandi",
+        title = stringResource(R.string.auth_reset_password_title),
         onDismissRequest = onDismiss,
         confirmButton = {
             Button(
@@ -388,7 +391,7 @@ internal fun PasswordResetDialog(
                     )
                     Spacer(modifier = Modifier.width(8.dp))
                 }
-                Text("Kirim Tautan")
+                Text(stringResource(R.string.auth_reset_password_send))
             }
         },
         dismissButton = {
@@ -397,21 +400,21 @@ internal fun PasswordResetDialog(
                 enabled = !isSending,
                 modifier = Modifier.heightIn(min = 48.dp),
             ) {
-                Text("Batal")
+                Text(stringResource(R.string.action_cancel))
             }
         },
     ) {
         Column(verticalArrangement = Arrangement.spacedBy(12.dp)) {
             Text(
-                text = "Masukkan email akun MOOD-mu. Kami akan mengirimkan tautan untuk membuat kata sandi baru.",
+                text = stringResource(R.string.auth_reset_password_message),
                 style = MaterialTheme.typography.bodyMedium,
                 color = MaterialTheme.colorScheme.onSurfaceVariant,
             )
             OutlinedTextField(
                 value = emailInput,
                 onValueChange = onEmailChange,
-                label = { Text("Email") },
-                placeholder = { Text("nama@email.com") },
+                label = { Text(stringResource(R.string.auth_email_label)) },
+                placeholder = { Text(stringResource(R.string.auth_email_placeholder)) },
                 isError = !errorMessage.isNullOrBlank(),
                 supportingText = errorMessage?.takeIf { it.isNotBlank() }?.let { err ->
                     { Text(text = err, color = MaterialTheme.colorScheme.error) }

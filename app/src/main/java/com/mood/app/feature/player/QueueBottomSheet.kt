@@ -58,6 +58,7 @@ import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.hapticfeedback.HapticFeedbackType
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.platform.LocalHapticFeedback
+import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.semantics.CustomAccessibilityAction
 import androidx.compose.ui.semantics.customActions
 import androidx.compose.ui.semantics.semantics
@@ -66,6 +67,7 @@ import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import androidx.compose.ui.zIndex
+import com.mood.app.R
 import com.mood.app.domain.model.Track
 import com.mood.app.domain.model.UpNextTuning
 import com.mood.app.ui.components.EndOfModalBottomSheet
@@ -193,12 +195,12 @@ fun QueueBottomSheet(
         ) {
             Column(modifier = Modifier.weight(1f)) {
                 Text(
-                    text = "Antrean Berikutnya",
+                    text = stringResource(R.string.queue_sheet_title),
                     style = MaterialTheme.typography.titleLarge,
                     color = MaterialTheme.colorScheme.onSurface,
                 )
                 Text(
-                    text = "${queue.size} lagu di antrean • Tahan untuk urutkan",
+                    text = stringResource(R.string.queue_sheet_subtitle, queue.size),
                     style = MaterialTheme.typography.bodyMedium,
                     color = MaterialTheme.colorScheme.onSurfaceVariant,
                 )
@@ -234,15 +236,19 @@ fun QueueBottomSheet(
                         Icon(
                             imageVector = Icons.Rounded.Groups,
                             contentDescription = if (isJamActive) {
-                                "MOOD Jam aktif $activeJamRoomCode"
+                                stringResource(R.string.jam_active_room_cd, activeJamRoomCode.orEmpty())
                             } else {
-                                "Buka MOOD Jam"
+                                stringResource(R.string.jam_open_cd)
                             },
                             tint = if (isJamActive) accentColor else MaterialTheme.colorScheme.onSurface,
                             modifier = Modifier.size(16.dp),
                         )
                         Text(
-                            text = if (isJamActive) activeJamRoomCode.orEmpty() else "Jam",
+                            text = if (isJamActive) {
+                                activeJamRoomCode.orEmpty()
+                            } else {
+                                stringResource(R.string.jam_short_label)
+                            },
                             style = MaterialTheme.typography.labelMedium,
                             fontWeight = FontWeight.SemiBold,
                             color = if (isJamActive) accentColor else MaterialTheme.colorScheme.onSurface,
@@ -256,7 +262,7 @@ fun QueueBottomSheet(
             if (onClearQueue != null && uiEntries.isNotEmpty()) {
                 TextButton(onClick = { showConfirmClearQueue = true }) {
                     Text(
-                        text = "Bersihkan",
+                        text = stringResource(R.string.queue_clear_action),
                         color = MaterialTheme.colorScheme.error,
                     )
                 }
@@ -265,7 +271,7 @@ fun QueueBottomSheet(
             IconButton(onClick = { hideThen {} }) {
                 Icon(
                     imageVector = Icons.Rounded.Close,
-                    contentDescription = "Tutup antrean",
+                    contentDescription = stringResource(R.string.queue_close_cd),
                     tint = MaterialTheme.colorScheme.onSurfaceVariant,
                 )
             }
@@ -303,7 +309,7 @@ fun QueueBottomSheet(
                     ) {
                         Icon(
                             imageVector = Icons.Rounded.Refresh,
-                            contentDescription = "Segarkan rekomendasi lagu berikutnya",
+                            contentDescription = stringResource(R.string.queue_refresh_recommendations_cd),
                             tint = accentColor,
                             modifier = Modifier.size(18.dp),
                         )
@@ -337,7 +343,7 @@ fun QueueBottomSheet(
 
         if (uiEntries.size == 1) {
             Text(
-                text = "Geser kanan pada lagu di Beranda atau Cari untuk menambahkan ke antrean.",
+                text = stringResource(R.string.queue_single_track_tip),
                 style = MaterialTheme.typography.bodySmall,
                 color = MaterialTheme.colorScheme.onSurfaceVariant,
                 modifier = Modifier.padding(horizontal = 20.dp, vertical = 6.dp),
@@ -346,7 +352,7 @@ fun QueueBottomSheet(
 
         if (uiEntries.isEmpty()) {
             Text(
-                text = "Antrean pemutaran masih kosong.",
+                text = stringResource(R.string.queue_empty_message),
                 style = MaterialTheme.typography.bodyMedium,
                 color = MaterialTheme.colorScheme.onSurfaceVariant,
                 modifier = Modifier.padding(horizontal = 20.dp, vertical = 24.dp),
@@ -407,9 +413,9 @@ fun QueueBottomSheet(
                     val previousZone = if (index > 0) itemZones[index - 1] else QueueTrackZone.PAST_OR_CURRENT
                     val sectionHeader = if (zone != QueueTrackZone.PAST_OR_CURRENT && zone != previousZone) {
                         when (zone) {
-                            QueueTrackZone.USER_QUEUE -> "ANTREAN KAMU"
-                            QueueTrackZone.UP_NEXT -> "BERIKUTNYA"
-                            QueueTrackZone.AUTOPLAY -> "PUTAR OTOMATIS BERIKUTNYA"
+                            QueueTrackZone.USER_QUEUE -> stringResource(R.string.queue_section_user_queue)
+                            QueueTrackZone.UP_NEXT -> stringResource(R.string.queue_section_up_next)
+                            QueueTrackZone.AUTOPLAY -> stringResource(R.string.queue_section_autoplay)
                             QueueTrackZone.PAST_OR_CURRENT -> null
                         }
                     } else {
@@ -474,9 +480,9 @@ fun QueueBottomSheet(
 
         if (showConfirmClearQueue && onClearQueue != null) {
             MoodConfirmDialog(
-                title = "Bersihkan Antrean Pemutaran?",
-                message = "Seluruh ${uiEntries.size} lagu di antrean akan dihapus dan pemutaran dihentikan.",
-                confirmLabel = "Bersihkan",
+                title = stringResource(R.string.queue_clear_dialog_title),
+                message = stringResource(R.string.queue_clear_dialog_message, uiEntries.size),
+                confirmLabel = stringResource(R.string.queue_clear_action),
                 isDestructive = true,
                 onConfirm = {
                     showConfirmClearQueue = false
@@ -517,10 +523,13 @@ private fun QueueTrackRow(
     modifier: Modifier = Modifier,
 ) {
     val zoneTag = when (zone) {
-        QueueTrackZone.USER_QUEUE -> "Antrean kamu"
-        QueueTrackZone.AUTOPLAY -> "Otomatis"
+        QueueTrackZone.USER_QUEUE -> stringResource(R.string.queue_zone_tag_user)
+        QueueTrackZone.AUTOPLAY -> stringResource(R.string.queue_zone_tag_autoplay)
         else -> null
     }
+    val moveUpLabel = stringResource(R.string.queue_move_up_action)
+    val moveDownLabel = stringResource(R.string.queue_move_down_action)
+    val removeFromQueueLabel = stringResource(R.string.queue_remove_action)
     Row(
         modifier = modifier
             .fillMaxWidth()
@@ -530,7 +539,7 @@ private fun QueueTrackRow(
                 customActions = buildList {
                     if (canMoveUp) {
                         add(
-                            CustomAccessibilityAction(label = "Pindah ke atas") {
+                            CustomAccessibilityAction(label = moveUpLabel) {
                                 onMoveUp()
                                 true
                             },
@@ -538,14 +547,14 @@ private fun QueueTrackRow(
                     }
                     if (canMoveDown) {
                         add(
-                            CustomAccessibilityAction(label = "Pindah ke bawah") {
+                            CustomAccessibilityAction(label = moveDownLabel) {
                                 onMoveDown()
                                 true
                             },
                         )
                     }
                     add(
-                        CustomAccessibilityAction(label = "Hapus dari antrean") {
+                        CustomAccessibilityAction(label = removeFromQueueLabel) {
                             onRemoveClick()
                             true
                         },
@@ -591,7 +600,7 @@ private fun QueueTrackRow(
                 if (isSmartRecommended) {
                     Icon(
                         imageVector = Icons.Rounded.AutoMode,
-                        contentDescription = "Disisipkan oleh Smart Shuffle",
+                        contentDescription = stringResource(R.string.queue_smart_shuffle_injected_cd),
                         tint = accentColor,
                         modifier = Modifier.size(13.dp),
                     )
@@ -623,7 +632,11 @@ private fun QueueTrackRow(
         if (isCurrent) {
             Icon(
                 imageVector = Icons.Rounded.GraphicEq,
-                contentDescription = if (isPlaying) "Sedang diputar" else "Lagu aktif",
+                contentDescription = if (isPlaying) {
+                    stringResource(R.string.queue_now_playing_cd)
+                } else {
+                    stringResource(R.string.queue_active_track_cd)
+                },
                 tint = accentColor,
                 modifier = Modifier
                     .padding(horizontal = 4.dp)
@@ -637,7 +650,7 @@ private fun QueueTrackRow(
         ) {
             Icon(
                 imageVector = Icons.Rounded.Close,
-                contentDescription = "Hapus ${track.title} dari antrean",
+                contentDescription = stringResource(R.string.queue_remove_track_cd, track.title),
                 tint = MaterialTheme.colorScheme.onSurfaceVariant,
                 modifier = Modifier.size(20.dp),
             )

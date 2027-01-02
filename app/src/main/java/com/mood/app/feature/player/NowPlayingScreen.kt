@@ -51,9 +51,11 @@ import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.LocalHapticFeedback
+import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.unit.Velocity
 import androidx.compose.ui.unit.dp
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
+import com.mood.app.R
 import com.mood.app.domain.lyrics.LrcParser
 import com.mood.app.domain.lyrics.toSelectableLines
 import com.mood.app.domain.model.DownloadState
@@ -221,18 +223,21 @@ private fun NowPlayingScreenContent(
         speedNonDefault ||
         pitchNonDefault
     val effectsBadge = when {
-        speedNonDefault -> String.format(Locale.US, "%.2gx", uiState.audioSettings.playbackSpeed)
-        uiState.audioSettings.equalizer.isEffectivelyActive -> "EQ"
-        pitchNonDefault -> "Nada"
+        speedNonDefault -> stringResource(
+            R.string.np_effects_badge_speed,
+            String.format(Locale.US, "%.2g", uiState.audioSettings.playbackSpeed),
+        )
+        uiState.audioSettings.equalizer.isEffectivelyActive -> stringResource(R.string.np_effects_badge_eq)
+        pitchNonDefault -> stringResource(R.string.np_effects_badge_pitch)
         else -> null
     }
     val sleepTimerActive = uiState.sleepTimer !is SleepTimerState.Off
     val sleepBadge = when (val timer = uiState.sleepTimer) {
         is SleepTimerState.Countdown -> {
             val mins = ceil(timer.remainingMs / 60_000.0).toInt().coerceAtLeast(1)
-            "${mins}m"
+            stringResource(R.string.np_sleep_timer_badge_minutes, mins)
         }
-        is SleepTimerState.EndOfTrack -> "Akhir"
+        is SleepTimerState.EndOfTrack -> stringResource(R.string.np_sleep_timer_badge_end)
         SleepTimerState.Off -> null
     }
     val isDownloadInProgress = uiState.downloadState is DownloadState.Queued ||
@@ -278,9 +283,9 @@ private fun NowPlayingScreenContent(
                         contentAlignment = Alignment.Center,
                     ) {
                         MoodEmptyState(
-                            title = "Belum ada lagu yang diputar",
-                            subtitle = "Pilih lagu dari Beranda, Cari, atau Koleksi untuk mulai mendengarkan.",
-                            actionLabel = "Jelajahi musik",
+                            title = stringResource(R.string.np_empty_title),
+                            subtitle = stringResource(R.string.np_empty_subtitle),
+                            actionLabel = stringResource(R.string.np_empty_action),
                             onAction = onBack,
                         )
                     }
@@ -675,13 +680,21 @@ private fun NowPlayingScreenContent(
     if (showConfirmRemoveDownload && track != null) {
         val isCompleted = uiState.downloadState is DownloadState.Completed
         MoodConfirmDialog(
-            title = if (isCompleted) "Hapus Unduhan Offline?" else "Batalkan Unduhan?",
-            message = if (isCompleted) {
-                "File audio offline \"${track.title}\" akan dihapus dari penyimpanan perangkat."
+            title = if (isCompleted) {
+                stringResource(R.string.np_remove_download_title)
             } else {
-                "Unduhan lagu \"${track.title}\" yang sedang berjalan akan dibatalkan."
+                stringResource(R.string.np_cancel_download_title)
             },
-            confirmLabel = if (isCompleted) "Hapus" else "Batalkan",
+            message = if (isCompleted) {
+                stringResource(R.string.np_remove_download_message, track.title)
+            } else {
+                stringResource(R.string.np_cancel_download_message, track.title)
+            },
+            confirmLabel = if (isCompleted) {
+                stringResource(R.string.action_delete)
+            } else {
+                stringResource(R.string.np_cancel_download_confirm)
+            },
             isDestructive = true,
             onConfirm = {
                 showConfirmRemoveDownload = false
@@ -712,7 +725,9 @@ private fun NowPlayingScreenContent(
                 val removed = uiState.queue.getOrNull(index)
                 viewModel.onRemoveQueueItem(index)
                 if (removed != null) {
-                    showUndoSnackbar?.invoke("Dihapus dari antrean: ${removed.title}") {
+                    showUndoSnackbar?.invoke(
+                        context.getString(R.string.queue_removed_snackbar, removed.title),
+                    ) {
                         viewModel.onRestoreRemovedQueueItem(removed, index)
                     }
                 }
@@ -735,8 +750,10 @@ private fun NowPlayingScreenContent(
             onLeaveRoom = viewModel::leaveJamRoom,
             onCopyRoomCode = { code ->
                 val cm = context.getSystemService(Context.CLIPBOARD_SERVICE) as? ClipboardManager
-                cm?.setPrimaryClip(ClipData.newPlainText("MOOD Jam Code", code))
-                viewModel.reportMessage("Kode Jam $code disalin")
+                cm?.setPrimaryClip(
+                    ClipData.newPlainText(context.getString(R.string.jam_clipboard_label), code),
+                )
+                viewModel.reportMessage(context.getString(R.string.jam_code_copied_message, code))
             },
             onDismiss = {
                 viewModel.clearJamError()
@@ -844,7 +861,10 @@ private fun shareTrackLink(context: Context, track: Track) {
         putExtra(Intent.EXTRA_SUBJECT, "${track.title} - ${track.artistName}")
         putExtra(Intent.EXTRA_TEXT, TrackShareHelper.formatShareText(track))
     }
-    val chooser = Intent.createChooser(shareIntent, "Bagikan lagu via")
+    val chooser = Intent.createChooser(
+        shareIntent,
+        context.getString(R.string.np_share_track_chooser_title),
+    )
     runCatching { context.startActivity(chooser) }
 }
 

@@ -48,10 +48,12 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.hilt.navigation.compose.hiltViewModel
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
+import com.mood.app.R
 import com.mood.app.domain.model.DownloadState
 import com.mood.app.domain.model.Track
 import com.mood.app.ui.components.AddToPlaylistSheet
@@ -83,6 +85,8 @@ fun PlaylistDetailScreen(
 ) {
     val uiState by viewModel.uiState.collectAsStateWithLifecycle()
     val context = LocalContext.current
+    val shareChooserTitle = stringResource(R.string.playlist_share_chooser_title)
+    val shareFailedMessage = stringResource(R.string.playlist_share_open_failed)
 
     CollectUiEvents(
         events = viewModel.events,
@@ -97,9 +101,9 @@ fun PlaylistDetailScreen(
             putExtra(Intent.EXTRA_TEXT, shareText)
         }
         runCatching {
-            context.startActivity(Intent.createChooser(intent, "Bagikan Playlist MOOD"))
+            context.startActivity(Intent.createChooser(intent, shareChooserTitle))
         }.onFailure {
-            onShowMessage("Gagal membuka dialog berbagi")
+            onShowMessage(shareFailedMessage)
         }
     }
 
@@ -127,10 +131,10 @@ fun PlaylistDetailScreen(
                 }
                 runCatching {
                     context.startActivity(
-                        Intent.createChooser(intent, "Bagikan Playlist MOOD"),
+                        Intent.createChooser(intent, shareChooserTitle),
                     )
                 }.onFailure {
-                    onShowMessage("Gagal membuka dialog berbagi")
+                    onShowMessage(shareFailedMessage)
                 }
             }
         },
@@ -231,6 +235,10 @@ fun PlaylistDetailScreenContent(
             if (selection.isActive && uiState.isEditable) {
                 val allReachable = currentTrackIds.take(selection.maxSelection)
                 val allSelected = allReachable.isNotEmpty() && allReachable.all { selection.isSelected(it) }
+                val maxSelectionMessage = stringResource(
+                    R.string.playlist_selection_max_tracks,
+                    selection.maxSelection,
+                )
                 ContextualSelectionTopBar(
                     selectedCount = selection.count,
                     allSelected = allSelected,
@@ -238,7 +246,7 @@ fun PlaylistDetailScreenContent(
                     onToggleSelectAll = {
                         val ok = selection.toggleSelectAll(currentTrackIds)
                         if (!ok) {
-                            onShowMessage("Maksimal ${selection.maxSelection} lagu dipilih sekaligus")
+                            onShowMessage(maxSelectionMessage)
                         }
                     },
                     modifier = Modifier.padding(
@@ -265,16 +273,16 @@ fun PlaylistDetailScreenContent(
                         ) {
                             Icon(
                                 imageVector = Icons.AutoMirrored.Rounded.ArrowBack,
-                                contentDescription = "Kembali",
+                                contentDescription = stringResource(R.string.playlist_navigate_back_cd),
                             )
                         }
                     },
                     title = {
                         Text(
                             text = if (isReordering) {
-                                "Urutkan Lagu"
+                                stringResource(R.string.playlist_reorder_title)
                             } else {
-                                uiState.playlist?.name ?: "Playlist"
+                                uiState.playlist?.name ?: stringResource(R.string.playlist_default_title)
                             },
                             maxLines = 1,
                             overflow = TextOverflow.Ellipsis,
@@ -284,7 +292,7 @@ fun PlaylistDetailScreenContent(
                     actions = {
                         if (isReordering) {
                             TextButton(onClick = { isReordering = false }) {
-                                Text("Selesai")
+                                Text(stringResource(R.string.playlist_action_done))
                             }
                         } else if (uiState.playlist != null) {
                             val currentPlaylist = uiState.playlist
@@ -300,7 +308,7 @@ fun PlaylistDetailScreenContent(
                                 } else {
                                     Icon(
                                         imageVector = Icons.Rounded.Share,
-                                        contentDescription = "Bagikan playlist",
+                                        contentDescription = stringResource(R.string.playlist_share_cd),
                                     )
                                 }
                             }
@@ -309,7 +317,7 @@ fun PlaylistDetailScreenContent(
                                     IconButton(onClick = { showOverflowMenu = true }) {
                                         Icon(
                                             imageVector = Icons.Rounded.MoreVert,
-                                            contentDescription = "Opsi playlist lainnya",
+                                            contentDescription = stringResource(R.string.playlist_more_options_cd),
                                         )
                                     }
                                     DropdownMenu(
@@ -318,7 +326,7 @@ fun PlaylistDetailScreenContent(
                                     ) {
                                         if (currentPlaylist.tracks.size > 1) {
                                             DropdownMenuItem(
-                                                text = { Text("Urutkan lagu") },
+                                                text = { Text(stringResource(R.string.playlist_menu_reorder)) },
                                                 leadingIcon = {
                                                     Icon(
                                                         imageVector = Icons.Rounded.SwapVert,
@@ -332,7 +340,7 @@ fun PlaylistDetailScreenContent(
                                             )
                                         }
                                         DropdownMenuItem(
-                                            text = { Text("Ubah nama playlist") },
+                                            text = { Text(stringResource(R.string.playlist_menu_rename)) },
                                             leadingIcon = {
                                                 Icon(
                                                     imageVector = Icons.Rounded.Edit,
@@ -347,7 +355,7 @@ fun PlaylistDetailScreenContent(
                                         DropdownMenuItem(
                                             text = {
                                                 Text(
-                                                    text = "Hapus playlist",
+                                                    text = stringResource(R.string.playlist_menu_delete),
                                                     color = MaterialTheme.colorScheme.error,
                                                 )
                                             },
@@ -429,11 +437,11 @@ fun PlaylistDetailScreenContent(
                         if (playlist.tracks.isEmpty()) {
                             item(key = "playlist-detail-empty") {
                                 MoodEmptyState(
-                                    title = "Playlist ini masih kosong",
+                                    title = stringResource(R.string.playlist_empty_title),
                                     subtitle = if (uiState.isEditable) {
-                                        "Tambahkan lagu dari Beranda atau Cari lewat menu titik tiga di lagu."
+                                        stringResource(R.string.playlist_empty_editable_subtitle)
                                     } else {
-                                        "Belum ada lagu yang tersedia untuk playlist pilihan ini."
+                                        stringResource(R.string.playlist_empty_curated_subtitle)
                                     },
                                     icon = Icons.AutoMirrored.Rounded.QueueMusic,
                                 )
@@ -494,7 +502,7 @@ fun PlaylistDetailScreenContent(
             BulkActionBar(
                 actions = listOf(
                     BulkActionSpec(
-                        label = "Unduh",
+                        label = stringResource(R.string.playlist_bulk_action_download),
                         icon = Icons.Rounded.Download,
                         onClick = {
                             onDownloadSelectedTracks(
@@ -504,7 +512,7 @@ fun PlaylistDetailScreenContent(
                         },
                     ),
                     BulkActionSpec(
-                        label = "Hapus (${selection.count})",
+                        label = stringResource(R.string.playlist_bulk_action_delete_count, selection.count),
                         icon = Icons.Rounded.DeleteOutline,
                         isDestructive = true,
                         onClick = { showConfirmBulkRemove = true },
@@ -529,13 +537,17 @@ fun PlaylistDetailScreenContent(
                 (state is DownloadState.NotDownloaded || state is DownloadState.Failed)
         }
         MoodConfirmDialog(
-            title = "Unduh Semua Lagu Playlist?",
+            title = stringResource(R.string.playlist_confirm_download_all_title),
             message = if (eligibleCount > 0) {
-                "$eligibleCount lagu akan diunduh ke penyimpanan offline. Pastikan jaringan Wi-Fi atau kuotamu mencukupi."
+                stringResource(R.string.playlist_confirm_download_all_message, eligibleCount)
             } else {
-                "Semua lagu yang memenuhi syarat sudah tersimpan offline atau sedang diunduh."
+                stringResource(R.string.playlist_confirm_download_all_already_saved)
             },
-            confirmLabel = if (eligibleCount > 0) "Unduh ($eligibleCount)" else "Lanjutkan",
+            confirmLabel = if (eligibleCount > 0) {
+                stringResource(R.string.playlist_confirm_download_count, eligibleCount)
+            } else {
+                stringResource(R.string.playlist_action_continue)
+            },
             isDestructive = false,
             onConfirm = {
                 showConfirmDownloadAll = false
@@ -547,9 +559,13 @@ fun PlaylistDetailScreenContent(
 
     if (showConfirmBulkRemove && selection.count > 0) {
         MoodConfirmDialog(
-            title = "Hapus ${selection.count} Lagu dari Playlist?",
-            message = "${selection.count} lagu terpilih akan dikeluarkan dari \"${uiState.playlist?.name.orEmpty()}\".",
-            confirmLabel = "Hapus (${selection.count})",
+            title = stringResource(R.string.playlist_confirm_bulk_remove_title, selection.count),
+            message = stringResource(
+                R.string.playlist_confirm_bulk_remove_message,
+                selection.count,
+                uiState.playlist?.name.orEmpty(),
+            ),
+            confirmLabel = stringResource(R.string.playlist_bulk_action_delete_count, selection.count),
             isDestructive = true,
             onConfirm = {
                 showConfirmBulkRemove = false
@@ -566,7 +582,7 @@ fun PlaylistDetailScreenContent(
         }
         val trimmed = newName.trim()
         MoodContentDialog(
-            title = "Ubah Nama Playlist",
+            title = stringResource(R.string.playlist_rename_dialog_title),
             onDismissRequest = { showRenameDialog = false },
             confirmButton = {
                 Button(
@@ -576,24 +592,24 @@ fun PlaylistDetailScreenContent(
                     },
                     enabled = trimmed.isNotEmpty() && trimmed.length <= 80,
                 ) {
-                    Text("Simpan")
+                    Text(stringResource(R.string.action_save))
                 }
             },
             dismissButton = {
                 TextButton(onClick = { showRenameDialog = false }) {
-                    Text("Batal")
+                    Text(stringResource(R.string.action_cancel))
                 }
             },
         ) {
             val renameError = when {
-                trimmed.isEmpty() -> "Nama playlist tidak boleh kosong"
-                trimmed.length > 80 -> "Maksimal 80 karakter"
+                trimmed.isEmpty() -> stringResource(R.string.playlist_name_empty_error)
+                trimmed.length > 80 -> stringResource(R.string.playlist_name_max_length_error)
                 else -> null
             }
             OutlinedTextField(
                 value = newName,
                 onValueChange = { newName = it },
-                label = { Text("Nama playlist") },
+                label = { Text(stringResource(R.string.playlist_name_label)) },
                 isError = renameError != null,
                 supportingText = renameError?.let { err -> { Text(err) } },
                 singleLine = true,
@@ -604,9 +620,9 @@ fun PlaylistDetailScreenContent(
 
     if (showDeleteDialog && uiState.isEditable && uiState.playlist != null) {
         MoodConfirmDialog(
-            title = "Hapus Playlist?",
-            message = "\"${uiState.playlist.name}\" akan dihapus permanen dari koleksimu.",
-            confirmLabel = "Hapus",
+            title = stringResource(R.string.playlist_confirm_delete_title),
+            message = stringResource(R.string.playlist_confirm_delete_message, uiState.playlist.name),
+            confirmLabel = stringResource(R.string.action_delete),
             isDestructive = true,
             onConfirm = {
                 showDeleteDialog = false

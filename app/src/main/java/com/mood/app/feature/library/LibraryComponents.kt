@@ -53,6 +53,7 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.semantics.LiveRegionMode
 import androidx.compose.ui.semantics.heading
 import androidx.compose.ui.semantics.liveRegion
@@ -61,6 +62,7 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
+import com.mood.app.R
 import com.mood.app.domain.model.ActiveDownloadItem
 import com.mood.app.domain.model.DownloadState
 import com.mood.app.domain.model.FollowedArtist
@@ -100,8 +102,8 @@ internal fun LibraryLikedTabSection(
 ) {
     if (likedTracks.isEmpty()) {
         MoodEmptyState(
-            title = "Belum ada lagu disukai",
-            subtitle = "Ketuk ikon hati pada lagu mana saja untuk menyimpannya di sini.",
+            title = stringResource(R.string.library_liked_empty_title),
+            subtitle = stringResource(R.string.library_liked_empty_subtitle),
             icon = Icons.Rounded.FavoriteBorder,
         )
         return
@@ -123,7 +125,7 @@ internal fun LibraryLikedTabSection(
             ),
         ) {
             Text(
-                text = "${likedTracks.size} lagu favorit",
+                text = stringResource(R.string.library_liked_count, likedTracks.size),
                 style = MaterialTheme.typography.labelMedium,
                 fontWeight = FontWeight.SemiBold,
                 color = MaterialTheme.colorScheme.onSurface,
@@ -147,7 +149,7 @@ internal fun LibraryLikedTabSection(
                 )
             }
             Spacer(modifier = Modifier.width(6.dp))
-            Text("Unduh Semua")
+            Text(stringResource(R.string.library_download_all))
         }
     }
 
@@ -206,8 +208,8 @@ internal fun LibraryFollowedArtistsTabSection(
     val showUndoSnackbar = LocalShowUndoSnackbar.current
     if (followedArtists.isEmpty()) {
         MoodEmptyState(
-            title = "Belum ada artis yang diikuti",
-            subtitle = "Buka halaman profil artis lalu ketuk Ikuti untuk menyimpan artis favoritmu di sini.",
+            title = stringResource(R.string.library_artists_empty_title),
+            subtitle = stringResource(R.string.library_artists_empty_subtitle),
             icon = Icons.Rounded.Person,
         )
         return
@@ -222,6 +224,10 @@ internal fun LibraryFollowedArtistsTabSection(
             key = { artist -> artist.artistKey },
             contentType = { "followed-artist" },
         ) { artist ->
+            val unfollowedMessage = stringResource(
+                R.string.library_artist_unfollowed,
+                artist.artistName,
+            )
             LibraryItemCard {
                 FollowedArtistRow(
                     artist = artist,
@@ -232,7 +238,7 @@ internal fun LibraryFollowedArtistsTabSection(
                     onUnfollowClick = {
                         if (showUndoSnackbar != null) {
                             onUnfollowArtist(artist, false)
-                            showUndoSnackbar("Berhenti mengikuti ${artist.artistName}") {
+                            showUndoSnackbar(unfollowedMessage) {
                                 onFollowArtist(artist)
                             }
                         } else {
@@ -267,8 +273,8 @@ internal fun LibraryDownloadsTabSection(
 ) {
     if (activeDownloads.isEmpty() && downloadedTracks.isEmpty()) {
         MoodEmptyState(
-            title = "Belum ada unduhan offline",
-            subtitle = "Unduh lagu dari Home, Search, atau Playlist untuk didengarkan tanpa internet.",
+            title = stringResource(R.string.library_downloads_empty_title),
+            subtitle = stringResource(R.string.library_downloads_empty_subtitle),
             icon = Icons.Rounded.DownloadDone,
         )
         return
@@ -288,7 +294,7 @@ internal fun LibraryDownloadsTabSection(
                     horizontalArrangement = Arrangement.spacedBy(8.dp),
                 ) {
                     Text(
-                        text = "Antrean Unduhan (${activeDownloads.size})",
+                        text = stringResource(R.string.library_downloads_queue_header, activeDownloads.size),
                         style = MaterialTheme.typography.titleMedium,
                         fontWeight = FontWeight.Bold,
                         color = MaterialTheme.colorScheme.onBackground,
@@ -329,13 +335,16 @@ internal fun LibraryDownloadsTabSection(
                 ) {
                     Column(modifier = Modifier.weight(1f)) {
                         Text(
-                            text = "Tersimpan Offline (${downloadedTracks.size})",
+                            text = stringResource(
+                                R.string.library_downloads_completed_header,
+                                downloadedTracks.size,
+                            ),
                             style = MaterialTheme.typography.titleMedium,
                             fontWeight = FontWeight.Bold,
                             color = MaterialTheme.colorScheme.onBackground,
                         )
                         Text(
-                            text = "Tahan untuk pilih banyak",
+                            text = stringResource(R.string.library_downloads_multiselect_hint),
                             style = MaterialTheme.typography.bodySmall,
                             color = MaterialTheme.colorScheme.onSurfaceVariant,
                         )
@@ -350,7 +359,7 @@ internal fun LibraryDownloadsTabSection(
                             )
                             Spacer(modifier = Modifier.width(4.dp))
                             Text(
-                                text = "Hapus Semua",
+                                text = stringResource(R.string.library_downloads_clear_all),
                                 color = MaterialTheme.colorScheme.error,
                             )
                         }
@@ -430,7 +439,7 @@ internal fun FollowedArtistRow(
                 overflow = TextOverflow.Ellipsis,
             )
             Text(
-                text = "Artis diikuti",
+                text = stringResource(R.string.library_artist_followed_label),
                 style = MaterialTheme.typography.bodySmall,
                 color = MaterialTheme.colorScheme.onSurfaceVariant,
                 maxLines = 1,
@@ -443,7 +452,7 @@ internal fun FollowedArtistRow(
         ) {
             Icon(
                 imageVector = Icons.Rounded.PersonRemove,
-                contentDescription = "Berhenti mengikuti ${artist.artistName}",
+                contentDescription = stringResource(R.string.library_artist_unfollow_cd, artist.artistName),
                 tint = MaterialTheme.colorScheme.onSurfaceVariant,
             )
         }
@@ -508,23 +517,48 @@ internal fun ActiveDownloadQueueCard(
         is DownloadState.Downloading -> {
             val percent = (progress * 100f).roundToInt()
             val speedLabel = formatDownloadSpeed(item.bytesPerSecond)
-            val speedSuffix = if (speedLabel.isNotEmpty()) " · $speedLabel" else ""
             when {
-                item.contentLength > 0L ->
-                    "$percent% · ${formatDownloadBytes(item.bytesDownloaded)} / ${formatDownloadBytes(item.contentLength)}$speedSuffix"
-                item.bytesDownloaded > 0L ->
-                    "$percent% · ${formatDownloadBytes(item.bytesDownloaded)}$speedSuffix"
-                speedLabel.isNotEmpty() ->
-                    "Mengunduh $percent% · $speedLabel"
-                else -> "Mengunduh $percent%..."
+                item.contentLength > 0L && speedLabel.isNotEmpty() -> stringResource(
+                    R.string.library_download_progress_total_speed,
+                    percent,
+                    formatDownloadBytes(item.bytesDownloaded),
+                    formatDownloadBytes(item.contentLength),
+                    speedLabel,
+                )
+                item.contentLength > 0L -> stringResource(
+                    R.string.library_download_progress_total,
+                    percent,
+                    formatDownloadBytes(item.bytesDownloaded),
+                    formatDownloadBytes(item.contentLength),
+                )
+                item.bytesDownloaded > 0L && speedLabel.isNotEmpty() -> stringResource(
+                    R.string.library_download_progress_bytes_speed,
+                    percent,
+                    formatDownloadBytes(item.bytesDownloaded),
+                    speedLabel,
+                )
+                item.bytesDownloaded > 0L -> stringResource(
+                    R.string.library_download_progress_bytes,
+                    percent,
+                    formatDownloadBytes(item.bytesDownloaded),
+                )
+                speedLabel.isNotEmpty() -> stringResource(
+                    R.string.library_download_progress_speed,
+                    percent,
+                    speedLabel,
+                )
+                else -> stringResource(R.string.library_download_progress_percent, percent)
             }
         }
         is DownloadState.Queued -> when {
-            item.waitingForWifi -> "Menunggu Wi-Fi..."
-            progress > 0f -> "Menunggu antrean · ${(progress * 100f).roundToInt()}%"
-            else -> "Menunggu antrean..."
+            item.waitingForWifi -> stringResource(R.string.library_download_waiting_wifi)
+            progress > 0f -> stringResource(
+                R.string.library_download_queued_percent,
+                (progress * 100f).roundToInt(),
+            )
+            else -> stringResource(R.string.library_download_queued)
         }
-        is DownloadState.Failed -> "Unduhan gagal"
+        is DownloadState.Failed -> stringResource(R.string.library_download_failed)
         else -> ""
     }
 
@@ -640,7 +674,7 @@ internal fun ActiveDownloadQueueCard(
                     ) {
                         Icon(
                             imageVector = Icons.Rounded.Refresh,
-                            contentDescription = "Coba Lagi",
+                            contentDescription = stringResource(R.string.action_retry),
                             tint = MaterialTheme.colorScheme.primary,
                         )
                     }
@@ -651,7 +685,7 @@ internal fun ActiveDownloadQueueCard(
                 ) {
                     Icon(
                         imageVector = Icons.Rounded.Close,
-                        contentDescription = "Batalkan unduhan",
+                        contentDescription = stringResource(R.string.library_download_cancel_cd),
                         tint = MaterialTheme.colorScheme.onSurfaceVariant,
                     )
                 }
@@ -670,26 +704,26 @@ internal fun CreatePlaylistDialog(
     var description by remember { mutableStateOf("") }
     val trimmedName = name.trim()
     val nameError = when {
-        nameTouched && trimmedName.isEmpty() -> "Nama playlist tidak boleh kosong"
-        trimmedName.length > 80 -> "Maksimal 80 karakter"
+        nameTouched && trimmedName.isEmpty() -> stringResource(R.string.library_playlist_name_empty_error)
+        trimmedName.length > 80 -> stringResource(R.string.library_playlist_name_max_length_error)
         else -> null
     }
     val canSubmit = trimmedName.isNotEmpty() && trimmedName.length <= 80
 
     MoodContentDialog(
-        title = "Buat Playlist",
+        title = stringResource(R.string.library_create_playlist),
         onDismissRequest = onDismiss,
         confirmButton = {
             Button(
                 onClick = { onConfirm(trimmedName, description.trim()) },
                 enabled = canSubmit,
             ) {
-                Text("Buat")
+                Text(stringResource(R.string.library_create_playlist_confirm))
             }
         },
         dismissButton = {
             TextButton(onClick = onDismiss) {
-                Text("Batal")
+                Text(stringResource(R.string.action_cancel))
             }
         },
     ) {
@@ -700,7 +734,7 @@ internal fun CreatePlaylistDialog(
                     name = it
                     nameTouched = true
                 },
-                label = { Text("Nama playlist") },
+                label = { Text(stringResource(R.string.library_playlist_name_label)) },
                 isError = nameError != null,
                 supportingText = nameError?.let { err -> { Text(err) } },
                 singleLine = true,
@@ -709,7 +743,7 @@ internal fun CreatePlaylistDialog(
             OutlinedTextField(
                 value = description,
                 onValueChange = { description = it },
-                label = { Text("Deskripsi (opsional)") },
+                label = { Text(stringResource(R.string.library_playlist_description_label)) },
                 maxLines = 2,
                 modifier = Modifier.fillMaxWidth(),
             )
@@ -756,7 +790,7 @@ internal fun SmartAutoPlaylistCard(
                     Box(contentAlignment = Alignment.Center) {
                         Icon(
                             imageVector = Icons.Rounded.PlayArrow,
-                            contentDescription = "Putar ${mix.title}",
+                            contentDescription = stringResource(R.string.library_play_item_cd, mix.title),
                             tint = MaterialTheme.colorScheme.onPrimary,
                             modifier = Modifier.size(16.dp),
                         )
@@ -800,17 +834,17 @@ internal fun LocalFolderExcludeDialog(
             .sortedBy { it.lowercase() }
     }
     MoodContentDialog(
-        title = "Filter Folder Audio Lokal",
+        title = stringResource(R.string.library_local_folder_filter_title),
         onDismissRequest = onDismiss,
         confirmButton = {
             TextButton(onClick = onDismiss) {
-                Text("Selesai")
+                Text(stringResource(R.string.library_action_done))
             }
         },
         dismissButton = if (excludedFolders.isNotEmpty()) {
             {
                 TextButton(onClick = onClearAll) {
-                    Text("Tampilkan Semua")
+                    Text(stringResource(R.string.library_local_show_all_folders))
                 }
             }
         } else {
@@ -818,7 +852,7 @@ internal fun LocalFolderExcludeDialog(
         },
     ) {
         if (allFolders.isEmpty()) {
-            Text("Belum ada folder audio yang terdeteksi.")
+            Text(stringResource(R.string.library_local_no_folders_detected))
         } else {
             LazyColumn(
                 verticalArrangement = Arrangement.spacedBy(2.dp),

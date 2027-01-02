@@ -36,11 +36,13 @@ import androidx.compose.ui.hapticfeedback.HapticFeedbackType
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalHapticFeedback
+import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import coil3.compose.AsyncImage
 import coil3.request.ImageRequest
 import coil3.request.crossfade
+import com.mood.app.R
 import com.mood.app.domain.model.Playlist
 import com.mood.app.ui.motion.pressScale
 import com.mood.app.ui.motion.rememberDeterministicArtworkPainter
@@ -84,7 +86,7 @@ fun CuratedPlaylistCard(
             Column(modifier = Modifier.padding(10.dp)) {
                 MoodArtwork(
                     artworkUrl = playlist.artworkUrl,
-                    contentDescription = "Sampul ${playlist.name}",
+                    contentDescription = stringResource(R.string.cmp_artwork_cover_cd, playlist.name),
                     fallbackSeed = playlist.name,
                     size = 132.dp,
                     shape = RoundedCornerShape(10.dp),
@@ -102,7 +104,11 @@ fun CuratedPlaylistCard(
                     overflow = TextOverflow.Ellipsis,
                 )
                 Text(
-                    text = if (playlist.trackCount > 0) "${playlist.trackCount} lagu" else "Playlist kurasi",
+                    text = if (playlist.trackCount > 0) {
+                        stringResource(R.string.cmp_track_count, playlist.trackCount)
+                    } else {
+                        stringResource(R.string.cmp_playlist_curated_label)
+                    },
                     style = MaterialTheme.typography.bodyMedium,
                     color = MaterialTheme.colorScheme.onSurfaceVariant,
                     maxLines = 1,
@@ -161,7 +167,7 @@ fun UserPlaylistRow(
         }
         TrackArtwork(
             artworkUrl = playlist.artworkUrl ?: playlist.tracks.firstOrNull()?.artworkUrl,
-            contentDescription = "Sampul ${playlist.name}",
+            contentDescription = stringResource(R.string.cmp_artwork_cover_cd, playlist.name),
             fallbackTitle = playlist.name,
             sizeDp = 56,
             cornerDp = 10,
@@ -178,7 +184,7 @@ fun UserPlaylistRow(
                 maxLines = 1,
                 overflow = TextOverflow.Ellipsis,
             )
-            val countText = "${playlist.trackCount} lagu"
+            val countText = stringResource(R.string.cmp_track_count, playlist.trackCount)
             val subtitle = if (playlist.description.isNotBlank()) {
                 "$countText • ${playlist.description}"
             } else {
@@ -196,7 +202,7 @@ fun UserPlaylistRow(
             IconButton(onClick = onDeleteClick) {
                 Icon(
                     imageVector = Icons.Rounded.DeleteOutline,
-                    contentDescription = "Hapus ${playlist.name}",
+                    contentDescription = stringResource(R.string.cmp_playlist_delete_cd, playlist.name),
                     tint = MaterialTheme.colorScheme.onSurfaceVariant,
                 )
             }
