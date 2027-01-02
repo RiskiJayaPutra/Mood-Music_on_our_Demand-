@@ -46,6 +46,7 @@ import androidx.compose.ui.node.invalidateDraw
 import androidx.compose.ui.platform.InspectorInfo
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.text.style.TextAlign
+import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import com.mood.app.R
 import com.mood.app.domain.model.AppError
@@ -347,6 +348,8 @@ fun MoodErrorState(
             style = MaterialTheme.typography.bodyMedium,
             color = MaterialTheme.colorScheme.onSurfaceVariant,
             textAlign = TextAlign.Center,
+            maxLines = 4,
+            overflow = TextOverflow.Ellipsis,
         )
         if (onRetry != null) {
             Spacer(modifier = Modifier.height(4.dp))
@@ -355,6 +358,68 @@ fun MoodErrorState(
             }
         }
     }
+}
+
+private val LONG_OPAQUE_TOKEN_REGEX = Regex("[A-Za-z0-9+/_%=-]{40,}")
+private val TECHNICAL_ERROR_MARKERS = listOf(
+    "http://",
+    "https://",
+    "continuation=",
+    "prettyprint=",
+    "youtubei/",
+    "exception",
+    "throwable",
+    "java.",
+    "kotlin.",
+    "okhttp",
+    "org.schabi",
+    "newpipe",
+    "could not get",
+    "could not parse",
+    "failed to connect",
+    "unable to resolve host",
+    "socket",
+    "ssl",
+    "json",
+    "stacktrace",
+    "http 4",
+    "http 5",
+    "status code",
+    "unexpected end of stream",
+)
+
+private val NETWORK_ERROR_MARKERS = listOf(
+    "unable to resolve host",
+    "failed to connect",
+    "timeout",
+    "timed out",
+    "network",
+    "connection reset",
+    "connection refused",
+    "no address associated",
+    "socket",
+    "eof",
+    "ssl",
+)
+
+private fun sanitizeUserFacingErrorMessage(raw: String?): String {
+    val cleaned = raw?.trim().orEmpty()
+    if (cleaned.isEmpty()) return "Terjadi kesalahan tak terduga. Coba lagi sebentar."
+    val lower = cleaned.lowercase()
+    if (lower.contains("429") || lower.contains("too many requests") || lower.contains("rate limit")) {
+        return "Terlalu banyak permintaan. Tunggu sebentar lalu coba lagi."
+    }
+    if (NETWORK_ERROR_MARKERS.any { lower.contains(it) }) {
+        return "Koneksi internet bermasalah. Periksa jaringan lalu coba lagi."
+    }
+    val looksTechnical = cleaned.length > 160 ||
+        cleaned.contains('\n') ||
+        TECHNICAL_ERROR_MARKERS.any { lower.contains(it) } ||
+        LONG_OPAQUE_TOKEN_REGEX.containsMatchIn(cleaned)
+    if (looksTechnical) {
+        return "Gagal memuat data musik. Coba lagi sebentar."
+    }
+    return cleaned
 }
 
 /** Maps domain [AppError] and generic exceptions into concise Indonesian user-facing text. */
@@ -368,6 +433,6 @@ fun Throwable.toReadableMessage(): String = when (this) {
     is AppError.NetworkError ->
         "Koneksi internet tidak tersedia. Periksa jaringan lalu coba lagi."
     is AppError.UnknownError ->
-        cause?.localizedMessage?.takeIf { it.isNotBlank() } ?: message ?: "Terjadi kesalahan tak terduga."
-    else -> localizedMessage?.takeIf { it.isNotBlank() } ?: "Terjadi kesalahan tak terduga."
+        sanitizeUserFacingErrorMessage(cause?.localizedMessage?.takeIf { it.isNotBlank() } ?: message)
+    else -> sanitizeUserFacingErrorMessage(localizedMessage?.takeIf { it.isNotBlank() } ?: message)
 }

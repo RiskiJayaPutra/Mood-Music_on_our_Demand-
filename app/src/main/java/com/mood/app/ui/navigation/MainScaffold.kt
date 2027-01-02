@@ -33,11 +33,13 @@ import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.outlined.Home
 import androidx.compose.material.icons.outlined.LibraryMusic
 import androidx.compose.material.icons.outlined.Search
+import androidx.compose.material.icons.rounded.Close
 import androidx.compose.material.icons.rounded.CloudOff
 import androidx.compose.material.icons.rounded.Home
 import androidx.compose.material.icons.rounded.LibraryMusic
 import androidx.compose.material.icons.rounded.Search
 import androidx.compose.material3.Icon
+import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.NavigationBar
 import androidx.compose.material3.NavigationBarItem
@@ -46,6 +48,7 @@ import androidx.compose.material3.NavigationRail
 import androidx.compose.material3.NavigationRailItem
 import androidx.compose.material3.NavigationRailItemDefaults
 import androidx.compose.material3.Scaffold
+import androidx.compose.material3.Snackbar
 import androidx.compose.material3.SnackbarDuration
 import androidx.compose.material3.SnackbarHost
 import androidx.compose.material3.SnackbarHostState
@@ -243,7 +246,7 @@ fun MainScaffold(
                             .semantics { isTraversalGroup = true },
                         containerColor = MaterialTheme.colorScheme.background,
                         contentWindowInsets = wideScaffoldInsets,
-                        snackbarHost = { SnackbarHost(hostState = snackbarHostState) },
+                        snackbarHost = { MoodSnackbarHost(hostState = snackbarHostState) },
                         topBar = {
                             OfflineModeBanner(
                                 visible = showOfflineBanner,
@@ -276,7 +279,7 @@ fun MainScaffold(
                     modifier = Modifier.semantics { isTraversalGroup = true },
                     containerColor = MaterialTheme.colorScheme.background,
                     contentWindowInsets = baseInsets,
-                    snackbarHost = { SnackbarHost(hostState = snackbarHostState) },
+                    snackbarHost = { MoodSnackbarHost(hostState = snackbarHostState) },
                     topBar = {
                         OfflineModeBanner(
                             visible = isOfflineMode,
@@ -336,6 +339,45 @@ fun MainScaffold(
                     content = movableContent,
                 )
             }
+        }
+    }
+}
+
+@Composable
+private fun MoodSnackbarHost(
+    hostState: SnackbarHostState,
+) {
+    SnackbarHost(hostState = hostState) { data ->
+        Snackbar(
+            modifier = Modifier.padding(horizontal = 12.dp, vertical = 8.dp),
+            action = data.visuals.actionLabel?.let { actionLabel ->
+                {
+                    TextButton(onClick = { data.performAction() }) {
+                        Text(
+                            text = actionLabel,
+                            color = MaterialTheme.colorScheme.inversePrimary,
+                        )
+                    }
+                }
+            },
+            dismissAction = if (data.visuals.withDismissAction) {
+                {
+                    IconButton(onClick = { data.dismiss() }) {
+                        Icon(
+                            imageVector = Icons.Rounded.Close,
+                            contentDescription = stringResource(R.string.action_close),
+                        )
+                    }
+                }
+            } else {
+                null
+            },
+        ) {
+            Text(
+                text = data.visuals.message,
+                maxLines = 3,
+                overflow = TextOverflow.Ellipsis,
+            )
         }
     }
 }

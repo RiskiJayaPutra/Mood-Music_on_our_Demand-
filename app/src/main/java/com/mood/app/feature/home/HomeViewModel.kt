@@ -579,7 +579,6 @@ class HomeViewModel @Inject constructor(
                     if (_uiState.value.selectedMood != requestedMood) return@launch
                     val readable = error.toReadableMessage()
                     _uiState.update { it.copy(isLoadingMore = false, loadMoreError = readable) }
-                    _events.trySend(readable)
                 },
             )
         }

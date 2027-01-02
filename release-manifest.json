@@ -1,14 +1,14 @@
 {
-  "versionCode": 28,
-  "versionName": "6.1.0",
+  "versionCode": 29,
+  "versionName": "6.1.1",
   "minRequiredVersionCode": 13,
   "mandatory": false,
-  "title": "Pembaruan MOOD v6.1.0",
-  "message": "Pembaruan besar UI/UX v6.1.0: aksen seafoam baru & font Plus Jakarta Sans, perbaikan kontras WCAG Light/Dark/AMOLED, performa anti-lag 2Hz, Predictive Back Android 15/16, Mode Offline & Hapus Akun, layout tablet 2-pane, serta 14 animasi & haptik baru.",
-  "releaseNotes": "- Identitas Visual & Tema: Aksen baru seafoam (#22C997 / #0B7A5C), font Plus Jakarta Sans offline, perbaikan kontras WCAG AA di Light/Dark/AMOLED, AMOLED hitam murni, dan Splash Screen resmi Android.\n- Performa & Stabilitas: Perbaikan recomposition 2Hz global pada pemutar, shimmer single-clock, Coil caching lebih hemat, dan pemecahan layar agar scrolling jauh lebih mulus.\n- UX, Keamanan & Aksesibilitas: Banner Mode Offline persisten, alur Lupa Kata Sandi & Hapus Akun, notifikasi sesi berakhir, Undo pada aksi hapus/unfollow, dukungan TalkBack lengkap, serta Predictive Back Android 15/16.\n- Adaptif, Widget & Animasi: Layout tablet 2-pane (Koleksi + Playlist), mode tabletop ponsel lipat, Glance Widget adaptif Material You, ikon & musik lokal Android Auto, serta 14 transisi & umpan balik haptik terpadu.",
+  "title": "Pembaruan MOOD v6.1.1",
+  "message": "Perbaikan cepat v6.1.1: perbaiki kolom pencarian yang memanjang vertikal setinggi layar, sanitasi pesan error URL mentah di Beranda, dan batasi tinggi Snackbar maksimal 3 baris.",
+  "releaseNotes": "- Perbaikan Layar Cari: Kolom pencarian aktif & mode jelajah kini tetap proporsional (48dp) dan tidak lagi memanjang vertikal menutupi layar.\n- Perbaikan Error & Snackbar Beranda: Pesan error teknis/URL continuation panjang dari sumber musik kini disanitasi menjadi pesan bahasa Indonesia singkat, serta Snackbar dibatasi maksimal 3 baris agar tidak menutupi tampilan.\n- Termasuk seluruh pembaruan besar UI/UX v6.1.0 (tema seafoam + Plus Jakarta Sans, performa anti-lag 2Hz, Predictive Back Android 15/16, Mode Offline, tablet 2-pane, Glance Widget Material You, dan 14 animasi).",
   "downloadUrl": "https://github.com/RiskiJayaPutra/Mood-Music_on_our_Demand-/releases/latest",
-  "apkUrl": "https://github.com/RiskiJayaPutra/Mood-Music_on_our_Demand-/releases/download/v6.1.0/MOOD-v6.1.0.apk",
-  "sha256": "a999931bb2d7131f88980099888df068453b0cc2079b061ffe514be1c6280c5f",
+  "apkUrl": "https://github.com/RiskiJayaPutra/Mood-Music_on_our_Demand-/releases/download/v6.1.1/MOOD-v6.1.1.apk",
+  "sha256": "9e6457a115d517a16b452c08091e0496824a5faead9d46010dc705139e19466d",
   "streamConfig": {
     "dataSaverItags": [250, 140, 251, 141],
     "highQualityItags": [251, 141, 140, 250]
