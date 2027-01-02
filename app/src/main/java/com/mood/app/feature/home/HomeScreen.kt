@@ -71,6 +71,7 @@ import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.graphics.lerp
 import androidx.compose.ui.hapticfeedback.HapticFeedbackType
 import androidx.compose.ui.platform.LocalHapticFeedback
+import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.semantics.heading
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.semantics.stateDescription
@@ -103,6 +104,8 @@ import com.mood.app.ui.motion.entranceReveal
 import com.mood.app.ui.motion.pressScale
 import com.mood.app.ui.theme.LocalIsDarkTheme
 import com.mood.app.ui.theme.LocalMoodSemanticColors
+import com.mood.app.ui.theme.LocalWindowWidthClass
+import com.mood.app.ui.theme.MoodTestTags
 import com.mood.app.ui.theme.accentColor
 import java.time.LocalTime
 
@@ -206,15 +209,18 @@ fun HomeScreen(
                 .align(Alignment.TopCenter),
         )
 
+        val widthClass = LocalWindowWidthClass.current
         LazyColumn(
             state = listState,
-            modifier = Modifier.fillMaxSize(),
+            modifier = Modifier
+                .fillMaxSize()
+                .testTag(MoodTestTags.HOME_FEED_LIST),
             contentPadding = PaddingValues(
                 top = contentPadding.calculateTopPadding(),
                 bottom = contentPadding.calculateBottomPadding() + 24.dp,
             ),
         ) {
-            // Tier 1: Grouped Top Cluster (Greeting + Mood Selector + 2x2 Jump Back In)
+            // Tier 1: Grouped Top Cluster (Greeting + Mood Selector + Adaptive Jump Back In Grid)
             item(key = "home-top-cluster", contentType = "top-cluster") {
                 Column(modifier = Modifier.fillMaxWidth()) {
                     HomeGreetingHeader(
@@ -228,12 +234,15 @@ fun HomeScreen(
                     MoodChipRow(
                         selectedMood = uiState.selectedMood,
                         onMoodSelected = viewModel::selectMood,
-                        modifier = Modifier.padding(vertical = 8.dp),
+                        modifier = Modifier
+                            .padding(vertical = 8.dp)
+                            .testTag(MoodTestTags.HOME_MOOD_CHIPS),
                     )
 
                     if (uiState.quickResumeTracks.isNotEmpty()) {
                         JumpBackInGrid(
                             tracks = uiState.quickResumeTracks,
+                            columns = widthClass.jumpBackInColumns,
                             activeTrackId = uiState.activeTrackId,
                             isPlaying = uiState.isPlaying,
                             onTrackClick = viewModel::playQuickResumeTrack,
@@ -673,22 +682,24 @@ private fun HomeGreetingHeader(
 @Composable
 private fun JumpBackInGrid(
     tracks: List<Track>,
+    columns: Int = 2,
     activeTrackId: String?,
     isPlaying: Boolean,
     onTrackClick: (Track) -> Unit,
     modifier: Modifier = Modifier,
 ) {
-    val rows = tracks.take(4).chunked(2)
+    val safeCols = columns.coerceIn(2, 4)
+    val rows = tracks.take(safeCols * 2).chunked(safeCols)
     Column(
         modifier = modifier.fillMaxWidth(),
         verticalArrangement = Arrangement.spacedBy(8.dp),
     ) {
-        rows.forEach { pair ->
+        rows.forEach { rowTracks ->
             Row(
                 modifier = Modifier.fillMaxWidth(),
                 horizontalArrangement = Arrangement.spacedBy(8.dp),
             ) {
-                pair.forEach { track ->
+                rowTracks.forEach { track ->
                     JumpBackInTile(
                         track = track,
                         isActive = track.id == activeTrackId,
@@ -697,7 +708,7 @@ private fun JumpBackInGrid(
                         modifier = Modifier.weight(1f),
                     )
                 }
-                if (pair.size == 1) {
+                repeat(safeCols - rowTracks.size) {
                     Spacer(modifier = Modifier.weight(1f))
                 }
             }

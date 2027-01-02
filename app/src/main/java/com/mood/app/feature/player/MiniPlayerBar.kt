@@ -60,6 +60,7 @@ import androidx.compose.ui.input.pointer.positionChange
 import androidx.compose.ui.layout.onSizeChanged
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.LocalHapticFeedback
+import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.semantics.CustomAccessibilityAction
 import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.customActions
@@ -69,6 +70,7 @@ import androidx.compose.ui.unit.IntOffset
 import androidx.compose.ui.unit.dp
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import com.mood.app.ui.components.TrackArtwork
+import com.mood.app.ui.theme.MoodTestTags
 import kotlin.math.abs
 import kotlin.math.roundToInt
 import kotlinx.coroutines.flow.StateFlow
@@ -223,6 +225,7 @@ fun MiniPlayerBar(
             onClick = onOpenNowPlaying,
             modifier = Modifier
                 .fillMaxWidth()
+                .testTag(MoodTestTags.MINI_PLAYER_BAR)
                 .systemGestureExclusion()
                 .semantics {
                     customActions = buildList {

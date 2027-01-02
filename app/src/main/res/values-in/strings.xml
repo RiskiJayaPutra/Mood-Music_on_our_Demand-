@@ -1,0 +1,30 @@
+<resources>
+    <string name="app_name">MOOD</string>
+    <string name="download_notification_channel_name">Unduhan Offline</string>
+
+    <!-- Navigasi -->
+    <string name="nav_home">Beranda</string>
+    <string name="nav_search">Cari</string>
+    <string name="nav_library">Koleksi</string>
+
+    <!-- Banner Mode Offline -->
+    <string name="offline_mode_banner_message">Mode Offline aktif · hanya lagu tersimpan &amp; lokal</string>
+    <string name="offline_mode_disable_action">Matikan</string>
+
+    <!-- Aksi Umum -->
+    <string name="action_retry">Coba Lagi</string>
+    <string name="action_cancel">Batal</string>
+    <string name="action_close">Tutup</string>
+    <string name="action_undo">Urungkan</string>
+    <string name="action_save">Simpan</string>
+    <string name="action_delete">Hapus</string>
+
+    <!-- Pemutar & Antrean -->
+    <string name="player_now_playing_overline">SEDANG DIPUTAR</string>
+    <string name="player_play">Putar</string>
+    <string name="player_pause">Jeda</string>
+    <string name="player_next">Lagu berikutnya</string>
+    <string name="player_previous">Lagu sebelumnya</string>
+    <string name="player_lyrics">Lirik</string>
+    <string name="player_queue">Antrean</string>
+</resources>

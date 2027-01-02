@@ -91,4 +91,20 @@ class MoodMediaBrowseTreeTest {
         assertTrue(MoodMediaBrowseTree.paginate(categories, page = -1, pageSize = 2).isEmpty())
         assertTrue(MoodMediaBrowseTree.paginate(categories, page = 0, pageSize = 0).isEmpty())
     }
+
+    @Test
+    fun `sign-in required node exposes clear browsable prompt and playlist category hints grid style`() {
+        val signInItem = MoodMediaBrowseTree.buildSignInRequiredItem()
+        assertEquals(MoodMediaBrowseTree.NODE_SIGN_IN_REQUIRED, signInItem.mediaId)
+        assertEquals("Masuk ke MOOD di ponsel", signInItem.mediaMetadata.title?.toString())
+        assertTrue(signInItem.mediaMetadata.isBrowsable == true)
+        assertFalse(signInItem.mediaMetadata.isPlayable == true)
+
+        val playlistsCategory = MoodMediaBrowseTree.buildTopLevelCategories()
+            .first { it.mediaId == MoodMediaBrowseTree.NODE_PLAYLISTS }
+        assertEquals(
+            2,
+            playlistsCategory.mediaMetadata.extras?.getInt("android.media.browse.CONTENT_STYLE_BROWSABLE_HINT"),
+        )
+    }
 }

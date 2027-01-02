@@ -1,6 +1,8 @@
 package com.mood.app.ui.components
 
 import androidx.activity.compose.BackHandler
+import androidx.compose.animation.core.animateFloatAsState
+import androidx.compose.animation.core.tween
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
@@ -46,6 +48,7 @@ import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.getValue
 import androidx.compose.runtime.remember
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
@@ -64,6 +67,7 @@ import androidx.compose.ui.window.DialogProperties
 import com.mood.app.R
 import com.mood.app.domain.model.AppUpdateDownloadState
 import com.mood.app.domain.model.AppUpdateStatus
+import com.mood.app.ui.motion.LocalReducedMotion
 import com.mood.app.ui.theme.ForceMonochromeDarkContent
 import java.util.Locale
 
@@ -985,8 +989,15 @@ private fun UpdateDownloadProgressCard(
                         )
                     }
                     if (downloadState.percent >= 0) {
+                        // MOT-011: smooth animated APK download progress bar
+                        val reducedMotion = LocalReducedMotion.current
+                        val animatedProgress by animateFloatAsState(
+                            targetValue = (downloadState.percent / 100f).coerceIn(0f, 1f),
+                            animationSpec = tween(durationMillis = if (reducedMotion) 0 else 220),
+                            label = "ForceUpdateDownloadProgress",
+                        )
                         LinearProgressIndicator(
-                            progress = { (downloadState.percent / 100f).coerceIn(0f, 1f) },
+                            progress = { animatedProgress },
                             modifier = Modifier
                                 .fillMaxWidth()
                                 .height(6.dp)

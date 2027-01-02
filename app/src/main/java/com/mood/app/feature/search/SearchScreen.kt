@@ -109,6 +109,7 @@ import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.heading
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.platform.LocalSoftwareKeyboardController
+import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.text.font.FontStyle
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.input.ImeAction
@@ -139,6 +140,7 @@ import com.mood.app.ui.components.MoodEmptyState
 import com.mood.app.ui.components.MoodErrorState
 import com.mood.app.ui.components.TrackArtwork
 import com.mood.app.ui.theme.LocalWindowWidthClass
+import com.mood.app.ui.theme.MoodTestTags
 import com.mood.app.ui.components.TrackListSkeleton
 import com.mood.app.ui.components.TrackRow
 import com.mood.app.ui.motion.MoodMotion
@@ -419,6 +421,7 @@ private fun SearchBrowseModeContent(
                         modifier = Modifier
                             .fillMaxWidth()
                             .heightIn(min = 48.dp)
+                            .testTag(MoodTestTags.SEARCH_ENTRY_PILL)
                             .sharedBounds(
                                 sharedContentState = rememberSharedContentState(key = SEARCH_BAR_SHARED_KEY),
                                 animatedVisibilityScope = animatedVisibilityScope,
@@ -738,6 +741,7 @@ private fun SearchActiveModeContent(
                             modifier = Modifier
                                 .fillMaxWidth()
                                 .focusRequester(focusRequester)
+                                .testTag(MoodTestTags.SEARCH_INPUT_FIELD)
                                 .semantics { contentDescription = "Kolom pencarian" },
                         )
                     }

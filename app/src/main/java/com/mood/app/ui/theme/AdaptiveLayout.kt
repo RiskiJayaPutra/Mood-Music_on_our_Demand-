@@ -27,7 +27,21 @@ enum class MoodWindowWidthClass {
         get() = when (this) {
             COMPACT -> 2
             MEDIUM -> 3
-            EXPANDED -> 3
+            EXPANDED -> 4
+        }
+
+    val jumpBackInColumns: Int
+        get() = when (this) {
+            COMPACT -> 2
+            MEDIUM -> 3
+            EXPANDED -> 4
+        }
+
+    val detailContentMaxWidth: Dp
+        get() = when (this) {
+            COMPACT -> Dp.Unspecified
+            MEDIUM -> 780.dp
+            EXPANDED -> 960.dp
         }
 
     companion object {

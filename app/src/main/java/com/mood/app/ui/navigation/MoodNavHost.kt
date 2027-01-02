@@ -13,6 +13,7 @@ import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.padding
 import androidx.compose.material3.SnackbarHostState
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
@@ -49,12 +50,22 @@ fun MoodNavHost(
     snackbarHostState: SnackbarHostState,
     onMoodChanged: (MoodCategory) -> Unit,
     onSearchActiveChanged: (Boolean) -> Unit = {},
+    pendingOpenDownloads: Boolean = false,
+    onConsumeOpenDownloads: () -> Unit = {},
     onOpenNowPlaying: () -> Unit = { navController.navigate(MoodRoute.NowPlaying) },
     nowPlayingContent: (@Composable (contentPadding: PaddingValues, onBack: () -> Unit) -> Unit)? = null,
 ) {
     val scope = rememberCoroutineScope()
     val reducedMotion = LocalReducedMotion.current
     var pendingLibraryTab by remember { mutableStateOf<LibraryTab?>(null) }
+
+    LaunchedEffect(pendingOpenDownloads) {
+        if (pendingOpenDownloads) {
+            onConsumeOpenDownloads()
+            pendingLibraryTab = LibraryTab.DOWNLOADS
+            navController.navigateToBottomTab(MoodRoute.Library)
+        }
+    }
     val showSnackbar: (String) -> Unit = { message ->
         scope.launch {
             snackbarHostState.currentSnackbarData?.dismiss()

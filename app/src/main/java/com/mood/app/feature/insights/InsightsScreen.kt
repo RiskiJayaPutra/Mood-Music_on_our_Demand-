@@ -16,6 +16,7 @@ import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.LazyRow
 import androidx.compose.foundation.lazy.items
@@ -69,6 +70,7 @@ import com.mood.app.ui.components.MoodErrorState
 import com.mood.app.ui.components.MoodSkeletonBlock
 import com.mood.app.ui.components.ProvideMoodShimmerClock
 import com.mood.app.ui.components.TrackArtwork
+import com.mood.app.ui.theme.LocalWindowWidthClass
 import com.mood.app.ui.components.share.ShareStudioContent
 import com.mood.app.ui.components.share.ShareStudioSheet
 import kotlin.math.roundToInt
@@ -164,16 +166,25 @@ fun InsightsScreen(
                 )
             }
         } else {
-            LazyColumn(
+            val widthClass = LocalWindowWidthClass.current
+            Box(
                 modifier = Modifier.fillMaxSize(),
-                contentPadding = PaddingValues(
-                    start = 16.dp,
-                    end = 16.dp,
-                    top = 8.dp,
-                    bottom = contentPadding.calculateBottomPadding() + 24.dp,
-                ),
-                verticalArrangement = Arrangement.spacedBy(16.dp),
+                contentAlignment = Alignment.TopCenter,
             ) {
+                LazyColumn(
+                    modifier = Modifier
+                        .then(
+                            if (widthClass.isWide) Modifier.widthIn(max = 780.dp) else Modifier,
+                        )
+                        .fillMaxSize(),
+                    contentPadding = PaddingValues(
+                        start = 16.dp,
+                        end = 16.dp,
+                        top = 8.dp,
+                        bottom = contentPadding.calculateBottomPadding() + 24.dp,
+                    ),
+                    verticalArrangement = Arrangement.spacedBy(16.dp),
+                ) {
                 item(key = "mood-wrapped-hero") {
                     MoodWrappedHeroCard(
                         displayName = uiState.userDisplayName,
@@ -291,6 +302,7 @@ fun InsightsScreen(
                         }
                     }
                 }
+            }
             }
         }
     }

@@ -10,6 +10,10 @@ import androidx.compose.animation.core.tween
 import androidx.compose.animation.fadeIn
 import androidx.compose.animation.fadeOut
 import androidx.compose.animation.togetherWith
+import androidx.compose.animation.core.Spring
+import androidx.compose.animation.core.animateFloatAsState
+import androidx.compose.animation.core.snap
+import androidx.compose.animation.core.spring
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.Image
 import androidx.compose.foundation.LocalIndication
@@ -95,6 +99,7 @@ import androidx.compose.ui.unit.dp
 import com.mood.app.domain.lyrics.LyricSelectionPolicy
 import com.mood.app.domain.lyrics.LyricSelectionState
 import com.mood.app.domain.lyrics.SelectableLyricLine
+import com.mood.app.ui.motion.LocalReducedMotion
 import com.mood.app.ui.motion.rememberMoodHaptics
 import com.mood.app.ui.theme.bestContrastInk
 import com.mood.app.domain.model.Track
@@ -522,15 +527,29 @@ fun ShareStudioSheet(
                         }
                     } else {
                         val previewFrame: @Composable (Modifier) -> Unit = { frameMod ->
+                            val reducedMotion = LocalReducedMotion.current
+                            val targetRatio = aspectRatio.widthPx.toFloat() / aspectRatio.heightPx.toFloat()
+                            // MOT-014: smooth aspect-ratio spring morph between 9:16 Story and 1:1 Square
+                            val animatedRatio by animateFloatAsState(
+                                targetValue = targetRatio,
+                                animationSpec = if (reducedMotion) {
+                                    snap()
+                                } else {
+                                    spring(
+                                        dampingRatio = 0.85f,
+                                        stiffness = Spring.StiffnessMediumLow,
+                                    )
+                                },
+                                label = "ShareCardAspectRatioMorph",
+                            )
                             Box(
                                 modifier = frameMod.heightIn(max = previewMaxHeight),
                                 contentAlignment = Alignment.Center,
                             ) {
-                                val cardRatio = aspectRatio.widthPx.toFloat() / aspectRatio.heightPx.toFloat()
                                 Surface(
                                     modifier = Modifier
                                         .heightIn(max = previewMaxHeight)
-                                        .aspectRatio(cardRatio, matchHeightConstraintsFirst = true),
+                                        .aspectRatio(animatedRatio, matchHeightConstraintsFirst = true),
                                     shape = RoundedCornerShape(20.dp),
                                     color = MaterialTheme.colorScheme.surfaceVariant,
                                     shadowElevation = 10.dp,

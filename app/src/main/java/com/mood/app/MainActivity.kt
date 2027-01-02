@@ -175,6 +175,8 @@ class MainSessionViewModel @Inject constructor(
     val pendingImportedPlaylistId: StateFlow<String?> = _pendingImportedPlaylistId.asStateFlow()
     private val _pendingOpenNowPlaying = MutableStateFlow(false)
     val pendingOpenNowPlaying: StateFlow<Boolean> = _pendingOpenNowPlaying.asStateFlow()
+    private val _pendingOpenDownloads = MutableStateFlow(false)
+    val pendingOpenDownloads: StateFlow<Boolean> = _pendingOpenDownloads.asStateFlow()
     private val _pendingAppUpdate = MutableStateFlow<AppUpdateStatus.UpdateAvailable?>(null)
     val pendingAppUpdate: StateFlow<AppUpdateStatus.UpdateAvailable?> = _pendingAppUpdate.asStateFlow()
     private val _isResolvingDeepLink = MutableStateFlow(false)
@@ -226,6 +228,7 @@ class MainSessionViewModel @Inject constructor(
                         cloudSharedPlaylistJob?.cancel()
                         cloudSharedPlaylistJob = null
                         _pendingOpenNowPlaying.value = false
+                        _pendingOpenDownloads.value = false
                         // Drain buffered events so pre-logout messages never leak into the next user.
                         while (_events.tryReceive().isSuccess) {
                             // intentionally drained
@@ -274,6 +277,10 @@ class MainSessionViewModel @Inject constructor(
             _pendingOpenNowPlaying.value = true
             intent.removeExtra(MainActivity.EXTRA_OPEN_NOW_PLAYING)
         }
+        if (intent.getBooleanExtra(MainActivity.EXTRA_OPEN_DOWNLOADS, false)) {
+            _pendingOpenDownloads.value = true
+            intent.removeExtra(MainActivity.EXTRA_OPEN_DOWNLOADS)
+        }
         if (intent.action != Intent.ACTION_VIEW) return
         val cloudShareId = extractSharedPlaylistId(intent.data)
         if (cloudShareId != null) {
@@ -302,6 +309,10 @@ class MainSessionViewModel @Inject constructor(
 
     fun consumePendingOpenNowPlaying() {
         _pendingOpenNowPlaying.value = false
+    }
+
+    fun consumePendingOpenDownloads() {
+        _pendingOpenDownloads.value = false
     }
 
     private suspend fun importCloudSharedPlaylist(userId: String, shareId: String) {
@@ -486,6 +497,7 @@ class MainActivity : ComponentActivity() {
             val pendingSharedPlaylistId by sessionViewModel.pendingSharedPlaylistId.collectAsStateWithLifecycle()
             val pendingImportedPlaylistId by sessionViewModel.pendingImportedPlaylistId.collectAsStateWithLifecycle()
             val pendingOpenNowPlaying by sessionViewModel.pendingOpenNowPlaying.collectAsStateWithLifecycle()
+            val pendingOpenDownloads by sessionViewModel.pendingOpenDownloads.collectAsStateWithLifecycle()
             val pendingAppUpdate by sessionViewModel.pendingAppUpdate.collectAsStateWithLifecycle()
             val isCheckingUpdate by sessionViewModel.isCheckingUpdate.collectAsStateWithLifecycle()
             val optionalUpdateDismissed by sessionViewModel.optionalUpdateDismissed.collectAsStateWithLifecycle()
@@ -535,6 +547,8 @@ class MainActivity : ComponentActivity() {
                     onConsumeImportedPlaylistId = sessionViewModel::consumePendingImportedPlaylistId,
                     pendingOpenNowPlaying = pendingOpenNowPlaying,
                     onConsumeOpenNowPlaying = sessionViewModel::consumePendingOpenNowPlaying,
+                    pendingOpenDownloads = pendingOpenDownloads,
+                    onConsumeOpenDownloads = sessionViewModel::consumePendingOpenDownloads,
                     onMoodChanged = sessionViewModel::onMoodChanged,
                     onNowPlayingRouteChanged = { isNowPlayingRoute = it },
                     isOfflineMode = offlineModeEnabled,
@@ -585,6 +599,7 @@ class MainActivity : ComponentActivity() {
 
     companion object {
         const val EXTRA_OPEN_NOW_PLAYING = "com.mood.app.EXTRA_OPEN_NOW_PLAYING"
+        const val EXTRA_OPEN_DOWNLOADS = "com.mood.app.EXTRA_OPEN_DOWNLOADS"
     }
 }
 
@@ -598,6 +613,8 @@ private fun MoodApp(
     onConsumeImportedPlaylistId: () -> Unit,
     pendingOpenNowPlaying: Boolean,
     onConsumeOpenNowPlaying: () -> Unit,
+    pendingOpenDownloads: Boolean,
+    onConsumeOpenDownloads: () -> Unit,
     onMoodChanged: (MoodCategory) -> Unit,
     onNowPlayingRouteChanged: (Boolean) -> Unit,
     isOfflineMode: Boolean,
@@ -641,6 +658,8 @@ private fun MoodApp(
         onConsumeImportedPlaylistId = onConsumeImportedPlaylistId,
         pendingOpenNowPlaying = pendingOpenNowPlaying,
         onConsumeOpenNowPlaying = onConsumeOpenNowPlaying,
+        pendingOpenDownloads = pendingOpenDownloads,
+        onConsumeOpenDownloads = onConsumeOpenDownloads,
         onMoodChanged = onMoodChanged,
         onNowPlayingRouteChanged = onNowPlayingRouteChanged,
         isOfflineMode = isOfflineMode,
@@ -678,6 +697,8 @@ private fun AuthGate(
     onConsumeImportedPlaylistId: () -> Unit,
     pendingOpenNowPlaying: Boolean,
     onConsumeOpenNowPlaying: () -> Unit,
+    pendingOpenDownloads: Boolean,
+    onConsumeOpenDownloads: () -> Unit,
     onMoodChanged: (MoodCategory) -> Unit,
     onNowPlayingRouteChanged: (Boolean) -> Unit,
     isOfflineMode: Boolean,
@@ -802,6 +823,8 @@ private fun AuthGate(
                         snackbarHostState = snackbarHostState,
                         onMoodChanged = onMoodChanged,
                         onSearchActiveChanged = { active -> isSearchOverlayActive = active },
+                        pendingOpenDownloads = pendingOpenDownloads,
+                        onConsumeOpenDownloads = onConsumeOpenDownloads,
                         onOpenNowPlaying = {
                             navController.navigate(MoodRoute.NowPlaying) {
                                 launchSingleTop = true

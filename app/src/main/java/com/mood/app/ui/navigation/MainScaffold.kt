@@ -62,6 +62,8 @@ import kotlinx.coroutines.launch
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.vector.ImageVector
+import androidx.compose.ui.platform.testTag
+import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.semantics.LiveRegionMode
 import androidx.compose.ui.semantics.isTraversalGroup
 import androidx.compose.ui.semantics.liveRegion
@@ -71,9 +73,11 @@ import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.navigation.NavDestination
 import androidx.navigation.NavDestination.Companion.hasRoute
+import com.mood.app.R
 import com.mood.app.ui.motion.LocalReducedMotion
 import com.mood.app.ui.motion.MoodMotion
 import com.mood.app.ui.theme.LocalWindowWidthClass
+import com.mood.app.ui.theme.MoodTestTags
 import com.mood.app.ui.theme.MoodWindowWidthClass
 
 enum class BottomNavTab(
@@ -333,6 +337,7 @@ private fun OfflineModeBanner(
             tonalElevation = 2.dp,
             modifier = Modifier
                 .fillMaxWidth()
+                .testTag(MoodTestTags.OFFLINE_MODE_BANNER)
                 .semantics { liveRegion = LiveRegionMode.Polite },
         ) {
             Row(
@@ -350,7 +355,7 @@ private fun OfflineModeBanner(
                 )
                 Spacer(modifier = Modifier.width(10.dp))
                 Text(
-                    text = "Mode Offline aktif · hanya lagu tersimpan & lokal",
+                    text = stringResource(R.string.offline_mode_banner_message),
                     style = MaterialTheme.typography.labelMedium,
                     fontWeight = FontWeight.Medium,
                     color = MaterialTheme.colorScheme.onSurface,
@@ -364,7 +369,7 @@ private fun OfflineModeBanner(
                         modifier = Modifier.heightIn(min = 48.dp),
                     ) {
                         Text(
-                            text = "Matikan",
+                            text = stringResource(R.string.offline_mode_disable_action),
                             style = MaterialTheme.typography.labelLarge,
                             fontWeight = FontWeight.Bold,
                             color = MaterialTheme.colorScheme.primary,

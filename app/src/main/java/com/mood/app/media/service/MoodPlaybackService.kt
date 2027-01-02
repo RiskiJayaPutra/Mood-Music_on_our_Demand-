@@ -249,8 +249,13 @@ class MoodPlaybackService : MediaLibraryService() {
             params: LibraryParams?,
         ): ListenableFuture<LibraryResult<ImmutableList<MediaItem>>> {
             if (parentId == MoodMediaBrowseTree.ROOT_ID) {
+                val rootItems = if (authRepository.currentUser.value == null) {
+                    listOf(MoodMediaBrowseTree.buildSignInRequiredItem())
+                } else {
+                    MoodMediaBrowseTree.buildTopLevelCategories()
+                }
                 val categories = MoodMediaBrowseTree.paginate(
-                    items = MoodMediaBrowseTree.buildTopLevelCategories(),
+                    items = rootItems,
                     page = page,
                     pageSize = pageSize,
                 )
