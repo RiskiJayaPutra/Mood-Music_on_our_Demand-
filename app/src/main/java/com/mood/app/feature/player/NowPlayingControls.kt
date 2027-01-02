@@ -1,9 +1,16 @@
 package com.mood.app.feature.player
 
+import androidx.compose.animation.AnimatedContent
 import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.animation.core.Spring
 import androidx.compose.animation.core.animateFloatAsState
 import androidx.compose.animation.core.spring
+import androidx.compose.animation.core.tween
+import androidx.compose.animation.fadeIn
+import androidx.compose.animation.fadeOut
+import androidx.compose.animation.scaleIn
+import androidx.compose.animation.scaleOut
+import androidx.compose.animation.togetherWith
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.interaction.MutableInteractionSource
@@ -73,6 +80,8 @@ import androidx.compose.ui.unit.dp
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import com.mood.app.domain.model.RepeatMode
 import com.mood.app.domain.model.ShuffleMode
+import com.mood.app.ui.motion.LocalReducedMotion
+import com.mood.app.ui.motion.rememberMoodHaptics
 import com.mood.app.ui.theme.LocalMoodSemanticColors
 import com.mood.app.ui.theme.MoodColors
 import kotlin.math.abs
@@ -263,7 +272,7 @@ private fun TrackHeaderRow(
     onArtistClick: () -> Unit,
 ) {
     val semanticColors = LocalMoodSemanticColors.current
-    val haptic = LocalHapticFeedback.current
+    val haptics = rememberMoodHaptics()
     var likePopTrigger by remember { mutableStateOf(false) }
     val likeScale by animateFloatAsState(
         targetValue = if (likePopTrigger) 1.24f else 1f,
@@ -321,7 +330,7 @@ private fun TrackHeaderRow(
 
         IconButton(
             onClick = {
-                haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
+                if (isLiked) haptics.tick() else haptics.confirm()
                 likePopTrigger = true
                 onToggleLike()
             },
@@ -474,6 +483,8 @@ private fun TransportControlsRow(
     onSkipNext: () -> Unit,
     onCycleRepeat: () -> Unit,
 ) {
+    val haptics = rememberMoodHaptics()
+    val reducedMotion = LocalReducedMotion.current
     Row(
         modifier = Modifier.fillMaxWidth(),
         horizontalArrangement = Arrangement.SpaceBetween,
@@ -496,7 +507,10 @@ private fun TransportControlsRow(
             contentAlignment = Alignment.Center,
         ) {
             IconButton(
-                onClick = onToggleShuffle,
+                onClick = {
+                    haptics.toggle()
+                    onToggleShuffle()
+                },
                 modifier = Modifier
                     .size(48.dp)
                     .semantics {
@@ -534,7 +548,10 @@ private fun TransportControlsRow(
         }
 
         IconButton(
-            onClick = onSkipPrevious,
+            onClick = {
+                haptics.tick()
+                onSkipPrevious()
+            },
             modifier = Modifier
                 .size(48.dp)
                 .semantics { contentDescription = "Lagu sebelumnya" },
@@ -548,7 +565,10 @@ private fun TransportControlsRow(
         }
 
         FilledIconButton(
-            onClick = onTogglePlayPause,
+            onClick = {
+                haptics.toggle()
+                onTogglePlayPause()
+            },
             modifier = Modifier
                 .size(68.dp)
                 .semantics { contentDescription = playPauseDesc },
@@ -565,16 +585,32 @@ private fun TransportControlsRow(
                     color = MoodColors.Background,
                 )
             } else {
-                Icon(
-                    imageVector = if (isPlaying) Icons.Rounded.Pause else Icons.Rounded.PlayArrow,
-                    contentDescription = null,
-                    modifier = Modifier.size(36.dp),
-                )
+                AnimatedContent(
+                    targetState = isPlaying,
+                    transitionSpec = {
+                        if (reducedMotion) {
+                            fadeIn(tween(0)) togetherWith fadeOut(tween(0))
+                        } else {
+                            (fadeIn(tween(150)) + scaleIn(tween(150), initialScale = 0.82f)) togetherWith
+                                (fadeOut(tween(110)) + scaleOut(tween(110), targetScale = 0.82f))
+                        }
+                    },
+                    label = "playPauseIconMorph",
+                ) { playing ->
+                    Icon(
+                        imageVector = if (playing) Icons.Rounded.Pause else Icons.Rounded.PlayArrow,
+                        contentDescription = null,
+                        modifier = Modifier.size(36.dp),
+                    )
+                }
             }
         }
 
         IconButton(
-            onClick = onSkipNext,
+            onClick = {
+                haptics.tick()
+                onSkipNext()
+            },
             modifier = Modifier
                 .size(48.dp)
                 .semantics { contentDescription = skipNextDesc },
@@ -605,7 +641,10 @@ private fun TransportControlsRow(
             contentAlignment = Alignment.Center,
         ) {
             IconButton(
-                onClick = onCycleRepeat,
+                onClick = {
+                    haptics.toggle()
+                    onCycleRepeat()
+                },
                 modifier = Modifier
                     .size(48.dp)
                     .semantics {

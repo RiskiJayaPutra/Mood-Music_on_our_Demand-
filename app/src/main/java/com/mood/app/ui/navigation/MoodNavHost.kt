@@ -33,6 +33,8 @@ import com.mood.app.feature.library.PlaylistDetailScreen
 import com.mood.app.feature.player.NowPlayingScreen
 import com.mood.app.feature.search.SearchScreen
 import com.mood.app.feature.settings.SettingsScreen
+import com.mood.app.ui.motion.LocalReducedMotion
+import com.mood.app.ui.motion.MoodMotion
 import kotlinx.coroutines.launch
 
 /** Top-level authenticated navigation graph for MOOD. */
@@ -47,6 +49,7 @@ fun MoodNavHost(
     nowPlayingContent: (@Composable (contentPadding: PaddingValues, onBack: () -> Unit) -> Unit)? = null,
 ) {
     val scope = rememberCoroutineScope()
+    val reducedMotion = LocalReducedMotion.current
     var pendingLibraryTab by remember { mutableStateOf<LibraryTab?>(null) }
     val showSnackbar: (String) -> Unit = { message ->
         scope.launch {
@@ -156,7 +159,12 @@ fun MoodNavHost(
             )
         }
 
-        composable<MoodRoute.Insights> {
+        composable<MoodRoute.Insights>(
+            enterTransition = { MoodMotion.detailEnter(reducedMotion) },
+            exitTransition = { MoodMotion.detailExit(reducedMotion) },
+            popEnterTransition = { MoodMotion.detailPopEnter(reducedMotion) },
+            popExitTransition = { MoodMotion.detailPopExit(reducedMotion) },
+        ) {
             InsightsScreen(
                 contentPadding = innerPadding,
                 onBack = { navController.popBackStack() },
@@ -177,7 +185,12 @@ fun MoodNavHost(
             )
         }
 
-        composable<MoodRoute.Settings> {
+        composable<MoodRoute.Settings>(
+            enterTransition = { MoodMotion.detailEnter(reducedMotion) },
+            exitTransition = { MoodMotion.detailExit(reducedMotion) },
+            popEnterTransition = { MoodMotion.detailPopEnter(reducedMotion) },
+            popExitTransition = { MoodMotion.detailPopExit(reducedMotion) },
+        ) {
             SettingsScreen(
                 contentPadding = innerPadding,
                 onBack = { navController.popBackStack() },
@@ -195,7 +208,12 @@ fun MoodNavHost(
             )
         }
 
-        composable<MoodRoute.PlaylistDetail> {
+        composable<MoodRoute.PlaylistDetail>(
+            enterTransition = { MoodMotion.detailEnter(reducedMotion) },
+            exitTransition = { MoodMotion.detailExit(reducedMotion) },
+            popEnterTransition = { MoodMotion.detailPopEnter(reducedMotion) },
+            popExitTransition = { MoodMotion.detailPopExit(reducedMotion) },
+        ) {
             // Arguments are read by PlaylistDetailViewModel via SavedStateHandle.
             it.toRoute<MoodRoute.PlaylistDetail>()
             PlaylistDetailScreen(
@@ -205,7 +223,12 @@ fun MoodNavHost(
             )
         }
 
-        composable<MoodRoute.ArtistDetail> {
+        composable<MoodRoute.ArtistDetail>(
+            enterTransition = { MoodMotion.detailEnter(reducedMotion) },
+            exitTransition = { MoodMotion.detailExit(reducedMotion) },
+            popEnterTransition = { MoodMotion.detailPopEnter(reducedMotion) },
+            popExitTransition = { MoodMotion.detailPopExit(reducedMotion) },
+        ) {
             // Arguments are read by ArtistDetailViewModel via SavedStateHandle.
             it.toRoute<MoodRoute.ArtistDetail>()
             ArtistDetailScreen(
@@ -236,7 +259,12 @@ fun MoodNavHost(
             )
         }
 
-        composable<MoodRoute.AlbumDetail> {
+        composable<MoodRoute.AlbumDetail>(
+            enterTransition = { MoodMotion.detailEnter(reducedMotion) },
+            exitTransition = { MoodMotion.detailExit(reducedMotion) },
+            popEnterTransition = { MoodMotion.detailPopEnter(reducedMotion) },
+            popExitTransition = { MoodMotion.detailPopExit(reducedMotion) },
+        ) {
             // Arguments are read by AlbumDetailViewModel via SavedStateHandle.
             it.toRoute<MoodRoute.AlbumDetail>()
             AlbumDetailScreen(

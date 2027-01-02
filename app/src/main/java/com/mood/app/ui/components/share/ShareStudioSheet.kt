@@ -92,6 +92,7 @@ import androidx.compose.ui.unit.dp
 import com.mood.app.domain.lyrics.LyricSelectionPolicy
 import com.mood.app.domain.lyrics.LyricSelectionState
 import com.mood.app.domain.lyrics.SelectableLyricLine
+import com.mood.app.ui.motion.rememberMoodHaptics
 import com.mood.app.ui.theme.bestContrastInk
 import com.mood.app.domain.model.Track
 import com.mood.app.domain.model.TrackShareHelper
@@ -333,6 +334,7 @@ fun ShareStudioSheet(
     val activeLyricLinesForRender = if (activeTab == ShareStudioTab.LYRIC) selectedLyricLines else emptyList()
 
     val accentInk = accentColor.bestContrastInk()
+    val moodHaptics = rememberMoodHaptics()
 
     MoodModalBottomSheet(onDismiss = onDismiss, scrollable = false) { hideThen ->
         BoxWithConstraints(modifier = Modifier.fillMaxWidth()) {
@@ -750,8 +752,10 @@ fun ShareStudioSheet(
                                                     bitmap = hdBitmap,
                                                     filePrefix = prefix,
                                                 ).onSuccess { msg ->
+                                                    moodHaptics.confirm()
                                                     onShowMessage(msg)
                                                 }.onFailure {
+                                                    moodHaptics.reject()
                                                     onShowMessage("Gagal menyimpan kartu ke galeri")
                                                 }
                                             }
@@ -765,6 +769,7 @@ fun ShareStudioSheet(
                                         onClick = {
                                             val textToCopy = copyTextFor(content, activeLyricLinesForRender)
                                             copyToClipboard(context, textToCopy)
+                                            moodHaptics.confirm()
                                             onShowMessage(
                                                 if (activeLyricLinesForRender.isNotEmpty()) "Lirik disalin" else "Info disalin",
                                             )
@@ -976,6 +981,7 @@ private fun InlineLyricPickerStage(
     onCancel: () -> Unit,
 ) {
     val accentInk = accentColor.bestContrastInk()
+    val moodHaptics = rememberMoodHaptics()
     Column(
         modifier = Modifier
             .fillMaxWidth()

@@ -3,12 +3,13 @@
 
 HSPLcom/mood/app/MoodApplication;->**(**)**
 HSPLcom/mood/app/MainActivity;->**(**)**
-HSPLcom/mood/app/MainViewModel;->**(**)**
-HSPLcom/mood/app/navigation/**;->**(**)**
+HSPLcom/mood/app/MainSessionViewModel;->**(**)**
+HSPLcom/mood/app/ui/navigation/**;->**(**)**
 HSPLcom/mood/app/ui/theme/**;->**(**)**
+HSPLcom/mood/app/ui/motion/**;->**(**)**
 HSPLcom/mood/app/ui/components/TrackRowKt;->**(**)**
-HSPLcom/mood/app/ui/components/MiniPlayerBarKt;->**(**)**
-HSPLcom/mood/app/ui/components/MoodMotionKt;->**(**)**
+HSPLcom/mood/app/feature/player/MiniPlayerBarKt;->**(**)**
+HSPLcom/mood/app/feature/player/NowPlayingControlsKt;->**(**)**
 HSPLcom/mood/app/feature/home/HomeScreenKt;->**(**)**
 HSPLcom/mood/app/feature/home/HomeViewModel;->**(**)**
 HSPLcom/mood/app/feature/search/SearchScreenKt;->**(**)**

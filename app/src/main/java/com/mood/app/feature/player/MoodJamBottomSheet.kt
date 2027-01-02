@@ -51,6 +51,8 @@ import androidx.compose.ui.unit.sp
 import com.mood.app.domain.model.JamParticipant
 import com.mood.app.domain.model.JamRoomState
 import com.mood.app.ui.components.MoodModalBottomSheet
+import com.mood.app.ui.motion.rememberMoodHaptics
+import com.mood.app.ui.theme.MoodExtraTypography
 import com.mood.app.ui.theme.bestContrastInk
 
 /**
@@ -299,6 +301,7 @@ private fun ActiveJamRoomContent(
     onCopyRoomCode: (String) -> Unit,
     onLeaveRoom: () -> Unit,
 ) {
+    val haptics = rememberMoodHaptics()
     Surface(
         shape = RoundedCornerShape(16.dp),
         color = accentColor.copy(alpha = 0.14f),
@@ -314,20 +317,20 @@ private fun ActiveJamRoomContent(
             Column(verticalArrangement = Arrangement.spacedBy(2.dp)) {
                 Text(
                     text = "KODE ROOM JAM",
-                    style = MaterialTheme.typography.labelSmall,
-                    letterSpacing = 1.sp,
+                    style = MoodExtraTypography.overline,
                     color = MaterialTheme.colorScheme.onSurfaceVariant,
                 )
                 Text(
                     text = roomState.roomCode,
-                    style = MaterialTheme.typography.headlineMedium,
-                    fontWeight = FontWeight.Bold,
-                    letterSpacing = 4.sp,
+                    style = MoodExtraTypography.codeDisplay,
                     color = accentColor,
                 )
             }
             FilledTonalButton(
-                onClick = { onCopyRoomCode(roomState.roomCode) },
+                onClick = {
+                    haptics.confirm()
+                    onCopyRoomCode(roomState.roomCode)
+                },
             ) {
                 Icon(
                     imageVector = Icons.Rounded.ContentCopy,

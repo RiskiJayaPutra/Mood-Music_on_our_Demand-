@@ -72,6 +72,28 @@ object MoodColors {
     val LightShimmerBase = Color(0xFFE2E6EF)
     val LightShimmerHighlight = Color(0xFFF3F5FA)
 
+    // Semantic status tokens (Dark/AMOLED)
+    val SuccessDark = Color(0xFF4ADE80)
+    val SuccessContainerDark = Color(0xFF102A1B)
+    val OnSuccessContainerDark = Color(0xFFBBF7D0)
+    val WarningDark = Color(0xFFFBBF24)
+    val WarningContainerDark = Color(0xFF2D220A)
+    val OnWarningContainerDark = Color(0xFFFEF08A)
+    val InfoDark = Color(0xFF38BDF8)
+    val InfoContainerDark = Color(0xFF0C2334)
+    val OnInfoContainerDark = Color(0xFFBAE6FD)
+
+    // Semantic status tokens (Light - WCAG AA >= 4.5:1)
+    val SuccessLight = Color(0xFF15803D)
+    val SuccessContainerLight = Color(0xFFDCFCE7)
+    val OnSuccessContainerLight = Color(0xFF14532D)
+    val WarningLight = Color(0xFFB45309)
+    val WarningContainerLight = Color(0xFFFEF3C7)
+    val OnWarningContainerLight = Color(0xFF78350F)
+    val InfoLight = Color(0xFF0369A1)
+    val InfoContainerLight = Color(0xFFE0F2FE)
+    val OnInfoContainerLight = Color(0xFF0C4A6E)
+
     // Curated WCAG AA (>= 4.5:1 vs both #FFFFFF and #F6F7FA) Light-mode mood primaries
     val LightMoodChill = Color(0xFF0F7A35)
     val LightMoodFocus = Color(0xFF0369A1)
@@ -88,6 +110,15 @@ data class MoodSemanticColors(
     val shimmerBase: Color = MoodColors.ShimmerBase,
     val shimmerHighlight: Color = MoodColors.ShimmerHighlight,
     val elevatedCard: Color = MoodColors.ElevatedSurface,
+    val success: Color = MoodColors.SuccessDark,
+    val successContainer: Color = MoodColors.SuccessContainerDark,
+    val onSuccessContainer: Color = MoodColors.OnSuccessContainerDark,
+    val warning: Color = MoodColors.WarningDark,
+    val warningContainer: Color = MoodColors.WarningContainerDark,
+    val onWarningContainer: Color = MoodColors.OnWarningContainerDark,
+    val info: Color = MoodColors.InfoDark,
+    val infoContainer: Color = MoodColors.InfoContainerDark,
+    val onInfoContainer: Color = MoodColors.OnInfoContainerDark,
 )
 
 /**

@@ -43,6 +43,7 @@ import com.mood.app.domain.model.EqualizerPreset
 import com.mood.app.domain.model.EqualizerSettings
 import com.mood.app.domain.model.UserSettings
 import com.mood.app.media.audio.ConnectedAudioOutput
+import com.mood.app.ui.motion.rememberMoodHaptics
 import java.util.Locale
 import kotlin.math.abs
 
@@ -71,6 +72,7 @@ fun AudioEffectsBottomSheet(
     onDismiss: () -> Unit,
 ) {
     var showConfirmReset by remember { mutableStateOf(false) }
+    val haptics = rememberMoodHaptics()
     val highContrastSliderColors = SliderDefaults.colors(
         thumbColor = accentColor,
         activeTrackColor = accentColor,
@@ -195,7 +197,13 @@ fun AudioEffectsBottomSheet(
                             )
                             Slider(
                                 value = gain,
-                                onValueChange = { newVal -> onBandGainChange(index, newVal) },
+                                onValueChange = { newVal ->
+                                    val snapped = if (abs(newVal) < 0.35f) 0f else newVal
+                                    if (snapped == 0f && abs(gain) >= 0.35f) {
+                                        haptics.detent()
+                                    }
+                                    onBandGainChange(index, snapped)
+                                },
                                 enabled = equalizer.enabled,
                                 valueRange = EqualizerSettings.MIN_GAIN_DB..EqualizerSettings.MAX_GAIN_DB,
                                 modifier = Modifier
@@ -261,7 +269,13 @@ fun AudioEffectsBottomSheet(
             }
             Slider(
                 value = playbackSpeed,
-                onValueChange = onSpeedChange,
+                onValueChange = { newSpeed ->
+                    val snapped = if (abs(newSpeed - 1.0f) < 0.03f) 1.0f else newSpeed
+                    if (snapped == 1.0f && abs(playbackSpeed - 1.0f) >= 0.03f) {
+                        haptics.detent()
+                    }
+                    onSpeedChange(snapped)
+                },
                 valueRange = UserSettings.MIN_SPEED..UserSettings.MAX_SPEED,
                 modifier = Modifier.semantics {
                     contentDescription = "Kecepatan putar"
@@ -295,7 +309,13 @@ fun AudioEffectsBottomSheet(
             }
             Slider(
                 value = playbackPitch,
-                onValueChange = onPitchChange,
+                onValueChange = { newPitch ->
+                    val snapped = if (abs(newPitch - 1.0f) < 0.03f) 1.0f else newPitch
+                    if (snapped == 1.0f && abs(playbackPitch - 1.0f) >= 0.03f) {
+                        haptics.detent()
+                    }
+                    onPitchChange(snapped)
+                },
                 valueRange = UserSettings.MIN_PITCH..UserSettings.MAX_PITCH,
                 modifier = Modifier.semantics {
                     contentDescription = "Pitch audio"

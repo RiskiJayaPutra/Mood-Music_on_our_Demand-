@@ -2,7 +2,9 @@ package com.mood.app.ui.components
 
 import androidx.compose.animation.core.Animatable
 import androidx.compose.animation.core.LinearEasing
+import androidx.compose.animation.core.animateFloat
 import androidx.compose.animation.core.infiniteRepeatable
+import androidx.compose.animation.core.rememberInfiniteTransition
 import androidx.compose.animation.core.tween
 import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.Arrangement
@@ -27,6 +29,9 @@ import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.CompositionLocalProvider
+import androidx.compose.runtime.State
+import androidx.compose.runtime.staticCompositionLocalOf
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
@@ -50,7 +55,35 @@ import kotlinx.coroutines.Job
 import kotlinx.coroutines.launch
 
 /**
+ * Shared single-clock shimmer progress (0f..1f) so skeleton groups pulse in unison
+ * with a single animation clock instead of one coroutine per placeholder box (MOT-007).
+ */
+val LocalShimmerProgress = staticCompositionLocalOf<State<Float>?> { null }
+
+@Composable
+fun ProvideMoodShimmerClock(
+    content: @Composable () -> Unit,
+) {
+    val reducedMotion = LocalReducedMotion.current
+    if (reducedMotion) {
+        CompositionLocalProvider(LocalShimmerProgress provides null, content = content)
+        return
+    }
+    val transition = rememberInfiniteTransition(label = "MoodSharedShimmerClock")
+    val progressState = transition.animateFloat(
+        initialValue = 0f,
+        targetValue = 1f,
+        animationSpec = infiniteRepeatable(
+            animation = tween(durationMillis = 1150, easing = LinearEasing),
+        ),
+        label = "MoodSharedShimmerProgress",
+    )
+    CompositionLocalProvider(LocalShimmerProgress provides progressState, content = content)
+}
+
+/**
  * Zero-recomposition draw-phase shimmer modifier ([ModifierNodeElement] + [DrawModifierNode]).
+ * Automatically attaches to [LocalShimmerProgress] when inside [ProvideMoodShimmerClock].
  * Place after `.clip(...)` and `.background(...)`.
  */
 fun Modifier.shimmer(): Modifier = this then ShimmerElement
@@ -68,16 +101,17 @@ private class ShimmerNode :
     DrawModifierNode,
     CompositionLocalConsumerModifierNode {
 
-    private val progress = Animatable(0f)
+    private val localProgress = Animatable(0f)
     private var animJob: Job? = null
 
     override fun onAttach() {
         val reducedMotion = currentValueOf(LocalReducedMotion)
-        if (reducedMotion) return
+        val sharedClock = currentValueOf(LocalShimmerProgress)
+        if (reducedMotion || sharedClock != null) return
         animJob?.cancel()
         animJob = coroutineScope.launch {
-            progress.snapTo(0f)
-            progress.animateTo(
+            localProgress.snapTo(0f)
+            localProgress.animateTo(
                 targetValue = 1f,
                 animationSpec = infiniteRepeatable(
                     animation = tween(durationMillis = 1150, easing = LinearEasing),
@@ -103,7 +137,8 @@ private class ShimmerNode :
             drawRect(color = semanticColors.shimmerBase)
             return
         }
-        val startX = (-1.5f + progress.value * 3.0f) * width
+        val phase = currentValueOf(LocalShimmerProgress)?.value ?: localProgress.value
+        val startX = (-1.5f + phase * 3.0f) * width
         val brush = Brush.linearGradient(
             colors = listOf(
                 Color.Transparent,
@@ -124,56 +159,58 @@ fun TrackListSkeleton(
     modifier: Modifier = Modifier,
 ) {
     val baseColor = LocalMoodSemanticColors.current.shimmerBase
-    Column(
-        modifier = modifier
-            .fillMaxWidth()
-            .padding(vertical = 8.dp),
-        verticalArrangement = Arrangement.spacedBy(12.dp),
-    ) {
-        repeat(itemCount) {
-            Row(
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .padding(horizontal = 16.dp, vertical = 4.dp),
-                verticalAlignment = Alignment.CenterVertically,
-            ) {
-                Box(
+    ProvideMoodShimmerClock {
+        Column(
+            modifier = modifier
+                .fillMaxWidth()
+                .padding(vertical = 8.dp),
+            verticalArrangement = Arrangement.spacedBy(12.dp),
+        ) {
+            repeat(itemCount) {
+                Row(
                     modifier = Modifier
-                        .size(56.dp)
-                        .clip(RoundedCornerShape(10.dp))
-                        .background(baseColor)
-                        .shimmer(),
-                )
-                Spacer(modifier = Modifier.width(12.dp))
-                Column(
-                    modifier = Modifier.weight(1f),
-                    verticalArrangement = Arrangement.spacedBy(8.dp),
+                        .fillMaxWidth()
+                        .padding(horizontal = 16.dp, vertical = 4.dp),
+                    verticalAlignment = Alignment.CenterVertically,
                 ) {
                     Box(
                         modifier = Modifier
-                            .fillMaxWidth(0.68f)
-                            .height(16.dp)
-                            .clip(RoundedCornerShape(6.dp))
+                            .size(56.dp)
+                            .clip(RoundedCornerShape(10.dp))
                             .background(baseColor)
                             .shimmer(),
                     )
+                    Spacer(modifier = Modifier.width(12.dp))
+                    Column(
+                        modifier = Modifier.weight(1f),
+                        verticalArrangement = Arrangement.spacedBy(8.dp),
+                    ) {
+                        Box(
+                            modifier = Modifier
+                                .fillMaxWidth(0.68f)
+                                .height(16.dp)
+                                .clip(RoundedCornerShape(6.dp))
+                                .background(baseColor)
+                                .shimmer(),
+                        )
+                        Box(
+                            modifier = Modifier
+                                .fillMaxWidth(0.45f)
+                                .height(13.dp)
+                                .clip(RoundedCornerShape(6.dp))
+                                .background(baseColor)
+                                .shimmer(),
+                        )
+                    }
+                    Spacer(modifier = Modifier.width(12.dp))
                     Box(
                         modifier = Modifier
-                            .fillMaxWidth(0.45f)
-                            .height(13.dp)
-                            .clip(RoundedCornerShape(6.dp))
+                            .size(28.dp)
+                            .clip(CircleShape)
                             .background(baseColor)
                             .shimmer(),
                     )
                 }
-                Spacer(modifier = Modifier.width(12.dp))
-                Box(
-                    modifier = Modifier
-                        .size(28.dp)
-                        .clip(CircleShape)
-                        .background(baseColor)
-                        .shimmer(),
-                )
             }
         }
     }
@@ -186,44 +223,46 @@ fun PlaylistCarouselSkeleton(
     modifier: Modifier = Modifier,
 ) {
     val baseColor = LocalMoodSemanticColors.current.shimmerBase
-    LazyRow(
-        modifier = modifier.fillMaxWidth(),
-        userScrollEnabled = false,
-        contentPadding = PaddingValues(horizontal = 16.dp),
-        horizontalArrangement = Arrangement.spacedBy(12.dp),
-    ) {
-        items(
-            count = itemCount,
-            key = { index -> "playlist-skeleton-$index" },
-            contentType = { "playlist_skeleton" },
+    ProvideMoodShimmerClock {
+        LazyRow(
+            modifier = modifier.fillMaxWidth(),
+            userScrollEnabled = false,
+            contentPadding = PaddingValues(horizontal = 16.dp),
+            horizontalArrangement = Arrangement.spacedBy(12.dp),
         ) {
-            Column(
-                modifier = Modifier.width(152.dp),
-                verticalArrangement = Arrangement.spacedBy(8.dp),
+            items(
+                count = itemCount,
+                key = { index -> "playlist-skeleton-$index" },
+                contentType = { "playlist_skeleton" },
             ) {
-                Box(
-                    modifier = Modifier
-                        .size(152.dp)
-                        .clip(RoundedCornerShape(14.dp))
-                        .background(baseColor)
-                        .shimmer(),
-                )
-                Box(
-                    modifier = Modifier
-                        .fillMaxWidth(0.75f)
-                        .height(15.dp)
-                        .clip(RoundedCornerShape(6.dp))
-                        .background(baseColor)
-                        .shimmer(),
-                )
-                Box(
-                    modifier = Modifier
-                        .fillMaxWidth(0.5f)
-                        .height(12.dp)
-                        .clip(RoundedCornerShape(6.dp))
-                        .background(baseColor)
-                        .shimmer(),
-                )
+                Column(
+                    modifier = Modifier.width(152.dp),
+                    verticalArrangement = Arrangement.spacedBy(8.dp),
+                ) {
+                    Box(
+                        modifier = Modifier
+                            .size(152.dp)
+                            .clip(RoundedCornerShape(14.dp))
+                            .background(baseColor)
+                            .shimmer(),
+                    )
+                    Box(
+                        modifier = Modifier
+                            .fillMaxWidth(0.75f)
+                            .height(15.dp)
+                            .clip(RoundedCornerShape(6.dp))
+                            .background(baseColor)
+                            .shimmer(),
+                    )
+                    Box(
+                        modifier = Modifier
+                            .fillMaxWidth(0.5f)
+                            .height(12.dp)
+                            .clip(RoundedCornerShape(6.dp))
+                            .background(baseColor)
+                            .shimmer(),
+                    )
+                }
             }
         }
     }

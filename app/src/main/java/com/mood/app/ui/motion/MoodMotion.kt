@@ -17,7 +17,9 @@ import androidx.compose.animation.core.spring
 import androidx.compose.animation.core.tween
 import androidx.compose.animation.fadeIn
 import androidx.compose.animation.fadeOut
+import androidx.compose.animation.slideInHorizontally
 import androidx.compose.animation.slideInVertically
+import androidx.compose.animation.slideOutHorizontally
 import androidx.compose.animation.slideOutVertically
 import androidx.compose.animation.togetherWith
 import androidx.compose.foundation.interaction.InteractionSource
@@ -95,6 +97,43 @@ object MoodMotion {
             animationSpec = tween(durationMillis = 200, easing = FastOutSlowInEasing),
             targetOffsetY = { it },
         ) + fadeOut(animationSpec = tween(durationMillis = 140, easing = FastOutSlowInEasing))
+
+    /** Material Shared-Axis X forward/back transitions for detail screens (MOT-001). */
+    fun detailEnter(reducedMotion: Boolean): EnterTransition = if (reducedMotion) {
+        fadeIn(animationSpec = tween(durationMillis = 120))
+    } else {
+        slideInHorizontally(
+            animationSpec = tween(durationMillis = 240, easing = FastOutSlowInEasing),
+            initialOffsetX = { fullWidth -> (fullWidth * 0.16f).toInt() },
+        ) + fadeIn(animationSpec = tween(durationMillis = 200, easing = FastOutSlowInEasing))
+    }
+
+    fun detailExit(reducedMotion: Boolean): ExitTransition = if (reducedMotion) {
+        fadeOut(animationSpec = tween(durationMillis = 100))
+    } else {
+        slideOutHorizontally(
+            animationSpec = tween(durationMillis = 200, easing = FastOutSlowInEasing),
+            targetOffsetX = { fullWidth -> -(fullWidth * 0.08f).toInt() },
+        ) + fadeOut(animationSpec = tween(durationMillis = 160, easing = FastOutSlowInEasing))
+    }
+
+    fun detailPopEnter(reducedMotion: Boolean): EnterTransition = if (reducedMotion) {
+        fadeIn(animationSpec = tween(durationMillis = 120))
+    } else {
+        slideInHorizontally(
+            animationSpec = tween(durationMillis = 220, easing = FastOutSlowInEasing),
+            initialOffsetX = { fullWidth -> -(fullWidth * 0.08f).toInt() },
+        ) + fadeIn(animationSpec = tween(durationMillis = 180, easing = FastOutSlowInEasing))
+    }
+
+    fun detailPopExit(reducedMotion: Boolean): ExitTransition = if (reducedMotion) {
+        fadeOut(animationSpec = tween(durationMillis = 100))
+    } else {
+        slideOutHorizontally(
+            animationSpec = tween(durationMillis = 220, easing = FastOutSlowInEasing),
+            targetOffsetX = { fullWidth -> (fullWidth * 0.16f).toInt() },
+        ) + fadeOut(animationSpec = tween(durationMillis = 160, easing = FastOutSlowInEasing))
+    }
 
     fun sectionCrossfade(): ContentTransform =
         fadeIn(animationSpec = tween(durationMillis = 240, easing = FastOutSlowInEasing)) togetherWith

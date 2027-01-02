@@ -298,8 +298,9 @@ fun PlaylistDetailScreen(
                 )
             }
 
+            val loadedPlaylist = uiState.playlist
             when {
-                uiState.isLoading && uiState.playlist == null -> {
+                uiState.isLoading && loadedPlaylist == null -> {
                     Box(
                         modifier = Modifier
                             .fillMaxSize()
@@ -308,7 +309,7 @@ fun PlaylistDetailScreen(
                         TrackListSkeleton()
                     }
                 }
-                uiState.errorMessage != null && uiState.playlist == null -> {
+                uiState.errorMessage != null && loadedPlaylist == null -> {
                     Box(
                         modifier = Modifier
                             .fillMaxSize()
@@ -321,15 +322,15 @@ fun PlaylistDetailScreen(
                         )
                     }
                 }
-                uiState.playlist != null && isReordering -> {
+                loadedPlaylist != null && isReordering -> {
                     PlaylistReorderList(
-                        tracks = uiState.playlist!!.tracks,
+                        tracks = loadedPlaylist.tracks,
                         bottomPadding = contentPadding.calculateBottomPadding() + 24.dp,
                         onMoveTrack = viewModel::reorderTrack,
                     )
                 }
-                uiState.playlist != null -> {
-                    val playlist = uiState.playlist!!
+                loadedPlaylist != null -> {
+                    val playlist = loadedPlaylist
                     LazyColumn(
                         state = listState,
                         modifier = Modifier.fillMaxSize(),

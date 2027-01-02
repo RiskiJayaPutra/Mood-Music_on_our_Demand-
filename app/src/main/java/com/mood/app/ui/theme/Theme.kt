@@ -47,6 +47,7 @@ fun ForceDarkContent(content: @Composable () -> Unit) {
     MaterialTheme(
         colorScheme = darkScheme,
         typography = MoodTypography,
+        shapes = MoodShapes,
     ) {
         CompositionLocalProvider(
             LocalIsDarkTheme provides true,
@@ -266,6 +267,15 @@ fun MoodTheme(
             shimmerBase = MoodColors.LightShimmerBase,
             shimmerHighlight = MoodColors.LightShimmerHighlight,
             elevatedCard = MoodColors.LightElevatedSurface,
+            success = MoodColors.SuccessLight,
+            successContainer = MoodColors.SuccessContainerLight,
+            onSuccessContainer = MoodColors.OnSuccessContainerLight,
+            warning = MoodColors.WarningLight,
+            warningContainer = MoodColors.WarningContainerLight,
+            onWarningContainer = MoodColors.OnWarningContainerLight,
+            info = MoodColors.InfoLight,
+            infoContainer = MoodColors.InfoContainerLight,
+            onInfoContainer = MoodColors.OnInfoContainerLight,
         )
     }
 
@@ -285,6 +295,7 @@ fun MoodTheme(
         MaterialTheme(
             colorScheme = colorScheme,
             typography = MoodTypography,
+            shapes = MoodShapes,
             content = content,
         )
     }
