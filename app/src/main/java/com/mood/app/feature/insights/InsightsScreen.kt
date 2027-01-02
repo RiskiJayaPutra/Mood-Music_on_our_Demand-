@@ -18,8 +18,6 @@ import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.lazy.LazyColumn
-import androidx.compose.foundation.lazy.LazyRow
-import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.lazy.itemsIndexed
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
@@ -36,11 +34,8 @@ import androidx.compose.material.icons.rounded.Share
 import androidx.compose.material3.Button
 import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.ExperimentalMaterial3Api
-import androidx.compose.material3.FilterChip
-import androidx.compose.material3.FilterChipDefaults
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
-import androidx.compose.material3.LinearProgressIndicator
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
@@ -55,7 +50,6 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Brush
-import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.semantics.heading
 import androidx.compose.ui.semantics.semantics
@@ -64,6 +58,7 @@ import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import androidx.hilt.navigation.compose.hiltViewModel
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
+import com.mood.app.domain.model.Track
 import com.mood.app.domain.recommendation.ArtistInsight
 import com.mood.app.domain.recommendation.InsightsPeriod
 import com.mood.app.domain.recommendation.ListeningInsights
@@ -80,7 +75,6 @@ import com.mood.app.ui.components.share.ShareStudioSheet
 import kotlin.math.roundToInt
 
 /** Personal MOOD listening recap showing listening minutes, peak hours, top artists, and top tracks. */
-@OptIn(ExperimentalMaterial3Api::class)
 @Composable
 fun InsightsScreen(
     onBack: () -> Unit,
@@ -91,11 +85,44 @@ fun InsightsScreen(
     viewModel: InsightsViewModel = hiltViewModel(),
 ) {
     val uiState by viewModel.uiState.collectAsStateWithLifecycle()
+
+    InsightsScreenContent(
+        uiState = uiState,
+        onBack = onBack,
+        onSelectPeriod = viewModel::selectPeriod,
+        onRetry = viewModel::retry,
+        onPlayTopTrack = viewModel::playTopTrack,
+        onArtistClick = { artistName ->
+            if (onOpenArtistDetail != null) {
+                onOpenArtistDetail(artistName, null)
+            } else {
+                viewModel.openArtistSearch(artistName)
+                onOpenArtistSearch()
+            }
+        },
+        onShowMessage = onShowMessage,
+        contentPadding = contentPadding,
+    )
+}
+
+@OptIn(ExperimentalMaterial3Api::class)
+@Composable
+fun InsightsScreenContent(
+    uiState: InsightsUiState,
+    onBack: () -> Unit = {},
+    onSelectPeriod: (InsightsPeriod) -> Unit = {},
+    onRetry: () -> Unit = {},
+    onPlayTopTrack: (Track) -> Unit = {},
+    onArtistClick: (artistName: String) -> Unit = {},
+    onShowMessage: (String) -> Unit = {},
+    contentPadding: PaddingValues = PaddingValues(),
+    modifier: Modifier = Modifier,
+) {
     val insights = uiState.insights
     val primaryAccent = MaterialTheme.colorScheme.primary
     var showShareStudio by remember { mutableStateOf(false) }
 
-    Column(modifier = Modifier.fillMaxSize()) {
+    Column(modifier = modifier.fillMaxSize()) {
         TopAppBar(
             modifier = Modifier
                 .background(MaterialTheme.colorScheme.background)
@@ -134,7 +161,7 @@ fun InsightsScreen(
         if (!uiState.isLoading) {
             InsightsPeriodSelectorRow(
                 selectedPeriod = uiState.selectedPeriod,
-                onSelectPeriod = viewModel::selectPeriod,
+                onSelectPeriod = onSelectPeriod,
             )
         }
 
@@ -149,7 +176,7 @@ fun InsightsScreen(
             ) {
                 MoodErrorState(
                     message = uiState.errorMessage.orEmpty(),
-                    onRetry = viewModel::retry,
+                    onRetry = onRetry,
                 )
             }
         } else if (insights.totalTracksPlayed == 0) {
@@ -189,124 +216,117 @@ fun InsightsScreen(
                     ),
                     verticalArrangement = Arrangement.spacedBy(16.dp),
                 ) {
-                item(key = "mood-wrapped-hero") {
-                    MoodWrappedHeroCard(
-                        displayName = uiState.userDisplayName,
-                        insights = insights,
-                        artistAvatarUrls = uiState.artistAvatarUrls,
-                        onShareWrapped = { showShareStudio = true },
-                    )
-                }
-
-                item(key = "insights-hero") {
-                    InsightsSummaryCard(
-                        displayName = uiState.userDisplayName,
-                        insights = insights,
-                    )
-                }
-
-                if (insights.timeDistribution.any { it.trackCount > 0 }) {
-                    item(key = "insights-time-distribution") {
-                        TimeDistributionCard(shares = insights.timeDistribution)
-                    }
-                }
-
-                if (insights.topArtists.isNotEmpty()) {
-                    item(key = "insights-top-artists-header") {
-                        Text(
-                            text = "Top Artis Kamu",
-                            style = MaterialTheme.typography.titleMedium,
-                            color = MaterialTheme.colorScheme.onBackground,
-                            modifier = Modifier.semantics { heading() },
+                    item(key = "mood-wrapped-hero") {
+                        MoodWrappedHeroCard(
+                            displayName = uiState.userDisplayName,
+                            insights = insights,
+                            artistAvatarUrls = uiState.artistAvatarUrls,
+                            onShareWrapped = { showShareStudio = true },
                         )
                     }
-                    itemsIndexed(
-                        items = insights.topArtists,
-                        key = { index, artist -> "artist_${index}_${artist.artistName}" },
-                        contentType = { _, _ -> "top_artist" },
-                    ) { index, artist ->
-                        TopArtistInsightRow(
-                            rank = index + 1,
-                            artist = artist,
-                            avatarUrl = uiState.artistAvatarUrls[artist.artistName],
-                            onClick = {
-                                if (onOpenArtistDetail != null) {
-                                    onOpenArtistDetail(artist.artistName, null)
-                                } else {
-                                    viewModel.openArtistSearch(artist.artistName)
-                                    onOpenArtistSearch()
-                                }
-                            },
-                        )
-                    }
-                }
 
-                if (insights.topTracks.isNotEmpty()) {
-                    item(key = "insights-top-tracks-header") {
-                        Text(
-                            text = "Lagu Paling Sering Diputar",
-                            style = MaterialTheme.typography.titleMedium,
-                            color = MaterialTheme.colorScheme.onBackground,
-                            modifier = Modifier.semantics { heading() },
+                    item(key = "insights-hero") {
+                        InsightsSummaryCard(
+                            displayName = uiState.userDisplayName,
+                            insights = insights,
                         )
                     }
-                    itemsIndexed(
-                        items = insights.topTracks,
-                        key = { _, affinity -> "top_track_${affinity.track.id}" },
-                        contentType = { _, _ -> "top_track" },
-                    ) { index, affinity ->
-                        Surface(
-                            shape = RoundedCornerShape(14.dp),
-                            color = MaterialTheme.colorScheme.surface,
-                            modifier = Modifier
-                                .fillMaxWidth()
-                                .clip(RoundedCornerShape(14.dp))
-                                .clickable { viewModel.playTopTrack(affinity.track) },
-                        ) {
-                            Row(
-                                modifier = Modifier.padding(12.dp),
-                                verticalAlignment = Alignment.CenterVertically,
+
+                    if (insights.timeDistribution.any { it.trackCount > 0 }) {
+                        item(key = "insights-time-distribution") {
+                            TimeDistributionCard(shares = insights.timeDistribution)
+                        }
+                    }
+
+                    if (insights.topArtists.isNotEmpty()) {
+                        item(key = "insights-top-artists-header") {
+                            Text(
+                                text = "Top Artis Kamu",
+                                style = MaterialTheme.typography.titleMedium,
+                                color = MaterialTheme.colorScheme.onBackground,
+                                modifier = Modifier.semantics { heading() },
+                            )
+                        }
+                        itemsIndexed(
+                            items = insights.topArtists,
+                            key = { index, artist -> "artist_${index}_${artist.artistName}" },
+                            contentType = { _, _ -> "top_artist" },
+                        ) { index, artist ->
+                            TopArtistInsightRow(
+                                rank = index + 1,
+                                artist = artist,
+                                avatarUrl = uiState.artistAvatarUrls[artist.artistName],
+                                onClick = { onArtistClick(artist.artistName) },
+                            )
+                        }
+                    }
+
+                    if (insights.topTracks.isNotEmpty()) {
+                        item(key = "insights-top-tracks-header") {
+                            Text(
+                                text = "Lagu Paling Sering Diputar",
+                                style = MaterialTheme.typography.titleMedium,
+                                color = MaterialTheme.colorScheme.onBackground,
+                                modifier = Modifier.semantics { heading() },
+                            )
+                        }
+                        itemsIndexed(
+                            items = insights.topTracks,
+                            key = { _, affinity -> "top_track_${affinity.track.id}" },
+                            contentType = { _, _ -> "top_track" },
+                        ) { index, affinity ->
+                            Surface(
+                                shape = RoundedCornerShape(14.dp),
+                                color = MaterialTheme.colorScheme.surface,
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .clip(RoundedCornerShape(14.dp))
+                                    .clickable { onPlayTopTrack(affinity.track) },
                             ) {
-                                Text(
-                                    text = "${index + 1}",
-                                    style = MaterialTheme.typography.titleSmall.copy(fontWeight = FontWeight.Bold),
-                                    color = MaterialTheme.colorScheme.primary,
-                                    modifier = Modifier.width(24.dp),
-                                )
-                                TrackArtwork(
-                                    artworkUrl = affinity.track.artworkUrl,
-                                    contentDescription = "Sampul ${affinity.track.title}",
-                                    fallbackTitle = affinity.track.title,
-                                    sizeDp = 48,
-                                    cornerDp = 8,
-                                )
-                                Spacer(modifier = Modifier.width(12.dp))
-                                Column(modifier = Modifier.weight(1f)) {
+                                Row(
+                                    modifier = Modifier.padding(12.dp),
+                                    verticalAlignment = Alignment.CenterVertically,
+                                ) {
                                     Text(
-                                        text = affinity.track.title,
-                                        style = MaterialTheme.typography.titleSmall,
-                                        color = MaterialTheme.colorScheme.onSurface,
-                                        maxLines = 1,
-                                        overflow = TextOverflow.Ellipsis,
+                                        text = "${index + 1}",
+                                        style = MaterialTheme.typography.titleSmall.copy(fontWeight = FontWeight.Bold),
+                                        color = MaterialTheme.colorScheme.primary,
+                                        modifier = Modifier.width(24.dp),
                                     )
-                                    Text(
-                                        text = "${affinity.track.artistName} • ${affinity.positivePlayCount}x diputar",
-                                        style = MaterialTheme.typography.bodySmall,
-                                        color = MaterialTheme.colorScheme.onSurfaceVariant,
-                                        maxLines = 1,
-                                        overflow = TextOverflow.Ellipsis,
+                                    TrackArtwork(
+                                        artworkUrl = affinity.track.artworkUrl,
+                                        contentDescription = "Sampul ${affinity.track.title}",
+                                        fallbackTitle = affinity.track.title,
+                                        sizeDp = 48,
+                                        cornerDp = 8,
+                                    )
+                                    Spacer(modifier = Modifier.width(12.dp))
+                                    Column(modifier = Modifier.weight(1f)) {
+                                        Text(
+                                            text = affinity.track.title,
+                                            style = MaterialTheme.typography.titleSmall,
+                                            color = MaterialTheme.colorScheme.onSurface,
+                                            maxLines = 1,
+                                            overflow = TextOverflow.Ellipsis,
+                                        )
+                                        Text(
+                                            text = "${affinity.track.artistName} • ${affinity.positivePlayCount}x diputar",
+                                            style = MaterialTheme.typography.bodySmall,
+                                            color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                            maxLines = 1,
+                                            overflow = TextOverflow.Ellipsis,
+                                        )
+                                    }
+                                    Icon(
+                                        imageVector = Icons.Rounded.PlayArrow,
+                                        contentDescription = "Putar ${affinity.track.title}",
+                                        tint = MaterialTheme.colorScheme.primary,
                                     )
                                 }
-                                Icon(
-                                    imageVector = Icons.Rounded.PlayArrow,
-                                    contentDescription = "Putar ${affinity.track.title}",
-                                    tint = MaterialTheme.colorScheme.primary,
-                                )
                             }
                         }
                     }
                 }
-            }
             }
         }
     }

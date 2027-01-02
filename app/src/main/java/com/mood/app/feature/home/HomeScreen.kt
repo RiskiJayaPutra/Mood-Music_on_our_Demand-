@@ -72,7 +72,6 @@ import androidx.compose.ui.graphics.lerp
 import androidx.compose.ui.hapticfeedback.HapticFeedbackType
 import androidx.compose.ui.platform.LocalHapticFeedback
 import androidx.compose.ui.platform.testTag
-import androidx.compose.ui.semantics.heading
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.semantics.stateDescription
 import androidx.compose.ui.text.style.TextOverflow
@@ -116,7 +115,6 @@ import java.time.LocalTime
  * - Grouped top cluster (time-aware greeting, Mood chips, 2x2 Jump Back In grid)
  * - 60fps tactile spring cards, live EQ indicators, smooth `AnimatedContent` & `animateItem` choreography
  */
-@OptIn(ExperimentalMaterial3Api::class)
 @Composable
 fun HomeScreen(
     onPlaylistClick: (playlistId: String, source: PlaylistSource) -> Unit,
@@ -129,8 +127,6 @@ fun HomeScreen(
     viewModel: HomeViewModel = hiltViewModel(),
 ) {
     val uiState by viewModel.uiState.collectAsStateWithLifecycle()
-    val listState = rememberLazyListState()
-    var playlistTargetTrack by remember { mutableStateOf<Track?>(null) }
 
     LaunchedEffect(uiState.selectedMood) {
         onMoodChanged(uiState.selectedMood)
@@ -141,6 +137,58 @@ fun HomeScreen(
         onEvent = onShowMessage,
     )
 
+    HomeScreenContent(
+        uiState = uiState,
+        onPlaylistClick = onPlaylistClick,
+        onOpenSettings = onOpenSettings,
+        onOpenArtistDetail = onOpenArtistDetail,
+        onOpenAlbumDetail = onOpenAlbumDetail,
+        contentPadding = contentPadding,
+        onRefresh = viewModel::refresh,
+        onSelectMood = viewModel::selectMood,
+        onLoadMore = viewModel::loadMore,
+        onPlayQuickResumeTrack = viewModel::playQuickResumeTrack,
+        onPlayTimeOfDayTrack = viewModel::playTimeOfDayTrack,
+        onPlayFrequentTrack = viewModel::playFrequentTrack,
+        onPlayRecommendedTrack = viewModel::playRecommendedTrack,
+        onPlayTrack = viewModel::playTrack,
+        onToggleLike = viewModel::toggleLike,
+        onDownloadOrRemove = viewModel::downloadOrRemove,
+        onPlayNext = viewModel::playNext,
+        onAddToQueue = viewModel::addToQueue,
+        onStartTrackRadio = viewModel::startTrackRadio,
+        onAddToPlaylist = viewModel::addToPlaylist,
+    )
+}
+
+@OptIn(ExperimentalMaterial3Api::class)
+@Composable
+fun HomeScreenContent(
+    uiState: HomeUiState,
+    onPlaylistClick: (playlistId: String, source: PlaylistSource) -> Unit = { _, _ -> },
+    onOpenSettings: () -> Unit = {},
+    onOpenArtistDetail: ((artistName: String, channelId: String?) -> Unit)? = null,
+    onOpenAlbumDetail: ((albumId: String, albumTitle: String, artistName: String) -> Unit)? = null,
+    contentPadding: PaddingValues = PaddingValues(),
+    onRefresh: () -> Unit = {},
+    onSelectMood: (MoodCategory) -> Unit = {},
+    onLoadMore: () -> Unit = {},
+    onPlayQuickResumeTrack: (Track) -> Unit = {},
+    onPlayTimeOfDayTrack: (Track) -> Unit = {},
+    onPlayFrequentTrack: (Track) -> Unit = {},
+    onPlayRecommendedTrack: (Track) -> Unit = {},
+    onPlayTrack: (Track) -> Unit = {},
+    onToggleLike: (Track) -> Unit = {},
+    onDownloadOrRemove: (Track) -> Unit = {},
+    onPlayNext: (Track) -> Unit = {},
+    onAddToQueue: (Track) -> Unit = {},
+    onStartTrackRadio: (Track) -> Unit = {},
+    onAddToPlaylist: (playlistId: String, track: Track) -> Unit = { _, _ -> },
+    modifier: Modifier = Modifier,
+) {
+    val listState = rememberLazyListState()
+    var playlistTargetTrack by remember { mutableStateOf<Track?>(null) }
+
     val shouldLoadMore by remember {
         derivedStateOf {
             val layoutInfo = listState.layoutInfo
@@ -150,7 +198,7 @@ fun HomeScreen(
     }
     LaunchedEffect(shouldLoadMore, uiState.tracks.size) {
         if (shouldLoadMore && uiState.hasMore && !uiState.isLoading && !uiState.isLoadingMore) {
-            viewModel.loadMore()
+            onLoadMore()
         }
     }
 
@@ -184,7 +232,7 @@ fun HomeScreen(
 
     PullToRefreshBox(
         isRefreshing = isRefreshingHome,
-        onRefresh = viewModel::refresh,
+        onRefresh = onRefresh,
         state = pullToRefreshState,
         indicator = {
             PullToRefreshDefaults.Indicator(
@@ -195,7 +243,7 @@ fun HomeScreen(
                     .padding(top = contentPadding.calculateTopPadding()),
             )
         },
-        modifier = Modifier
+        modifier = modifier
             .fillMaxSize()
             .background(pageBackground),
     ) {
@@ -227,13 +275,13 @@ fun HomeScreen(
                         greeting = greetingText,
                         selectedMood = uiState.selectedMood,
                         isRefreshing = isRefreshingHome,
-                        onRefresh = viewModel::refresh,
+                        onRefresh = onRefresh,
                         onOpenSettings = onOpenSettings,
                     )
 
                     MoodChipRow(
                         selectedMood = uiState.selectedMood,
-                        onMoodSelected = viewModel::selectMood,
+                        onMoodSelected = onSelectMood,
                         modifier = Modifier
                             .padding(vertical = 8.dp)
                             .testTag(MoodTestTags.HOME_MOOD_CHIPS),
@@ -245,7 +293,7 @@ fun HomeScreen(
                             columns = widthClass.jumpBackInColumns,
                             activeTrackId = uiState.activeTrackId,
                             isPlaying = uiState.isPlaying,
-                            onTrackClick = viewModel::playQuickResumeTrack,
+                            onTrackClick = onPlayQuickResumeTrack,
                             modifier = Modifier
                                 .padding(horizontal = 16.dp, vertical = 10.dp)
                                 .entranceReveal(staggerIndex = 0),
@@ -282,8 +330,8 @@ fun HomeScreen(
                                 isActive = track.id == uiState.activeTrackId,
                                 isPlaying = uiState.isPlaying,
                                 featured = true,
-                                onClick = { viewModel.playTimeOfDayTrack(track) },
-                                onToggleLike = { viewModel.toggleLike(track) },
+                                onClick = { onPlayTimeOfDayTrack(track) },
+                                onToggleLike = { onToggleLike(track) },
                                 modifier = Modifier.animateItem(),
                             )
                         }
@@ -319,8 +367,8 @@ fun HomeScreen(
                                 isActive = affinity.track.id == uiState.activeTrackId,
                                 isPlaying = uiState.isPlaying,
                                 featured = false,
-                                onClick = { viewModel.playFrequentTrack(affinity.track) },
-                                onToggleLike = { viewModel.toggleLike(affinity.track) },
+                                onClick = { onPlayFrequentTrack(affinity.track) },
+                                onToggleLike = { onToggleLike(affinity.track) },
                                 modifier = Modifier.animateItem(),
                             )
                         }
@@ -364,8 +412,8 @@ fun HomeScreen(
                                         isActive = track.id == uiState.activeTrackId,
                                         isPlaying = uiState.isPlaying,
                                         featured = false,
-                                        onClick = { viewModel.playRecommendedTrack(track) },
-                                        onToggleLike = { viewModel.toggleLike(track) },
+                                        onClick = { onPlayRecommendedTrack(track) },
+                                        onToggleLike = { onToggleLike(track) },
                                         modifier = Modifier.animateItem(),
                                     )
                                 }
@@ -454,7 +502,7 @@ fun HomeScreen(
                     item(key = "home-tracks-error", contentType = "error") {
                         MoodErrorState(
                             message = uiState.errorMessage.orEmpty(),
-                            onRetry = viewModel::refresh,
+                            onRetry = onRefresh,
                         )
                     }
                 }
@@ -464,7 +512,7 @@ fun HomeScreen(
                             title = "Belum ada lagu ${uiState.selectedMood.label}",
                             subtitle = "Coba pilih suasana lain atau tarik ke bawah untuk memuat ulang.",
                             actionLabel = "Muat Ulang",
-                            onAction = viewModel::refresh,
+                            onAction = onRefresh,
                         )
                     }
                 }
@@ -480,12 +528,12 @@ fun HomeScreen(
                             downloadState = uiState.downloadStates[track.id] ?: DownloadState.NotDownloaded,
                             isCurrentTrack = track.id == uiState.activeTrackId,
                             isPlaying = uiState.isPlaying,
-                            onClick = { viewModel.playTrack(track) },
-                            onToggleLike = { viewModel.toggleLike(track) },
-                            onDownloadClick = { viewModel.downloadOrRemove(track) },
-                            onPlayNextClick = { viewModel.playNext(track) },
-                            onAddToQueueClick = { viewModel.addToQueue(track) },
-                            onStartRadioClick = { viewModel.startTrackRadio(track) },
+                            onClick = { onPlayTrack(track) },
+                            onToggleLike = { onToggleLike(track) },
+                            onDownloadClick = { onDownloadOrRemove(track) },
+                            onPlayNextClick = { onPlayNext(track) },
+                            onAddToQueueClick = { onAddToQueue(track) },
+                            onStartRadioClick = { onStartTrackRadio(track) },
                             onAddToPlaylistClick = { playlistTargetTrack = track },
                             onOpenArtistClick = onOpenArtistDetail?.takeIf {
                                 track.artistName.isNotBlank() &&
@@ -524,7 +572,7 @@ fun HomeScreen(
                                     color = MaterialTheme.colorScheme.onSurfaceVariant,
                                 )
                                 Spacer(modifier = Modifier.width(8.dp))
-                                TextButton(onClick = viewModel::loadMore) {
+                                TextButton(onClick = onLoadMore) {
                                     Text("Coba lagi")
                                 }
                             }
@@ -547,7 +595,7 @@ fun HomeScreen(
         AddToPlaylistSheet(
             track = target,
             playlists = uiState.userPlaylists,
-            onSelectPlaylist = { playlist -> viewModel.addToPlaylist(playlist.id, target) },
+            onSelectPlaylist = { playlist -> onAddToPlaylist(playlist.id, target) },
             onDismiss = { playlistTargetTrack = null },
         )
     }

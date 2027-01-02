@@ -1,48 +1,29 @@
 package com.mood.app.feature.library
 
 import android.content.Intent
-import com.mood.app.ui.navigation.MoodBackHandler
 import androidx.compose.animation.core.animateFloatAsState
 import androidx.compose.animation.core.tween
-import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.background
-import androidx.compose.foundation.gestures.animateScrollBy
-import androidx.compose.foundation.gestures.detectDragGesturesAfterLongPress
-import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.PaddingValues
-import androidx.compose.foundation.layout.Row
-import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.WindowInsets
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
-import androidx.compose.foundation.layout.height
-import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
-import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.itemsIndexed
 import androidx.compose.foundation.lazy.rememberLazyListState
-import androidx.compose.foundation.shape.CircleShape
-import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.rounded.ArrowBack
 import androidx.compose.material.icons.automirrored.rounded.QueueMusic
 import androidx.compose.material.icons.rounded.DeleteOutline
 import androidx.compose.material.icons.rounded.Download
-import androidx.compose.material.icons.rounded.DragHandle
 import androidx.compose.material.icons.rounded.Edit
-import androidx.compose.material.icons.rounded.KeyboardArrowDown
-import androidx.compose.material.icons.rounded.KeyboardArrowUp
-import androidx.compose.material.icons.rounded.LibraryAdd
 import androidx.compose.material.icons.rounded.MoreVert
-import androidx.compose.material.icons.rounded.PlayArrow
 import androidx.compose.material.icons.rounded.Share
-import androidx.compose.material.icons.rounded.Shuffle
 import androidx.compose.material.icons.rounded.SwapVert
-import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Button
 import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.DropdownMenu
@@ -51,10 +32,7 @@ import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
-import androidx.compose.material3.OutlinedButton
-import androidx.compose.material3.OutlinedIconButton
 import androidx.compose.material3.OutlinedTextField
-import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.material3.TopAppBar
@@ -63,24 +41,15 @@ import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.derivedStateOf
 import androidx.compose.runtime.getValue
-import androidx.compose.runtime.mutableStateListOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
-import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.graphicsLayer
-import androidx.compose.ui.hapticfeedback.HapticFeedbackType
-import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.platform.LocalContext
-import androidx.compose.ui.platform.LocalHapticFeedback
-import androidx.compose.ui.semantics.CustomAccessibilityAction
-import androidx.compose.ui.semantics.customActions
-import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
-import androidx.compose.ui.zIndex
 import androidx.hilt.navigation.compose.hiltViewModel
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import com.mood.app.domain.model.DownloadState
@@ -90,25 +59,19 @@ import com.mood.app.ui.components.BulkActionBar
 import com.mood.app.ui.components.BulkActionSpec
 import com.mood.app.ui.components.CollectUiEvents
 import com.mood.app.ui.components.ContextualSelectionTopBar
-import com.mood.app.ui.components.MoodContentDialog
 import com.mood.app.ui.components.MoodConfirmDialog
+import com.mood.app.ui.components.MoodContentDialog
 import com.mood.app.ui.components.MoodEmptyState
 import com.mood.app.ui.components.MoodErrorState
-import com.mood.app.ui.components.TrackArtwork
 import com.mood.app.ui.components.TrackListSkeleton
 import com.mood.app.ui.components.TrackRow
-import com.mood.app.ui.components.formatDuration
-import com.mood.app.ui.components.rememberLazyListDragDropState
 import com.mood.app.ui.components.rememberSelectionModeState
-import com.mood.app.ui.motion.rememberMoodHaptics
-import kotlinx.coroutines.Job
-import kotlinx.coroutines.launch
+import com.mood.app.ui.navigation.MoodBackHandler
 
 /**
  * Shared playlist detail screen: read-only for curated/shared playlists and editable
  * (multi-select, shuffle play, collapsing header, drag-to-reorder) for user playlists.
  */
-@OptIn(ExperimentalMaterial3Api::class)
 @Composable
 fun PlaylistDetailScreen(
     onBack: () -> Unit,
@@ -120,6 +83,107 @@ fun PlaylistDetailScreen(
 ) {
     val uiState by viewModel.uiState.collectAsStateWithLifecycle()
     val context = LocalContext.current
+
+    CollectUiEvents(
+        events = viewModel.events,
+        onEvent = onShowMessage,
+    )
+
+    LaunchedEffect(uiState.pendingShareText) {
+        val shareText = uiState.pendingShareText ?: return@LaunchedEffect
+        viewModel.consumePendingShareText()
+        val intent = Intent(Intent.ACTION_SEND).apply {
+            type = "text/plain"
+            putExtra(Intent.EXTRA_TEXT, shareText)
+        }
+        runCatching {
+            context.startActivity(Intent.createChooser(intent, "Bagikan Playlist MOOD"))
+        }.onFailure {
+            onShowMessage("Gagal membuka dialog berbagi")
+        }
+    }
+
+    LaunchedEffect(uiState.playlistDeleted) {
+        if (uiState.playlistDeleted) {
+            onBack()
+        }
+    }
+
+    PlaylistDetailScreenContent(
+        uiState = uiState,
+        onBack = onBack,
+        onShowMessage = onShowMessage,
+        onRetry = viewModel::retry,
+        onPlayAll = viewModel::playAll,
+        onShufflePlay = viewModel::shufflePlay,
+        onPlayFrom = viewModel::playFrom,
+        onReorderTrack = viewModel::reorderTrack,
+        onSharePlaylist = {
+            viewModel.sharePlaylistLink { title, shareText ->
+                val intent = Intent(Intent.ACTION_SEND).apply {
+                    type = "text/plain"
+                    putExtra(Intent.EXTRA_SUBJECT, title)
+                    putExtra(Intent.EXTRA_TEXT, shareText)
+                }
+                runCatching {
+                    context.startActivity(
+                        Intent.createChooser(intent, "Bagikan Playlist MOOD"),
+                    )
+                }.onFailure {
+                    onShowMessage("Gagal membuka dialog berbagi")
+                }
+            }
+        },
+        onImportSharedPlaylist = viewModel::importSharedPlaylist,
+        onDownloadAll = viewModel::downloadAll,
+        onDownloadSelectedTracks = viewModel::downloadSelectedTracks,
+        onToggleLike = viewModel::toggleLike,
+        onDownloadOrRemove = viewModel::downloadOrRemove,
+        onPlayNext = viewModel::playNext,
+        onAddToQueue = viewModel::addToQueue,
+        onAddToPlaylist = viewModel::addToPlaylist,
+        onRemoveTrack = viewModel::removeTrack,
+        onRemoveTracksBatch = viewModel::removeTracksBatch,
+        onRenamePlaylist = viewModel::renamePlaylist,
+        onDeletePlaylist = viewModel::deletePlaylist,
+        onOpenArtistDetail = onOpenArtistDetail,
+        onOpenAlbumDetail = onOpenAlbumDetail,
+        contentPadding = contentPadding,
+    )
+}
+
+/**
+ * ViewModel-free stateless playlist detail content for previews and Compose UI tests.
+ */
+@OptIn(ExperimentalMaterial3Api::class)
+@Composable
+fun PlaylistDetailScreenContent(
+    uiState: PlaylistDetailUiState,
+    onBack: () -> Unit = {},
+    onShowMessage: (String) -> Unit = {},
+    onRetry: () -> Unit = {},
+    onPlayAll: () -> Unit = {},
+    onShufflePlay: () -> Unit = {},
+    onPlayFrom: (index: Int) -> Unit = {},
+    onReorderTrack: (fromIndex: Int, toIndex: Int) -> Unit = { _, _ -> },
+    onSharePlaylist: () -> Unit = {},
+    onImportSharedPlaylist: () -> Unit = {},
+    onDownloadAll: () -> Unit = {},
+    onDownloadSelectedTracks: (List<Track>) -> Unit = {},
+    onToggleLike: (Track) -> Unit = {},
+    onDownloadOrRemove: (Track) -> Unit = {},
+    onPlayNext: (Track) -> Unit = {},
+    onAddToQueue: (Track) -> Unit = {},
+    onAddToPlaylist: (targetPlaylistId: String, track: Track) -> Unit = { _, _ -> },
+    onRemoveTrack: (trackId: String) -> Unit = {},
+    onRemoveTracksBatch: (List<String>) -> Unit = {},
+    onRenamePlaylist: (newName: String) -> Unit = {},
+    onDeletePlaylist: () -> Unit = {},
+    onOpenArtistDetail: ((artistName: String, channelId: String?) -> Unit)? = null,
+    onOpenAlbumDetail: ((albumId: String, albumTitle: String, artistName: String) -> Unit)? = null,
+    contentPadding: PaddingValues = PaddingValues(),
+    modifier: Modifier = Modifier,
+) {
     val listState = rememberLazyListState()
     var showRenameDialog by remember { mutableStateOf(false) }
     var showDeleteDialog by remember { mutableStateOf(false) }
@@ -148,31 +212,6 @@ fun PlaylistDetailScreen(
         }
     }
 
-    CollectUiEvents(
-        events = viewModel.events,
-        onEvent = onShowMessage,
-    )
-
-    LaunchedEffect(uiState.pendingShareText) {
-        val shareText = uiState.pendingShareText ?: return@LaunchedEffect
-        viewModel.consumePendingShareText()
-        val intent = Intent(Intent.ACTION_SEND).apply {
-            type = "text/plain"
-            putExtra(Intent.EXTRA_TEXT, shareText)
-        }
-        runCatching {
-            context.startActivity(Intent.createChooser(intent, "Bagikan Playlist MOOD"))
-        }.onFailure {
-            onShowMessage("Gagal membuka dialog berbagi")
-        }
-    }
-
-    LaunchedEffect(uiState.playlistDeleted) {
-        if (uiState.playlistDeleted) {
-            onBack()
-        }
-    }
-
     // Collapsing TopAppBar title: fades in only after the hero header scrolls away.
     val showCollapsedTitle by remember {
         derivedStateOf {
@@ -187,7 +226,7 @@ fun PlaylistDetailScreen(
         label = "playlistTopBarTitleAlpha",
     )
 
-    Box(modifier = Modifier.fillMaxSize()) {
+    Box(modifier = modifier.fillMaxSize()) {
         Column(modifier = Modifier.fillMaxSize()) {
             if (selection.isActive && uiState.isEditable) {
                 val allReachable = currentTrackIds.take(selection.maxSelection)
@@ -250,22 +289,7 @@ fun PlaylistDetailScreen(
                         } else if (uiState.playlist != null) {
                             val currentPlaylist = uiState.playlist
                             IconButton(
-                                onClick = {
-                                    viewModel.sharePlaylistLink { title, shareText ->
-                                        val intent = Intent(Intent.ACTION_SEND).apply {
-                                            type = "text/plain"
-                                            putExtra(Intent.EXTRA_SUBJECT, title)
-                                            putExtra(Intent.EXTRA_TEXT, shareText)
-                                        }
-                                        runCatching {
-                                            context.startActivity(
-                                                Intent.createChooser(intent, "Bagikan Playlist MOOD"),
-                                            )
-                                        }.onFailure {
-                                            onShowMessage("Gagal membuka dialog berbagi")
-                                        }
-                                    }
-                                },
+                                onClick = onSharePlaylist,
                                 enabled = !uiState.isSharingPlaylist,
                             ) {
                                 if (uiState.isSharingPlaylist) {
@@ -292,7 +316,7 @@ fun PlaylistDetailScreen(
                                         expanded = showOverflowMenu,
                                         onDismissRequest = { showOverflowMenu = false },
                                     ) {
-                                        if ((currentPlaylist?.tracks?.size ?: 0) > 1) {
+                                        if (currentPlaylist.tracks.size > 1) {
                                             DropdownMenuItem(
                                                 text = { Text("Urutkan lagu") },
                                                 leadingIcon = {
@@ -367,7 +391,7 @@ fun PlaylistDetailScreen(
                     ) {
                         MoodErrorState(
                             message = uiState.errorMessage.orEmpty(),
-                            onRetry = if (!uiState.isEditable) viewModel::retry else null,
+                            onRetry = if (!uiState.isEditable) onRetry else null,
                         )
                     }
                 }
@@ -375,7 +399,7 @@ fun PlaylistDetailScreen(
                     PlaylistReorderList(
                         tracks = loadedPlaylist.tracks,
                         bottomPadding = contentPadding.calculateBottomPadding() + 24.dp,
-                        onMoveTrack = viewModel::reorderTrack,
+                        onMoveTrack = onReorderTrack,
                     )
                 }
                 loadedPlaylist != null -> {
@@ -389,154 +413,17 @@ fun PlaylistDetailScreen(
                         ),
                     ) {
                         item(key = "playlist-detail-header") {
-                            Row(
-                                modifier = Modifier
-                                    .fillMaxWidth()
-                                    .padding(horizontal = 16.dp, vertical = 12.dp),
-                                verticalAlignment = Alignment.CenterVertically,
-                            ) {
-                                TrackArtwork(
-                                    artworkUrl = playlist.artworkUrl ?: playlist.tracks.firstOrNull()?.artworkUrl,
-                                    contentDescription = "Sampul ${playlist.name}",
-                                    fallbackTitle = playlist.name,
-                                    sizeDp = 96,
-                                    cornerDp = 14,
-                                )
-                                Spacer(modifier = Modifier.width(16.dp))
-                                Column(
-                                    modifier = Modifier.weight(1f),
-                                    verticalArrangement = Arrangement.spacedBy(6.dp),
-                                ) {
-                                    Surface(
-                                        shape = RoundedCornerShape(12.dp),
-                                        color = MaterialTheme.colorScheme.surfaceVariant,
-                                    ) {
-                                        Text(
-                                            text = when {
-                                                uiState.isEditable -> "Playlist Kamu"
-                                                uiState.isSharedSnapshot -> "Playlist Dibagikan"
-                                                else -> "Playlist Pilihan"
-                                            },
-                                            style = MaterialTheme.typography.labelSmall,
-                                            color = MaterialTheme.colorScheme.primary,
-                                            modifier = Modifier.padding(horizontal = 8.dp, vertical = 4.dp),
-                                        )
-                                    }
-                                    Text(
-                                        text = playlist.name,
-                                        style = MaterialTheme.typography.titleLarge,
-                                        color = MaterialTheme.colorScheme.onBackground,
-                                        maxLines = 2,
-                                        overflow = TextOverflow.Ellipsis,
-                                    )
-                                    if (playlist.description.isNotBlank()) {
-                                        Text(
-                                            text = playlist.description,
-                                            style = MaterialTheme.typography.bodyMedium,
-                                            color = MaterialTheme.colorScheme.onSurfaceVariant,
-                                            maxLines = 2,
-                                            overflow = TextOverflow.Ellipsis,
-                                        )
-                                    }
-                                    Text(
-                                        text = "${playlist.tracks.size} lagu",
-                                        style = MaterialTheme.typography.bodyMedium,
-                                        color = MaterialTheme.colorScheme.onSurfaceVariant,
-                                    )
-                                }
-                            }
-
-                            if (playlist.tracks.isNotEmpty()) {
-                                Row(
-                                    modifier = Modifier
-                                        .fillMaxWidth()
-                                        .padding(horizontal = 16.dp, vertical = 6.dp),
-                                    horizontalArrangement = Arrangement.spacedBy(10.dp),
-                                    verticalAlignment = Alignment.CenterVertically,
-                                ) {
-                                    Button(
-                                        onClick = viewModel::playAll,
-                                        modifier = Modifier
-                                            .weight(1.1f)
-                                            .heightIn(min = 48.dp),
-                                        shape = RoundedCornerShape(24.dp),
-                                    ) {
-                                        Icon(
-                                            imageVector = Icons.Rounded.PlayArrow,
-                                            contentDescription = null,
-                                        )
-                                        Spacer(modifier = Modifier.width(6.dp))
-                                        Text("Putar")
-                                    }
-
-                                    OutlinedButton(
-                                        onClick = viewModel::shufflePlay,
-                                        modifier = Modifier
-                                            .weight(1f)
-                                            .heightIn(min = 48.dp),
-                                        shape = RoundedCornerShape(24.dp),
-                                    ) {
-                                        Icon(
-                                            imageVector = Icons.Rounded.Shuffle,
-                                            contentDescription = null,
-                                            modifier = Modifier.size(18.dp),
-                                        )
-                                        Spacer(modifier = Modifier.width(6.dp))
-                                        Text("Acak")
-                                    }
-
-                                    OutlinedIconButton(
-                                        onClick = { showConfirmDownloadAll = true },
-                                        enabled = !uiState.isDownloadingAll,
-                                        modifier = Modifier.size(48.dp),
-                                        shape = CircleShape,
-                                        border = BorderStroke(
-                                            1.dp,
-                                            MaterialTheme.colorScheme.outline.copy(alpha = 0.6f),
-                                        ),
-                                    ) {
-                                        if (uiState.isDownloadingAll) {
-                                            CircularProgressIndicator(
-                                                modifier = Modifier.size(18.dp),
-                                                strokeWidth = 2.dp,
-                                            )
-                                        } else {
-                                            Icon(
-                                                imageVector = Icons.Rounded.Download,
-                                                contentDescription = "Unduh semua lagu playlist",
-                                                modifier = Modifier.size(20.dp),
-                                            )
-                                        }
-                                    }
-                                }
-                            }
-
-                            if (uiState.isSharedSnapshot) {
-                                OutlinedButton(
-                                    onClick = viewModel::importSharedPlaylist,
-                                    enabled = !uiState.isImportingPlaylist,
-                                    modifier = Modifier
-                                        .fillMaxWidth()
-                                        .padding(horizontal = 16.dp, vertical = 4.dp)
-                                        .heightIn(min = 48.dp),
-                                    shape = RoundedCornerShape(24.dp),
-                                ) {
-                                    if (uiState.isImportingPlaylist) {
-                                        CircularProgressIndicator(
-                                            modifier = Modifier.size(18.dp),
-                                            strokeWidth = 2.dp,
-                                        )
-                                    } else {
-                                        Icon(
-                                            imageVector = Icons.Rounded.LibraryAdd,
-                                            contentDescription = null,
-                                            modifier = Modifier.size(18.dp),
-                                        )
-                                    }
-                                    Spacer(modifier = Modifier.width(8.dp))
-                                    Text("Simpan ke Koleksi Saya")
-                                }
-                            }
+                            PlaylistDetailHeaderContent(
+                                playlist = playlist,
+                                isEditable = uiState.isEditable,
+                                isSharedSnapshot = uiState.isSharedSnapshot,
+                                isDownloadingAll = uiState.isDownloadingAll,
+                                isImportingPlaylist = uiState.isImportingPlaylist,
+                                onPlayAll = onPlayAll,
+                                onShufflePlay = onShufflePlay,
+                                onRequestDownloadAll = { showConfirmDownloadAll = true },
+                                onImportSharedPlaylist = onImportSharedPlaylist,
+                            )
                         }
 
                         if (playlist.tracks.isEmpty()) {
@@ -567,7 +454,7 @@ fun PlaylistDetailScreen(
                                         if (uiState.isEditable && selection.isActive) {
                                             selection.toggle(track.id)
                                         } else {
-                                            viewModel.playFrom(index)
+                                            onPlayFrom(index)
                                         }
                                     },
                                     onLongClick = if (uiState.isEditable) {
@@ -575,10 +462,10 @@ fun PlaylistDetailScreen(
                                     } else {
                                         null
                                     },
-                                    onToggleLike = { viewModel.toggleLike(track) },
-                                    onDownloadClick = { viewModel.downloadOrRemove(track) },
-                                    onPlayNextClick = { viewModel.playNext(track) },
-                                    onAddToQueueClick = { viewModel.addToQueue(track) },
+                                    onToggleLike = { onToggleLike(track) },
+                                    onDownloadClick = { onDownloadOrRemove(track) },
+                                    onPlayNextClick = { onPlayNext(track) },
+                                    onAddToQueueClick = { onAddToQueue(track) },
                                     onAddToPlaylistClick = { playlistTargetTrack = track },
                                     onOpenArtistClick = onOpenArtistDetail?.takeIf {
                                         track.artistName.isNotBlank() &&
@@ -589,7 +476,7 @@ fun PlaylistDetailScreen(
                                             { open(track.albumId, track.albumName.ifBlank { track.title }, track.artistName) }
                                         },
                                     onRemoveFromPlaylistClick = if (uiState.isEditable) {
-                                        { viewModel.removeTrack(track.id) }
+                                        { onRemoveTrack(track.id) }
                                     } else {
                                         null
                                     },
@@ -610,7 +497,7 @@ fun PlaylistDetailScreen(
                         label = "Unduh",
                         icon = Icons.Rounded.Download,
                         onClick = {
-                            viewModel.downloadSelectedTracks(
+                            onDownloadSelectedTracks(
                                 playlistTracks.filter { it.id in selectedIdSet },
                             )
                             selection.exit()
@@ -635,7 +522,7 @@ fun PlaylistDetailScreen(
     }
 
     if (showConfirmDownloadAll && uiState.playlist != null) {
-        val eligibleCount = uiState.playlist!!.tracks.count { track ->
+        val eligibleCount = uiState.playlist.tracks.count { track ->
             val state = uiState.downloadStates[track.id] ?: DownloadState.NotDownloaded
             !track.isLocalDeviceTrack &&
                 track.isDownloadAllowed &&
@@ -652,7 +539,7 @@ fun PlaylistDetailScreen(
             isDestructive = false,
             onConfirm = {
                 showConfirmDownloadAll = false
-                viewModel.downloadAll()
+                onDownloadAll()
             },
             onDismiss = { showConfirmDownloadAll = false },
         )
@@ -666,7 +553,7 @@ fun PlaylistDetailScreen(
             isDestructive = true,
             onConfirm = {
                 showConfirmBulkRemove = false
-                viewModel.removeTracksBatch(selection.selectedIds.toList())
+                onRemoveTracksBatch(selection.selectedIds.toList())
                 selection.exit()
             },
             onDismiss = { showConfirmBulkRemove = false },
@@ -674,8 +561,8 @@ fun PlaylistDetailScreen(
     }
 
     if (showRenameDialog && uiState.isEditable && uiState.playlist != null) {
-        var newName by remember(uiState.playlist?.name) {
-            mutableStateOf(uiState.playlist?.name.orEmpty())
+        var newName by remember(uiState.playlist.name) {
+            mutableStateOf(uiState.playlist.name)
         }
         val trimmed = newName.trim()
         MoodContentDialog(
@@ -684,7 +571,7 @@ fun PlaylistDetailScreen(
             confirmButton = {
                 Button(
                     onClick = {
-                        viewModel.renamePlaylist(trimmed)
+                        onRenamePlaylist(trimmed)
                         showRenameDialog = false
                     },
                     enabled = trimmed.isNotEmpty() && trimmed.length <= 80,
@@ -718,12 +605,12 @@ fun PlaylistDetailScreen(
     if (showDeleteDialog && uiState.isEditable && uiState.playlist != null) {
         MoodConfirmDialog(
             title = "Hapus Playlist?",
-            message = "\"${uiState.playlist?.name}\" akan dihapus permanen dari koleksimu.",
+            message = "\"${uiState.playlist.name}\" akan dihapus permanen dari koleksimu.",
             confirmLabel = "Hapus",
             isDestructive = true,
             onConfirm = {
                 showDeleteDialog = false
-                viewModel.deletePlaylist()
+                onDeletePlaylist()
             },
             onDismiss = { showDeleteDialog = false },
         )
@@ -733,210 +620,8 @@ fun PlaylistDetailScreen(
         AddToPlaylistSheet(
             track = target,
             playlists = uiState.userPlaylists,
-            onSelectPlaylist = { playlist -> viewModel.addToPlaylist(playlist.id, target) },
+            onSelectPlaylist = { playlist -> onAddToPlaylist(playlist.id, target) },
             onDismiss = { playlistTargetTrack = null },
         )
-    }
-}
-
-@Composable
-private fun PlaylistReorderList(
-    tracks: List<Track>,
-    bottomPadding: androidx.compose.ui.unit.Dp,
-    onMoveTrack: (fromIndex: Int, toIndex: Int) -> Unit,
-) {
-    val scope = rememberCoroutineScope()
-    val listState = rememberLazyListState()
-    val moodHaptics = rememberMoodHaptics()
-    val reorderTracks = remember { mutableStateListOf<Track>() }
-    val overscrollJobHolder = remember { object { var job: Job? = null } }
-
-    val dragDropState = rememberLazyListDragDropState(
-        lazyListState = listState,
-        scope = scope,
-        maxDraggableIndex = { reorderTracks.lastIndex },
-        onVisualMove = { from, to ->
-            if (from in reorderTracks.indices && to in reorderTracks.indices && from != to) {
-                val moved = reorderTracks.removeAt(from)
-                reorderTracks.add(to, moved)
-                moodHaptics.tick()
-            }
-        },
-        onCommitMove = { startIndex, endIndex ->
-            onMoveTrack(startIndex, endIndex)
-        },
-        onCancelReset = {
-            reorderTracks.clear()
-            reorderTracks.addAll(tracks)
-        },
-    )
-
-    LaunchedEffect(tracks, dragDropState.currentIndexOfDraggedItem) {
-        if (dragDropState.currentIndexOfDraggedItem == null) {
-            reorderTracks.clear()
-            reorderTracks.addAll(tracks)
-        }
-    }
-
-    Column(modifier = Modifier.fillMaxSize()) {
-        Text(
-            text = "Tahan lalu geser lagu untuk mengubah urutan playlist.",
-            style = MaterialTheme.typography.bodySmall,
-            color = MaterialTheme.colorScheme.onSurfaceVariant,
-            modifier = Modifier.padding(horizontal = 16.dp, vertical = 6.dp),
-        )
-        LazyColumn(
-            state = listState,
-            contentPadding = PaddingValues(start = 12.dp, end = 12.dp, top = 4.dp, bottom = bottomPadding),
-            verticalArrangement = Arrangement.spacedBy(4.dp),
-            modifier = Modifier
-                .fillMaxSize()
-                .pointerInput(dragDropState) {
-                    detectDragGesturesAfterLongPress(
-                        onDragStart = { offset ->
-                            moodHaptics.dragStart()
-                            dragDropState.onDragStart(offset.y)
-                        },
-                        onDrag = { change, dragAmount ->
-                            change.consume()
-                            dragDropState.onDrag(dragAmount.y)
-                            if (overscrollJobHolder.job?.isActive != true) {
-                                dragDropState.checkForOverScroll()
-                                    .takeIf { it != 0f }
-                                    ?.let { delta ->
-                                        overscrollJobHolder.job = scope.launch {
-                                            listState.animateScrollBy(delta * 1.3f, tween(150))
-                                        }
-                                    }
-                                    ?: run { overscrollJobHolder.job?.cancel() }
-                            }
-                        },
-                        onDragEnd = {
-                            overscrollJobHolder.job?.cancel()
-                            dragDropState.onDragInterrupted(end = true)
-                        },
-                        onDragCancel = {
-                            overscrollJobHolder.job?.cancel()
-                            dragDropState.onDragInterrupted(end = false)
-                        },
-                    )
-                },
-        ) {
-            itemsIndexed(
-                items = reorderTracks,
-                key = { _, track -> track.id },
-                contentType = { _, _ -> "reorder_track" },
-            ) { index, track ->
-                val isDragging = index == dragDropState.currentIndexOfDraggedItem
-                val isSettling = index == dragDropState.previouslyDraggedIndex
-                val rowModifier = when {
-                    isDragging -> Modifier
-                        .zIndex(1f)
-                        .graphicsLayer { translationY = dragDropState.draggingItemOffset }
-                    isSettling -> Modifier
-                        .zIndex(0.5f)
-                        .graphicsLayer { translationY = dragDropState.settlingOffset.value }
-                    else -> Modifier.animateItem(fadeInSpec = null, fadeOutSpec = null)
-                }
-                val canMoveUp = index > 0
-                val canMoveDown = index < reorderTracks.lastIndex
-                Surface(
-                    shape = RoundedCornerShape(12.dp),
-                    color = if (isDragging) MaterialTheme.colorScheme.surfaceVariant else MaterialTheme.colorScheme.surface,
-                    tonalElevation = if (isDragging) 6.dp else 0.dp,
-                    modifier = rowModifier
-                        .fillMaxWidth()
-                        .semantics {
-                            customActions = buildList {
-                                if (canMoveUp) {
-                                    add(
-                                        CustomAccessibilityAction(label = "Pindah ke atas") {
-                                            onMoveTrack(index, index - 1)
-                                            true
-                                        },
-                                    )
-                                }
-                                if (canMoveDown) {
-                                    add(
-                                        CustomAccessibilityAction(label = "Pindah ke bawah") {
-                                            onMoveTrack(index, index + 1)
-                                            true
-                                        },
-                                    )
-                                }
-                            }
-                        },
-                ) {
-                    Row(
-                        modifier = Modifier
-                            .fillMaxWidth()
-                            .padding(start = 10.dp, end = 4.dp, top = 6.dp, bottom = 6.dp),
-                        verticalAlignment = Alignment.CenterVertically,
-                    ) {
-                        Icon(
-                            imageVector = Icons.Rounded.DragHandle,
-                            contentDescription = null,
-                            tint = MaterialTheme.colorScheme.onSurfaceVariant,
-                            modifier = Modifier.size(22.dp),
-                        )
-                        Spacer(modifier = Modifier.width(10.dp))
-                        TrackArtwork(
-                            artworkUrl = track.artworkUrl,
-                            contentDescription = null,
-                            fallbackTitle = track.title,
-                            sizeDp = 46,
-                            cornerDp = 8,
-                        )
-                        Spacer(modifier = Modifier.width(12.dp))
-                        Column(modifier = Modifier.weight(1f)) {
-                            Text(
-                                text = track.title,
-                                style = MaterialTheme.typography.titleMedium,
-                                color = MaterialTheme.colorScheme.onSurface,
-                                maxLines = 1,
-                                overflow = TextOverflow.Ellipsis,
-                            )
-                            Text(
-                                text = "${track.artistName} • ${formatDuration(track.durationSec)}",
-                                style = MaterialTheme.typography.bodyMedium,
-                                color = MaterialTheme.colorScheme.onSurfaceVariant,
-                                maxLines = 1,
-                                overflow = TextOverflow.Ellipsis,
-                            )
-                        }
-                        IconButton(
-                            onClick = { onMoveTrack(index, index - 1) },
-                            enabled = canMoveUp,
-                            modifier = Modifier.size(48.dp),
-                        ) {
-                            Icon(
-                                imageVector = Icons.Rounded.KeyboardArrowUp,
-                                contentDescription = "Pindahkan ${track.title} ke atas",
-                                tint = if (canMoveUp) {
-                                    MaterialTheme.colorScheme.onSurfaceVariant
-                                } else {
-                                    MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.3f)
-                                },
-                            )
-                        }
-                        IconButton(
-                            onClick = { onMoveTrack(index, index + 1) },
-                            enabled = canMoveDown,
-                            modifier = Modifier.size(48.dp),
-                        ) {
-                            Icon(
-                                imageVector = Icons.Rounded.KeyboardArrowDown,
-                                contentDescription = "Pindahkan ${track.title} ke bawah",
-                                tint = if (canMoveDown) {
-                                    MaterialTheme.colorScheme.onSurfaceVariant
-                                } else {
-                                    MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.3f)
-                                },
-                            )
-                        }
-                    }
-                }
-            }
-        }
     }
 }
