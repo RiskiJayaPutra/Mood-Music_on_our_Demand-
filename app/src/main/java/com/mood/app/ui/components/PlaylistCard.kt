@@ -53,9 +53,7 @@ fun CuratedPlaylistCard(
     modifier: Modifier = Modifier,
 ) {
     val cardShape = RoundedCornerShape(14.dp)
-    val context = LocalContext.current
     val interactionSource = remember { MutableInteractionSource() }
-    val fallbackPainter = rememberDeterministicArtworkPainter(playlist.name)
 
     Column(
         modifier = modifier
@@ -84,41 +82,15 @@ fun CuratedPlaylistCard(
             color = MaterialTheme.colorScheme.surface,
         ) {
             Column(modifier = Modifier.padding(10.dp)) {
-                val artShape = RoundedCornerShape(10.dp)
-                val artworkUrl = playlist.artworkUrl
-                val imageRequest = remember(context, artworkUrl) {
-                    artworkUrl?.takeIf { it.isNotBlank() }?.let { url ->
-                        ImageRequest.Builder(context)
-                            .data(url)
-                            .diskCacheKey(url)
-                            .memoryCacheKey("$url#384")
-                            .size(384, 384)
-                            .crossfade(true)
-                            .build()
-                    }
-                }
-                if (imageRequest == null) {
-                    Image(
-                        painter = fallbackPainter,
-                        contentDescription = "Sampul ${playlist.name}",
-                        contentScale = ContentScale.Crop,
-                        modifier = Modifier
-                            .size(132.dp)
-                            .clip(artShape),
-                    )
-                } else {
-                    AsyncImage(
-                        model = imageRequest,
-                        contentDescription = "Sampul ${playlist.name}",
-                        placeholder = fallbackPainter,
-                        error = fallbackPainter,
-                        fallback = fallbackPainter,
-                        contentScale = ContentScale.Crop,
-                        modifier = Modifier
-                            .size(132.dp)
-                            .clip(artShape),
-                    )
-                }
+                MoodArtwork(
+                    artworkUrl = playlist.artworkUrl,
+                    contentDescription = "Sampul ${playlist.name}",
+                    fallbackSeed = playlist.name,
+                    size = 132.dp,
+                    shape = RoundedCornerShape(10.dp),
+                    highRes = true,
+                    decodePx = 384,
+                )
 
                 Spacer(modifier = Modifier.height(10.dp))
 

@@ -10,7 +10,6 @@ import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
-import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxWidth
@@ -18,7 +17,6 @@ import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
-import androidx.compose.foundation.lazy.LazyRow
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
@@ -224,17 +222,13 @@ fun PlaylistCarouselSkeleton(
 ) {
     val baseColor = LocalMoodSemanticColors.current.shimmerBase
     ProvideMoodShimmerClock {
-        LazyRow(
-            modifier = modifier.fillMaxWidth(),
-            userScrollEnabled = false,
-            contentPadding = PaddingValues(horizontal = 16.dp),
+        Row(
+            modifier = modifier
+                .fillMaxWidth()
+                .padding(horizontal = 16.dp),
             horizontalArrangement = Arrangement.spacedBy(12.dp),
         ) {
-            items(
-                count = itemCount,
-                key = { index -> "playlist-skeleton-$index" },
-                contentType = { "playlist_skeleton" },
-            ) {
+            repeat(itemCount) {
                 Column(
                     modifier = Modifier.width(152.dp),
                     verticalArrangement = Arrangement.spacedBy(8.dp),

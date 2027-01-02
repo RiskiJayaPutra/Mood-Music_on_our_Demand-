@@ -24,7 +24,11 @@ import androidx.compose.foundation.lazy.rememberLazyListState
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
-import androidx.compose.material.icons.rounded.AutoAwesome
+import androidx.compose.foundation.horizontalScroll
+import androidx.compose.foundation.rememberScrollState
+import androidx.compose.material.icons.rounded.AutoMode
+import androidx.compose.material.icons.rounded.GraphicEq
+import com.mood.app.ui.components.MoodFilterChip
 import androidx.compose.material.icons.rounded.Close
 import androidx.compose.material.icons.rounded.DragHandle
 import androidx.compose.material.icons.rounded.GraphicEq
@@ -278,7 +282,7 @@ fun QueueBottomSheet(
                 verticalAlignment = Alignment.CenterVertically,
             ) {
                 Icon(
-                    imageVector = Icons.Rounded.AutoAwesome,
+                    imageVector = Icons.Rounded.GraphicEq,
                     contentDescription = null,
                     tint = accentColor,
                     modifier = Modifier.size(16.dp),
@@ -309,33 +313,23 @@ fun QueueBottomSheet(
         }
 
         if (onSelectUpNextTuning != null && uiEntries.isNotEmpty()) {
-            LazyRow(
-                contentPadding = PaddingValues(horizontal = 16.dp, vertical = 4.dp),
+            Row(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .horizontalScroll(rememberScrollState())
+                    .padding(horizontal = 16.dp, vertical = 4.dp),
                 horizontalArrangement = Arrangement.spacedBy(8.dp),
+                verticalAlignment = Alignment.CenterVertically,
             ) {
-                items(
-                    items = UpNextTuning.entries,
-                    key = { tuning -> tuning.name },
-                    contentType = { "up_next_tuning" },
-                ) { tuning ->
-                    val selected = tuning == selectedUpNextTuning
-                    FilterChip(
-                        selected = selected,
+                UpNextTuning.entries.forEach { tuning ->
+                    MoodFilterChip(
+                        selected = tuning == selectedUpNextTuning,
                         onClick = {
                             moodHaptics.tick()
                             onSelectUpNextTuning(tuning)
                         },
-                        label = {
-                            Text(
-                                text = tuning.label,
-                                maxLines = 1,
-                                overflow = TextOverflow.Ellipsis,
-                            )
-                        },
-                        colors = FilterChipDefaults.filterChipColors(
-                            selectedContainerColor = accentColor.copy(alpha = 0.24f),
-                            selectedLabelColor = MaterialTheme.colorScheme.onSurface,
-                        ),
+                        label = tuning.label,
+                        accentColor = accentColor,
                     )
                 }
             }
@@ -596,7 +590,7 @@ private fun QueueTrackRow(
             ) {
                 if (isSmartRecommended) {
                     Icon(
-                        imageVector = Icons.Rounded.AutoAwesome,
+                        imageVector = Icons.Rounded.AutoMode,
                         contentDescription = "Disisipkan oleh Smart Shuffle",
                         tint = accentColor,
                         modifier = Modifier.size(13.dp),

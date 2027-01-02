@@ -996,19 +996,14 @@ private fun UpdateDownloadProgressCard(
                             animationSpec = tween(durationMillis = if (reducedMotion) 0 else 220),
                             label = "ForceUpdateDownloadProgress",
                         )
-                        LinearProgressIndicator(
+                        MoodLinearProgressBar(
                             progress = { animatedProgress },
-                            modifier = Modifier
-                                .fillMaxWidth()
-                                .height(6.dp)
-                                .clip(RoundedCornerShape(999.dp)),
+                            height = 6.dp,
                         )
                     } else {
-                        LinearProgressIndicator(
-                            modifier = Modifier
-                                .fillMaxWidth()
-                                .height(6.dp)
-                                .clip(RoundedCornerShape(999.dp)),
+                        MoodLinearProgressBar(
+                            progress = null,
+                            height = 6.dp,
                         )
                     }
                 }
@@ -1019,11 +1014,9 @@ private fun UpdateDownloadProgressCard(
                         style = MaterialTheme.typography.labelMedium.copy(fontWeight = FontWeight.SemiBold),
                         color = cs.onSurface,
                     )
-                    LinearProgressIndicator(
-                        modifier = Modifier
-                            .fillMaxWidth()
-                            .height(6.dp)
-                            .clip(RoundedCornerShape(999.dp)),
+                    MoodLinearProgressBar(
+                        progress = null,
+                        height = 6.dp,
                     )
                 }
 

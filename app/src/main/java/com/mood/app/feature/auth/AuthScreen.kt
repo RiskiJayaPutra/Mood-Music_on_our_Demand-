@@ -42,13 +42,14 @@ import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.rounded.ArrowBack
 import androidx.compose.material.icons.rounded.CheckCircleOutline
+import androidx.compose.material.icons.rounded.Close
 import androidx.compose.material.icons.rounded.Email
 import androidx.compose.material.icons.rounded.ErrorOutline
+import androidx.compose.material.icons.rounded.Info
 import androidx.compose.material.icons.rounded.Lock
 import androidx.compose.material.icons.rounded.Person
 import androidx.compose.material.icons.rounded.Visibility
 import androidx.compose.material.icons.rounded.VisibilityOff
-import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Button
 import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.CircularProgressIndicator
@@ -98,7 +99,9 @@ import androidx.compose.ui.unit.dp
 import androidx.hilt.navigation.compose.hiltViewModel
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import com.mood.app.R
+import com.mood.app.ui.components.MoodContentDialog
 import com.mood.app.ui.theme.LocalIsDarkTheme
+import com.mood.app.ui.theme.LocalMoodSemanticColors
 import com.mood.app.ui.theme.MoodTestTags
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.launch
@@ -110,13 +113,21 @@ import kotlinx.coroutines.launch
  */
 @Composable
 fun AuthScreen(
+    sessionExpiredMessage: String? = null,
+    onDismissSessionExpiredMessage: () -> Unit = {},
     viewModel: AuthViewModel = hiltViewModel(),
 ) {
-    AuthScreenContent(viewModel = viewModel)
+    AuthScreenContent(
+        sessionExpiredMessage = sessionExpiredMessage,
+        onDismissSessionExpiredMessage = onDismissSessionExpiredMessage,
+        viewModel = viewModel,
+    )
 }
 
 @Composable
 private fun AuthScreenContent(
+    sessionExpiredMessage: String?,
+    onDismissSessionExpiredMessage: () -> Unit,
     viewModel: AuthViewModel,
 ) {
     val uiState by viewModel.uiState.collectAsStateWithLifecycle()
@@ -218,11 +229,19 @@ private fun AuthScreenContent(
             when (mode) {
                 AuthMode.LOGIN -> LoginPage(
                     uiState = uiState,
-                    onEmailChange = viewModel::onEmailChange,
+                    sessionExpiredMessage = sessionExpiredMessage,
+                    onDismissSessionExpiredMessage = onDismissSessionExpiredMessage,
+                    onEmailChange = {
+                        if (sessionExpiredMessage != null) onDismissSessionExpiredMessage()
+                        viewModel.onEmailChange(it)
+                    },
                     onPasswordChange = viewModel::onPasswordChange,
                     onSubmitLogin = viewModel::submitEmailAuth,
                     onForgotPasswordClick = viewModel::openResetPasswordDialog,
-                    onGoogleClick = launchGoogleSignIn,
+                    onGoogleClick = {
+                        if (sessionExpiredMessage != null) onDismissSessionExpiredMessage()
+                        launchGoogleSignIn()
+                    },
                     onNavigateToRegister = { viewModel.setMode(AuthMode.REGISTER) },
                 )
 
@@ -254,6 +273,8 @@ private fun AuthScreenContent(
 @Composable
 private fun LoginPage(
     uiState: AuthUiState,
+    sessionExpiredMessage: String?,
+    onDismissSessionExpiredMessage: () -> Unit,
     onEmailChange: (String) -> Unit,
     onPasswordChange: (String) -> Unit,
     onSubmitLogin: () -> Unit,
@@ -278,6 +299,55 @@ private fun LoginPage(
             subtitle = "Lanjutkan musik, playlist, dan suasana hatimu.",
             compact = false,
         )
+
+        AnimatedVisibility(
+            visible = !sessionExpiredMessage.isNullOrBlank(),
+            enter = fadeIn() + expandVertically(),
+            exit = fadeOut() + shrinkVertically(),
+        ) {
+            val semanticColors = LocalMoodSemanticColors.current
+            Surface(
+                shape = RoundedCornerShape(14.dp),
+                color = semanticColors.warningContainer,
+                border = BorderStroke(1.dp, semanticColors.warning.copy(alpha = 0.45f)),
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .padding(top = 18.dp)
+                    .semantics { liveRegion = LiveRegionMode.Polite },
+            ) {
+                Row(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .padding(start = 14.dp, end = 6.dp, top = 8.dp, bottom = 8.dp),
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(10.dp),
+                ) {
+                    Icon(
+                        imageVector = Icons.Rounded.Info,
+                        contentDescription = null,
+                        tint = semanticColors.warning,
+                        modifier = Modifier.size(18.dp),
+                    )
+                    Text(
+                        text = sessionExpiredMessage.orEmpty(),
+                        style = MaterialTheme.typography.bodySmall,
+                        color = semanticColors.onWarningContainer,
+                        modifier = Modifier.weight(1f),
+                    )
+                    IconButton(
+                        onClick = onDismissSessionExpiredMessage,
+                        modifier = Modifier.size(48.dp),
+                    ) {
+                        Icon(
+                            imageVector = Icons.Rounded.Close,
+                            contentDescription = "Tutup pemberitahuan sesi",
+                            tint = semanticColors.onWarningContainer,
+                            modifier = Modifier.size(18.dp),
+                        )
+                    }
+                }
+            }
+        }
 
         Spacer(modifier = Modifier.height(28.dp))
 
@@ -856,43 +926,9 @@ private fun PasswordResetDialog(
     onConfirm: () -> Unit,
     onDismiss: () -> Unit,
 ) {
-    AlertDialog(
+    MoodContentDialog(
+        title = "Atur ulang kata sandi",
         onDismissRequest = onDismiss,
-        title = {
-            Text(
-                text = "Atur ulang kata sandi",
-                style = MaterialTheme.typography.titleLarge,
-            )
-        },
-        text = {
-            Column(verticalArrangement = Arrangement.spacedBy(12.dp)) {
-                Text(
-                    text = "Masukkan email akun MOOD-mu. Kami akan mengirimkan tautan untuk membuat kata sandi baru.",
-                    style = MaterialTheme.typography.bodyMedium,
-                    color = MaterialTheme.colorScheme.onSurfaceVariant,
-                )
-                OutlinedTextField(
-                    value = emailInput,
-                    onValueChange = onEmailChange,
-                    label = { Text("Email") },
-                    placeholder = { Text("nama@email.com") },
-                    isError = !errorMessage.isNullOrBlank(),
-                    supportingText = errorMessage?.takeIf { it.isNotBlank() }?.let { err ->
-                        { Text(text = err, color = MaterialTheme.colorScheme.error) }
-                    },
-                    singleLine = true,
-                    enabled = !isSending,
-                    keyboardOptions = KeyboardOptions(
-                        keyboardType = KeyboardType.Email,
-                        imeAction = ImeAction.Done,
-                    ),
-                    keyboardActions = KeyboardActions(
-                        onDone = { if (!isSending) onConfirm() },
-                    ),
-                    modifier = Modifier.fillMaxWidth(),
-                )
-            }
-        },
         confirmButton = {
             Button(
                 onClick = onConfirm,
@@ -919,7 +955,35 @@ private fun PasswordResetDialog(
                 Text("Batal")
             }
         },
-    )
+    ) {
+        Column(verticalArrangement = Arrangement.spacedBy(12.dp)) {
+            Text(
+                text = "Masukkan email akun MOOD-mu. Kami akan mengirimkan tautan untuk membuat kata sandi baru.",
+                style = MaterialTheme.typography.bodyMedium,
+                color = MaterialTheme.colorScheme.onSurfaceVariant,
+            )
+            OutlinedTextField(
+                value = emailInput,
+                onValueChange = onEmailChange,
+                label = { Text("Email") },
+                placeholder = { Text("nama@email.com") },
+                isError = !errorMessage.isNullOrBlank(),
+                supportingText = errorMessage?.takeIf { it.isNotBlank() }?.let { err ->
+                    { Text(text = err, color = MaterialTheme.colorScheme.error) }
+                },
+                singleLine = true,
+                enabled = !isSending,
+                keyboardOptions = KeyboardOptions(
+                    keyboardType = KeyboardType.Email,
+                    imeAction = ImeAction.Done,
+                ),
+                keyboardActions = KeyboardActions(
+                    onDone = { if (!isSending) onConfirm() },
+                ),
+                modifier = Modifier.fillMaxWidth(),
+            )
+        }
+    }
 }
 
 @Composable

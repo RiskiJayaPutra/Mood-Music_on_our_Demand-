@@ -6,9 +6,9 @@ import androidx.compose.animation.expandVertically
 import androidx.compose.animation.fadeIn
 import androidx.compose.animation.fadeOut
 import androidx.compose.animation.shrinkVertically
+import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
-import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxWidth
@@ -16,13 +16,10 @@ import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
-import androidx.compose.foundation.lazy.LazyRow
-import androidx.compose.foundation.lazy.items
+import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.rounded.Bluetooth
-import androidx.compose.material3.FilterChip
-import androidx.compose.material3.FilterChipDefaults
 import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
@@ -144,27 +141,23 @@ fun AudioEffectsBottomSheet(
                 Column(modifier = Modifier.fillMaxWidth()) {
                     Spacer(modifier = Modifier.height(10.dp))
 
-                    LazyRow(
+                    Row(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .horizontalScroll(rememberScrollState())
+                            .padding(vertical = 2.dp),
                         horizontalArrangement = Arrangement.spacedBy(8.dp),
-                        contentPadding = PaddingValues(vertical = 2.dp),
+                        verticalAlignment = Alignment.CenterVertically,
                     ) {
-                        items(
-                            items = EqualizerPreset.entries,
-                            key = { preset -> preset.name },
-                            contentType = { "eq_preset" },
-                        ) { preset ->
-                            val selected = equalizer.preset == preset && equalizer.enabled
-                            FilterChip(
-                                selected = selected,
+                        EqualizerPreset.entries.forEach { preset ->
+                            MoodFilterChip(
+                                selected = equalizer.preset == preset && equalizer.enabled,
                                 onClick = {
                                     haptics.tick()
                                     onSelectPreset(preset)
                                 },
-                                label = { Text(preset.displayTitle) },
-                                colors = FilterChipDefaults.filterChipColors(
-                                    selectedContainerColor = accentColor.copy(alpha = 0.24f),
-                                    selectedLabelColor = MaterialTheme.colorScheme.onSurface,
-                                ),
+                                label = preset.displayTitle,
+                                accentColor = accentColor,
                             )
                         }
                     }
@@ -271,26 +264,22 @@ fun AudioEffectsBottomSheet(
                 )
             }
             Spacer(modifier = Modifier.height(8.dp))
-            LazyRow(
+            Row(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .horizontalScroll(rememberScrollState()),
                 horizontalArrangement = Arrangement.spacedBy(8.dp),
+                verticalAlignment = Alignment.CenterVertically,
             ) {
-                items(
-                    items = UserSettings.SPEED_PRESETS,
-                    key = { presetSpeed -> presetSpeed },
-                    contentType = { "speed_preset" },
-                ) { presetSpeed ->
-                    val selected = abs(playbackSpeed - presetSpeed) < 0.02f
-                    FilterChip(
-                        selected = selected,
+                UserSettings.SPEED_PRESETS.forEach { presetSpeed ->
+                    MoodFilterChip(
+                        selected = abs(playbackSpeed - presetSpeed) < 0.02f,
                         onClick = {
                             haptics.tick()
                             onSpeedChange(presetSpeed)
                         },
-                        label = { Text(formatSpeed(presetSpeed)) },
-                        colors = FilterChipDefaults.filterChipColors(
-                            selectedContainerColor = accentColor.copy(alpha = 0.24f),
-                            selectedLabelColor = MaterialTheme.colorScheme.onSurface,
-                        ),
+                        label = formatSpeed(presetSpeed),
+                        accentColor = accentColor,
                     )
                 }
             }
@@ -422,38 +411,30 @@ fun AudioEffectsBottomSheet(
                                     EqualizerPreset.ROCK,
                                 )
                             }
-                            LazyRow(
+                            Row(
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .horizontalScroll(rememberScrollState())
+                                    .padding(vertical = 2.dp),
                                 horizontalArrangement = Arrangement.spacedBy(8.dp),
-                                contentPadding = PaddingValues(vertical = 2.dp),
+                                verticalAlignment = Alignment.CenterVertically,
                             ) {
-                                item(key = "bt_preset_default", contentType = "bt_eq_preset") {
-                                    FilterChip(
-                                        selected = assignedPreset == null,
-                                        onClick = {
-                                            onSelectBluetoothDevicePreset?.invoke(activeBluetoothDevice.deviceKey, null)
-                                        },
-                                        label = { Text("Default") },
-                                        colors = FilterChipDefaults.filterChipColors(
-                                            selectedContainerColor = accentColor.copy(alpha = 0.24f),
-                                            selectedLabelColor = MaterialTheme.colorScheme.onSurface,
-                                        ),
-                                    )
-                                }
-                                items(
-                                    items = bluetoothPresetChoices,
-                                    key = { preset -> "bt_${preset.name}" },
-                                    contentType = { "bt_eq_preset" },
-                                ) { preset ->
-                                    FilterChip(
+                                MoodFilterChip(
+                                    selected = assignedPreset == null,
+                                    onClick = {
+                                        onSelectBluetoothDevicePreset?.invoke(activeBluetoothDevice.deviceKey, null)
+                                    },
+                                    label = "Default",
+                                    accentColor = accentColor,
+                                )
+                                bluetoothPresetChoices.forEach { preset ->
+                                    MoodFilterChip(
                                         selected = assignedPreset == preset,
                                         onClick = {
                                             onSelectBluetoothDevicePreset?.invoke(activeBluetoothDevice.deviceKey, preset)
                                         },
-                                        label = { Text(preset.displayTitle) },
-                                        colors = FilterChipDefaults.filterChipColors(
-                                            selectedContainerColor = accentColor.copy(alpha = 0.24f),
-                                            selectedLabelColor = MaterialTheme.colorScheme.onSurface,
-                                        ),
+                                        label = preset.displayTitle,
+                                        accentColor = accentColor,
                                     )
                                 }
                             }

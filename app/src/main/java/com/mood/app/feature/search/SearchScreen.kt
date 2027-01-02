@@ -55,7 +55,9 @@ import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.rounded.ArrowBack
 import androidx.compose.material.icons.automirrored.rounded.KeyboardArrowRight
 import androidx.compose.material.icons.automirrored.rounded.QueueMusic
-import androidx.compose.material.icons.rounded.AutoAwesome
+import androidx.compose.material.icons.rounded.CenterFocusStrong
+import com.mood.app.ui.components.MoodFilterChip
+import com.mood.app.ui.components.MoodLinearProgressBar
 import androidx.compose.material.icons.rounded.Bolt
 import androidx.compose.material.icons.rounded.Close
 import androidx.compose.material.icons.rounded.Favorite
@@ -609,7 +611,7 @@ private fun MoodBrowseTile(
 
 private fun moodTileIcon(mood: MoodCategory): ImageVector = when (mood) {
     MoodCategory.CHILL -> Icons.Rounded.Headphones
-    MoodCategory.FOCUS -> Icons.Rounded.AutoAwesome
+    MoodCategory.FOCUS -> Icons.Rounded.CenterFocusStrong
     MoodCategory.HAPPY -> Icons.Rounded.WbSunny
     MoodCategory.SAD -> Icons.Rounded.Nightlight
     MoodCategory.ENERGETIC -> Icons.Rounded.Bolt
@@ -1142,10 +1144,9 @@ private fun LiveAutocompleteSuggestionsSection(
 ) {
     Column(modifier = Modifier.fillMaxSize()) {
         if (isLoading) {
-            LinearProgressIndicator(
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .height(2.dp),
+            MoodLinearProgressBar(
+                progress = null,
+                height = 2.dp,
                 color = MaterialTheme.colorScheme.primary,
                 trackColor = MaterialTheme.colorScheme.surface,
             )
@@ -1251,14 +1252,10 @@ private fun SearchCategoryFilterRow(
         horizontalArrangement = Arrangement.spacedBy(8.dp),
     ) {
         SearchFilterType.entries.forEach { filter ->
-            FilterChip(
+            MoodFilterChip(
                 selected = filter == selectedFilter,
                 onClick = { onFilterSelected(filter) },
-                label = { Text(filter.label) },
-                colors = FilterChipDefaults.filterChipColors(
-                    selectedContainerColor = MaterialTheme.colorScheme.primaryContainer,
-                    selectedLabelColor = MaterialTheme.colorScheme.onPrimaryContainer,
-                ),
+                label = filter.label,
             )
         }
     }

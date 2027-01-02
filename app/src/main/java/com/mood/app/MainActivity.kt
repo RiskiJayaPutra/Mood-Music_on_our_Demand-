@@ -191,8 +191,14 @@ class MainSessionViewModel @Inject constructor(
     val isCheckingUpdate: StateFlow<Boolean> = _isCheckingUpdate.asStateFlow()
     private val _optionalUpdateDismissed = MutableStateFlow(false)
     val optionalUpdateDismissed: StateFlow<Boolean> = _optionalUpdateDismissed.asStateFlow()
+    private val _sessionExpiredMessage = MutableStateFlow<String?>(null)
+    val sessionExpiredMessage: StateFlow<String?> = _sessionExpiredMessage.asStateFlow()
     private val _events = Channel<String>(Channel.BUFFERED)
     val events: Flow<String> = _events.receiveAsFlow()
+
+    fun dismissSessionExpiredMessage() {
+        _sessionExpiredMessage.value = null
+    }
 
     private var lastSyncedUid: String? = null
     private var syncJob: Job? = null
@@ -206,11 +212,17 @@ class MainSessionViewModel @Inject constructor(
         moodWidgetUpdater.ensureObserving()
         recheckAppUpdate()
         viewModelScope.launch {
+            authRepository.sessionExpiredEvents.collect {
+                _sessionExpiredMessage.value = "Sesi akunmu berakhir. Silakan masuk kembali untuk melanjutkan."
+            }
+        }
+        viewModelScope.launch {
             authRepository.currentUser
                 .distinctUntilChangedBy { it?.uid }
                 .collect { user ->
                     val uid = user?.uid
                     if (uid != null && uid != lastSyncedUid) {
+                        _sessionExpiredMessage.value = null
                         lastSyncedUid = uid
                         syncJob?.cancel()
                         restoreJob?.cancel()
@@ -511,6 +523,7 @@ class MainActivity : ComponentActivity() {
             val skippedUpdateVersionCode by sessionViewModel.skippedUpdateVersionCode.collectAsStateWithLifecycle()
             val offlineModeEnabled by sessionViewModel.offlineModeEnabled.collectAsStateWithLifecycle()
             val isResolvingDeepLink by sessionViewModel.isResolvingDeepLink.collectAsStateWithLifecycle()
+            val sessionExpiredMessage by sessionViewModel.sessionExpiredMessage.collectAsStateWithLifecycle()
             val updateDownloadState by sessionViewModel.updateDownloadState.collectAsStateWithLifecycle()
             val isMandatoryUpdateBlocking = pendingAppUpdate?.isMandatory == true
             var isNowPlayingRoute by remember { mutableStateOf(false) }
@@ -561,6 +574,8 @@ class MainActivity : ComponentActivity() {
                 ) {
                 MoodApp(
                     currentUser = currentUser,
+                    sessionExpiredMessage = sessionExpiredMessage,
+                    onDismissSessionExpiredMessage = sessionViewModel::dismissSessionExpiredMessage,
                     sessionEvents = sessionViewModel.events,
                     pendingSharedPlaylistId = pendingSharedPlaylistId,
                     onConsumeSharedPlaylistId = sessionViewModel::consumePendingSharedPlaylistId,
@@ -628,6 +643,8 @@ class MainActivity : ComponentActivity() {
 @Composable
 private fun MoodApp(
     currentUser: UserProfile?,
+    sessionExpiredMessage: String?,
+    onDismissSessionExpiredMessage: () -> Unit,
     sessionEvents: Flow<String>,
     pendingSharedPlaylistId: String?,
     onConsumeSharedPlaylistId: () -> Unit,
@@ -673,6 +690,8 @@ private fun MoodApp(
 
     AuthGate(
         currentUser = currentUser,
+        sessionExpiredMessage = sessionExpiredMessage,
+        onDismissSessionExpiredMessage = onDismissSessionExpiredMessage,
         sessionEvents = sessionEvents,
         pendingSharedPlaylistId = pendingSharedPlaylistId,
         onConsumeSharedPlaylistId = onConsumeSharedPlaylistId,
@@ -712,6 +731,8 @@ private fun MoodApp(
 @Composable
 private fun AuthGate(
     currentUser: UserProfile?,
+    sessionExpiredMessage: String?,
+    onDismissSessionExpiredMessage: () -> Unit,
     sessionEvents: Flow<String>,
     pendingSharedPlaylistId: String?,
     onConsumeSharedPlaylistId: () -> Unit,
@@ -728,7 +749,10 @@ private fun AuthGate(
     onDisableOfflineMode: () -> Unit,
 ) {
     if (currentUser == null) {
-        AuthScreen()
+        AuthScreen(
+            sessionExpiredMessage = sessionExpiredMessage,
+            onDismissSessionExpiredMessage = onDismissSessionExpiredMessage,
+        )
     } else {
         key(currentUser.uid) {
             val navController = rememberNavController()

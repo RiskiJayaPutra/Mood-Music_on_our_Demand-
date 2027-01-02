@@ -32,6 +32,7 @@ import java.time.ZoneId
 import java.time.ZonedDateTime
 import kotlinx.coroutines.ExperimentalCoroutinesApi
 import kotlinx.coroutines.flow.MutableStateFlow
+import kotlinx.coroutines.flow.emptyFlow
 import kotlinx.coroutines.flow.flowOf
 import kotlinx.coroutines.test.UnconfinedTestDispatcher
 import kotlinx.coroutines.test.advanceUntilIdle
@@ -206,6 +207,7 @@ class V60WrappedAndSkipUpdateTest {
         val widgetUpdater = mockk<MoodWidgetUpdater>(relaxed = true)
 
         every { authRepository.currentUser } returns MutableStateFlow(null)
+        every { authRepository.sessionExpiredEvents } returns emptyFlow()
         every { settingsRepository.settings } returns MutableStateFlow(UserSettings())
         every { appUpdateInstaller.downloadState } returns MutableStateFlow(AppUpdateDownloadState.Idle)
 

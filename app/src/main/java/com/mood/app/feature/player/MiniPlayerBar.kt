@@ -71,6 +71,7 @@ import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.IntOffset
 import androidx.compose.ui.unit.dp
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
+import com.mood.app.ui.components.MoodLinearProgressBar
 import com.mood.app.ui.components.TrackArtwork
 import com.mood.app.ui.theme.MoodTestTags
 import kotlin.math.abs
@@ -561,14 +562,10 @@ private fun MiniPlayerProgressLine(
         fallbackPositionMs
     }
     val progress = (livePositionMs.toFloat() / durationMs.coerceAtLeast(1L).toFloat()).coerceIn(0f, 1f)
-    LinearProgressIndicator(
+    MoodLinearProgressBar(
         progress = { progress },
-        modifier = Modifier
-            .fillMaxWidth()
-            .height(2.5.dp),
+        height = 2.5.dp,
         color = MaterialTheme.colorScheme.primary,
         trackColor = MaterialTheme.colorScheme.surfaceVariant,
-        strokeCap = StrokeCap.Butt,
-        drawStopIndicator = {},
     )
 }

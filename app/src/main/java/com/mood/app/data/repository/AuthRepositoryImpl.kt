@@ -18,8 +18,11 @@ import javax.inject.Inject
 import javax.inject.Singleton
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.flow.Flow
+import kotlinx.coroutines.flow.MutableSharedFlow
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
+import kotlinx.coroutines.flow.asSharedFlow
 import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.flow.catch
 import kotlinx.coroutines.flow.distinctUntilChanged
@@ -46,6 +49,12 @@ class AuthRepositoryImpl @Inject constructor(
     private val _currentUser = MutableStateFlow(authDataSource.currentUserSnapshot())
     override val currentUser: StateFlow<UserProfile?> = _currentUser.asStateFlow()
 
+    private val _sessionExpiredEvents = MutableSharedFlow<Unit>(extraBufferCapacity = 1)
+    override val sessionExpiredEvents: Flow<Unit> = _sessionExpiredEvents.asSharedFlow()
+
+    @Volatile
+    private var intentionalSignOut = false
+
     init {
         applicationScope.launch {
             authDataSource.observeCurrentUser()
@@ -55,13 +64,24 @@ class AuthRepositoryImpl @Inject constructor(
                     Log.w(TAG, "Auth state observation failed", throwable)
                 }
                 .collect { user ->
+                    val previousUser = _currentUser.value
                     _currentUser.value = user
+                    if (user != null) {
+                        intentionalSignOut = false
+                    } else if (previousUser != null) {
+                        if (intentionalSignOut) {
+                            intentionalSignOut = false
+                        } else {
+                            _sessionExpiredEvents.tryEmit(Unit)
+                        }
+                    }
                 }
         }
     }
 
     override suspend fun signInWithEmail(email: String, password: String): Result<UserProfile> =
         safeAuthCall {
+            intentionalSignOut = false
             val user = authDataSource.signInWithEmail(email, password)
             _currentUser.value = user
             user
@@ -72,6 +92,7 @@ class AuthRepositoryImpl @Inject constructor(
         password: String,
         displayName: String,
     ): Result<UserProfile> = safeAuthCall {
+        intentionalSignOut = false
         val user = authDataSource.registerWithEmail(email, password, displayName)
         _currentUser.value = user
         user
@@ -79,6 +100,7 @@ class AuthRepositoryImpl @Inject constructor(
 
     override suspend fun signInWithGoogleIdToken(idToken: String): Result<UserProfile> =
         safeAuthCall {
+            intentionalSignOut = false
             val user = authDataSource.signInWithGoogleIdToken(idToken)
             _currentUser.value = user
             user
@@ -91,12 +113,21 @@ class AuthRepositoryImpl @Inject constructor(
 
     override suspend fun deleteAccount(password: String?): Result<Unit> =
         safeAuthCall {
-            remoteSyncSession?.detachRemoteListeners()
-            authDataSource.deleteAccount(password)
-            _currentUser.value = null
+            intentionalSignOut = true
+            try {
+                remoteSyncSession?.detachRemoteListeners()
+                authDataSource.deleteAccount(password)
+                _currentUser.value = null
+            } catch (t: Throwable) {
+                if (_currentUser.value != null) {
+                    intentionalSignOut = false
+                }
+                throw t
+            }
         }
 
     override suspend fun signOut() {
+        intentionalSignOut = true
         remoteSyncSession?.detachRemoteListeners()
         authDataSource.signOut()
         _currentUser.value = null

@@ -19,6 +19,8 @@ import androidx.compose.foundation.Image
 import androidx.compose.foundation.LocalIndication
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
+import androidx.compose.foundation.horizontalScroll
+import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.interaction.MutableInteractionSource
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
@@ -634,16 +636,15 @@ fun ShareStudioSheet(
                                 }
 
                                 // 3. 5 Editorial Preset Selector Strip
-                                LazyRow(
-                                    modifier = Modifier.fillMaxWidth(),
+                                Row(
+                                    modifier = Modifier
+                                        .fillMaxWidth()
+                                        .horizontalScroll(rememberScrollState())
+                                        .padding(horizontal = 2.dp),
                                     horizontalArrangement = Arrangement.spacedBy(8.dp),
-                                    contentPadding = PaddingValues(horizontal = 2.dp),
+                                    verticalAlignment = Alignment.CenterVertically,
                                 ) {
-                                    items(
-                                        items = ShareCardThemePreset.entries,
-                                        key = { it.name },
-                                        contentType = { "theme_preset" },
-                                    ) { preset ->
+                                    ShareCardThemePreset.entries.forEach { preset ->
                                         PresetChip(
                                             preset = preset,
                                             selected = preset == selectedPreset,

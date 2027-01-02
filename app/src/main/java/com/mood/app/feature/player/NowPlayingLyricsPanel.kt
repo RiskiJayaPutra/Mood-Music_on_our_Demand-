@@ -20,6 +20,8 @@ import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.combinedClickable
 import androidx.compose.foundation.gestures.animateScrollBy
+import androidx.compose.foundation.horizontalScroll
+import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.interaction.MutableInteractionSource
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
@@ -1359,17 +1361,16 @@ private fun LyricDisplayModeBar(
             .padding(bottom = 4.dp),
         verticalArrangement = Arrangement.spacedBy(6.dp),
     ) {
-        LazyRow(
-            modifier = Modifier.selectableGroup(),
-            contentPadding = PaddingValues(horizontal = 20.dp),
+        Row(
+            modifier = Modifier
+                .fillMaxWidth()
+                .selectableGroup()
+                .horizontalScroll(rememberScrollState())
+                .padding(horizontal = 20.dp),
             horizontalArrangement = Arrangement.spacedBy(8.dp),
             verticalAlignment = Alignment.CenterVertically,
         ) {
-            items(
-                items = modes,
-                key = { it.name },
-                contentType = { "lyric_mode_chip" },
-            ) { mode ->
+            modes.forEach { mode ->
                 val selected = mode == selectedMode
                 Surface(
                     modifier = Modifier

@@ -39,6 +39,7 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import com.mood.app.domain.model.PlaylistImportProgress
+import com.mood.app.ui.components.MoodLinearProgressBar
 import com.mood.app.ui.components.MoodModalBottomSheet
 
 /**
@@ -183,16 +184,9 @@ fun ImportPlaylistSheet(
                                 maxLines = 1,
                                 overflow = TextOverflow.Ellipsis,
                             )
-                            LinearProgressIndicator(
+                            MoodLinearProgressBar(
                                 progress = { fraction },
-                                modifier = Modifier
-                                    .fillMaxWidth()
-                                    .height(6.dp)
-                                    .clip(RoundedCornerShape(3.dp)),
-                                color = MaterialTheme.colorScheme.primary,
-                                trackColor = MaterialTheme.colorScheme.onSurface.copy(alpha = 0.14f),
-                                strokeCap = StrokeCap.Round,
-                                drawStopIndicator = {},
+                                height = 6.dp,
                             )
                             Text(
                                 text = "Mencocokkan ${progress.processedCount}/${progress.totalCount} lagu (${progress.matchedCount} cocok)...",

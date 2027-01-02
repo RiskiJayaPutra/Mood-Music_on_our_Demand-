@@ -6,6 +6,8 @@ import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
+import androidx.compose.foundation.horizontalScroll
+import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.selection.toggleable
 import androidx.compose.foundation.layout.Column
@@ -22,8 +24,6 @@ import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.lazy.LazyColumn
-import androidx.compose.foundation.lazy.LazyRow
-import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.rounded.ArrowBack
@@ -46,13 +46,10 @@ import androidx.compose.material.icons.rounded.Palette
 import androidx.compose.material.icons.rounded.SystemUpdate
 import androidx.compose.material.icons.rounded.Tune
 import androidx.compose.material.icons.rounded.Wifi
-import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Button
 import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.ExperimentalMaterial3Api
-import androidx.compose.material3.FilterChip
-import androidx.compose.material3.FilterChipDefaults
 import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
@@ -90,6 +87,8 @@ import com.mood.app.domain.model.UserSettings
 import com.mood.app.ui.components.AudioEffectsBottomSheet
 import com.mood.app.ui.components.CollectUiEvents
 import com.mood.app.ui.components.MoodConfirmDialog
+import com.mood.app.ui.components.MoodContentDialog
+import com.mood.app.ui.components.MoodFilterChip
 import com.mood.app.ui.components.OptionalUpdateDialog
 import com.mood.app.ui.components.MoodSwitch
 import com.mood.app.ui.theme.MoodTestTags
@@ -278,6 +277,13 @@ fun SettingsScreen(
                                 color = MaterialTheme.colorScheme.onSurfaceVariant,
                             )
                         }
+                        Spacer(modifier = Modifier.width(8.dp))
+                        Icon(
+                            imageVector = Icons.AutoMirrored.Rounded.KeyboardArrowRight,
+                            contentDescription = null,
+                            tint = MaterialTheme.colorScheme.error.copy(alpha = 0.78f),
+                            modifier = Modifier.size(20.dp),
+                        )
                     }
                 }
             }
@@ -302,7 +308,7 @@ fun SettingsScreen(
                         Icon(
                             imageVector = Icons.Rounded.Palette,
                             contentDescription = null,
-                            tint = MaterialTheme.colorScheme.primary,
+                            tint = MaterialTheme.colorScheme.onSurfaceVariant,
                             modifier = Modifier.size(20.dp),
                         )
                         Spacer(modifier = Modifier.width(10.dp))
@@ -392,7 +398,7 @@ fun SettingsScreen(
                         Icon(
                             imageVector = Icons.Rounded.Tune,
                             contentDescription = null,
-                            tint = MaterialTheme.colorScheme.primary,
+                            tint = MaterialTheme.colorScheme.onSurfaceVariant,
                             modifier = Modifier.size(20.dp),
                         )
                         Spacer(modifier = Modifier.width(12.dp))
@@ -414,6 +420,13 @@ fun SettingsScreen(
                                 color = MaterialTheme.colorScheme.onSurfaceVariant,
                             )
                         }
+                        Spacer(modifier = Modifier.width(8.dp))
+                        Icon(
+                            imageVector = Icons.AutoMirrored.Rounded.KeyboardArrowRight,
+                            contentDescription = null,
+                            tint = MaterialTheme.colorScheme.onSurfaceVariant,
+                            modifier = Modifier.size(20.dp),
+                        )
                     }
                 }
             }
@@ -448,7 +461,7 @@ fun SettingsScreen(
                         Icon(
                             imageVector = Icons.Rounded.GraphicEq,
                             contentDescription = null,
-                            tint = MaterialTheme.colorScheme.primary,
+                            tint = MaterialTheme.colorScheme.onSurfaceVariant,
                             modifier = Modifier.size(20.dp),
                         )
                         Spacer(modifier = Modifier.width(10.dp))
@@ -521,19 +534,15 @@ fun SettingsScreen(
                                 color = MaterialTheme.colorScheme.onSurfaceVariant,
                             )
                             Row(
+                                modifier = Modifier.horizontalScroll(rememberScrollState()),
                                 horizontalArrangement = Arrangement.spacedBy(8.dp),
                                 verticalAlignment = Alignment.CenterVertically,
                             ) {
                                 UserSettings.WIFI_AUTO_SYNC_MAX_TRACK_OPTIONS.forEach { cap ->
-                                    val selected = uiState.settings.wifiAutoSyncMaxTracks == cap
-                                    FilterChip(
-                                        selected = selected,
+                                    MoodFilterChip(
+                                        selected = uiState.settings.wifiAutoSyncMaxTracks == cap,
                                         onClick = { viewModel.setWifiAutoSyncMaxTracks(cap) },
-                                        label = { Text("$cap lagu") },
-                                        colors = FilterChipDefaults.filterChipColors(
-                                            selectedContainerColor = MaterialTheme.colorScheme.primary.copy(alpha = 0.22f),
-                                            selectedLabelColor = MaterialTheme.colorScheme.primary,
-                                        ),
+                                        label = "$cap lagu",
                                     )
                                 }
                             }
@@ -580,7 +589,7 @@ fun SettingsScreen(
                             Icon(
                                 imageVector = Icons.Rounded.DownloadDone,
                                 contentDescription = null,
-                                tint = MaterialTheme.colorScheme.primary,
+                                tint = MaterialTheme.colorScheme.onSurfaceVariant,
                                 modifier = Modifier.size(20.dp),
                             )
                             Spacer(modifier = Modifier.width(12.dp))
@@ -662,24 +671,18 @@ fun SettingsScreen(
                             }
                         }
                         Spacer(modifier = Modifier.height(10.dp))
-                        LazyRow(
-                            modifier = Modifier.fillMaxWidth(),
+                        Row(
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .horizontalScroll(rememberScrollState()),
                             horizontalArrangement = Arrangement.spacedBy(8.dp),
+                            verticalAlignment = Alignment.CenterVertically,
                         ) {
-                            items(
-                                items = UserSettings.STREAM_CACHE_OPTIONS_MB,
-                                key = { it },
-                                contentType = { "stream_cache_option" },
-                            ) { capMb ->
-                                val selected = capMb == uiState.settings.streamCacheMaxMb
-                                FilterChip(
-                                    selected = selected,
+                            UserSettings.STREAM_CACHE_OPTIONS_MB.forEach { capMb ->
+                                MoodFilterChip(
+                                    selected = capMb == uiState.settings.streamCacheMaxMb,
                                     onClick = { viewModel.setStreamCacheMaxMb(capMb) },
-                                    label = { Text(formatCacheCapLabel(capMb)) },
-                                    colors = FilterChipDefaults.filterChipColors(
-                                        selectedContainerColor = MaterialTheme.colorScheme.primaryContainer,
-                                        selectedLabelColor = MaterialTheme.colorScheme.onPrimaryContainer,
-                                    ),
+                                    label = formatCacheCapLabel(capMb),
                                 )
                             }
                         }
@@ -702,7 +705,7 @@ fun SettingsScreen(
                                 Icon(
                                     imageVector = Icons.Rounded.FolderOff,
                                     contentDescription = null,
-                                    tint = MaterialTheme.colorScheme.primary,
+                                    tint = MaterialTheme.colorScheme.onSurfaceVariant,
                                     modifier = Modifier.size(20.dp),
                                 )
                                 Spacer(modifier = Modifier.width(12.dp))
@@ -763,7 +766,7 @@ fun SettingsScreen(
                         Icon(
                             imageVector = Icons.Rounded.FileUpload,
                             contentDescription = null,
-                            tint = MaterialTheme.colorScheme.primary,
+                            tint = MaterialTheme.colorScheme.onSurfaceVariant,
                             modifier = Modifier.size(20.dp),
                         )
                         Spacer(modifier = Modifier.width(12.dp))
@@ -779,11 +782,18 @@ fun SettingsScreen(
                                 color = MaterialTheme.colorScheme.onSurfaceVariant,
                             )
                         }
+                        Spacer(modifier = Modifier.width(12.dp))
                         if (uiState.isExportingBackup) {
-                            Spacer(modifier = Modifier.width(12.dp))
                             CircularProgressIndicator(
                                 modifier = Modifier.size(18.dp),
                                 strokeWidth = 2.dp,
+                            )
+                        } else {
+                            Icon(
+                                imageVector = Icons.AutoMirrored.Rounded.KeyboardArrowRight,
+                                contentDescription = null,
+                                tint = MaterialTheme.colorScheme.onSurfaceVariant,
+                                modifier = Modifier.size(20.dp),
                             )
                         }
                     }
@@ -802,7 +812,7 @@ fun SettingsScreen(
                         Icon(
                             imageVector = Icons.Rounded.FileDownload,
                             contentDescription = null,
-                            tint = MaterialTheme.colorScheme.primary,
+                            tint = MaterialTheme.colorScheme.onSurfaceVariant,
                             modifier = Modifier.size(20.dp),
                         )
                         Spacer(modifier = Modifier.width(12.dp))
@@ -818,11 +828,18 @@ fun SettingsScreen(
                                 color = MaterialTheme.colorScheme.onSurfaceVariant,
                             )
                         }
+                        Spacer(modifier = Modifier.width(12.dp))
                         if (uiState.isImportingBackup) {
-                            Spacer(modifier = Modifier.width(12.dp))
                             CircularProgressIndicator(
                                 modifier = Modifier.size(18.dp),
                                 strokeWidth = 2.dp,
+                            )
+                        } else {
+                            Icon(
+                                imageVector = Icons.AutoMirrored.Rounded.KeyboardArrowRight,
+                                contentDescription = null,
+                                tint = MaterialTheme.colorScheme.onSurfaceVariant,
+                                modifier = Modifier.size(20.dp),
                             )
                         }
                     }
@@ -852,7 +869,7 @@ fun SettingsScreen(
                         Icon(
                             imageVector = Icons.Rounded.SystemUpdate,
                             contentDescription = null,
-                            tint = MaterialTheme.colorScheme.primary,
+                            tint = MaterialTheme.colorScheme.onSurfaceVariant,
                             modifier = Modifier.size(20.dp),
                         )
                         Spacer(modifier = Modifier.width(12.dp))
@@ -868,11 +885,18 @@ fun SettingsScreen(
                                 color = MaterialTheme.colorScheme.onSurfaceVariant,
                             )
                         }
+                        Spacer(modifier = Modifier.width(12.dp))
                         if (uiState.isCheckingUpdate) {
-                            Spacer(modifier = Modifier.width(12.dp))
                             CircularProgressIndicator(
                                 modifier = Modifier.size(18.dp),
                                 strokeWidth = 2.dp,
+                            )
+                        } else {
+                            Icon(
+                                imageVector = Icons.AutoMirrored.Rounded.KeyboardArrowRight,
+                                contentDescription = null,
+                                tint = MaterialTheme.colorScheme.onSurfaceVariant,
+                                modifier = Modifier.size(20.dp),
                             )
                         }
                     }
@@ -899,7 +923,7 @@ fun SettingsScreen(
                         Icon(
                             imageVector = Icons.Rounded.BugReport,
                             contentDescription = null,
-                            tint = MaterialTheme.colorScheme.primary,
+                            tint = MaterialTheme.colorScheme.onSurfaceVariant,
                             modifier = Modifier.size(20.dp),
                         )
                         Spacer(modifier = Modifier.width(12.dp))
@@ -915,6 +939,13 @@ fun SettingsScreen(
                                 color = MaterialTheme.colorScheme.onSurfaceVariant,
                             )
                         }
+                        Spacer(modifier = Modifier.width(8.dp))
+                        Icon(
+                            imageVector = Icons.AutoMirrored.Rounded.KeyboardArrowRight,
+                            contentDescription = null,
+                            tint = MaterialTheme.colorScheme.onSurfaceVariant,
+                            modifier = Modifier.size(20.dp),
+                        )
                     }
                 }
             }
@@ -1047,64 +1078,10 @@ private fun DeleteAccountDialog(
     var passwordInput by remember { mutableStateOf("") }
     val canConfirm = confirmationText.trim().equals("HAPUS", ignoreCase = true)
 
-    AlertDialog(
+    MoodContentDialog(
+        title = if (step == 1) "Hapus Akun MOOD?" else "Konfirmasi Penghapusan",
+        titleColor = MaterialTheme.colorScheme.error,
         onDismissRequest = onDismiss,
-        title = {
-            Text(
-                text = if (step == 1) "Hapus Akun MOOD?" else "Konfirmasi Penghapusan",
-                color = MaterialTheme.colorScheme.error,
-            )
-        },
-        text = {
-            Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
-                if (step == 1) {
-                    Text(
-                        text = "Tindakan ini permanen dan tidak bisa dibatalkan. Akun, daftar lagu disukai, dan playlist yang tersinkron di cloud akan dihapus.",
-                        style = MaterialTheme.typography.bodyMedium,
-                        color = MaterialTheme.colorScheme.onSurfaceVariant,
-                    )
-                    if (!userEmail.isNullOrBlank()) {
-                        Text(
-                            text = "Akun: $userEmail",
-                            style = MaterialTheme.typography.labelMedium,
-                            color = MaterialTheme.colorScheme.onSurface,
-                        )
-                    }
-                } else {
-                    Text(
-                        text = "Ketik HAPUS untuk mengonfirmasi penghapusan akun secara permanen.",
-                        style = MaterialTheme.typography.bodyMedium,
-                        color = MaterialTheme.colorScheme.onSurfaceVariant,
-                    )
-                    OutlinedTextField(
-                        value = confirmationText,
-                        onValueChange = { confirmationText = it },
-                        label = { Text("Ketik HAPUS") },
-                        singleLine = true,
-                        enabled = !isDeleting,
-                        modifier = Modifier.fillMaxWidth(),
-                    )
-                    if (!userEmail.isNullOrBlank()) {
-                        OutlinedTextField(
-                            value = passwordInput,
-                            onValueChange = { passwordInput = it },
-                            label = { Text("Kata sandi (opsional untuk akun email)") },
-                            singleLine = true,
-                            enabled = !isDeleting,
-                            visualTransformation = PasswordVisualTransformation(),
-                            modifier = Modifier.fillMaxWidth(),
-                        )
-                    }
-                    if (!errorMessage.isNullOrBlank()) {
-                        Text(
-                            text = errorMessage,
-                            style = MaterialTheme.typography.bodySmall,
-                            color = MaterialTheme.colorScheme.error,
-                        )
-                    }
-                }
-            }
-        },
         confirmButton = {
             if (step == 1) {
                 Button(
@@ -1148,7 +1125,56 @@ private fun DeleteAccountDialog(
                 Text("Batal")
             }
         },
-    )
+    ) {
+        Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
+            if (step == 1) {
+                Text(
+                    text = "Tindakan ini permanen dan tidak bisa dibatalkan. Akun, daftar lagu disukai, dan playlist yang tersinkron di cloud akan dihapus.",
+                    style = MaterialTheme.typography.bodyMedium,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                )
+                if (!userEmail.isNullOrBlank()) {
+                    Text(
+                        text = "Akun: $userEmail",
+                        style = MaterialTheme.typography.labelMedium,
+                        color = MaterialTheme.colorScheme.onSurface,
+                    )
+                }
+            } else {
+                Text(
+                    text = "Ketik HAPUS untuk mengonfirmasi penghapusan akun secara permanen.",
+                    style = MaterialTheme.typography.bodyMedium,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                )
+                OutlinedTextField(
+                    value = confirmationText,
+                    onValueChange = { confirmationText = it },
+                    label = { Text("Ketik HAPUS") },
+                    singleLine = true,
+                    enabled = !isDeleting,
+                    modifier = Modifier.fillMaxWidth(),
+                )
+                if (!userEmail.isNullOrBlank()) {
+                    OutlinedTextField(
+                        value = passwordInput,
+                        onValueChange = { passwordInput = it },
+                        label = { Text("Kata sandi (opsional untuk akun email)") },
+                        singleLine = true,
+                        enabled = !isDeleting,
+                        visualTransformation = PasswordVisualTransformation(),
+                        modifier = Modifier.fillMaxWidth(),
+                    )
+                }
+                if (!errorMessage.isNullOrBlank()) {
+                    Text(
+                        text = errorMessage,
+                        style = MaterialTheme.typography.bodySmall,
+                        color = MaterialTheme.colorScheme.error,
+                    )
+                }
+            }
+        }
+    }
 }
 
 @Composable
@@ -1253,25 +1279,19 @@ private fun CrossfadeSelectorRow(
             }
         }
         Spacer(modifier = Modifier.height(10.dp))
-        LazyRow(
-            modifier = Modifier.fillMaxWidth(),
+        Row(
+            modifier = Modifier
+                .fillMaxWidth()
+                .horizontalScroll(rememberScrollState()),
             horizontalArrangement = Arrangement.spacedBy(8.dp),
+            verticalAlignment = Alignment.CenterVertically,
         ) {
-            items(
-                items = UserSettings.CROSSFADE_OPTIONS_SEC,
-                key = { it },
-                contentType = { "crossfade_option" },
-            ) { seconds ->
-                val selected = seconds == selectedSeconds
+            UserSettings.CROSSFADE_OPTIONS_SEC.forEach { seconds ->
                 val label = if (seconds == 0) "Mati" else "${seconds}d"
-                FilterChip(
-                    selected = selected,
+                MoodFilterChip(
+                    selected = seconds == selectedSeconds,
                     onClick = { onSelectSeconds(seconds) },
-                    label = { Text(label) },
-                    colors = FilterChipDefaults.filterChipColors(
-                        selectedContainerColor = MaterialTheme.colorScheme.primaryContainer,
-                        selectedLabelColor = MaterialTheme.colorScheme.onPrimaryContainer,
-                    ),
+                    label = label,
                 )
             }
         }

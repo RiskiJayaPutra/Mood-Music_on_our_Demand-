@@ -15,6 +15,8 @@ import androidx.compose.animation.fadeOut
 import androidx.compose.animation.togetherWith
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.clickable
+import androidx.compose.foundation.horizontalScroll
+import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -38,7 +40,7 @@ import androidx.compose.material.icons.automirrored.rounded.Logout
 import androidx.compose.material.icons.automirrored.rounded.PlaylistAdd
 import androidx.compose.material.icons.automirrored.rounded.QueueMusic
 import androidx.compose.material.icons.rounded.Add
-import androidx.compose.material.icons.rounded.AutoAwesome
+import androidx.compose.material.icons.rounded.AutoMode
 import androidx.compose.material.icons.rounded.BarChart
 import androidx.compose.material.icons.rounded.Close
 import androidx.compose.material.icons.rounded.DeleteOutline
@@ -93,6 +95,9 @@ import androidx.hilt.navigation.compose.hiltViewModel
 import androidx.lifecycle.compose.LifecycleResumeEffect
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import com.mood.app.data.local.media.LocalAudioPermissionHelper
+import com.mood.app.ui.components.MoodContentDialog
+import com.mood.app.ui.components.MoodFilterChip
+import com.mood.app.ui.components.MoodLinearProgressBar
 import com.mood.app.data.local.media.MediaStoreTrackMapper
 import com.mood.app.domain.model.ActiveDownloadItem
 import com.mood.app.domain.model.DownloadState
@@ -267,18 +272,16 @@ fun LibraryScreen(
                 }
             }
 
-        LazyRow(
+        Row(
             modifier = Modifier
                 .fillMaxWidth()
+                .horizontalScroll(rememberScrollState())
+                .padding(horizontal = 16.dp)
                 .testTag(MoodTestTags.LIBRARY_TABS),
-            contentPadding = PaddingValues(horizontal = 16.dp),
             horizontalArrangement = Arrangement.spacedBy(8.dp),
+            verticalAlignment = Alignment.CenterVertically,
         ) {
-            items(
-                items = LibraryTab.entries,
-                key = { it.name },
-                contentType = { "library-tab" },
-            ) { tab ->
+            LibraryTab.entries.forEach { tab ->
                 val activeDownloadCount = uiState.activeDownloads.size
                 val labelText = when (tab) {
                     LibraryTab.DOWNLOADS -> when {
@@ -306,9 +309,10 @@ fun LibraryScreen(
                 }
                 val hasOnlyFailedDownloads = tab == LibraryTab.DOWNLOADS &&
                     activeDownloadCount > 0 && !hasActiveTransfer
-                FilterChip(
+                MoodFilterChip(
                     selected = uiState.selectedTab == tab,
                     onClick = { viewModel.selectTab(tab) },
+                    label = labelText,
                     leadingIcon = when {
                         hasActiveTransfer -> {
                             {
@@ -330,17 +334,6 @@ fun LibraryScreen(
                         }
                         else -> null
                     },
-                    label = {
-                        Text(
-                            text = labelText,
-                            maxLines = 1,
-                            overflow = TextOverflow.Ellipsis,
-                        )
-                    },
-                    colors = FilterChipDefaults.filterChipColors(
-                        selectedContainerColor = MaterialTheme.colorScheme.primaryContainer,
-                        selectedLabelColor = MaterialTheme.colorScheme.onPrimaryContainer,
-                    ),
                 )
             }
         }
@@ -550,7 +543,7 @@ fun LibraryScreen(
                                     horizontalArrangement = Arrangement.spacedBy(6.dp),
                                 ) {
                                     Icon(
-                                        imageVector = Icons.Rounded.AutoAwesome,
+                                        imageVector = Icons.Rounded.AutoMode,
                                         contentDescription = null,
                                         tint = MaterialTheme.colorScheme.primary,
                                         modifier = Modifier.size(18.dp),
@@ -948,7 +941,7 @@ fun LibraryScreen(
                                                 key = { folder -> "noise_$folder" },
                                                 contentType = { "noise-folder-chip" },
                                             ) { noiseFolder ->
-                                                FilterChip(
+                                                MoodFilterChip(
                                                     selected = false,
                                                     onClick = {
                                                         if (showUndoSnackbar != null) {
@@ -960,6 +953,7 @@ fun LibraryScreen(
                                                             viewModel.toggleExcludeLocalFolder(noiseFolder)
                                                         }
                                                     },
+                                                    label = "Sembunyikan $noiseFolder",
                                                     leadingIcon = {
                                                         Icon(
                                                             imageVector = Icons.Rounded.FolderOff,
@@ -967,7 +961,6 @@ fun LibraryScreen(
                                                             modifier = Modifier.size(15.dp),
                                                         )
                                                     },
-                                                    label = { Text("Sembunyikan $noiseFolder") },
                                                 )
                                             }
                                         }
@@ -984,10 +977,10 @@ fun LibraryScreen(
                                             horizontalArrangement = Arrangement.spacedBy(8.dp),
                                         ) {
                                             item(key = "local-folder-all") {
-                                                FilterChip(
+                                                MoodFilterChip(
                                                     selected = uiState.selectedLocalFolder == null,
                                                     onClick = { viewModel.selectLocalFolder(null) },
-                                                    label = { Text("Semua Folder") },
+                                                    label = "Semua Folder",
                                                 )
                                             }
                                             items(
@@ -995,10 +988,10 @@ fun LibraryScreen(
                                                 key = { folder -> "folder_$folder" },
                                                 contentType = { "folder-chip" },
                                             ) { folder ->
-                                                FilterChip(
+                                                MoodFilterChip(
                                                     selected = uiState.selectedLocalFolder.equals(folder, ignoreCase = true),
                                                     onClick = { viewModel.selectLocalFolder(folder) },
-                                                    label = { Text(folder, maxLines = 1, overflow = TextOverflow.Ellipsis) },
+                                                    label = folder,
                                                 )
                                             }
                                         }
@@ -1544,25 +1537,15 @@ private fun ActiveDownloadQueueCard(
                 }
                 if (state is DownloadState.Downloading || state is DownloadState.Queued) {
                     Spacer(modifier = Modifier.height(6.dp))
-                    val barModifier = Modifier
-                        .fillMaxWidth()
-                        .height(4.dp)
-                        .clip(RoundedCornerShape(2.dp))
                     if (progress > 0f || isWaitingForWifi) {
-                        LinearProgressIndicator(
+                        MoodLinearProgressBar(
                             progress = { animatedProgress },
-                            modifier = barModifier,
-                            color = MaterialTheme.colorScheme.primary,
-                            trackColor = MaterialTheme.colorScheme.onSurface.copy(alpha = 0.14f),
-                            strokeCap = StrokeCap.Round,
-                            drawStopIndicator = {},
+                            height = 4.dp,
                         )
                     } else {
-                        LinearProgressIndicator(
-                            modifier = barModifier,
-                            color = MaterialTheme.colorScheme.primary,
-                            trackColor = MaterialTheme.colorScheme.onSurface.copy(alpha = 0.14f),
-                            strokeCap = StrokeCap.Round,
+                        MoodLinearProgressBar(
+                            progress = null,
+                            height = 4.dp,
                         )
                     }
                 }
@@ -1611,32 +1594,9 @@ private fun CreatePlaylistDialog(
     }
     val canSubmit = trimmedName.isNotEmpty() && trimmedName.length <= 80
 
-    AlertDialog(
+    MoodContentDialog(
+        title = "Buat Playlist",
         onDismissRequest = onDismiss,
-        title = { Text("Buat Playlist") },
-        text = {
-            Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
-                OutlinedTextField(
-                    value = name,
-                    onValueChange = {
-                        name = it
-                        nameTouched = true
-                    },
-                    label = { Text("Nama playlist") },
-                    isError = nameError != null,
-                    supportingText = nameError?.let { err -> { Text(err) } },
-                    singleLine = true,
-                    modifier = Modifier.fillMaxWidth(),
-                )
-                OutlinedTextField(
-                    value = description,
-                    onValueChange = { description = it },
-                    label = { Text("Deskripsi (opsional)") },
-                    maxLines = 2,
-                    modifier = Modifier.fillMaxWidth(),
-                )
-            }
-        },
         confirmButton = {
             Button(
                 onClick = { onConfirm(trimmedName, description.trim()) },
@@ -1650,7 +1610,29 @@ private fun CreatePlaylistDialog(
                 Text("Batal")
             }
         },
-    )
+    ) {
+        Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
+            OutlinedTextField(
+                value = name,
+                onValueChange = {
+                    name = it
+                    nameTouched = true
+                },
+                label = { Text("Nama playlist") },
+                isError = nameError != null,
+                supportingText = nameError?.let { err -> { Text(err) } },
+                singleLine = true,
+                modifier = Modifier.fillMaxWidth(),
+            )
+            OutlinedTextField(
+                value = description,
+                onValueChange = { description = it },
+                label = { Text("Deskripsi (opsional)") },
+                maxLines = 2,
+                modifier = Modifier.fillMaxWidth(),
+            )
+        }
+    }
 }
 
 @Composable
@@ -1735,62 +1717,63 @@ private fun LocalFolderExcludeDialog(
             .distinctBy { it.lowercase() }
             .sortedBy { it.lowercase() }
     }
-    AlertDialog(
+    MoodContentDialog(
+        title = "Filter Folder Audio Lokal",
         onDismissRequest = onDismiss,
-        title = { Text("Filter Folder Audio Lokal") },
-        text = {
-            if (allFolders.isEmpty()) {
-                Text("Belum ada folder audio yang terdeteksi.")
-            } else {
-                LazyColumn(
-                    verticalArrangement = Arrangement.spacedBy(2.dp),
-                    modifier = Modifier.fillMaxWidth(),
-                ) {
-                    items(
-                        items = allFolders,
-                        key = { it.lowercase() },
-                        contentType = { "folder-filter-row" },
-                    ) { folder ->
-                        val isExcluded = excludedFolders.any { it.equals(folder, ignoreCase = true) }
-                        Row(
-                            modifier = Modifier
-                                .fillMaxWidth()
-                                .clickable { onToggleExclude(folder) }
-                                .padding(vertical = 4.dp),
-                            verticalAlignment = Alignment.CenterVertically,
-                        ) {
-                            Checkbox(
-                                checked = !isExcluded,
-                                onCheckedChange = { onToggleExclude(folder) },
-                            )
-                            Spacer(modifier = Modifier.width(6.dp))
-                            Text(
-                                text = folder,
-                                style = MaterialTheme.typography.bodyMedium,
-                                color = if (isExcluded) {
-                                    MaterialTheme.colorScheme.onSurfaceVariant
-                                } else {
-                                    MaterialTheme.colorScheme.onSurface
-                                },
-                                maxLines = 1,
-                                overflow = TextOverflow.Ellipsis,
-                            )
-                        }
-                    }
-                }
-            }
-        },
         confirmButton = {
             TextButton(onClick = onDismiss) {
                 Text("Selesai")
             }
         },
-        dismissButton = {
-            if (excludedFolders.isNotEmpty()) {
+        dismissButton = if (excludedFolders.isNotEmpty()) {
+            {
                 TextButton(onClick = onClearAll) {
                     Text("Tampilkan Semua")
                 }
             }
+        } else {
+            null
         },
-    )
+    ) {
+        if (allFolders.isEmpty()) {
+            Text("Belum ada folder audio yang terdeteksi.")
+        } else {
+            LazyColumn(
+                verticalArrangement = Arrangement.spacedBy(2.dp),
+                modifier = Modifier.fillMaxWidth(),
+            ) {
+                items(
+                    items = allFolders,
+                    key = { it.lowercase() },
+                    contentType = { "folder-filter-row" },
+                ) { folder ->
+                    val isExcluded = excludedFolders.any { it.equals(folder, ignoreCase = true) }
+                    Row(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .clickable { onToggleExclude(folder) }
+                            .padding(vertical = 4.dp),
+                        verticalAlignment = Alignment.CenterVertically,
+                    ) {
+                        Checkbox(
+                            checked = !isExcluded,
+                            onCheckedChange = { onToggleExclude(folder) },
+                        )
+                        Spacer(modifier = Modifier.width(6.dp))
+                        Text(
+                            text = folder,
+                            style = MaterialTheme.typography.bodyMedium,
+                            color = if (isExcluded) {
+                                MaterialTheme.colorScheme.onSurfaceVariant
+                            } else {
+                                MaterialTheme.colorScheme.onSurface
+                            },
+                            maxLines = 1,
+                            overflow = TextOverflow.Ellipsis,
+                        )
+                    }
+                }
+            }
+        }
+    }
 }

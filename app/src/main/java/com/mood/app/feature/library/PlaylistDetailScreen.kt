@@ -90,6 +90,7 @@ import com.mood.app.ui.components.BulkActionBar
 import com.mood.app.ui.components.BulkActionSpec
 import com.mood.app.ui.components.CollectUiEvents
 import com.mood.app.ui.components.ContextualSelectionTopBar
+import com.mood.app.ui.components.MoodContentDialog
 import com.mood.app.ui.components.MoodConfirmDialog
 import com.mood.app.ui.components.MoodEmptyState
 import com.mood.app.ui.components.MoodErrorState
@@ -676,28 +677,11 @@ fun PlaylistDetailScreen(
         var newName by remember(uiState.playlist?.name) {
             mutableStateOf(uiState.playlist?.name.orEmpty())
         }
-        AlertDialog(
+        val trimmed = newName.trim()
+        MoodContentDialog(
+            title = "Ubah Nama Playlist",
             onDismissRequest = { showRenameDialog = false },
-            title = { Text("Ubah Nama Playlist") },
-            text = {
-                val trimmed = newName.trim()
-                val renameError = when {
-                    trimmed.isEmpty() -> "Nama playlist tidak boleh kosong"
-                    trimmed.length > 80 -> "Maksimal 80 karakter"
-                    else -> null
-                }
-                OutlinedTextField(
-                    value = newName,
-                    onValueChange = { newName = it },
-                    label = { Text("Nama playlist") },
-                    isError = renameError != null,
-                    supportingText = renameError?.let { err -> { Text(err) } },
-                    singleLine = true,
-                    modifier = Modifier.fillMaxWidth(),
-                )
-            },
             confirmButton = {
-                val trimmed = newName.trim()
                 Button(
                     onClick = {
                         viewModel.renamePlaylist(trimmed)
@@ -713,7 +697,22 @@ fun PlaylistDetailScreen(
                     Text("Batal")
                 }
             },
-        )
+        ) {
+            val renameError = when {
+                trimmed.isEmpty() -> "Nama playlist tidak boleh kosong"
+                trimmed.length > 80 -> "Maksimal 80 karakter"
+                else -> null
+            }
+            OutlinedTextField(
+                value = newName,
+                onValueChange = { newName = it },
+                label = { Text("Nama playlist") },
+                isError = renameError != null,
+                supportingText = renameError?.let { err -> { Text(err) } },
+                singleLine = true,
+                modifier = Modifier.fillMaxWidth(),
+            )
+        }
     }
 
     if (showDeleteDialog && uiState.isEditable && uiState.playlist != null) {

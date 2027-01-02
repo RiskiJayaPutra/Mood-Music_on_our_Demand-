@@ -6,11 +6,11 @@ import android.content.pm.PackageManager
 import android.os.Build
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
-import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Button
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
+import com.mood.app.ui.components.MoodContentDialog
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
@@ -72,7 +72,8 @@ fun NotificationPermissionEffect(
     }
 
     if (showRationaleDialog) {
-        AlertDialog(
+        MoodContentDialog(
+            title = "Izinkan Notifikasi Pemutar?",
             onDismissRequest = {
                 showRationaleDialog = false
                 context.getSharedPreferences(PREFS_NOTIFICATION_PROMPT, Context.MODE_PRIVATE)
@@ -80,14 +81,6 @@ fun NotificationPermissionEffect(
                     .putBoolean(KEY_NOTIF_PROMPT_SHOWN, true)
                     .apply()
                 onResult(false)
-            },
-            title = { Text("Izinkan Notifikasi Pemutar?") },
-            text = {
-                Text(
-                    text = "MOOD memerlukan izin notifikasi agar kontrol pemutaran dan progres unduhan tetap terlihat di bilah notifikasi dan layar kunci.",
-                    style = MaterialTheme.typography.bodyMedium,
-                    color = MaterialTheme.colorScheme.onSurfaceVariant,
-                )
             },
             confirmButton = {
                 Button(
@@ -113,6 +106,12 @@ fun NotificationPermissionEffect(
                     Text("Nanti Saja")
                 }
             },
-        )
+        ) {
+            Text(
+                text = "MOOD memerlukan izin notifikasi agar kontrol pemutaran dan progres unduhan tetap terlihat di bilah notifikasi dan layar kunci.",
+                style = MaterialTheme.typography.bodyMedium,
+                color = MaterialTheme.colorScheme.onSurfaceVariant,
+            )
+        }
     }
 }

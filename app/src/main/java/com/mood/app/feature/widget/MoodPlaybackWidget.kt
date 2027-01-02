@@ -5,6 +5,8 @@ import android.graphics.Bitmap
 import android.graphics.Color as AndroidColor
 import android.util.Log
 import androidx.annotation.DrawableRes
+import androidx.compose.material3.darkColorScheme
+import androidx.compose.material3.lightColorScheme
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.collectAsState
@@ -20,6 +22,7 @@ import androidx.compose.ui.unit.sp
 import androidx.glance.ColorFilter
 import androidx.glance.GlanceId
 import androidx.glance.GlanceModifier
+import androidx.glance.GlanceTheme
 import androidx.glance.Image
 import androidx.glance.ImageProvider
 import androidx.glance.LocalSize
@@ -49,6 +52,7 @@ import androidx.glance.layout.height
 import androidx.glance.layout.padding
 import androidx.glance.layout.size
 import androidx.glance.layout.width
+import androidx.glance.material3.ColorProviders
 import androidx.glance.text.FontWeight
 import androidx.glance.text.Text
 import androidx.glance.text.TextStyle
@@ -165,16 +169,45 @@ class MoodPlaybackWidget : GlanceAppWidget() {
                 }
             }
 
-            MoodWidgetContent(
-                playbackState = playbackState,
-                cachedSnapshot = cachedSnapshot,
-                artworkBitmap = currentArtworkBitmap,
-                isLiked = isLiked,
-            )
+            GlanceTheme(colors = MoodWidgetGlanceColors) {
+                MoodWidgetContent(
+                    playbackState = playbackState,
+                    cachedSnapshot = cachedSnapshot,
+                    artworkBitmap = currentArtworkBitmap,
+                    isLiked = isLiked,
+                )
+            }
         }
     }
 
     companion object {
+        private val MoodWidgetLightScheme = lightColorScheme(
+            primary = Color(0xFF0B7A5C),
+            onPrimary = Color(0xFFFFFFFF),
+            surface = Color(0xFFF6F7FA),
+            onSurface = Color(0xFF12161E),
+            surfaceVariant = Color(0xFFE7ECF2),
+            onSurfaceVariant = Color(0xFF4C5565),
+            outline = Color(0xFF9AA3B2),
+            background = Color(0xFFF6F7FA),
+            onBackground = Color(0xFF12161E),
+        )
+        private val MoodWidgetDarkScheme = darkColorScheme(
+            primary = Color(0xFF22C997),
+            onPrimary = Color(0xFF052017),
+            surface = Color(0xFF171A21),
+            onSurface = Color(0xFFF3F5F8),
+            surfaceVariant = Color(0xFF212631),
+            onSurfaceVariant = Color(0xFFA2AAB8),
+            outline = Color(0xFF556070),
+            background = Color(0xFF171A21),
+            onBackground = Color(0xFFF3F5F8),
+        )
+        internal val MoodWidgetGlanceColors = ColorProviders(
+            light = MoodWidgetLightScheme,
+            dark = MoodWidgetDarkScheme,
+        )
+
         val SIZE_COMPACT_2X2 = DpSize(130.dp, 110.dp)
         val SIZE_STRIP_4X1 = DpSize(240.dp, 64.dp)
         val SIZE_MEDIUM_4X2 = DpSize(240.dp, 120.dp)
@@ -224,10 +257,11 @@ private fun MoodWidgetContent(
         else -> "Ketuk untuk putar musik"
     }
     val hasTrack = track != null || cachedSnapshot != null
-    val primaryText = ColorProvider(Color(0xFFF3F5F8))
-    val secondaryText = ColorProvider(Color(0xFFA2AAB8))
-    val accentTint = ColorProvider(Color(0xFF22C997))
-    val disabledTint = ColorProvider(Color(0x55A2AAB8))
+    val primaryText = GlanceTheme.colors.onSurface
+    val secondaryText = GlanceTheme.colors.onSurfaceVariant
+    val accentTint = GlanceTheme.colors.primary
+    val disabledTint = GlanceTheme.colors.outline
+    val widgetBackground = GlanceTheme.colors.widgetBackground
 
     val openAppAction = if (hasTrack) {
         actionStartActivity<MainActivity>(
@@ -249,7 +283,8 @@ private fun MoodWidgetContent(
             Row(
                 modifier = GlanceModifier
                     .fillMaxSize()
-                    .background(ImageProvider(R.drawable.widget_bg_rounded))
+                    .background(widgetBackground)
+                    .cornerRadius(20.dp)
                     .clickable(openAppAction)
                     .padding(horizontal = 12.dp, vertical = 8.dp),
                 verticalAlignment = Alignment.CenterVertically,
@@ -309,7 +344,8 @@ private fun MoodWidgetContent(
             Column(
                 modifier = GlanceModifier
                     .fillMaxSize()
-                    .background(ImageProvider(R.drawable.widget_bg_rounded))
+                    .background(widgetBackground)
+                    .cornerRadius(20.dp)
                     .clickable(openAppAction)
                     .padding(12.dp),
                 verticalAlignment = Alignment.CenterVertically,
@@ -389,7 +425,8 @@ private fun MoodWidgetContent(
             Column(
                 modifier = GlanceModifier
                     .fillMaxSize()
-                    .background(ImageProvider(R.drawable.widget_bg_rounded))
+                    .background(widgetBackground)
+                    .cornerRadius(20.dp)
                     .clickable(openAppAction)
                     .padding(16.dp),
                 verticalAlignment = Alignment.CenterVertically,
@@ -457,7 +494,8 @@ private fun MoodWidgetContent(
             Column(
                 modifier = GlanceModifier
                     .fillMaxSize()
-                    .background(ImageProvider(R.drawable.widget_bg_rounded))
+                    .background(widgetBackground)
+                    .cornerRadius(20.dp)
                     .clickable(openAppAction)
                     .padding(14.dp),
                 verticalAlignment = Alignment.CenterVertically,
@@ -573,7 +611,7 @@ private fun WidgetArtworkTile(
         modifier = GlanceModifier
             .size(side)
             .cornerRadius(10.dp)
-            .background(ColorProvider(Color(0xFF212631))),
+            .background(GlanceTheme.colors.surfaceVariant),
         contentAlignment = Alignment.Center,
     ) {
         if (bitmap != null && !bitmap.isRecycled) {
@@ -607,6 +645,11 @@ private fun WidgetLikeButton(
     } else {
         modifier
     }
+    val heartTint = when {
+        !enabled -> GlanceTheme.colors.outline
+        isLiked -> ColorProvider(Color(0xFFFF4D6D))
+        else -> GlanceTheme.colors.onSurface
+    }
     Box(
         modifier = boxModifier,
         contentAlignment = Alignment.Center,
@@ -614,6 +657,7 @@ private fun WidgetLikeButton(
         Image(
             provider = ImageProvider(MoodPlaybackWidget.heartBitmap(isLiked = isLiked, enabled = enabled)),
             contentDescription = if (isLiked) "Hapus dari disukai" else "Sukai lagu",
+            colorFilter = ColorFilter.tint(heartTint),
             modifier = GlanceModifier.size(22.dp),
         )
     }

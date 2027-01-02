@@ -25,7 +25,11 @@ import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.rounded.ArrowBack
-import androidx.compose.material.icons.rounded.AutoAwesome
+import androidx.compose.foundation.horizontalScroll
+import androidx.compose.foundation.rememberScrollState
+import androidx.compose.material.icons.rounded.GraphicEq
+import com.mood.app.ui.components.MoodFilterChip
+import com.mood.app.ui.components.MoodLinearProgressBar
 import androidx.compose.material.icons.rounded.BarChart
 import androidx.compose.material.icons.rounded.PlayArrow
 import androidx.compose.material.icons.rounded.Share
@@ -332,43 +336,20 @@ private fun InsightsPeriodSelectorRow(
     selectedPeriod: InsightsPeriod,
     onSelectPeriod: (InsightsPeriod) -> Unit,
 ) {
-    val cs = MaterialTheme.colorScheme
-    LazyRow(
-        modifier = Modifier.fillMaxWidth(),
-        contentPadding = PaddingValues(horizontal = 16.dp, vertical = 4.dp),
+    Row(
+        modifier = Modifier
+            .fillMaxWidth()
+            .horizontalScroll(rememberScrollState())
+            .padding(horizontal = 16.dp, vertical = 4.dp),
         horizontalArrangement = Arrangement.spacedBy(8.dp),
+        verticalAlignment = Alignment.CenterVertically,
     ) {
-        items(
-            items = INSIGHTS_PERIOD_CHIPS,
-            key = { it.name },
-        ) { period ->
-            val isSelected = period == selectedPeriod
-            FilterChip(
-                selected = isSelected,
+        INSIGHTS_PERIOD_CHIPS.forEach { period ->
+            MoodFilterChip(
+                selected = period == selectedPeriod,
                 onClick = { onSelectPeriod(period) },
-                shape = CircleShape,
-                label = {
-                    Text(
-                        text = period.label,
-                        style = MaterialTheme.typography.labelLarge.copy(
-                            fontWeight = if (isSelected) FontWeight.SemiBold else FontWeight.Medium,
-                        ),
-                        maxLines = 1,
-                        overflow = TextOverflow.Ellipsis,
-                    )
-                },
-                colors = FilterChipDefaults.filterChipColors(
-                    containerColor = Color.Transparent,
-                    selectedContainerColor = cs.primary,
-                    labelColor = cs.onSurfaceVariant,
-                    selectedLabelColor = cs.onPrimary,
-                ),
-                border = FilterChipDefaults.filterChipBorder(
-                    enabled = true,
-                    selected = isSelected,
-                    borderColor = cs.outline.copy(alpha = 0.6f),
-                    selectedBorderColor = Color.Transparent,
-                ),
+                label = period.label,
+                useFilledSelection = true,
             )
         }
     }
@@ -464,7 +445,7 @@ private fun MoodWrappedHeroCard(
                             horizontalArrangement = Arrangement.spacedBy(5.dp),
                         ) {
                             Icon(
-                                imageVector = Icons.Rounded.AutoAwesome,
+                                imageVector = Icons.Rounded.GraphicEq,
                                 contentDescription = null,
                                 tint = cs.primary,
                                 modifier = Modifier.size(14.dp),
@@ -650,12 +631,9 @@ private fun TimeDistributionCard(shares: List<TimeBucketShare>) {
                             color = MaterialTheme.colorScheme.primary,
                         )
                     }
-                    LinearProgressIndicator(
+                    MoodLinearProgressBar(
                         progress = { entry.shareFraction.coerceIn(0f, 1f) },
-                        modifier = Modifier
-                            .fillMaxWidth()
-                            .height(6.dp)
-                            .clip(RoundedCornerShape(3.dp)),
+                        height = 6.dp,
                     )
                 }
             }
@@ -716,12 +694,9 @@ private fun TopArtistInsightRow(
                         color = MaterialTheme.colorScheme.primary,
                     )
                 }
-                LinearProgressIndicator(
+                MoodLinearProgressBar(
                     progress = { artist.shareFraction.coerceIn(0f, 1f) },
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .height(5.dp)
-                        .clip(RoundedCornerShape(3.dp)),
+                    height = 5.dp,
                 )
             }
         }

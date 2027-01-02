@@ -708,52 +708,16 @@ fun TrackArtwork(
     cornerDp: Int = 10,
     fallbackTitle: String? = contentDescription,
 ) {
-    val context = LocalContext.current
-    val shape = RoundedCornerShape(cornerDp.dp)
-    val fallbackPainter = rememberDeterministicArtworkPainter(fallbackTitle.orEmpty())
-    val candidates = remember(artworkUrl) {
-        ArtworkUrlUpgrader.candidateUrlsForListThumbnail(artworkUrl = artworkUrl)
-    }
-    var candidateIndex by remember(artworkUrl) { mutableIntStateOf(0) }
-    val resolvedUrl = candidates.getOrNull(candidateIndex)
-    val imageRequest = remember(context, resolvedUrl) {
-        resolvedUrl?.takeIf { it.isNotBlank() }?.let { url ->
-            ImageRequest.Builder(context)
-                .data(url)
-                .diskCacheKey(url)
-                .memoryCacheKey("$url#256")
-                .size(256, 256)
-                .crossfade(true)
-                .build()
-        }
-    }
-    if (imageRequest == null) {
-        Image(
-            painter = fallbackPainter,
-            contentDescription = contentDescription,
-            contentScale = ContentScale.Crop,
-            modifier = modifier
-                .size(sizeDp.dp)
-                .clip(shape),
-        )
-    } else {
-        AsyncImage(
-            model = imageRequest,
-            contentDescription = contentDescription,
-            placeholder = fallbackPainter,
-            error = fallbackPainter,
-            fallback = fallbackPainter,
-            onError = {
-                if (candidateIndex + 1 < candidates.size) {
-                    candidateIndex += 1
-                }
-            },
-            contentScale = ContentScale.Crop,
-            modifier = modifier
-                .size(sizeDp.dp)
-                .clip(shape),
-        )
-    }
+    MoodArtwork(
+        artworkUrl = artworkUrl,
+        contentDescription = contentDescription,
+        modifier = modifier,
+        fallbackSeed = fallbackTitle.orEmpty(),
+        size = sizeDp.dp,
+        shape = RoundedCornerShape(cornerDp.dp),
+        highRes = sizeDp > 72,
+        decodePx = if (sizeDp > 72) 512 else 256,
+    )
 }
 
 /** Formats seconds as `m:ss`. */
