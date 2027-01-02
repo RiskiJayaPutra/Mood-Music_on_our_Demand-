@@ -1,14 +1,14 @@
 {
-  "versionCode": 27,
-  "versionName": "6.0.0",
+  "versionCode": 28,
+  "versionName": "6.1.0",
   "minRequiredVersionCode": 13,
   "mandatory": false,
-  "title": "Pembaruan MOOD v6.0.0",
-  "message": "Rilis besar v6.0.0: Swipe-to-Queue, Ikuti Artis & Artis Serupa, Tune Up Next, Impor Playlist Spotify/YTM, Auto-EQ Bluetooth, MOOD Wrapped, serta fondasi MOOD Jam & Shared Playlist Link.",
-  "releaseNotes": "- Swipe-to-Queue & Tune Up Next: Geser kanan lagu untuk langsung masuk antrean FIFO (tetap tersimpan saat restart), plus chip pengatur suasana Putar Otomatis (Lebih Santai, Lebih Upbeat, Lagu Baru, Fokus Artis).\n- Ikuti Artis & Artis Serupa: Simpan artis favorit di tab Artis Koleksi, jelajahi Artis Serupa di profil artis, dan pencarian lirik Romaji -> Hiragana.\n- Impor Playlist & Auto-EQ Bluetooth: Tempel link playlist Spotify atau YouTube Music untuk impor otomatis, plus preset EQ yang berganti otomatis saat TWS/headset Bluetooth tersambung.\n- MOOD Wrapped, Lewati Versi & MOOD Jam: Recap dengar per Bulan/3 Bulan/Tahun, tombol Lewati versi pada notif update, serta dukungan MOOD Jam (WebSocket) dan deep-link berbagi playlist.",
+  "title": "Pembaruan MOOD v6.1.0",
+  "message": "Pembaruan besar UI/UX v6.1.0: aksen seafoam baru & font Plus Jakarta Sans, perbaikan kontras WCAG Light/Dark/AMOLED, performa anti-lag 2Hz, Predictive Back Android 15/16, Mode Offline & Hapus Akun, layout tablet 2-pane, serta 14 animasi & haptik baru.",
+  "releaseNotes": "- Identitas Visual & Tema: Aksen baru seafoam (#22C997 / #0B7A5C), font Plus Jakarta Sans offline, perbaikan kontras WCAG AA di Light/Dark/AMOLED, AMOLED hitam murni, dan Splash Screen resmi Android.\n- Performa & Stabilitas: Perbaikan recomposition 2Hz global pada pemutar, shimmer single-clock, Coil caching lebih hemat, dan pemecahan layar agar scrolling jauh lebih mulus.\n- UX, Keamanan & Aksesibilitas: Banner Mode Offline persisten, alur Lupa Kata Sandi & Hapus Akun, notifikasi sesi berakhir, Undo pada aksi hapus/unfollow, dukungan TalkBack lengkap, serta Predictive Back Android 15/16.\n- Adaptif, Widget & Animasi: Layout tablet 2-pane (Koleksi + Playlist), mode tabletop ponsel lipat, Glance Widget adaptif Material You, ikon & musik lokal Android Auto, serta 14 transisi & umpan balik haptik terpadu.",
   "downloadUrl": "https://github.com/RiskiJayaPutra/Mood-Music_on_our_Demand-/releases/latest",
-  "apkUrl": "https://github.com/RiskiJayaPutra/Mood-Music_on_our_Demand-/releases/download/v6.0.0/MOOD-v6.0.0.apk",
-  "sha256": "1c7e8a7aa97805c18ef5e792325b36c0c80b4e642731337b3e16bc174a0904b7",
+  "apkUrl": "https://github.com/RiskiJayaPutra/Mood-Music_on_our_Demand-/releases/download/v6.1.0/MOOD-v6.1.0.apk",
+  "sha256": "a999931bb2d7131f88980099888df068453b0cc2079b061ffe514be1c6280c5f",
   "streamConfig": {
     "dataSaverItags": [250, 140, 251, 141],
     "highQualityItags": [251, 141, 140, 250]
